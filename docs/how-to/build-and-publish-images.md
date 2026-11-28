@@ -1,7 +1,8 @@
 # Build and publish the images
 
 Two images: `ghcr.io/runlevel-six/model-gate` and
-`ghcr.io/runlevel-six/familiar-tools` (one image holding all four tool servers).
+`ghcr.io/runlevel-six/familiar-tools` (one image holding the six tool servers and
+`vuln-intel`, the daily KEV/EPSS fetch that runs outside familiar).
 Both are static Go binaries on distroless, built for amd64 and arm64. Each build
 runs `go vet` and the tests first, so a failing test fails the build.
 
@@ -37,7 +38,9 @@ image: ghcr.io/runlevel-six/model-gate@sha256:… # 0.2.1-abc1234
 ```
 
 model-gate is pinned in `deploy/familiar/10-model-gate.yaml`, the tool servers in
-`deploy/familiar/20-tool-servers.yaml` (four places).
+`deploy/familiar/20-tool-servers.yaml` (five places) and
+`deploy/familiar/21-host-read.yaml`, plus the `vuln-intel` CronJob wherever your
+site applies it (the author's is in `local/`).
 
 The packages are public, so the cluster pulls without credentials. Check a new
 digest pulls anonymously before applying.

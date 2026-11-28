@@ -26,10 +26,13 @@ to follow.
 ## Status
 
 **Phase 1, the read-only watch officer, has been running since 2026-11-23.**
-GIDEON runs in a Kata VM, talks to its owner over Matrix, and sweeps the cluster
-every four hours; model-gate, the tool servers and memory-auditor are
-deployed with every guardrail verified from inside the agent's VM. It now runs for
-at least two weeks against the Phase 1 exit criteria before anything widens. Later
+GIDEON runs in a Kata VM, talks to its owner over Matrix, sweeps the cluster
+every four hours, and reports daily on running vulnerabilities that the internet
+can reach and that are known or likely to be exploited; model-gate, the tool
+servers and memory-auditor are deployed with every guardrail verified from
+inside the agent's VM. Phase 1 runs for one week, to 2026-11-30, against its
+exit criteria (shortened from two weeks: with read-only access there was only so
+much more to learn). Later
 phases, in order of risk, are in the [design document](docs/DESIGN.md):
 proposing changes as pull requests, a quarantined reader for untrusted input, and
 a builder that implements designs.
@@ -46,15 +49,17 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
 - **Six read-only tool servers** over MCP: cluster state, fixed Prometheus
   queries (including the LAN and what it exposes), Ceph health, ingress
   certificates, the node's processes and volumes, and known vulnerabilities in
-  the running images. Each holds its own narrow credential, logs every call and
-  redacts what it returns.
+  the running images, ranked by internet exposure and by known (CISA KEV) or
+  likely (EPSS) exploitation. Each holds its own narrow credential, logs every
+  call and redacts what it returns. The exploit data comes from a daily job
+  outside familiar; the agent never touches the internet.
 - **memory-auditor**, which commits every change to the agent's memory, scheduled
   jobs and files to a repository the agent can't reach, and alerts on them.
 - **Network isolation** with Cilium: default deny everywhere; the agent reaches
   only its brokers and the in-cluster Matrix server, and only model-gate reaches
   the internet, for one hostname.
 - **Cheap by design**: alert checks wake a model only when something new fires,
-  routine sweeps run on Haiku, and the expected bill is $7–22 a month.
+  routine sweeps run on Haiku, and the expected bill is $7–23 a month.
 - **A local harness** that runs the whole stack in Podman with the same
   isolation.
 

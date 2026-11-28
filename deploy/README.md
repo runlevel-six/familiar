@@ -4,7 +4,7 @@ Manifests for everything familiar depends on, applied by hand with `kubectl` and
 
 | Directory | What |
 |---|---|
-| [familiar](familiar/) | Phase 1, as a generic kustomize base: model-gate, tool servers, Hermes, memory-auditor, policies (draft, not applied) |
+| [familiar](familiar/) | Phase 1, as a generic kustomize base: model-gate, tool servers, Hermes, memory-auditor, policies (applied on the author's cluster since 2026-11-23) |
 | [overlays/example](overlays/example/) | How a site sets its own values (cert-probe hosts, Matrix IDs) on top of the base |
 | [kata](kata/) | Helm values for kata-deploy (A6): the `kata` RuntimeClass, images pinned by digest |
 | [tests](tests/) | Throwaway tests for Phase 0 prerequisites: A5 FQDN egress, A6 Kata (VM, restricted PSS, volume sharing) |

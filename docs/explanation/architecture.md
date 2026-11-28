@@ -34,7 +34,11 @@ untrusted input, a builder) are planned in the [design document](../DESIGN.md).
 │  metrics-query (Prometheus)─┼─┼─ cluster, no       │ │    │
 │  ceph-health   (Prometheus)─┼─┼─ federation)       │ │    │
 │  cert-probe    (ingress TLS)│ └────────────────────┘ │    │
-└─────────────────────────────┘                        └────┘
+│  vuln-read (k8s API, Prom.) │◄── reads one ConfigMap │    │
+├──── familiar-host ──────────┤    written daily by    │    │
+│  host-read (node /proc)     │    vuln-intel (KEV,    │    │
+└─────────────────────────────┘    EPSS), outside      └────┘
+                                   familiar
 ```
 
 | Component | Holds | Does |
@@ -43,13 +47,16 @@ untrusted input, a builder) are planned in the [design document](../DESIGN.md).
 | **model-gate** (`familiar-system`) | The Anthropic API key for each role | Checks every request (models, tools, betas, size), injects the key, meters cost in USD, enforces hourly and daily budgets, writes an audit line per request. See the [reference](../reference/model-gate.md) |
 | **Tool servers** (`familiar-tools`, and `familiar-host` for host-read) | Their own narrow credentials (read-only ClusterRoles for cluster-read, host-read and vuln-read; none for the others) | Answer fixed questions over MCP and return redacted summaries, never raw data. See the [reference](../reference/tool-servers.md) |
 | **memory-auditor** (`familiar-agents`) | Read-only access to Hermes' volume; its own git repo | Records every change to Hermes' memory, scheduled jobs and config, and alerts on them. See [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md) |
+| **vuln-intel** (outside familiar, beside the scanner) | Internet egress to two hostnames only | A daily CronJob that fetches CISA's known-exploited list and EPSS scores and writes validated IDs and scores to one ConfigMap for vuln-read. The agent never talks to it (design §6.1) |
 | **Prometheus and Alertmanager** | | The primary way problems are found. The agent adds triage; it never replaces alerting |
 
 ## How a request flows
 
 1. A cron job in Hermes fires. For alert checks, a small script first asks
    metrics-query whether anything new is firing and stops without calling a
-   model if not, so the 15-minute check costs nothing on a quiet day.
+   model if not, so the 15-minute check costs nothing on a quiet day. The
+   daily vulnerability report works the same way: its script asks vuln-read
+   for priority findings and wakes the model only if there are any.
 2. Hermes sends a Messages API request, without a key, to its role port on
    model-gate. The network policy lets only Hermes reach that port, so the
    port is the role.
@@ -66,7 +73,7 @@ untrusted input, a builder) are planned in the [design document](../DESIGN.md).
 Every boundary that matters is outside the agent's process and outside its
 control:
 
-- **Network:** default-deny Cilium policies in all three namespaces. Hermes
+- **Network:** default-deny Cilium policies in every familiar namespace. Hermes
   can reach model-gate, the six tool servers and the Matrix homeserver, and
   resolve only those names. Only model-gate reaches the internet, and only
   `api.anthropic.com`. See [Network isolation](network-isolation.md).

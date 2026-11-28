@@ -67,7 +67,9 @@ up() {
   tool metrics-query -e PROMETHEUS_URL=$PROM_URL
   tool ceph-health -e PROMETHEUS_URL=$PROM_URL
   tool cert-probe -e TARGET=$TRAEFIK -e HOSTS="$CERT_HOSTS"
-  tool vuln-read -e KUBE_DEV_PROXY_URL=http://kubeproxy:8001
+  # Exposure needs Prometheus; KEV/EPSS come from the vuln-intel ConfigMap if
+  # the cluster has one (the read-only kubeconfig can read ConfigMaps).
+  tool vuln-read -e KUBE_DEV_PROXY_URL=http://kubeproxy:8001 -e PROMETHEUS_URL=$PROM_URL -e INTEL_NAMESPACE=${INTEL_NAMESPACE:-trivy-system}
 
   # Matrix (round 2): only when the local Synapse and the bot token exist.
   local matrix_env=()

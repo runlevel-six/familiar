@@ -14,7 +14,10 @@ An agent becomes dangerous when one instance has all three of: **private data**,
 **untrusted input**, and **a way to send data out**. Each phase records which of
 the three it grants. Phase 1 has all three, in limited form:
 
-- private data: cluster state, but only as redacted summaries from fixed queries;
+- private data: cluster state, but only as redacted summaries from fixed queries.
+  The most sensitive is the ranked list of what is both reachable from the
+  internet and vulnerable (`priority_findings`): a target list, though nothing
+  the agent couldn't assemble from its other tools;
 - untrusted input: low, since logs and event messages can carry text from
   applications exposed to the internet;
 - an external channel: Matrix, to one allowlisted user, on a homeserver inside

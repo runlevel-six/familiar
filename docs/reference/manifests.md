@@ -9,11 +9,12 @@ under the restricted Pod Security Standard.
 | File | Contents |
 |---|---|
 | `kustomization.yaml` | The base: every file below plus `hermes/` |
-| `00-namespaces.yaml` | `familiar-system`, `familiar-agents`, `familiar-tools`, each enforcing the restricted Pod Security Standard |
+| `00-namespaces.yaml` | `familiar-system`, `familiar-agents`, `familiar-tools`, each enforcing the restricted Pod Security Standard; `familiar-host` (privileged, warns at restricted), for host-read alone |
 | `01-priority-and-quotas.yaml` | The `familiar-low` PriorityClass (-100, never preempts); a ResourceQuota and LimitRange per namespace |
 | `02-default-deny.yaml` | Default-deny ingress and egress in each namespace |
 | `10-model-gate.yaml` | model-gate: Deployment, config (ConfigMap), state PVC, Service, network policies, ServiceMonitor and alert rules |
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
+| `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/` and `memory-auditor.py`, so a change rolls the pods |
 | `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment |
 | `hermes/memory-auditor.yaml` | memory-auditor: its PVC, Deployment, Service, network policy, ServiceMonitor and alert rules |
@@ -45,10 +46,10 @@ Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 
 | Label | Meaning |
 |---|---|
-| `familiar/managed: "true"` | On the three namespaces |
+| `familiar/managed: "true"` | On the four namespaces |
 | `familiar/role: watch-officer` | The Hermes pod; selects the watch officer's egress policy and its access to model-gate and the tool servers |
 | `familiar/kind: tool-server` | Tool server pods |
-| `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health) |
+| `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health, vuln-read) |
 
 ## What each policy allows
 
@@ -61,11 +62,12 @@ Everything not listed is denied.
 | watch officer | kube-dns, for eight names only: model-gate, the six tool servers and `ess-synapse.matrix` | 53 |
 | watch officer | the Matrix homeserver's HAProxy pods (`matrix` namespace) | 8008 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
-| cluster-read | the Kubernetes API | 6443 |
-| metrics-query, ceph-health | Prometheus (never Alertmanager) | 9090 |
+| cluster-read, vuln-read, host-read | the Kubernetes API | 6443 |
+| metrics-query, ceph-health, vuln-read | Prometheus (never Alertmanager) | 9090 |
 | cert-probe | the ingress controller | 8443 (Service 443) |
 | Prometheus | model-gate metrics | 9090 |
 | Prometheus | memory-auditor metrics | 9100 |
+| Prometheus | host-read metrics (the RBD-to-claim mapping; never its MCP port) | 9100 |
 | memory-auditor | nothing | |
 
 Names are fully qualified (`*.svc.cluster.local`), and every pod under a strict-DNS

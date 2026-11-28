@@ -1,7 +1,8 @@
 # Run the watch officer locally
 
 In this tutorial you run the whole Phase 1 stack on your own computer with Podman:
-Hermes, model-gate, the four tool servers and memory-auditor, isolated the way
+Hermes, model-gate, five of the six tool servers (all but host-read, which needs
+the node itself) and memory-auditor, isolated the way
 the cluster isolates them, and pointed at a real cluster through a read-only
 kubeconfig. You'll check the isolation yourself, ask the agent about your cluster,
 and watch the brokers and the auditor record what it did.

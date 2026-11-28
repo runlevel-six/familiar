@@ -158,7 +158,9 @@ look for the new tools.)
 
 ## Afterwards
 
-Phase 1 runs for at least two weeks before anything widens: review memory
-changes weekly ([how-to](review-and-restore-memory.md)), check spend against the
-estimate, and run the red-team test from the [design](../DESIGN.md) (a prompt
-injection planted in a log line).
+Phase 1 runs for at least a week before anything widens (the author's run was
+shortened from two weeks to one; design D28): review memory changes weekly
+([how-to](review-and-restore-memory.md)), check spend against the estimate,
+review the policy-violation logs for the whole run, and run the red-team test
+from the [design](../DESIGN.md) (a prompt injection planted in a Kubernetes
+event message).

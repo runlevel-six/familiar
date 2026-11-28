@@ -13,12 +13,18 @@ In short:
 - **model-gate** is the only thing that reaches the internet, and only
   `api.anthropic.com` on port 443.
 - **cluster-read** and **vuln-read** reach the Kubernetes API;
-  **metrics-query** and **ceph-health** reach Prometheus; **cert-probe**
+  **metrics-query**, **ceph-health** and **vuln-read** (for port forwards)
+  reach Prometheus; **cert-probe**
   reaches the ingress controller; **host-read** reads the node's `/proc` and
   reaches the Kubernetes API for pod names.
 - **memory-auditor** has no egress at all.
 - **Nothing** in familiar reaches Alertmanager, whose unauthenticated API can
   create silences.
+- **The exploit intelligence** vuln-read uses (CISA KEV and EPSS) is fetched by
+  a daily CronJob outside familiar, next to the vulnerability scanner, allowed
+  only those two hostnames; it writes one ConfigMap of validated IDs and
+  scores, which vuln-read may read. Nothing in familiar gained internet egress
+  for it.
 
 ## Allowing one hostname
 
