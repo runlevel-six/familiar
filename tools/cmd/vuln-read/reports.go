@@ -109,6 +109,10 @@ type running struct {
 	Workload  string `json:"workload"`
 	Container string `json:"container"`
 	Image     string `json:"image"`
+	// RunningSince is the pod's start time, so a container that has gone
+	// unscanned for long can be told from one just rolled out.
+	RunningSince string `json:"running_since,omitempty"`
+	started      time.Time
 }
 
 // Only what coverage and exposure need is decoded from pods: never env,
@@ -139,7 +143,8 @@ type podList struct {
 			} `json:"containers"`
 		} `json:"spec"`
 		Status struct {
-			Phase string `json:"phase"`
+			Phase     string    `json:"phase"`
+			StartTime time.Time `json:"startTime"`
 		} `json:"status"`
 	} `json:"items"`
 }
@@ -222,14 +227,14 @@ func (ix *index) getAll(ctx context.Context) ([]target, []running, time.Time, er
 }
 
 // snapshot returns everything the index holds, refreshing it if needed.
-func (ix *index) snapshot(ctx context.Context) ([]target, []podInfo, intelStatus, time.Time, error) {
-	ts, _, at, err := ix.getAll(ctx)
+func (ix *index) snapshot(ctx context.Context) ([]target, []running, []podInfo, intelStatus, time.Time, error) {
+	ts, run, at, err := ix.getAll(ctx)
 	if err != nil {
-		return nil, nil, intelStatus{}, time.Time{}, err
+		return nil, nil, nil, intelStatus{}, time.Time{}, err
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	return ts, ix.pods, ix.intel, at, nil
+	return ts, run, ix.pods, ix.intel, at, nil
 }
 
 // intelInfo returns the current intel status (after a refresh).
@@ -274,8 +279,12 @@ func (ix *index) runningContainers(ctx context.Context) ([]running, []podInfo, e
 			w := workloadName(kind, name)
 			pi := podInfo{Namespace: p.Metadata.Namespace, Workload: w, Labels: p.Metadata.Labels, HostNetwork: p.Spec.HostNetwork}
 			for _, c := range p.Spec.Containers {
-				out = append(out, running{Namespace: p.Metadata.Namespace, Workload: w,
-					Container: clean(c.Name, reToken, 63), Image: clean(c.Image, rePackage, 200)})
+				r := running{Namespace: p.Metadata.Namespace, Workload: w,
+					Container: clean(c.Name, reToken, 63), Image: clean(c.Image, rePackage, 200), started: p.Status.StartTime}
+				if !r.started.IsZero() {
+					r.RunningSince = r.started.UTC().Format(time.RFC3339)
+				}
+				out = append(out, r)
 				if p.Spec.HostNetwork {
 					for _, cp := range c.Ports {
 						pi.Ports = append(pi.Ports, cp.ContainerPort)

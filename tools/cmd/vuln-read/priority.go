@@ -83,7 +83,12 @@ type priorityGroup struct {
 	maxEPSS  float64
 }
 
-const priorityScope = "P1: open to the internet (internet_direct, internet_no_login or internet_unknown_auth), " +
+// unscannedAfter: rollouts are normally scanned within minutes, so an hour
+// without a report means the scan failed.
+const unscannedAfter = time.Hour
+
+const priorityScope = "unscanned_over_1h lists running containers with no vulnerability report for over an hour: their priority is unknown, never none. " +
+	"P1: open to the internet (internet_direct, internet_no_login or internet_unknown_auth), " +
 	"known-exploited (CISA KEV) or EPSS at or above 0.1, and a fix is available. " +
 	"P2: the same with no fix released yet, or behind a login (internet_login) with a fix available. " +
 	"P3: in KEV, whatever the exposure. Everything else is in list_vulnerabilities. " +
@@ -101,7 +106,7 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 		in.Limit = 40
 	}
 	includeP3 := in.IncludeP3 == nil || *in.IncludeP3
-	ts, pods, intel, at, err := h.ix.snapshot(ctx)
+	ts, run, pods, intel, at, err := h.ix.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -183,10 +188,22 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 	if len(out) > in.Limit {
 		out = out[:in.Limit]
 	}
+	// Running containers with no report for over unscannedAfter: their
+	// priority is unknown, and a fix can't be confirmed (found 2026-11-28:
+	// a scan that raced the kubelet's image pull left a fixed image
+	// unscanned, and only vulnerability_summary said so).
+	unscanned := []running{}
+	for _, r := range notScanned(latest(ts), run) {
+		if !r.started.IsZero() && h.now().Sub(r.started) >= unscannedAfter {
+			unscanned = append(unscanned, r)
+		}
+	}
+	counts["unscanned"] = len(unscanned)
 	res := map[string]any{
 		"index_built": at.UTC().Format(time.RFC3339), "exposure_built": exAt.UTC().Format(time.RFC3339),
 		"intel": intel, "counts": counts, "groups": out, "truncated": total > len(out),
-		"scope": priorityScope + exposureCaveat + " " + scope,
+		"unscanned_over_1h": unscanned,
+		"scope":             priorityScope + exposureCaveat + " " + scope,
 	}
 	if n := intel.note(); n != "" {
 		res["intel_note"] = n

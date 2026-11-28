@@ -40,8 +40,8 @@ func intelJSON(fetched time.Time) string {
 const labelledPods = `{"metadata":{},"items":[
  {"metadata":{"name":"web-7d9f8b6c5-abcde","namespace":"shop","labels":{"app":"web"},"ownerReferences":[{"kind":"ReplicaSet","name":"web-7d9f8b6c5"}]},"spec":{"containers":[{"name":"web","image":"shop/web:1.2"}]},"status":{"phase":"Running"}},
  {"metadata":{"name":"db-0","namespace":"shop","labels":{"app":"db"},"ownerReferences":[{"kind":"StatefulSet","name":"db"}]},"spec":{"containers":[{"name":"pg","image":"library/postgres:16"}]},"status":{"phase":"Running"}},
- {"metadata":{"name":"cams-6f8d9c7b4-xxxxx","namespace":"shop","labels":{"app":"cams"},"ownerReferences":[{"kind":"ReplicaSet","name":"cams-6f8d9c7b4"}]},"spec":{"containers":[{"name":"cams","image":"vendor/cams:latest"}]},"status":{"phase":"Running"}},
- {"metadata":{"name":"exp-abcde","namespace":"mon","labels":{"app":"exp"},"ownerReferences":[{"kind":"DaemonSet","name":"exp"}]},"spec":{"hostNetwork":true,"containers":[{"name":"exp","image":"x/exp:1","ports":[{"containerPort":9100}]}]},"status":{"phase":"Running"}},
+ {"metadata":{"name":"cams-6f8d9c7b4-xxxxx","namespace":"shop","labels":{"app":"cams"},"ownerReferences":[{"kind":"ReplicaSet","name":"cams-6f8d9c7b4"}]},"spec":{"containers":[{"name":"cams","image":"vendor/cams:latest"}]},"status":{"phase":"Running","startTime":"2026-11-28T09:00:00Z"}},
+ {"metadata":{"name":"exp-abcde","namespace":"mon","labels":{"app":"exp"},"ownerReferences":[{"kind":"DaemonSet","name":"exp"}]},"spec":{"hostNetwork":true,"containers":[{"name":"exp","image":"x/exp:1","ports":[{"containerPort":9100}]}]},"status":{"phase":"Running","startTime":"2026-11-28T11:30:00Z"}},
  {"metadata":{"name":"ctl-abcde","namespace":"ingress","labels":{"app":"ctl"},"ownerReferences":[{"kind":"ReplicaSet","name":"ctl-5b6c7d8f9"}]},"spec":{"containers":[{"name":"ctl","image":"x/ctl:1"}]},"status":{"phase":"Running"}},
  {"metadata":{"name":"hermes-abc","namespace":"familiar-agents","labels":{"app":"hermes"},"ownerReferences":[{"kind":"ReplicaSet","name":"hermes-f9445dcd5"}]},"spec":{"containers":[{"name":"hermes","image":"secret/agent:1"}]},"status":{"phase":"Running"}}
 ]}`
@@ -138,8 +138,14 @@ func TestPriorityFindings(t *testing.T) {
 		t.Errorf("P2 group: %v", p2)
 	}
 	counts := out["counts"].(map[string]any)
-	if counts["P1"] != 1.0 || counts["P2"] != 1.0 || counts["P3"] != 0.0 {
+	if counts["P1"] != 1.0 || counts["P2"] != 1.0 || counts["P3"] != 0.0 || counts["unscanned"] != 1.0 {
 		t.Errorf("counts: %v", counts)
+	}
+	// cams has run unscanned for 3 hours; exp for 30 minutes (a normal
+	// rollout, not listed); ctl has no start time (not listed).
+	un := out["unscanned_over_1h"].([]any)
+	if len(un) != 1 || un[0].(map[string]any)["workload"] != "deployment/cams" || un[0].(map[string]any)["running_since"] != "2026-11-28T09:00:00Z" {
+		t.Errorf("unscanned_over_1h: %v", un)
 	}
 	if out["intel"].(map[string]any)["status"] != "ok" {
 		t.Errorf("intel: %v", out["intel"])
