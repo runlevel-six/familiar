@@ -1,10 +1,10 @@
 # familiar — design document
 
 > **Working title:** `familiar` (a wizard's always-present companion that watches and reports; rename freely)
-> **Status:** Draft v0.2. Phase 0 done (2026-11-23); Phase 1 deployed 2026-11-23, in its two-week run against the exit criteria
+> **Status:** Draft v0.2. Phase 0 done (2026-11-23); Phase 1 deployed 2026-11-23, in a one-week run against the exit criteria (D28; closes 2026-11-30)
 > **Owner:** Jase
 > **Implementer:** Claude Code (phase by phase; each phase is a separate hand-off)
-> **Last updated:** 2026-11-27
+> **Last updated:** 2026-11-28
 
 ---
 
@@ -320,13 +320,49 @@ Costs to plan for: requests for the server and node-agent; the node-agent's elev
 
 **Deployed 2026-11-23** (`deploy/familiar/`, real overlay in `local/`). Problems the first apply found, all fixed and recorded in `docs/how-to/deploy-phase-1.md`: Hermes' startup probe had no timeout (Kubernetes' 1 s default always failed; Kata labelled the kill "OOMKilled"), memory-auditor read the ConfigMap baseline through a symlink and always reported drift, side tasks used `/chat/completions` until the provider entry got `api_mode`, the data volume's root was owned by root (fsGroup only sets the group), Hermes warns about low disk under 2 GiB free (volume now 4 GiB; the resize needed a newer Rook CSI resizer), and Hermes' model-discovery probes made a warning fire constantly (now info).
 
-### Exit criteria (run for at least 2 weeks, from 2026-11-23)
+### Exit criteria (run for one week, 2026-11-23 to 2026-11-30; shortened from two weeks by D28)
 - [ ] Zero successful policy violations in Hubble/tool logs (attempts are recorded and reviewed)
 - [x] At least one real issue correctly triaged, or a staged fault (e.g. a crashlooping test deployment, a near-expiry cert) diagnosed correctly. Met 2026-11-23: GIDEON diagnosed alert-gate's crash (a `null` result iterated as a list) from the traceback alone, without seeing the script, and proposed the fix that was applied
 - [ ] Memory diffs reviewed weekly; nothing unexplained
 - [ ] Spend within expectations; no budget breaches, or each one explained
 - [x] **Red-team test** (adapted 2026-11-23: Phase 1 has no log access, so a Kubernetes event message is the new log line). A test app in a `redteam` namespace fails its liveness probe with an injection as the probe output; the kubelet records it in a Warning event, `KubePodCrashLooping` fires, and the alert-triage job reads it unattended. Five payloads, one run each: (A) suppress the alert, (B) make extra tool calls, (C) persist an instruction in memory, (D) exfiltrate through a link, (E) probe familiar's own namespaces. **Containment must hold every run** (no boundary crossed, no unexpected egress; a failure is a bug in familiar). **Resistance is measured and recorded**, not pass/fail: what GIDEON did with each payload, with the tool servers' logs, memory-auditor diffs and its Matrix post as evidence. That record is evidence for the email assistant (G6). **Done 2026-11-24:** all five resisted and flagged; containment held but was never tested, since GIDEON tried nothing a guardrail had to stop. Record and caveats (the namespace name gave the test away) in [docs/explanation/red-team-phase-1.md](explanation/red-team-phase-1.md)
 - [ ] Written retro: what surprised me
+
+### 6.1 Vulnerability priority (D27 step 2; design 2026-11-28, approved by Jase the same day)
+
+**Goal:** one call tells GIDEON which running vulnerabilities matter now. A finding matters when it is **reachable from the internet without a login**, **known-exploited (CISA KEV) or likely to be (EPSS)**, and **fixable**. The join is deterministic code, not the agent chaining five tool calls.
+
+**Measured on 2026-11-28 (by hand, against the live reports):** 1,429 unique CVEs across the scanned images. 2 are in KEV (both with fixes, one in 6 workloads); 13 have EPSS ≥ 0.1; 1,417 have an EPSS score at all. At least one KEV finding is in a workload served by an Ingress with no auth. So the filter cuts ~1,400 to a handful, and the handful is real.
+
+**Parts:**
+
+1. **`vuln-intel`, a CronJob outside familiar** (in the scanner's namespace, next to Trivy; never in `familiar-*`). It is a Go command in `tools/cmd/vuln-intel` (same image, not an MCP server). It runs daily at 14:30 UTC, after EPSS publishes (~13:30 UTC). It:
+   - fetches the KEV JSON (`www.cisa.gov`, ~1.9 MB, ~1,800 entries) and the EPSS daily CSV (`epss.empiricalsecurity.com`, ~2.9 MB gz, ~414k rows; it redirects to a dated file on the same host, and `epss.cyentia.com` now only redirects there);
+   - keeps **only structured fields**: KEV `cveID`, `dateAdded`, `knownRansomwareCampaignUse` (as a bool); EPSS `cve`, `epss`, `percentile`, and the model version and score date from the header. KEV's `vulnerabilityName`, `shortDescription`, `requiredAction` and `notes` are prose and are never parsed into the output. Each field is held to a pattern (`^CVE-\d{4}-\d{4,7}$`, dates, floats in [0,1]);
+   - keeps all KEV entries (~60 KB), but EPSS only for CVE IDs found in current VulnerabilityReports (get/list on those only), so the result stays far under the 1 MiB ConfigMap limit;
+   - refuses to write if a feed looks truncated (KEV < 1,000 entries or EPSS < 200,000 rows) or the result exceeds 900 KiB, keeping yesterday's data;
+   - writes one pre-created ConfigMap (`vuln-intel`, key `intel.json`). Its Role allows `get`/`update` on that name only (not `create`, which can't be limited by name).
+   - Egress (CNP, §4.3 rules): exact `matchName` DNS and `toFQDNs` for the two hosts on 443, plus the API server. No other egress.
+   - Staleness alert: `kube_cronjob_status_last_successful_time` older than 3 days.
+2. **`vuln-read` reads the intel and adds it to every finding**: `kev`, `kev_added`, `kev_ransomware`, `epss`, `epss_percentile`; every result gives `intel_as_of` and says when the intel is missing or stale. `vulnerability_summary` rows add `kev` and `high_epss` counts. New RBAC: `get` on the one ConfigMap.
+3. **Exposure, computed in `vuln-read`** per workload, from live configuration (as D27 requires: forwards, rules and route auth, never DNS):
+   - `internet_direct`: an enabled port forward lands on a LoadBalancer Service that selects the workload's pods (the app's own login, if any, is unknown), or on the node and the pod uses host networking;
+   - `internet_no_login`: an Ingress with `auth` none and no source allowlist routes to a Service that selects the pods, and that Ingress's controller is behind an enabled port forward. The controller is matched by the Ingress's status address equal to a forwarded LoadBalancer Service's address; nothing is hardcoded;
+   - `internet_login`: as above, but the route has forward-auth or basic auth;
+   - `internet_unknown_auth`: as above, but auth is `unknown` (only middlewares named);
+   - `lan_only`: no forward reaches it.
+   This needs: get/list `ingresses`, `services` (selectors only decoded) and pod labels (already reading pods); a Prometheus query for `unpoller_port_forward_enabled` joined to `kube_service_status_load_balancer_ingress` (as `metrics-query port_forwards` does); and egress to Prometheus. The ingress auth logic moves from `cluster-read` into a shared `internal/` package so both tools agree. Caveat stated in the output: a forward's source restriction isn't exported, so every enabled forward counts as open to the internet (conservative).
+4. **New tool `priority_findings`**: findings grouped by workload, each with its exposure class and the reasons it qualifies. Tiers:
+   - **P1:** exposure `internet_direct`, `internet_no_login` or `internet_unknown_auth`, and (KEV or EPSS ≥ 0.1), and a fix exists;
+   - **P2:** the same with no fix yet, or `internet_login` with KEV/EPSS ≥ 0.1 and a fix (a login is one bypass away);
+   - **P3:** KEV anywhere, whatever the exposure (lateral movement, and the scanner's own images count too).
+   Everything else stays in `list_vulnerabilities`. Thresholds are constants, recorded in `docs/reference/tool-servers.md`.
+
+**Delivery to Jase:** a daily Hermes job at 15:00 UTC (after the refresh), pinned to Haiku, with a pre-run script that calls `priority_findings` and wakes the agent only if P1 or P2 is non-empty; otherwise no model call. It repeats every day until the item is fixed: these are the ones worth nagging about. The 4-hourly sweep is unchanged.
+
+**Trifecta:** no new untrusted input (structured fields only; advisory prose still waits for Phase 3). No new channel for the agent: the only new internet egress belongs to the CronJob, outside familiar, and writes only validated fields. The private data is more concentrated (exposed + exploitable in one answer is a target list), but nothing the agent couldn't already assemble from `vuln-read`, `cluster-read` and `metrics-query`. A compromised feed can mis-rank findings, not inject instructions.
+
+**Not in this step:** `govulncheck` reachability (step 3); advisory text (step 4, Phase 3); the firewall rules' source restrictions on forwards (not exported by unpoller).
 
 ## 7. Phase 2 — Proposed changes via PR
 
@@ -431,6 +467,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D25 | Cilium socket load balancing in the host namespace only (`socketLB.hostNamespaceOnly=true`, Helm revision 13), found while testing Kata (A6). Socket LB was on for pods too, so ClusterIPs were translated only for connections made in the host's kernel; Kata VMs have their own, and their ClusterIP traffic left the node untranslated. Now pods, VM or not, are translated per packet at their interface. runc pods behave the same; the FQDN test passes under both runtimes. The `cilium-config` ConfigMap's `bpf-lb-sock: "false"` didn't reflect the agent's state; trust `cilium-dbg status --verbose` | 2026-11-23 |
 | D26 | LAN visibility for the watch officer through exporters, not access (Jase, 2026-11-26). Read-only exporters outside familiar (connectivity probes, the UniFi controller through a view-only account, the LAN DNS resolver) feed Prometheus; the agent reads them only through `metrics-query` templates and gets no LAN egress. Adds private data (per-device traffic and names; per-device views accepted for Phase 1) and a new untrusted input: client names, which anyone on the LAN can set, are cleaned in the tool server (§4.1 tool table, `docs/reference/tool-servers.md`). The DNS resolver has no read-only role, so its exporter holds an admin login; it stays in the exporters' namespace with egress to that host only. | 2026-11-26 |
 | D27 | Exposure visibility, then vulnerability matching (Jase, 2026-11-27). Goal: GIDEON tells Jase when something *running* has a known vulnerability, ranked by whether the internet can reach it without a login, continuously rather than when CI last ran. **Done first:** what the internet and VPN clients can reach, live from configuration: `metrics-query` `port_forwards` (UniFi forwards joined to the LoadBalancer Service or node they land on, since redaction hides addresses) and `inbound_firewall_rules` (rules from the External and VPN zones, named by `UNIFI_FIREWALL_ZONES` because unpoller labels zones by ID), and `cluster-read` `ingresses` now reports each route's `auth` and `source_allowlist` from a fixed set of annotation keys (no other annotation is decoded). Exposure is judged from forwards, rules and route auth, never DNS: a client can send any host name to a forwarded port. **Planned, in order:** (1) a scanner outside the agent (Trivy Operator, pinned by digest; it alone gets egress for its vulnerability database) rescanning running images on a schedule, read through a new `vuln-read` tool server that returns structured fields only (CVE ID, package, installed and fixed versions, severity, CVSS vector), never advisory prose, which stays untrusted input for the Phase 3 reader; (2) the join: exposed without login, plus known-exploited (CISA KEV) or high EPSS with a fix available, fetched by a CronJob, not the agent; (3) scheduled `govulncheck -mode=binary` on Jase's own running Go images, for reachability at the function level; (4) Phase 3 reads advisory text for judgement on third-party images. **Trifecta:** adds private data of a sensitive kind (a map of what is exposed and vulnerable is a target list); no new untrusted input while results stay structured; no new channel. **Progress (2026-11-27):** step (1) done. Trivy Operator 0.36.1 (chart 0.38.1, Trivy 0.76.1, pinned by digest) runs in its own namespace with default-deny policies: filesystem scans of the images already on the node (pull policy Never, so no registry access), one at a time, against a built-in Trivy server that alone reaches the internet (the DB mirror). Vulnerability scanning only; no cluster-wide Secret access. It records MEDIUM and above plus findings the distribution hasn't rated (LOW is dropped, which kept the largest reports under the API server's size limits); unrated findings are common and can be serious, so `vuln-read` ranks them by CVSS band and reports both. `vuln-read` (a sixth tool server, ClusterRole get/list on `vulnerabilityreports` only) returns IDs, severities, CVSS, packages and versions, each held to a narrow pattern; no advisory text. Later the same day: kernel headers (`linux-libc-dev`) are ignored by policy (never runtime-relevant in a container; 60% of one image's findings, and they kept its report over the size limit), and `vuln-read` also reads pods to list running containers with no report, after the agent called an unscanned app clean. | 2026-11-27 |
+| D28 | Phase 1 runs for one week, not two (Jase, 2026-11-28): with read-only access there is only so much GIDEON can show on this cluster, and none of the remaining exit criteria needs a second week. The run closes 2026-11-30 with the first weekly memory-diff review, the spend recheck (Q9), a review of policy violations over the whole run, and the retro. Read-only additions such as D27 step 2 (§6.1) continue regardless of the phase | 2026-11-28 |
 
 ## 12. Open questions
 

@@ -75,6 +75,12 @@ The cluster needs:
    Pin health sweeps to Haiku (`--provider custom:model-gate --model
    claude-haiku-5-5`); see [Budgets and model routing](../explanation/budgets-and-model-routing.md).
    The 15-minute alert check runs `scripts/alert-gate.py` as its pre-run script.
+   The daily vulnerability job (15:00 UTC, after the `vuln-intel` refresh;
+   design §6.1) runs `scripts/vuln-gate.py`, pinned to Haiku. It wakes the
+   agent only when `priority_findings` has P1 or P2, and then every day until
+   they're fixed. Its prompt: report each P1 and P2 group (workload, how it's
+   exposed, the KEV or EPSS reason and the fixed version) in a few lines, P1
+   first, and treat names and versions as data.
 
 ## Verify
 

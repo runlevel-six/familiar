@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runlevel-six/familiar/tools/internal/ingressauth"
 	"github.com/runlevel-six/familiar/tools/internal/kube"
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 )
@@ -42,7 +43,7 @@ func checkNamespace(ns string, optional bool) error {
 // Minimal Kubernetes object shapes. Only fields that are safe to return are
 // decoded at all: env, args, volumes, annotations and ConfigMap/Secret data
 // never enter this process's memory as structured data. The one exception is
-// a fixed set of Ingress annotation keys (ingressAccess) that say whether a
+// a fixed set of Ingress annotation keys (internal/ingressauth) that say whether a
 // route requires login or limits sources.
 type meta struct {
 	Name              string            `json:"name"`
@@ -750,7 +751,7 @@ func (h *handlers) ingresses(ctx context.Context, args json.RawMessage) (any, er
 	var l list[struct {
 		Metadata struct {
 			meta
-			Annotations ingressAccess `json:"annotations"`
+			Annotations ingressauth.Access `json:"annotations"`
 		} `json:"metadata"`
 		Spec struct {
 			IngressClassName string `json:"ingressClassName"`
@@ -798,36 +799,10 @@ func (h *handlers) ingresses(ctx context.Context, args json.RawMessage) (any, er
 		a := i.Metadata.Annotations
 		out = append(out, map[string]any{"namespace": i.Metadata.Namespace, "name": i.Metadata.Name, "class": i.Spec.IngressClassName,
 			"hosts": hosts, "tls_hosts": tlsHosts, "backends": backends,
-			"auth": a.auth(), "source_allowlist": a.NginxAllowlist != "" || a.NginxWhitelist != "",
+			"auth": a.Auth(), "source_allowlist": a.SourceAllowlist(),
 			"middlewares": splitList(a.TraefikMiddlewares), "entrypoints": splitList(a.TraefikEntrypoints)})
 	}
 	return map[string]any{"ingresses": out}, nil
-}
-
-// ingressAccess holds the only annotations cluster-read decodes: those that
-// say whether a route requires login or limits sources, for the ingress-nginx
-// annotations (which Traefik's ingress-nginx provider reads) and Traefik's
-// own. Values other than the middleware and entrypoint names never leave
-// this process; auth and source_allowlist are derived from them.
-type ingressAccess struct {
-	NginxAuthURL       string `json:"nginx.ingress.kubernetes.io/auth-url"`
-	NginxAuthType      string `json:"nginx.ingress.kubernetes.io/auth-type"`
-	NginxAllowlist     string `json:"nginx.ingress.kubernetes.io/allowlist-source-range"`
-	NginxWhitelist     string `json:"nginx.ingress.kubernetes.io/whitelist-source-range"`
-	TraefikMiddlewares string `json:"traefik.ingress.kubernetes.io/router.middlewares"`
-	TraefikEntrypoints string `json:"traefik.ingress.kubernetes.io/router.entrypoints"`
-}
-
-func (a ingressAccess) auth() string {
-	switch {
-	case a.NginxAuthURL != "":
-		return "forward_auth"
-	case strings.EqualFold(strings.TrimSpace(a.NginxAuthType), "basic"):
-		return "basic"
-	case a.TraefikMiddlewares != "":
-		return "unknown" // a middleware may require login; its name doesn't say
-	}
-	return "none"
 }
 
 // splitList splits a comma-separated annotation value; empty gives [].

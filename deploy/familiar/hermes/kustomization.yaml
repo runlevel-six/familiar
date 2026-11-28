@@ -18,7 +18,7 @@ configMapGenerator:
     files: [config.yaml, SOUL.md]
   - name: hermes-scripts
     namespace: familiar-agents
-    files: [scripts/alert-gate.py]
+    files: [scripts/alert-gate.py, scripts/vuln-gate.py]
   - name: memory-auditor
     namespace: familiar-agents
     files: [memory-auditor.py]

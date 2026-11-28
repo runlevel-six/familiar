@@ -12,7 +12,7 @@ Go standard library only.
 | `ceph-health` | None (no Ceph keyring) | Ceph metrics already in Prometheus |
 | `cert-probe` | None | TLS connections to the ingress controller, for a fixed list of hosts |
 | `host-read` | A ClusterRole with list on pods and PersistentVolumes only; the host's PID namespace, as a non-root user with no capabilities | `/proc` and sysfs on the node |
-| `vuln-read` | A ClusterRole with get/list on the Trivy Operator's `vulnerabilityreports` and on pods (names, owners, containers and images only) | The scanner's reports (D27) |
+| `vuln-read` | A ClusterRole with get/list on the Trivy Operator's `vulnerabilityreports`, pods (names, owners, labels, containers, images, host-network ports), services and ingresses; get on the one `vuln-intel` ConfigMap; Prometheus (port forwards) | The scanner's reports, exploit intelligence and exposure (D27, design §6.1) |
 
 ## Tools
 
@@ -211,7 +211,8 @@ namespaces are hidden, as in cluster-read.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `vulnerability_summary` | `namespace`, `limit` (1–100, default 30) | Per scanned container (namespace, workload, container, image, OS, scan time): CRITICAL, HIGH and MEDIUM counts, how many CRITICAL and HIGH have a fixed version, and how many of those are unrated by the distribution; worst first. Also `containers_not_scanned`: running containers with no report |
+| `priority_findings` | `include_p3` (default true), `limit` (1–100 groups, default 40) | Findings that are known-exploited (KEV) or likely to be (EPSS ≥ 0.1), grouped per container into tiers with the container's `exposure` class and `exposure_via` (how it is reached), each finding with its `reasons`; most urgent first. Also `counts` per tier and `intel` (status and dates). Errors when there is no exploit intelligence or Prometheus is unreachable, rather than return an empty list |
+| `vulnerability_summary` | `namespace`, `limit` (1–100, default 30) | Per scanned container (namespace, workload, container, image, OS, scan time): CRITICAL, HIGH and MEDIUM counts, how many CRITICAL and HIGH have a fixed version, how many of those are unrated by the distribution, and how many findings are in KEV (`kev`) or have EPSS ≥ 0.1 (`high_epss`); containers with KEV findings first, then worst. Also `containers_not_scanned`: running containers with no report |
 | `list_vulnerabilities` | `namespace` (required), `workload` (`deployment/web` or `web`), `min_severity` (`critical`, `high`, `medium`; default `high`), `fixable_only`, `limit` (1–200, default 40) | Findings: ID, effective and vendor severity, CVSS score, package, installed version, fixed version (empty when no fix is released), publication date; worst first. Also `containers_not_scanned` in that namespace or workload |
 | `find_vulnerability` | `id` (CVE, GHSA and similar IDs) | Every scanned container with that vulnerability, with package and versions |
 
@@ -245,8 +246,54 @@ an unscanned, internet-reachable app clean.
 Reports and pods are read in pages (five reports, 200 pods per request) and
 kept, compacted, for ten minutes.
 Every result says what the scan covers, and that a finding means a vulnerable
-package is present, not reachable: exposure comes from metrics-query
-`port_forwards` and cluster-read `ingresses`.
+package is present, not reachable.
+
+**Exploit intelligence.** Every finding carries `kev`, `kev_added`,
+`kev_ransomware`, `epss` (probability of exploitation activity in the next 30
+days) and `epss_percentile` when known, from the `vuln-intel` ConfigMap that a
+daily CronJob outside familiar writes (design §6.1; `cmd/vuln-intel`,
+`internal/vulnintel`). The ConfigMap holds only IDs, dates, scores and KEV's
+ransomware flag, and vuln-read validates it again on load. Every result has
+`intel`: `status` is `ok`, `stale` (over 72 hours old), `missing`,
+`unreadable`, `invalid` or `not_configured` (no `INTEL_NAMESPACE`); anything
+but `ok` means absent fields are unknown, not "not exploited".
+
+**Exposure** (for `priority_findings`), per workload, from live configuration,
+never DNS. Enabled UniFi port forwards come from Prometheus
+(`unpoller_port_forward_enabled`, node addresses from `kube_node_info`) and
+are matched to LoadBalancer Service addresses, node addresses, NodePorts and
+host-network ports; Ingresses are matched to a forwarded controller by their
+status address, and route auth comes from `internal/ingressauth` (shared with
+cluster-read `ingresses`). Classes, most exposed first:
+
+| Class | Meaning |
+|---|---|
+| `internet_direct` | A forward lands on the workload itself (LoadBalancer or NodePort Service selecting it, or its host-network port); any login is the app's own and unknown |
+| `internet_no_login` | Routed by a forwarded ingress controller; no auth annotation, no source allowlist |
+| `internet_unknown_auth` | As above, but only Traefik middlewares are named |
+| `internet_login` | As above, behind forward-auth or basic auth |
+| `internet_source_limited` | As above, but the route limits client addresses |
+| `lan_only` | No forward reaches it (or it isn't running now) |
+
+A forward's source restriction isn't exported, so every enabled forward
+counts as open to the internet. Addresses are used only for matching and never
+returned.
+
+**Tiers.** Only findings in KEV or with EPSS ≥ 0.1 qualify (`highEPSS` in
+`cmd/vuln-read/priority.go`):
+
+| Tier | Rule |
+|---|---|
+| P1 | `internet_direct`, `internet_no_login` or `internet_unknown_auth`, and a fix is available |
+| P2 | The same with no fix released, or `internet_login` with a fix available |
+| P3 | In KEV, whatever the exposure |
+
+On 2026-11-28 the live cluster had 3 P1, 1 P2 and 5 P3 groups, from 2 KEV
+CVEs among ~1,400.
+
+**Environment.** `PROMETHEUS_URL` (unset: `priority_findings` reports
+exposure unavailable), `INTEL_NAMESPACE` and `INTEL_CONFIGMAP` (default
+`vuln-intel`; unset namespace: no intel).
 
 ## Environment variables
 

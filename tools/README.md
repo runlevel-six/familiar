@@ -4,7 +4,8 @@ Six read-only MCP servers for the watch officer: `cluster-read`,
 `metrics-query`, `ceph-health`, `cert-probe`, `host-read` and `vuln-read`. They
 hold the credentials, enforce the policy, log every call and return redacted
 summaries; the agent holds nothing. Go standard library only; one image with six
-binaries.
+binaries, plus `vuln-intel`, the daily KEV/EPSS fetch that runs as a CronJob
+outside familiar and feeds `vuln-read` (not an MCP server).
 
 - [Reference](../docs/reference/tool-servers.md): every tool and parameter, the
   query templates, environment variables, guardrails and protocol.

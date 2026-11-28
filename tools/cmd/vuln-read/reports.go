@@ -81,6 +81,13 @@ type vuln struct {
 	Installed      string   `json:"installed"`
 	Fixed          string   `json:"fixed,omitempty"`
 	Published      string   `json:"published,omitempty"`
+	// From the vuln-intel ConfigMap (design §6.1), added when the index is
+	// built: CISA KEV membership, and the EPSS probability and percentile.
+	KEV            bool     `json:"kev,omitempty"`
+	KEVAdded       string   `json:"kev_added,omitempty"`
+	KEVRansomware  bool     `json:"kev_ransomware,omitempty"`
+	EPSS           *float64 `json:"epss,omitempty"`
+	EPSSPercentile *float64 `json:"epss_percentile,omitempty"`
 }
 
 // target is one scanned container of one workload.
@@ -104,25 +111,31 @@ type running struct {
 	Image     string `json:"image"`
 }
 
-// Only what coverage needs is decoded from pods: never env, args, volumes or
-// annotations.
+// Only what coverage and exposure need is decoded from pods: never env,
+// args, volumes or annotations. Labels are used only to match Service
+// selectors and are never returned.
 type podList struct {
 	Metadata struct {
 		Continue string `json:"continue"`
 	} `json:"metadata"`
 	Items []struct {
 		Metadata struct {
-			Name            string `json:"name"`
-			Namespace       string `json:"namespace"`
+			Name            string            `json:"name"`
+			Namespace       string            `json:"namespace"`
+			Labels          map[string]string `json:"labels"`
 			OwnerReferences []struct {
 				Kind string `json:"kind"`
 				Name string `json:"name"`
 			} `json:"ownerReferences"`
 		} `json:"metadata"`
 		Spec struct {
-			Containers []struct {
+			HostNetwork bool `json:"hostNetwork"`
+			Containers  []struct {
 				Name  string `json:"name"`
 				Image string `json:"image"`
+				Ports []struct {
+					ContainerPort int `json:"containerPort"`
+				} `json:"ports"`
 			} `json:"containers"`
 		} `json:"spec"`
 		Status struct {
@@ -131,16 +144,30 @@ type podList struct {
 	} `json:"items"`
 }
 
-// index caches every visible report, compacted, and the running containers,
-// for ttl.
+// podInfo is what exposure needs from one running pod: its workload, labels
+// (for Service selectors) and, for host-network pods, its container ports.
+type podInfo struct {
+	Namespace   string
+	Workload    string
+	Labels      map[string]string
+	HostNetwork bool
+	Ports       []int
+}
+
+// index caches every visible report, compacted and enriched with the
+// exploit intelligence, and the running containers, for ttl.
 type index struct {
-	g       Getter
-	now     func() time.Time
-	ttl     time.Duration
-	mu      sync.Mutex
-	at      time.Time
-	targets []target
-	running []running
+	g   Getter
+	now func() time.Time
+	ttl time.Duration
+	// intelPath is the vuln-intel ConfigMap's API path; empty when unset.
+	intelPath string
+	mu        sync.Mutex
+	at        time.Time
+	targets   []target
+	running   []running
+	pods      []podInfo
+	intel     intelStatus
 }
 
 func newIndex(g Getter, now func() time.Time, ttl time.Duration) *index {
@@ -184,20 +211,41 @@ func (ix *index) getAll(ctx context.Context) ([]target, []running, time.Time, er
 	if all == nil {
 		all = []target{}
 	}
-	run, err := ix.runningContainers(ctx)
+	run, pods, err := ix.runningContainers(ctx)
 	if err != nil {
 		return nil, nil, time.Time{}, err
 	}
-	ix.targets, ix.running, ix.at = all, run, ix.now()
+	in, st := ix.loadIntel(ctx)
+	enrich(all, in)
+	ix.targets, ix.running, ix.pods, ix.intel, ix.at = all, run, pods, st, ix.now()
 	return all, run, ix.at, nil
+}
+
+// snapshot returns everything the index holds, refreshing it if needed.
+func (ix *index) snapshot(ctx context.Context) ([]target, []podInfo, intelStatus, time.Time, error) {
+	ts, _, at, err := ix.getAll(ctx)
+	if err != nil {
+		return nil, nil, intelStatus{}, time.Time{}, err
+	}
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ts, ix.pods, ix.intel, at, nil
+}
+
+// intelInfo returns the current intel status (after a refresh).
+func (ix *index) intelInfo() intelStatus {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.intel
 }
 
 // runningContainers lists the main containers of running pods, keyed the
 // way reports are: pods owned by Jobs are skipped (short-lived; their
 // CronJob or Job is what gets scanned), and static pods are owned by their
 // Node, so they're named pod/<name> as the scanner names them.
-func (ix *index) runningContainers(ctx context.Context) ([]running, error) {
+func (ix *index) runningContainers(ctx context.Context) ([]running, []podInfo, error) {
 	var out []running
+	var pods []podInfo
 	cont := ""
 	for {
 		path := podsPath + "?limit=200"
@@ -206,7 +254,7 @@ func (ix *index) runningContainers(ctx context.Context) ([]running, error) {
 		}
 		var l podList
 		if err := ix.g.Get(ctx, path, &l); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, p := range l.Items {
 			if p.Status.Phase != "Running" || hiddenNamespace(p.Metadata.Namespace) {
@@ -224,10 +272,17 @@ func (ix *index) runningContainers(ctx context.Context) ([]running, error) {
 				}
 			}
 			w := workloadName(kind, name)
+			pi := podInfo{Namespace: p.Metadata.Namespace, Workload: w, Labels: p.Metadata.Labels, HostNetwork: p.Spec.HostNetwork}
 			for _, c := range p.Spec.Containers {
 				out = append(out, running{Namespace: p.Metadata.Namespace, Workload: w,
 					Container: clean(c.Name, reToken, 63), Image: clean(c.Image, rePackage, 200)})
+				if p.Spec.HostNetwork {
+					for _, cp := range c.Ports {
+						pi.Ports = append(pi.Ports, cp.ContainerPort)
+					}
+				}
 			}
+			pods = append(pods, pi)
 		}
 		if cont = l.Metadata.Continue; cont == "" {
 			break
@@ -236,7 +291,7 @@ func (ix *index) runningContainers(ctx context.Context) ([]running, error) {
 	if out == nil {
 		out = []running{}
 	}
-	return out, nil
+	return out, pods, nil
 }
 
 // notScanned returns the running containers no report covers, deduplicated

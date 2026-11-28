@@ -21,6 +21,7 @@ under the restricted Pod Security Standard.
 | `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start |
 | `hermes/SOUL.md` | The agent's persona and rules |
 | `hermes/scripts/alert-gate.py` | Decides whether a 15-minute alert check should wake the agent |
+| `hermes/scripts/vuln-gate.py` | Decides whether the daily vulnerability job should wake the agent: only when `priority_findings` has P1 or P2 (design §6.1) |
 
 ## Site values
 

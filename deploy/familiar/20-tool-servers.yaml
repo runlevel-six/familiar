@@ -83,7 +83,7 @@ spec:
     - toEntities: [kube-apiserver]
       toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
 
-# ---------- vuln-read: the Trivy Operator's VulnerabilityReports only (D27) ----------
+# ---------- vuln-read: vulnerability reports, exploit intelligence, exposure (D27, §6.1) ----------
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -92,10 +92,15 @@ automountServiceAccountToken: false
 ---
 # get/list on the reports the Trivy Operator writes, and on pods, to name the
 # running containers that have no report (not scanned, or the report was too
-# large to store) rather than let them read as clean. Only pod names, owners,
-# container names and images are decoded: nothing cluster-read doesn't already
-# return. No write verb. familiar-* namespaces are hidden by the tool server
-# (cmd/vuln-read), as in cluster-read.
+# large to store) rather than let them read as clean. Services and Ingresses
+# (and pod labels and host-network ports) give each workload's exposure for
+# priority_findings: only Service types, selectors, node ports and
+# LoadBalancer addresses, and Ingress backends, status addresses and the
+# fixed auth annotation keys (internal/ingressauth) are decoded; addresses
+# never leave the process. Nothing cluster-read doesn't already return. No
+# write verb. familiar-* namespaces are hidden by the tool server
+# (cmd/vuln-read), as in cluster-read. Reading the vuln-intel ConfigMap is a
+# Role in the scanner's namespace, applied with the CronJob that writes it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: familiar-vuln-read}
@@ -104,7 +109,10 @@ rules:
     resources: [vulnerabilityreports]
     verbs: [get, list]
   - apiGroups: [""]
-    resources: [pods]
+    resources: [pods, services]
+    verbs: [get, list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
     verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -118,7 +126,8 @@ kind: Deployment
 metadata:
   name: vuln-read
   namespace: familiar-tools
-  labels: &vrlabels {app.kubernetes.io/name: vuln-read, app.kubernetes.io/part-of: familiar, familiar/kind: tool-server}
+  # familiar/needs: prometheus: the port forwards, for exposure.
+  labels: &vrlabels {app.kubernetes.io/name: vuln-read, app.kubernetes.io/part-of: familiar, familiar/kind: tool-server, familiar/needs: prometheus}
 spec:
   replicas: 1
   selector: {matchLabels: {app.kubernetes.io/name: vuln-read}}
@@ -129,11 +138,18 @@ spec:
       automountServiceAccountToken: true # needs its own token for the API
       priorityClassName: familiar-low
       enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: vuln-read
           image: ghcr.io/runlevel-six/familiar-tools@sha256:794de80be7a236710870329db01f0d65adcd55eae8eaa01037671b815777210e # 0.11.1-254ae67
           command: ["/vuln-read"]
+          env:
+            - {name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}
+            # The vuln-intel ConfigMap (KEV and EPSS), written daily by a
+            # CronJob in the scanner's namespace. Absent: findings have no
+            # kev/epss and priority_findings says why.
+            - {name: INTEL_NAMESPACE, value: trivy-system}
           ports: [{name: mcp, containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           # Reports are read five at a time (each up to ~1 MB) and kept
