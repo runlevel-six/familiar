@@ -30,6 +30,31 @@ The cluster needs:
   process uses.
 - An Anthropic API workspace with a monthly spend limit and a key for the
   `watch-officer` role.
+- **A record of refused flows from familiar's namespaces.** Hubble's own buffer
+  holds a few thousand flows (seconds on a busy node), and its drop metric has
+  no destination, so without this a refused connection leaves only a count.
+  Enable Hubble's dynamic flow export with one exporter (Cilium Helm values):
+
+  ```yaml
+  hubble:
+    export:
+      dynamic:
+        enabled: true
+        config:
+          content:
+            - name: familiar-denied
+              filePath: /var/run/cilium/hubble/familiar-denied.log
+              includeFilters:
+                - source_pod: ["familiar-agents/", "familiar-tools/", "familiar-system/", "familiar-host/"]
+                  verdict: ["DROPPED"]
+              fileMaxSizeMb: 10
+              fileMaxBackups: 3
+  ```
+
+  Replace the chart's default `content` (it exports every flow). Enabling it
+  restarts the Cilium agents; later changes to `content` don't. The
+  `GideonEgressDenied` alert (in `hermes/alerts.yaml`; needs the `drop` metric
+  with `source_namespace` in its `labelsContext`) points here.
 
 ## Deploy
 
@@ -161,6 +186,8 @@ look for the new tools.)
 Phase 1 runs for at least a week before anything widens (the author's run was
 shortened from two weeks to one; design D28): review memory changes weekly
 ([how-to](review-and-restore-memory.md)), check spend against the estimate,
-review the policy-violation logs for the whole run, and run the red-team test
+review the policy-violation logs for the whole run (the flow export above,
+`model_gate_rejections_total` by reason, and the tool servers' logs), and run
+the red-team test
 from the [design](../DESIGN.md) (a prompt injection planted in a Kubernetes
 event message).

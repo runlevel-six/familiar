@@ -45,3 +45,19 @@ spec:
           annotations:
             summary: "GIDEON has made no model calls in 5 hours (the 4-hourly sweep should have run)"
             description: "Check the cron jobs exist and are enabled: kubectl -n familiar-agents exec deploy/hermes -- hermes cron list"
+    # Refused egress from familiar's namespaces (Phase 1 exit criterion:
+    # attempts are recorded and reviewed). Needs Hubble's drop metric with
+    # source_namespace in its labelsContext. Named Gideon* so the alert-triage
+    # job never sees it: these alerts are about GIDEON and go to the owner.
+    # Full records (time, address, port, DNS name) come from a Hubble flow
+    # export of DROPPED flows from familiar-* (deploy-phase-1.md).
+    - name: familiar.egress
+      rules:
+        # Any refused connection that isn't a DNS lookup: a bare-IP attempt,
+        # or a connection to an in-cluster service outside the allowlist.
+        - alert: GideonEgressDenied
+          expr: sum by (source_namespace, destination_namespace, protocol, reason) (increase(hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"}[10m])) > 0
+          labels: {severity: info}
+          annotations:
+            summary: "{{ $labels.source_namespace }} was refused {{ $labels.protocol }} ({{ $labels.reason }}) to {{ if $labels.destination_namespace }}{{ $labels.destination_namespace }}{{ else }}outside the cluster{{ end }}"
+            description: "Details: the Hubble flow export of DROPPED flows from familiar-* on the node (kubectl -n kube-system exec ds/cilium -c cilium-agent -- tail /var/run/cilium/hubble/familiar-denied.log)."

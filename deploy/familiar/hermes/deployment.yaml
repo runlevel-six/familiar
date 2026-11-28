@@ -42,6 +42,14 @@ spec:
       labels:
         app.kubernetes.io/name: hermes
         familiar/role: watch-officer # selects the watch-officer-egress CNP
+      annotations:
+        # The Kata guest (Ubuntu, systemd) runs a time client that looked up
+        # {1-4}.ntp.ubuntu.com and ntp-bootstrap.ubuntu.com (chrony's defaults
+        # on recent Ubuntu) through the pod's DNS, refused by the CNP every
+        # ~20 minutes. The guest keeps time from the host (kvm-clock). Both
+        # possible clients are masked. Needs kernel_params in the Kata
+        # runtime's enable_annotations.
+        io.katacontainers.config.hypervisor.kernel_params: "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"
     spec:
       serviceAccountName: hermes
       automountServiceAccountToken: false
