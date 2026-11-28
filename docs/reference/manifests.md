@@ -16,10 +16,10 @@ under the restricted Pod Security Standard.
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/` and `memory-auditor.py`, so a change rolls the pods |
-| `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment |
+| `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment. A Kata annotation masks the guest VM's time clients (chrony, timesyncd): the guest keeps time from the host, and their NTP lookups were refused by the egress policy every ~20 minutes |
 | `hermes/memory-auditor.yaml` | memory-auditor: its PVC, Deployment, Service, network policy, ServiceMonitor and alert rules |
-| `hermes/alerts.yaml` | Hermes liveness alerts |
-| `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start |
+| `hermes/alerts.yaml` | Hermes liveness alerts, and `GideonEgressDenied` for refused egress from familiar |
+| `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start. The model catalog fetch and the plugins for toolsets GIDEON doesn't have are off, so Hermes doesn't try to reach the internet on its own |
 | `hermes/SOUL.md` | The agent's persona and rules |
 | `hermes/scripts/alert-gate.py` | Decides whether a 15-minute alert check should wake the agent |
 | `hermes/scripts/vuln-gate.py` | Decides whether the daily vulnerability job should wake the agent: only when `priority_findings` has P1 or P2, or running containers unscanned for over an hour (design §6.1) |
@@ -41,6 +41,18 @@ The base holds placeholders for these; set them in your overlay
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 `familiar-system` (one file per role) and `hermes-matrix` in `familiar-agents`
 (key `access-token`).
+
+## Applied by the site, outside the base
+
+These belong to the cluster, not to familiar, so the base doesn't ship them.
+The author's are in the private overlay.
+
+| What | Where | Why outside familiar |
+|---|---|---|
+| `vuln-intel` CronJob, its egress policy and the `vuln-intel` ConfigMap | Beside the vulnerability scanner | It needs internet egress (two hostnames); nothing in familiar does ([design §6.1](../DESIGN.md)) |
+| The `vuln-policy` ConfigMap | Beside `vuln-intel` | The owner's decisions about findings (accepted risks, apps with their own sign-in). Written only by the owner; the agent can read it through vuln-read and can never write it ([tool servers](tool-servers.md)) |
+| A Role and RoleBinding giving vuln-read `get` on those two ConfigMaps, by name | Same namespace | Read access only, to two named objects |
+| Hubble's flow export of refused flows from `familiar-*` | Cilium's Helm values | A record of every refused connection; Hubble's own buffer holds seconds ([deploy how-to](../how-to/deploy-phase-1.md#before-you-start)) |
 
 ## Labels
 

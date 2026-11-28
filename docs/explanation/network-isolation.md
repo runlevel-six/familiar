@@ -97,5 +97,27 @@ closed elsewhere:
   Server-side settings make every room encrypted; Hermes' own "E2EE required"
   setting only means it refuses to start without crypto.
 
-Hubble keeps flow logs for the familiar namespaces, so attempted connections are
-visible after the fact.
+## Recording what was refused
+
+A refusal is only useful evidence if someone can see it later. Hubble's own
+flow buffer holds a few thousand flows, seconds on a busy node, and its drop
+metric records namespaces but no destination. So familiar's refused flows are
+exported to a file on the node (Hubble's flow export, filtered to `DROPPED`
+flows from `familiar-*`), and `GideonEgressDenied` alerts the owner on any
+refused connection that isn't a DNS lookup.
+
+The first week's review, before the export existed, counted about 17,500
+refused DNS lookups from the agent's namespace: two thirds of all its lookups.
+Every one was the software stack, none the agent:
+
+- the Kata guest VM's time client (chrony) asking for `ntp.ubuntu.com` every
+  ~20 minutes through the pod's DNS;
+- Hermes fetching its model catalog from GitHub and its project site;
+- each name asked twice, as written and with the cluster search suffix.
+
+Containment held throughout, but noise like that hides a real attempt. They
+are now switched off at the source (a kernel parameter masks the guest's time
+clients, which keep time from the host anyway; Hermes' model catalog and
+unused plugins are off), and the record shows nothing refused since. Lesson:
+when the policy keeps refusing the same thing, find out who is asking and stop
+them asking; don't let the refusals become background.

@@ -41,3 +41,13 @@ Scaling Hermes to zero fires none of them.
 | `HermesDown` | warning | No available replica for 10 minutes, or the Deployment is gone |
 | `HermesRestarting` | warning | More than 2 container restarts in an hour |
 | `HermesIdle` | warning | No model call from the watch officer in 5 hours, once the pod has been up 5 hours. The 4-hourly sweep always calls a model, so the scheduler has stopped, or the jobs were never created |
+
+## Egress
+
+Also in [`deploy/familiar/hermes/alerts.yaml`](../../deploy/familiar/hermes/alerts.yaml).
+Named `Gideon*` so the agent's own alert triage never sees it: it is about the
+agent, and goes to the owner.
+
+| Alert | Severity | When |
+|---|---|---|
+| `GideonEgressDenied` | info | Cilium refused a flow from a `familiar-*` namespace that wasn't a DNS lookup (a bare-IP connection, or a service outside the allowlist) in the last 10 minutes. Needs Hubble's `drop` metric with `source_namespace` in its labels; the destination, port and time are in the Hubble flow export ([deploy how-to](../how-to/deploy-phase-1.md#before-you-start)) |

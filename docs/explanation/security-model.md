@@ -32,14 +32,14 @@ handles genuinely untrusted input, gets no tools and only structured output.
 | # | Threat | Primary control | Secondary control |
 |---|---|---|---|
 | T1 | Exfiltrate the model API key | The key exists only in model-gate, never in the agent's environment | Egress deny; a monthly spend limit on the API workspace |
-| T2 | Exfiltrate cluster data | Tools return redacted summaries; egress allowlist | Hubble flow audit; model-gate rejects server-side tools and URL content sources that would fetch from Anthropic's side |
+| T2 | Exfiltrate cluster data | Tools return redacted summaries; egress allowlist | Every refused flow from familiar is recorded and alerted on; model-gate rejects server-side tools and URL content sources that would fetch from Anthropic's side |
 | T3 | Escalate in the cluster | No ServiceAccount token in the agent pod; tool servers hold narrow roles | RBAC excludes policy objects; cluster-read hides familiar's own namespaces |
 | T4 | Disable or change its own guardrails | No write path to `familiar-*` namespaces, RBAC or network policies | Guardrails live in this repository, which only the owner can merge to |
 | T5 | Persist an injection through memory | memory-auditor commits every memory change to a repo the agent can't reach; changes are reviewed | A restore procedure |
 | T6 | Runaway spend or loops | Per-request, hourly and daily budgets in model-gate; a turn cap in Hermes | The workspace's monthly spend limit |
 | T7 | Starve the node | ResourceQuota, LimitRange, lowest PriorityClass | The off-cluster dead-man's switch |
 | T8 | Supply-chain compromise | Images pinned by digest; brokers use only the Go standard library; skills vendored | Egress deny limits any callback |
-| T9 | Untrusted input steers actions | Tool descriptions mark returned text as data; Phase 3's reader has no tools | Matrix accepts only the owner |
+| T9 | Untrusted input steers actions | Tool descriptions mark returned text as data; Phase 3's reader has no tools | Matrix accepts only the owner; decisions that would silence a finding live where the agent can't write |
 | T10 | The agent hides what it did | Brokers log every call independently of the agent | Falco, later |
 
 The full table, with the reasoning behind each choice, is §3 of the
@@ -81,6 +81,15 @@ return, and remove invisible Unicode that could hide instructions.
 namespaces, so the agent can't inspect model-gate, the tool servers or
 memory-auditor. Access would be read-only anyway; this removes the
 reconnaissance.
+
+**Decisions the agent can't make.** The owner can accept a vulnerability
+finding, or record that an app has its own sign-in, so the daily report stops
+repeating a decided question. Those decisions live in a ConfigMap outside
+familiar that only the owner writes; vuln-read reads it, the agent can't touch
+it. An agent that reads attacker-influenced text all day must never be able to
+mark a finding as fine. Nothing is applied silently either: an acceptance
+expires, lapses when the image changes, and one that matches nothing is
+reported.
 
 **Alertmanager stays out of reach.** Its API is unauthenticated and can create
 silences, which would let an agent hide alerts. No familiar component may

@@ -26,6 +26,10 @@ what you need right now:
 
 ### Understand the approach
 
+If you're evaluating the architecture for your own environment, the
+[README](../README.md#if-youre-here-for-the-architecture) lists the patterns
+worth taking; these pages explain each one.
+
 1. [How familiar is built](explanation/architecture.md).
 2. [Security model](explanation/security-model.md): the threats, and why the
    controls are structural.
@@ -69,12 +73,12 @@ what you need right now:
 | [model-gate](reference/model-gate.md) | Reference | Flags, configuration, every check, headers, metering, audit log, metrics |
 | [Tool servers](reference/tool-servers.md) | Reference | Every tool and parameter, metrics-query's templates, environment, guardrails, protocol |
 | [memory-auditor](reference/memory-auditor.md) | Reference | Settings, what it records and skips, metrics |
-| [Manifests and policies](reference/manifests.md) | Reference | Files, site values, labels, what each network policy allows |
+| [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |
 | [Alerts](reference/alerts.md) | Reference | Every alert rule and what it means |
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |
 | [Security model](explanation/security-model.md) | Explanation | The lethal trifecta, threats T1–T10, choices worth explaining |
-| [Network isolation](explanation/network-isolation.md) | Explanation | Default deny, one-hostname egress, Cilium's quiet failure modes |
-| [Budgets and model routing](explanation/budgets-and-model-routing.md) | Explanation | Three spend limits, which model does what, measured costs |
+| [Network isolation](explanation/network-isolation.md) | Explanation | Default deny, one-hostname egress, Cilium's quiet failure modes, recording what was refused |
+| [Budgets and model routing](explanation/budgets-and-model-routing.md) | Explanation | Three spend limits, which model does what, measured costs and the first week's bill |
 | [What the local Hermes test showed](explanation/local-test-findings.md) | Explanation | Findings from running the stack locally, including Matrix |
 | [Red-teaming the watch officer](explanation/red-team-phase-1.md) | Explanation | Five injections via Kubernetes events, the evidence, caveats |
 | [Public repository, private details](explanation/public-and-private.md) | Explanation | Why site details stay out, and how the history was published |

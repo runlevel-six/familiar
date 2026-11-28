@@ -26,6 +26,10 @@ kubectl proxy --port=18001 &
 LIVE_KUBE_PROXY=http://127.0.0.1:18001 go test -tags live -run Live -v ./cmd/cluster-read/
 LIVE_PROM_URL=http://127.0.0.1:18001/api/v1/namespaces/monitoring/services/kps-prometheus:9090/proxy \
   go test -tags live -run Live -v ./cmd/metrics-query/ ./cmd/ceph-health/
+# vuln-read: try a vuln-policy before applying it (see cmd/vuln-read/live_test.go)
+LIVE_KUBE_PROXY=http://127.0.0.1:18001 LIVE_ONLY=priority_findings LIVE_POLICY_FILE=policy.json \
+  LIVE_PROM_URL=http://127.0.0.1:18001/api/v1/namespaces/monitoring/services/kps-prometheus:9090/proxy \
+  go test -tags live -run Live -v ./cmd/vuln-read/
 ```
 
 Images: [Build and publish the images](../docs/how-to/build-and-publish-images.md).

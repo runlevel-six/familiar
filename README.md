@@ -34,8 +34,9 @@ inside the agent's VM. Phase 1 runs for one week, to 2026-11-30, against its
 exit criteria (shortened from two weeks: with read-only access there was only so
 much more to learn). Later
 phases, in order of risk, are in the [design document](docs/DESIGN.md):
-proposing changes as pull requests, a quarantined reader for untrusted input, and
-a builder that implements designs.
+proposing changes as pull requests, a quarantined reader for untrusted input, a
+builder that implements designs, and, after those, design and coding work on a
+separate model role with its own budget.
 
 Images are published to `ghcr.io/runlevel-six/model-gate` and
 `ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64.
@@ -52,19 +53,51 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
   the running images, ranked by internet exposure and by known (CISA KEV) or
   likely (EPSS) exploitation. Each holds its own narrow credential, logs every
   call and redacts what it returns. The exploit data comes from a daily job
-  outside familiar; the agent never touches the internet.
+  outside familiar; the agent never touches the internet. Decisions about
+  findings (accepted risks, apps with their own sign-in) live in a ConfigMap
+  only the owner writes: the agent can read them, never make them.
 - **memory-auditor**, which commits every change to the agent's memory, scheduled
   jobs and files to a repository the agent can't reach, and alerts on them.
 - **Network isolation** with Cilium: default deny everywhere; the agent reaches
   only its brokers and the in-cluster Matrix server, and only model-gate reaches
-  the internet, for one hostname.
+  the internet, for one hostname. Every refused flow is recorded and alerted on.
 - **Cheap by design**: alert checks wake a model only when something new fires,
-  routine sweeps run on Haiku, and the expected bill is $7–23 a month.
+  routine sweeps run on Haiku, and budgets are enforced in dollars at the
+  broker. The first week cost $3.89.
 - **A local harness** that runs the whole stack in Podman with the same
   isolation.
 
 Both brokers are written in Go with the standard library only, so the components
 that hold credentials have no third-party dependencies.
+
+## If you're here for the architecture
+
+GIDEON is one agent for one home cluster, but the patterns aren't specific to
+it. The ones worth taking elsewhere:
+
+- **The agent holds no credentials.** Brokers hold every key and token, enforce
+  a policy the agent can't change, and log each call independently of the
+  agent's own account of it ([architecture](docs/explanation/architecture.md)).
+- **Guardrails are structure, not instructions.** Default-deny networking with
+  one-hostname egress, narrow RBAC, no write path to its own namespaces. The
+  prompt describes the role; nothing depends on the model obeying it
+  ([security model](docs/explanation/security-model.md)).
+- **Count the lethal trifecta per phase.** Private data, untrusted input and a
+  way out: each phase records which it grants and widens only one dimension,
+  after the previous phase's exit criteria are met ([design](docs/DESIGN.md)).
+- **Deterministic code decides before a model does.** Scripts decide whether
+  anything is worth waking a model for, and joins like "internet-exposed,
+  exploited and fixable" are computed in code, not by the agent chaining tools.
+  Cheaper, auditable, and nothing for an injection to steer.
+- **Detect what can't be prevented.** The agent must write its memory, so every
+  change to its memory, jobs and files is committed to a history it can't
+  reach, and reviewed ([how-to](docs/how-to/review-and-restore-memory.md)).
+- **Keep decisions out of the agent's reach.** Accepting a risk is the owner's
+  call, recorded where the agent can read it and never write it.
+- **Make refusals visible, then remove the noise.** Every refused connection is
+  recorded; the first week's 17,500 refusals all came from the stack, not the
+  agent, and were switched off at the source so a real attempt stands out
+  ([network isolation](docs/explanation/network-isolation.md)).
 
 ## Try it
 

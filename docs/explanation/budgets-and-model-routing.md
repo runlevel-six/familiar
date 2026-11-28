@@ -38,7 +38,9 @@ table of per-model rates, including both of those details; see
 
 Opus isn't in the watch officer's model allowlist at all. Each cron job is pinned
 to its model, the agent can't change a job's model, and model-gate's allowlist
-enforces it regardless.
+enforces it regardless. Design and coding work, planned for after Phases 2 and 4
+(design D29), would use Opus under a separate role with its own key and budget,
+so it can never spend the watch officer's.
 
 ## What it costs
 
@@ -61,6 +63,23 @@ Expected per month:
 
 Context compression also runs on Haiku and fires when a session nears Hermes'
 200,000-token context limit, so those calls land in Haiku's higher price tier at
-roughly $0.05–0.10 each. They're rare enough not to move the estimate. The
-numbers get rechecked against `model_gate_cost_usd_total` after the first week
-of Phase 1.
+roughly $0.05–0.10 each. They're rare enough not to move the estimate.
+
+## What it cost in the first week
+
+From model-gate's audit log, 2026-11-23 to 2026-11-28 (deployment day to the
+review):
+
+| | |
+|---|---|
+| Total | $3.89 |
+| Busiest day | $1.72 (57% of the daily budget) |
+| Budget refusals | none |
+| Model calls | 148 on Haiku, 113 on Sonnet, none on Opus |
+
+That's about $0.65–0.80 a day, or roughly $20–24 a month: near the top of the
+estimate, in a week of heavy building (new tools, many restarts, long
+conversations while testing them). Quiet days cost cents. The requests that
+model-gate refused were Hermes' own discovery probes and, before a config fix,
+its title generator using an endpoint the gate doesn't serve; none were the
+agent reaching for something it shouldn't.

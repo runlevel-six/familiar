@@ -48,6 +48,7 @@ untrusted input, a builder) are planned in the [design document](../DESIGN.md).
 | **Tool servers** (`familiar-tools`, and `familiar-host` for host-read) | Their own narrow credentials (read-only ClusterRoles for cluster-read, host-read and vuln-read; none for the others) | Answer fixed questions over MCP and return redacted summaries, never raw data. See the [reference](../reference/tool-servers.md) |
 | **memory-auditor** (`familiar-agents`) | Read-only access to Hermes' volume; its own git repo | Records every change to Hermes' memory, scheduled jobs and config, and alerts on them. See [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md) |
 | **vuln-intel** (outside familiar, beside the scanner) | Internet egress to two hostnames only | A daily CronJob that fetches CISA's known-exploited list and EPSS scores and writes validated IDs and scores to one ConfigMap for vuln-read. The agent never talks to it (design §6.1) |
+| **vuln-policy** (outside familiar, beside vuln-intel) | Nothing; a ConfigMap only the owner writes | The owner's decisions about findings: accepted risks (each with a reason and an expiry) and apps that have their own sign-in. vuln-read applies them and says so; the agent can read but never change them |
 | **Prometheus and Alertmanager** | | The primary way problems are found. The agent adds triage; it never replaces alerting |
 
 ## How a request flows
@@ -85,8 +86,9 @@ control:
   network policies.
 - **Detection:** every model call and every tool call is logged by the broker,
   not by the agent; memory changes are committed to a repository the agent
-  can't reach; Prometheus alerts on budgets, policy rejections, memory changes
-  and Hermes being down.
+  can't reach; every refused network flow from familiar is recorded; Prometheus
+  alerts on budgets, policy rejections, memory changes, refused egress and
+  Hermes being down.
 
 [Security model](security-model.md) goes through the threats these answer.
 
