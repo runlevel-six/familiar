@@ -10,10 +10,13 @@ package main
 //	LIVE_KUBE_PROXY=http://127.0.0.1:18001 LIVE_NAMESPACE=<ns> LIVE_WORKLOAD=<name> \
 //	  go test -tags live -run Live -v ./cmd/vuln-read/
 //
-// For priority_findings before the vuln-intel ConfigMap exists, save intel
-// locally (DRY_RUN=1 INTEL_OUT=<file> vuln-intel) and add
-// LIVE_INTEL_FILE=<file>, plus Prometheus through the same proxy:
+// Intel is read from the vuln-intel ConfigMap in trivy-system; to use a
+// local copy instead (DRY_RUN=1 INTEL_OUT=<file> vuln-intel), add
+// LIVE_INTEL_FILE=<file>. To try a vuln-policy before applying it, add
+// LIVE_POLICY_FILE=<policy.json>. For priority_findings, add Prometheus
+// through the same proxy:
 // LIVE_PROM_URL=http://127.0.0.1:18001/api/v1/namespaces/monitoring/services/kps-prometheus:9090/proxy
+// LIVE_ONLY=priority_findings runs just that tool.
 
 import (
 	"context"
@@ -35,15 +38,25 @@ func TestLive(t *testing.T) {
 		t.Skip("LIVE_KUBE_PROXY not set")
 	}
 	var g Getter = &kube.Client{BaseURL: base, HTTP: &http.Client{Timeout: 60 * time.Second}}
+	ix := newIndex(g, time.Now, time.Minute)
+	ix.intelPath = "/api/v1/namespaces/trivy-system/configmaps/vuln-intel"
+	ix.policyPath = "/api/v1/namespaces/trivy-system/configmaps/vuln-policy"
+	files := fromFile{Getter: g, files: map[string]string{}}
 	if f := os.Getenv("LIVE_INTEL_FILE"); f != "" {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		g = intelFromFile{g, string(b)}
+		files.files[ix.intelPath] = `{"data":{"intel.json":` + jsonString(b) + `}}`
 	}
-	ix := newIndex(g, time.Now, time.Minute)
-	ix.intelPath = "/live/intel"
+	if f := os.Getenv("LIVE_POLICY_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files.files[ix.policyPath] = `{"data":{"policy.json":` + jsonString(b) + `}}`
+	}
+	ix.g = files
 	var q Querier
 	if u := os.Getenv("LIVE_PROM_URL"); u != "" {
 		q = prom.New(u)
@@ -57,6 +70,9 @@ func TestLive(t *testing.T) {
 		{"list_vulnerabilities", `{"namespace":"` + os.Getenv("LIVE_NAMESPACE") + `","workload":"` + os.Getenv("LIVE_WORKLOAD") + `","min_severity":"critical"}`},
 		{"find_vulnerability", `{"id":"CVE-2026-109518"}`},
 	} {
+		if o := os.Getenv("LIVE_ONLY"); o != "" && o != c.tool {
+			continue
+		}
 		start := time.Now()
 		out, isErr := call(t, s, c.tool, c.args)
 		b, _ := json.Marshal(out)
@@ -67,15 +83,19 @@ func TestLive(t *testing.T) {
 	}
 }
 
-type intelFromFile struct {
+type fromFile struct {
 	Getter
-	intel string
+	files map[string]string
 }
 
-func (i intelFromFile) Get(ctx context.Context, path string, out any) error {
-	if path == "/live/intel" {
-		b, _ := json.Marshal(map[string]any{"data": map[string]string{"intel.json": i.intel}})
-		return json.Unmarshal(b, out)
+func (f fromFile) Get(ctx context.Context, path string, out any) error {
+	if body, ok := f.files[path]; ok {
+		return json.Unmarshal([]byte(body), out)
 	}
-	return i.Getter.Get(ctx, path, out)
+	return f.Getter.Get(ctx, path, out)
+}
+
+func jsonString(b []byte) string {
+	j, _ := json.Marshal(string(b))
+	return string(j)
 }

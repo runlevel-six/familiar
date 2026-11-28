@@ -7,7 +7,10 @@ hour (their priority is unknown, and a fix can't be confirmed). If there are
 neither, it prints {"wakeAgent": false} and no model is called. Otherwise it
 prints them for the agent, which reports them to Jase. There is no state: a
 P1, P2 or unscanned container is reported every day until it is resolved, on
-purpose.
+purpose. Findings Jase has accepted in the vuln-policy ConfigMap are left out
+of the tiers by vuln-read; when the agent is woken, they are listed briefly
+with any policy problems (invalid entries, acceptances that match nothing),
+so a decision stays visible without waking anyone by itself.
 
 Exit codes: 0 normally; 1 if the tool server can't be queried or reports an
 error (no exploit intelligence, Prometheus unreachable), which Hermes
@@ -74,6 +77,13 @@ def main():
         print(f"Note: {out['intel_note']}")
     if out.get("truncated"):
         print("Note: the list was truncated; call priority_findings for the rest.")
+    pol = out.get("policy") or {}
+    if pol.get("status") not in (None, "ok", "missing", "not_configured"):
+        print(f"Note: vuln-policy status {pol['status']}: no findings are accepted.")
+    for e in pol.get("invalid_entries") or []:
+        print(f"Note: vuln-policy entry skipped: {e}")
+    for k in out.get("accepted_unused") or []:
+        print(f"Note: vuln-policy acceptance matches no current finding (fixed, or mistyped): {k}")
     for g in groups:
         print(f"\n[{g['tier']}] {g['namespace']}/{g['workload']} container {g['container']} ({g['image']})")
         print(f"  exposure: {g['exposure']}")
@@ -81,6 +91,12 @@ def main():
             print(f"    via {v}")
         for f in g.get("findings") or []:
             print(f"  - {finding(f)}")
+    accepted = out.get("accepted") or []
+    if accepted:
+        print(f"\nAccepted in vuln-policy ({len(accepted)}; not in the tiers):")
+        for a in accepted:
+            print(f"- {a['namespace']}/{a['workload']} container {a['container']}: {a['id']} {a['package']} "
+                  f"(would be {a['tier_if_not_accepted']}), until {a['expires']}: {a['reason']}")
     if unscanned:
         print("\nRunning with no vulnerability report for over an hour (priority unknown, never \"clean\"):")
         for r in unscanned:

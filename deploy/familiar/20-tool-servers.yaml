@@ -99,8 +99,9 @@ automountServiceAccountToken: false
 # fixed auth annotation keys (internal/ingressauth) are decoded; addresses
 # never leave the process. Nothing cluster-read doesn't already return. No
 # write verb. familiar-* namespaces are hidden by the tool server
-# (cmd/vuln-read), as in cluster-read. Reading the vuln-intel ConfigMap is a
-# Role in the scanner's namespace, applied with the CronJob that writes it.
+# (cmd/vuln-read), as in cluster-read. Reading the vuln-intel and
+# vuln-policy ConfigMaps is a Role in the scanner's namespace, applied with
+# the CronJob that writes the first; nothing in familiar can write either.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: familiar-vuln-read}
@@ -148,7 +149,8 @@ spec:
             - {name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}
             # The vuln-intel ConfigMap (KEV and EPSS), written daily by a
             # CronJob in the scanner's namespace. Absent: findings have no
-            # kev/epss and priority_findings says why.
+            # kev/epss and priority_findings says why. vuln-policy (accepted
+            # findings, app logins) is read from the same namespace.
             - {name: INTEL_NAMESPACE, value: trivy-system}
           ports: [{name: mcp, containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

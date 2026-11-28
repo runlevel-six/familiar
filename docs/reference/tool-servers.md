@@ -258,7 +258,7 @@ ransomware flag, and vuln-read validates it again on load. Every result has
 `unreadable`, `invalid` or `not_configured` (no `INTEL_NAMESPACE`); anything
 but `ok` means absent fields are unknown, not "not exploited".
 
-**Exposure** (for `priority_findings`), per workload, from live configuration,
+**Exposure** (for `priority_findings`), per container, from live configuration,
 never DNS. Enabled UniFi port forwards come from Prometheus
 (`unpoller_port_forward_enabled`, node addresses from `kube_node_info`) and
 are matched to LoadBalancer Service addresses, node addresses, NodePorts and
@@ -279,6 +279,41 @@ A forward's source restriction isn't exported, so every enabled forward
 counts as open to the internet. Addresses are used only for matching and never
 returned.
 
+A Service port reaches the container whose declared port its `targetPort`
+names (by number or name; absent means the same as `port`); an Ingress
+backend narrows to its Service port, and a forward to a LoadBalancer to the
+Service ports it lands on. A Service with no ports, or a port no container
+declares, reaches every container in the pod: ports needn't be declared, so
+not knowing never makes a container look less exposed. Native sidecars
+(`restartPolicy: Always` init containers) are containers here and in
+coverage; ordinary init containers have exited and are not.
+
+**Policy.** The `vuln-policy` ConfigMap (key `policy.json`, beside
+`vuln-intel`; `cmd/vuln-read/policy.go`) holds the owner's decisions. Only
+the private repo writes it; vuln-read can `get` it.
+
+```json
+{"format": 1,
+ "app_login": [{"namespace": "media", "ingress": "media", "reason": "requires its own sign-in"}],
+ "accepted": [{"namespace": "media", "workload": "deployment/media", "container": "media",
+               "id": "CVE-2026-12345", "image": "vendor/media:1.2",
+               "reason": "the library is only used by the curl CLI", "expires": "2027-01-31"}]}
+```
+
+- `app_login`: routes through that Ingress count as `internet_login`
+  (shown as `auth app (vuln-policy)`), unless an annotation already says
+  more.
+- `accepted`: that finding leaves the tiers and is listed in `accepted`
+  with `tier_if_not_accepted`, through the end of `expires` (UTC, at most
+  366 days out). With `image`, only while the container runs that image as
+  vuln-read names it. Workload is `kind/name`, as `priority_findings` shows.
+- An expired or image-changed acceptance puts the finding back, with the
+  reason. Acceptances matching no finding are listed in `accepted_unused`.
+  Invalid entries are skipped and named in `policy.invalid_entries`; a file
+  that doesn't decode (or has unknown fields, or `format` other than 1)
+  accepts nothing. `policy.status` is `ok`, `missing`, `unreadable`,
+  `invalid` or `not_configured`.
+
 **Tiers.** Only findings in KEV or with EPSS ≥ 0.1 qualify (`highEPSS` in
 `cmd/vuln-read/priority.go`):
 
@@ -289,10 +324,12 @@ returned.
 | P3 | In KEV, whatever the exposure |
 
 On 2026-11-28 the live cluster had 3 P1, 1 P2 and 5 P3 groups, from 2 KEV
-CVEs among ~1,400.
+CVEs among ~1,400. After per-container exposure and two acceptances: 0 P1,
+0 P2, 5 P3 and 2 accepted.
 
 **Environment.** `PROMETHEUS_URL` (unset: `priority_findings` reports
-exposure unavailable), `INTEL_NAMESPACE` and `INTEL_CONFIGMAP` (default
+exposure unavailable), `INTEL_NAMESPACE`, `POLICY_CONFIGMAP` (default `vuln-policy`, in the
+same namespace) and `INTEL_CONFIGMAP` (default
 `vuln-intel`; unset namespace: no intel).
 
 ## Environment variables

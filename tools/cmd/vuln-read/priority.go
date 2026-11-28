@@ -92,6 +92,10 @@ const priorityScope = "unscanned_over_1h lists running containers with no vulner
 	"known-exploited (CISA KEV) or EPSS at or above 0.1, and a fix is available. " +
 	"P2: the same with no fix released yet, or behind a login (internet_login) with a fix available. " +
 	"P3: in KEV, whatever the exposure. Everything else is in list_vulnerabilities. " +
+	"Exposure is per container: a Service or Ingress reaches the container whose declared port its targetPort names (every container, if none declares it). " +
+	"accepted lists findings the cluster's owner has accepted in the vuln-policy ConfigMap, with the reason and expiry; they are left out of the tiers. " +
+	"An expired acceptance, or one for another image, puts the finding back with that as a reason. accepted_unused lists acceptances that match no finding. " +
+	"auth app (vuln-policy) on a route means the owner recorded that the app requires its own sign-in. " +
 	"A finding means a vulnerable package is present, not that it is reachable in the app. "
 
 func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, error) {
@@ -106,28 +110,39 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 		in.Limit = 40
 	}
 	includeP3 := in.IncludeP3 == nil || *in.IncludeP3
-	ts, run, pods, intel, at, err := h.ix.snapshot(ctx)
+	sn, err := h.ix.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
+	ts, run, intel, pol, at := sn.targets, sn.running, sn.intel, sn.policy, sn.at
 	if !intel.usable {
 		return nil, mcp.Errorf("no exploit intelligence (status %s): priorities can't be computed; list_vulnerabilities still works. The vuln-intel CronJob writes it daily", intel.Status)
 	}
-	ex, exAt, err := h.ex.get(ctx, pods)
+	ex, exAt, err := h.ex.get(ctx, sn.pods, pol.appLogin)
 	if err != nil {
 		return nil, err
 	}
+	now := h.now()
 	groups := map[string]*priorityGroup{}
+	accepted := []acceptedFinding{}
+	used := map[string]bool{} // acceptance keys that match a finding
 	for _, t := range latest(ts) {
-		e := ex[t.Namespace+"/"+t.Workload]
+		e := ex[t.Namespace+"/"+t.Workload+"/"+t.Container]
 		if e == nil {
 			// Scanned but not running now (a CronJob between runs, or a
 			// scaled-down workload): reachable only when it runs.
 			e = &exposure{Class: exLANOnly, Via: []string{"not running now"}}
 		}
 		for _, v := range t.Vulns {
+			used[t.Namespace+"/"+t.Workload+"/"+t.Container+"/"+v.ID] = true
 			tier := tierOf(v, e.Class)
 			if tier == "" || (tier == tierP3 && !includeP3) {
+				continue
+			}
+			a, lapsed := pol.acceptanceFor(t, v.ID, now)
+			if a != nil {
+				accepted = append(accepted, acceptedFinding{Tier: tier, Namespace: t.Namespace, Workload: t.Workload, Container: t.Container,
+					ID: v.ID, Package: v.Package, Image: t.Image, Reason: a.Reason, Expires: a.Expires})
 				continue
 			}
 			k := tier + "/" + t.Namespace + "/" + t.Workload + "/" + t.Container
@@ -136,7 +151,11 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 				g = &priorityGroup{Tier: tier, Namespace: t.Namespace, Workload: t.Workload, Container: t.Container, Image: t.Image, exposure: *e}
 				groups[k] = g
 			}
-			g.Findings = append(g.Findings, priorityFinding{vuln: v, Reasons: reasons(v)})
+			rs := reasons(v)
+			if lapsed != "" {
+				rs = append(rs, lapsed)
+			}
+			g.Findings = append(g.Findings, priorityFinding{vuln: v, Reasons: rs})
 			if v.KEV {
 				g.kevCount++
 			}
@@ -199,11 +218,28 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 		}
 	}
 	counts["unscanned"] = len(unscanned)
+	counts["accepted"] = len(accepted)
+	sort.Slice(accepted, func(i, j int) bool {
+		a, b := accepted[i], accepted[j]
+		return a.Namespace+a.Workload+a.Container+a.ID < b.Namespace+b.Workload+b.Container+b.ID
+	})
+	// Acceptances that match no current finding: fixed, or mistyped.
+	unused := []string{}
+	for _, a := range pol.accepted {
+		if !used[a.key()] {
+			unused = append(unused, a.key())
+		}
+	}
 	res := map[string]any{
 		"index_built": at.UTC().Format(time.RFC3339), "exposure_built": exAt.UTC().Format(time.RFC3339),
 		"intel": intel, "counts": counts, "groups": out, "truncated": total > len(out),
 		"unscanned_over_1h": unscanned,
+		"accepted":          accepted,
+		"policy":            pol.status,
 		"scope":             priorityScope + exposureCaveat + " " + scope,
+	}
+	if len(unused) > 0 {
+		res["accepted_unused"] = unused
 	}
 	if n := intel.note(); n != "" {
 		res["intel_note"] = n
