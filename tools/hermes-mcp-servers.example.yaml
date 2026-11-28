@@ -32,7 +32,7 @@ mcp_servers:
   vuln-read:
     url: http://vuln-read.familiar-tools.svc.cluster.local:8080/mcp
     tools:
-      include: [vulnerability_summary, list_vulnerabilities, find_vulnerability]
+      include: [priority_findings, vulnerability_summary, list_vulnerabilities, find_vulnerability]
     sampling: {enabled: false}
     elicitation: {enabled: false}
 # Verify these key names against the Hermes version you deploy: the docs

@@ -15,10 +15,15 @@ import (
 
 type handlers struct {
 	ix  *index
+	ex  *exposureIndex
 	now func() time.Time
 }
 
-func newHandlers(ix *index, now func() time.Time) *handlers { return &handlers{ix: ix, now: now} }
+// newHandlers: q may be nil (no Prometheus), and then priority_findings
+// reports that exposure is unavailable.
+func newHandlers(ix *index, q Querier, now func() time.Time) *handlers {
+	return &handlers{ix: ix, ex: &exposureIndex{g: ix.g, q: q, now: ix.now, ttl: ix.ttl}, now: now}
+}
 
 var (
 	reNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
@@ -33,15 +38,26 @@ const scope = "From the Trivy Operator's scans of running images (rescanned dail
 	"Findings say a vulnerable package is present, not that it is reachable: combine with exposure " +
 	"(metrics-query port_forwards, cluster-read ingresses) before calling one urgent. " +
 	"A running container with no report (containers_not_scanned) has unknown vulnerabilities: not scanned yet, " +
-	"or its report was too large to store. Never describe one as clean."
+	"or its report was too large to store. Never describe one as clean. " +
+	"kev (in CISA's Known Exploited Vulnerabilities catalog), kev_added, kev_ransomware, epss (probability of exploitation " +
+	"in the next 30 days) and epss_percentile come from the exploit intelligence fetched daily; see intel for its date and status."
 
 func (h *handlers) tools() []mcp.Tool {
 	nsProp := mcp.Str("Namespace (familiar-* namespaces are not visible)")
 	sevProp := mcp.Enum("Lowest effective severity to include (default high)", "critical", "high", "medium")
 	return []mcp.Tool{
 		{
+			Name: "priority_findings", Title: "Priority findings",
+			Description: "The vulnerabilities that matter now, joined deterministically: each running container's exposure to the internet (from port forwards, Services and Ingress auth) with known exploitation (CISA KEV) or likely exploitation (EPSS at or above 0.1) and whether a fix exists. Grouped per container in tiers P1, P2 and P3, most urgent first, each finding with its reasons and each group with how it is exposed (exposure_via). Start here for 'is anything exposed and exploitable'. " + priorityScope,
+			InputSchema: mcp.Object(map[string]any{
+				"include_p3": mcp.Bool("Include P3 (in KEV but not exposed); default true"),
+				"limit":      mcp.Int("Maximum groups (default 40)", 1, 100),
+			}),
+			Handler: h.priority,
+		},
+		{
 			Name: "vulnerability_summary", Title: "Vulnerability summary",
-			Description: "Per scanned container (namespace, workload, container, image): counts of CRITICAL, HIGH and MEDIUM findings, how many CRITICAL and HIGH have a fixed version available, how many of those are unrated by the distribution and ranked by CVSS instead, and when it was scanned. Worst first. Also every running container that has no report (containers_not_scanned). Start here. " + scope,
+			Description: "Per scanned container (namespace, workload, container, image): counts of CRITICAL, HIGH and MEDIUM findings, how many CRITICAL and HIGH have a fixed version available, how many of those are unrated by the distribution and ranked by CVSS instead, how many findings are in CISA KEV and how many have EPSS at or above 0.1, and when it was scanned. Worst first. Also every running container that has no report (containers_not_scanned). For what is exposed and exploitable, use priority_findings. " + scope,
 			InputSchema: mcp.Object(map[string]any{
 				"namespace": nsProp,
 				"limit":     mcp.Int("Maximum containers (default 30)", 1, 100),
@@ -115,6 +131,8 @@ type summaryRow struct {
 	FixableCritical int    `json:"fixable_critical"`
 	FixableHigh     int    `json:"fixable_high"`
 	UnratedSerious  int    `json:"unrated_critical_or_high"`
+	KEV             int    `json:"kev"`
+	HighEPSS        int    `json:"high_epss"`
 }
 
 func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, error) {
@@ -166,6 +184,12 @@ func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, erro
 			if v.VendorSeverity == "UNKNOWN" && (v.Severity == "CRITICAL" || v.Severity == "HIGH") {
 				r.UnratedSerious++
 			}
+			if v.KEV {
+				r.KEV++
+			}
+			if v.EPSS != nil && *v.EPSS >= highEPSS {
+				r.HighEPSS++
+			}
 		}
 		if r.Critical+r.High+r.Medium == 0 {
 			clean++
@@ -174,6 +198,9 @@ func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, erro
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
+		if a.KEV != b.KEV {
+			return a.KEV > b.KEV
+		}
 		if a.Critical != b.Critical {
 			return a.Critical > b.Critical
 		}
@@ -192,6 +219,7 @@ func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, erro
 	return map[string]any{
 		"index_built": at.UTC().Format(time.RFC3339), "containers_scanned": total, "containers_without_findings": clean,
 		"containers": rows, "truncated": total > len(rows), "containers_not_scanned": missing, "scope": scope,
+		"intel": h.ix.intelInfo(),
 	}, nil
 }
 
@@ -297,7 +325,7 @@ func (h *handlers) list(ctx context.Context, args json.RawMessage) (any, error) 
 		}
 	}
 	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "total": total, "findings": fs, "truncated": total > len(fs),
-		"containers_not_scanned": missing, "scope": scope}, nil
+		"containers_not_scanned": missing, "scope": scope, "intel": h.ix.intelInfo()}, nil
 }
 
 func (h *handlers) find(ctx context.Context, args json.RawMessage) (any, error) {
@@ -327,5 +355,6 @@ func (h *handlers) find(ctx context.Context, args json.RawMessage) (any, error) 
 		}
 	}
 	sortFindings(fs)
-	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "id": id, "affected": fs, "count": len(fs), "scope": scope}, nil
+	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "id": id, "affected": fs, "count": len(fs), "scope": scope,
+		"intel": h.ix.intelInfo()}, nil
 }

@@ -71,7 +71,7 @@ func (f *fakeAPI) Get(_ context.Context, path string, out any) error {
 }
 
 func server(api *fakeAPI) *mcp.Server {
-	h := newHandlers(newIndex(api, func() time.Time { return now }, 10*time.Minute), func() time.Time { return now })
+	h := newHandlers(newIndex(api, func() time.Time { return now }, 10*time.Minute), nil, func() time.Time { return now })
 	return &mcp.Server{Name: "vuln-read", Version: "test", Tools: h.tools(), Redact: redact.Options{IPs: true}}
 }
 

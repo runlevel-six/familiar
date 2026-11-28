@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // vuln-read is a read-only MCP tool server over the Trivy Operator's
-// VulnerabilityReports (design D27). It holds a ClusterRole that can only
-// get/list those reports, and returns structured fields only: vulnerability
-// IDs, severities, CVSS scores, packages and versions. Advisory titles,
-// descriptions and links are never returned (they are free text written by
-// third parties: untrusted input, for the Phase 3 reader).
+// VulnerabilityReports (design D27). It returns structured fields only:
+// vulnerability IDs, severities, CVSS scores, packages and versions, with
+// CISA KEV and EPSS from the vuln-intel ConfigMap and each workload's
+// internet exposure (design §6.1). Advisory titles, descriptions and links
+// are never returned (they are free text written by third parties:
+// untrusted input, for the Phase 3 reader).
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 
 	"github.com/runlevel-six/familiar/tools/internal/kube"
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
+	"github.com/runlevel-six/familiar/tools/internal/prom"
 	"github.com/runlevel-six/familiar/tools/internal/redact"
 )
 
@@ -31,10 +33,24 @@ func main() {
 		log.Error("fatal", "err", err.Error())
 		os.Exit(1)
 	}
-	h := newHandlers(newIndex(k, time.Now, 10*time.Minute), time.Now)
+	ix := newIndex(k, time.Now, 10*time.Minute)
+	// The vuln-intel ConfigMap (design §6.1), written daily by a CronJob
+	// outside familiar. Unset: no KEV or EPSS, and no priority_findings.
+	if ns := os.Getenv("INTEL_NAMESPACE"); ns != "" {
+		if !reNamespace.MatchString(ns) {
+			log.Error("fatal", "err", "invalid INTEL_NAMESPACE")
+			os.Exit(1)
+		}
+		ix.intelPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("INTEL_CONFIGMAP", "vuln-intel")
+	}
+	var q Querier
+	if u := os.Getenv("PROMETHEUS_URL"); u != "" {
+		q = prom.New(u)
+	}
+	h := newHandlers(ix, q, time.Now)
 	s := &mcp.Server{
 		Name: "vuln-read", Version: version, Log: log, RatePerMinute: 30,
-		Instructions: "Known vulnerabilities in the images running in the cluster, from the Trivy Operator's scans. Start with vulnerability_summary. Results are structured data (IDs, severities, versions), never advisory text.",
+		Instructions: "Known vulnerabilities in the images running in the cluster, from the Trivy Operator's scans, with CISA KEV and EPSS exploit intelligence and each workload's internet exposure. Start with priority_findings for what is exposed and exploitable, or vulnerability_summary for everything. Results are structured data (IDs, severities, versions, scores), never advisory text.",
 		Tools:        h.tools(),
 		Redact:       redact.Options{IPs: true},
 	}
