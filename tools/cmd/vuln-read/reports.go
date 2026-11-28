@@ -133,14 +133,9 @@ type podList struct {
 			} `json:"ownerReferences"`
 		} `json:"metadata"`
 		Spec struct {
-			HostNetwork bool `json:"hostNetwork"`
-			Containers  []struct {
-				Name  string `json:"name"`
-				Image string `json:"image"`
-				Ports []struct {
-					ContainerPort int `json:"containerPort"`
-				} `json:"ports"`
-			} `json:"containers"`
+			HostNetwork    bool           `json:"hostNetwork"`
+			Containers     []podContainer `json:"containers"`
+			InitContainers []podContainer `json:"initContainers"`
 		} `json:"spec"`
 		Status struct {
 			Phase     string    `json:"phase"`
@@ -149,14 +144,38 @@ type podList struct {
 	} `json:"items"`
 }
 
+type podContainer struct {
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	// Always on an init container makes it a native sidecar: it runs for
+	// the pod's lifetime, like a main container.
+	RestartPolicy string `json:"restartPolicy"`
+	Ports         []struct {
+		Name          string `json:"name"`
+		ContainerPort int    `json:"containerPort"`
+	} `json:"ports"`
+}
+
 // podInfo is what exposure needs from one running pod: its workload, labels
-// (for Service selectors) and, for host-network pods, its container ports.
+// (for Service selectors), whether it is on the host network, and each
+// long-running container's declared ports (to resolve a Service's
+// targetPort to the container that serves it).
 type podInfo struct {
 	Namespace   string
 	Workload    string
 	Labels      map[string]string
 	HostNetwork bool
-	Ports       []int
+	Containers  []containerPorts
+}
+
+type containerPorts struct {
+	Name  string
+	Ports []namedPort
+}
+
+type namedPort struct {
+	Name string
+	Port int
 }
 
 // index caches every visible report, compacted and enriched with the
@@ -165,14 +184,27 @@ type index struct {
 	g   Getter
 	now func() time.Time
 	ttl time.Duration
-	// intelPath is the vuln-intel ConfigMap's API path; empty when unset.
-	intelPath string
-	mu        sync.Mutex
-	at        time.Time
-	targets   []target
-	running   []running
-	pods      []podInfo
-	intel     intelStatus
+	// intelPath and policyPath are the vuln-intel and vuln-policy
+	// ConfigMaps' API paths; empty when unset.
+	intelPath  string
+	policyPath string
+	mu         sync.Mutex
+	at         time.Time
+	targets    []target
+	running    []running
+	pods       []podInfo
+	intel      intelStatus
+	policy     policy
+}
+
+// snap is everything the index holds at one refresh.
+type snap struct {
+	targets []target
+	running []running
+	pods    []podInfo
+	intel   intelStatus
+	policy  policy
+	at      time.Time
 }
 
 func newIndex(g Getter, now func() time.Time, ttl time.Duration) *index {
@@ -222,19 +254,20 @@ func (ix *index) getAll(ctx context.Context) ([]target, []running, time.Time, er
 	}
 	in, st := ix.loadIntel(ctx)
 	enrich(all, in)
+	ix.policy = ix.loadPolicy(ctx)
 	ix.targets, ix.running, ix.pods, ix.intel, ix.at = all, run, pods, st, ix.now()
 	return all, run, ix.at, nil
 }
 
 // snapshot returns everything the index holds, refreshing it if needed.
-func (ix *index) snapshot(ctx context.Context) ([]target, []running, []podInfo, intelStatus, time.Time, error) {
+func (ix *index) snapshot(ctx context.Context) (snap, error) {
 	ts, run, at, err := ix.getAll(ctx)
 	if err != nil {
-		return nil, nil, nil, intelStatus{}, time.Time{}, err
+		return snap{}, err
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	return ts, run, ix.pods, ix.intel, at, nil
+	return snap{targets: ts, running: run, pods: ix.pods, intel: ix.intel, policy: ix.policy, at: at}, nil
 }
 
 // intelInfo returns the current intel status (after a refresh).
@@ -244,7 +277,8 @@ func (ix *index) intelInfo() intelStatus {
 	return ix.intel
 }
 
-// runningContainers lists the main containers of running pods, keyed the
+// runningContainers lists the main containers and native sidecars of
+// running pods, keyed the
 // way reports are: pods owned by Jobs are skipped (short-lived; their
 // CronJob or Job is what gets scanned), and static pods are owned by their
 // Node, so they're named pod/<name> as the scanner names them.
@@ -278,18 +312,24 @@ func (ix *index) runningContainers(ctx context.Context) ([]running, []podInfo, e
 			}
 			w := workloadName(kind, name)
 			pi := podInfo{Namespace: p.Metadata.Namespace, Workload: w, Labels: p.Metadata.Labels, HostNetwork: p.Spec.HostNetwork}
-			for _, c := range p.Spec.Containers {
+			cs := p.Spec.Containers
+			for _, c := range p.Spec.InitContainers {
+				if c.RestartPolicy == "Always" {
+					cs = append(cs, c)
+				}
+			}
+			for _, c := range cs {
 				r := running{Namespace: p.Metadata.Namespace, Workload: w,
 					Container: clean(c.Name, reToken, 63), Image: clean(c.Image, rePackage, 200), started: p.Status.StartTime}
 				if !r.started.IsZero() {
 					r.RunningSince = r.started.UTC().Format(time.RFC3339)
 				}
 				out = append(out, r)
-				if p.Spec.HostNetwork {
-					for _, cp := range c.Ports {
-						pi.Ports = append(pi.Ports, cp.ContainerPort)
-					}
+				cp := containerPorts{Name: r.Container}
+				for _, port := range c.Ports {
+					cp.Ports = append(cp.Ports, namedPort{Name: port.Name, Port: port.ContainerPort})
 				}
+				pi.Containers = append(pi.Containers, cp)
 			}
 			pods = append(pods, pi)
 		}

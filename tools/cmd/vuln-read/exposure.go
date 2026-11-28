@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -92,9 +93,7 @@ type svcList struct {
 		Spec struct {
 			Type     string            `json:"type"`
 			Selector map[string]string `json:"selector"`
-			Ports    []struct {
-				NodePort int `json:"nodePort"`
-			} `json:"ports"`
+			Ports    []svcPort         `json:"ports"`
 		} `json:"spec"`
 		Status struct {
 			LoadBalancer struct {
@@ -106,9 +105,21 @@ type svcList struct {
 	} `json:"items"`
 }
 
+type svcPort struct {
+	Name     string `json:"name"`
+	Port     int    `json:"port"`
+	NodePort int    `json:"nodePort"`
+	// A number or a port name; absent means the same as port.
+	TargetPort json.RawMessage `json:"targetPort"`
+}
+
 type ingBackend struct {
 	Service struct {
 		Name string `json:"name"`
+		Port struct {
+			Name   string `json:"name"`
+			Number int    `json:"number"`
+		} `json:"port"`
 	} `json:"service"`
 }
 
@@ -148,7 +159,8 @@ const (
 	nodesQuery    = `max by (internal_ip) (kube_node_info)`
 )
 
-// exposureIndex caches the computed exposure per namespace/workload.
+// exposureIndex caches the computed exposure per
+// namespace/workload/container.
 type exposureIndex struct {
 	g   Getter
 	q   Querier
@@ -159,7 +171,7 @@ type exposureIndex struct {
 	by  map[string]*exposure
 }
 
-func (x *exposureIndex) get(ctx context.Context, pods []podInfo) (map[string]*exposure, time.Time, error) {
+func (x *exposureIndex) get(ctx context.Context, pods []podInfo, appLogin map[string]string) (map[string]*exposure, time.Time, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.by != nil && x.now().Sub(x.at) < x.ttl {
@@ -184,7 +196,7 @@ func (x *exposureIndex) get(ctx context.Context, pods []podInfo) (map[string]*ex
 	if err := x.g.Get(ctx, ingressesPath, &ings); err != nil {
 		return nil, time.Time{}, fmt.Errorf("exposure: ingresses: %w", err)
 	}
-	x.by, x.at = computeExposure(fw, nodes, svcs, ings, pods), x.now()
+	x.by, x.at = computeExposure(fw, nodes, svcs, ings, pods, appLogin), x.now()
 	return x.by, x.at, nil
 }
 
@@ -200,26 +212,81 @@ func selects(sel, labels map[string]string) bool {
 	return true
 }
 
-func computeExposure(fw, nodes []prom.Sample, svcs svcList, ings ingList, pods []podInfo) map[string]*exposure {
+// reached returns the containers of a pod that serve the given Service
+// ports: each port's targetPort (a number, a port name, or absent for the
+// same as port) matched against the ports the containers declare. A
+// Service with no ports, or a port no container declares, reaches every
+// container: undeclared ports are legal, so not knowing must never make a
+// container look less exposed than it is.
+func reached(p podInfo, ports []svcPort) []string {
+	all := func() []string {
+		out := make([]string, 0, len(p.Containers))
+		for _, c := range p.Containers {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	if len(ports) == 0 {
+		return all()
+	}
+	set := map[string]bool{}
+	for _, sp := range ports {
+		num, name := sp.Port, ""
+		if len(sp.TargetPort) > 0 {
+			var n int
+			if err := json.Unmarshal(sp.TargetPort, &n); err == nil {
+				num = n
+			} else if err := json.Unmarshal(sp.TargetPort, &name); err != nil || name == "" {
+				return all()
+			}
+		}
+		found := false
+		for _, c := range p.Containers {
+			for _, cp := range c.Ports {
+				if (name != "" && cp.Name == name) || (name == "" && cp.Port == num) {
+					set[c.Name], found = true, true
+				}
+			}
+		}
+		if !found {
+			return all()
+		}
+	}
+	out := make([]string, 0, len(set))
+	for c := range set {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// computeExposure returns the exposure of every running container, keyed
+// namespace/workload/container. appLogin names the Ingresses (namespace/name)
+// whose app requires its own sign-in, from the vuln-policy ConfigMap.
+func computeExposure(fw, nodes []prom.Sample, svcs svcList, ings ingList, pods []podInfo, appLogin map[string]string) map[string]*exposure {
 	by := map[string]*exposure{}
-	mark := func(ns, workload, class, via string) {
+	mark := func(ns, workload, container, class, via string) {
 		if hiddenNamespace(ns) {
 			return
 		}
-		k := ns + "/" + workload
+		k := ns + "/" + workload + "/" + container
 		if by[k] == nil {
 			by[k] = &exposure{}
 		}
 		by[k].add(class, via)
 	}
-	// Every running workload starts LAN-only.
+	// Every running container starts LAN-only.
 	for _, p := range pods {
-		mark(p.Namespace, p.Workload, exLANOnly, "no port forward reaches it")
+		for _, c := range p.Containers {
+			mark(p.Namespace, p.Workload, c.Name, exLANOnly, "no port forward reaches it")
+		}
 	}
-	markSelected := func(ns string, sel map[string]string, class, via string) {
+	markSelected := func(ns string, sel map[string]string, ports []svcPort, class, via string) {
 		for _, p := range pods {
 			if p.Namespace == ns && selects(sel, p.Labels) {
-				mark(p.Namespace, p.Workload, class, via)
+				for _, c := range reached(p, ports) {
+					mark(p.Namespace, p.Workload, c, class, via)
+				}
 			}
 		}
 	}
@@ -267,17 +334,32 @@ func computeExposure(fw, nodes []prom.Sample, svcs svcList, ings ingList, pods [
 		ns, name := s.Metadata.Namespace, clean(s.Metadata.Name, reToken, 63)
 		if s.Spec.Type == "LoadBalancer" {
 			for _, i := range s.Status.LoadBalancer.Ingress {
-				if ports, ok := fwdIP[i.IP]; ok {
-					via := "port forward " + portList(ports) + " to LoadBalancer Service " + ns + "/" + name
-					ctrl[i.IP] = via
-					markSelected(ns, s.Spec.Selector, exInternetDirect, via)
+				fwd, ok := fwdIP[i.IP]
+				if !ok {
+					continue
 				}
+				via := "port forward " + portList(fwd) + " to LoadBalancer Service " + ns + "/" + name
+				ctrl[i.IP] = via
+				// The Service ports the forward lands on; if none match
+				// (the forward's port isn't one the Service lists), all.
+				var hit []svcPort
+				for _, sp := range s.Spec.Ports {
+					for _, f := range fwd {
+						if sp.Port == f {
+							hit = append(hit, sp)
+						}
+					}
+				}
+				if len(hit) == 0 {
+					hit = s.Spec.Ports
+				}
+				markSelected(ns, s.Spec.Selector, hit, exInternetDirect, via)
 			}
 		}
 		if s.Spec.Type == "LoadBalancer" || s.Spec.Type == "NodePort" {
 			for _, p := range s.Spec.Ports {
 				if p.NodePort != 0 && nodePorts[p.NodePort] {
-					markSelected(ns, s.Spec.Selector, exInternetDirect, "port forward "+strconv.Itoa(p.NodePort)+" to NodePort of Service "+ns+"/"+name)
+					markSelected(ns, s.Spec.Selector, []svcPort{p}, exInternetDirect, "port forward "+strconv.Itoa(p.NodePort)+" to NodePort of Service "+ns+"/"+name)
 				}
 			}
 		}
@@ -286,16 +368,24 @@ func computeExposure(fw, nodes []prom.Sample, svcs svcList, ings ingList, pods [
 		if !p.HostNetwork {
 			continue
 		}
-		for _, port := range p.Ports {
-			if nodePorts[port] {
-				mark(p.Namespace, p.Workload, exInternetDirect, "port forward "+strconv.Itoa(port)+" to the node (host network)")
+		for _, c := range p.Containers {
+			for _, port := range c.Ports {
+				if nodePorts[port.Port] {
+					mark(p.Namespace, p.Workload, c.Name, exInternetDirect, "port forward "+strconv.Itoa(port.Port)+" to the node (host network)")
+				}
 			}
 		}
 	}
 
-	selectorOf := map[string]map[string]string{}
+	svcOf := map[string]*struct {
+		sel   map[string]string
+		ports []svcPort
+	}{}
 	for _, s := range svcs.Items {
-		selectorOf[s.Metadata.Namespace+"/"+s.Metadata.Name] = s.Spec.Selector
+		svcOf[s.Metadata.Namespace+"/"+s.Metadata.Name] = &struct {
+			sel   map[string]string
+			ports []svcPort
+		}{s.Spec.Selector, s.Spec.Ports}
 	}
 	for _, ing := range ings.Items {
 		via := ""
@@ -309,34 +399,49 @@ func computeExposure(fw, nodes []prom.Sample, svcs svcList, ings ingList, pods [
 			continue // its controller isn't forwarded
 		}
 		a := ing.Metadata.Annotations
+		ns, ingName := ing.Metadata.Namespace, ing.Metadata.Name
+		auth := a.Auth()
 		class := exInternetNoLogin
-		switch auth := a.Auth(); {
+		switch {
 		case a.SourceAllowlist():
 			class = exSourceLimited
 		case auth == ingressauth.ForwardAuth || auth == ingressauth.Basic:
 			class = exInternetLogin
+		case appLogin[ns+"/"+ingName] != "":
+			// The app's own sign-in, as recorded in vuln-policy by a person.
+			class, auth = exInternetLogin, "app (vuln-policy)"
 		case auth == ingressauth.Unknown:
 			class = exInternetUnknownAuth
 		}
-		ns := ing.Metadata.Namespace
-		desc := "Ingress " + ns + "/" + clean(ing.Metadata.Name, reToken, 63) + " (auth " + a.Auth()
+		desc := "Ingress " + ns + "/" + clean(ingName, reToken, 63) + " (auth " + auth
 		if a.SourceAllowlist() {
 			desc += ", source allowlist"
 		}
 		desc += ") via " + via
-		var backends []string
+		var backends []ingBackend
 		if ing.Spec.DefaultBackend != nil {
-			backends = append(backends, ing.Spec.DefaultBackend.Service.Name)
+			backends = append(backends, *ing.Spec.DefaultBackend)
 		}
 		for _, r := range ing.Spec.Rules {
 			for _, p := range r.HTTP.Paths {
-				backends = append(backends, p.Backend.Service.Name)
+				backends = append(backends, p.Backend)
 			}
 		}
 		for _, b := range backends {
-			if b != "" {
-				markSelected(ns, selectorOf[ns+"/"+b], class, desc)
+			svc := svcOf[ns+"/"+b.Service.Name]
+			if b.Service.Name == "" || svc == nil {
+				continue
 			}
+			var ports []svcPort
+			for _, sp := range svc.ports {
+				if (b.Service.Port.Number != 0 && sp.Port == b.Service.Port.Number) || (b.Service.Port.Name != "" && sp.Name == b.Service.Port.Name) {
+					ports = append(ports, sp)
+				}
+			}
+			if len(ports) == 0 {
+				ports = svc.ports
+			}
+			markSelected(ns, svc.sel, ports, class, desc)
 		}
 	}
 	return by

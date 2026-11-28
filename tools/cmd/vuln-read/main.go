@@ -42,6 +42,9 @@ func main() {
 			os.Exit(1)
 		}
 		ix.intelPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("INTEL_CONFIGMAP", "vuln-intel")
+		// The owner's accepted findings and app-login Ingresses, beside it
+		// (policy.go). Missing is fine: nothing is accepted.
+		ix.policyPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("POLICY_CONFIGMAP", "vuln-policy")
 	}
 	var q Querier
 	if u := os.Getenv("PROMETHEUS_URL"); u != "" {
