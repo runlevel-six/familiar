@@ -107,10 +107,19 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 20 # the command takes ~2 s, longer in a Kata VM; the default 1 s always failed
             failureThreshold: 18
+          # Liveness reads the gateway's own heartbeat: its housekeeping thread
+          # re-stamps gateway_state.json every 60 s, and Hermes calls it wedged
+          # past 120 s. `hermes gateway status` is a full CLI start (5-8 s and
+          # ~135 MiB on this 1-vCPU VM, more under load); it timed out during
+          # agent runs and heavy node I/O and restarted a healthy gateway 4
+          # times on 2026-11-29. It also exits 0 on a stale heartbeat, so it
+          # never caught a wedged gateway. Startup keeps it: the state file
+          # survives restarts on the PVC, so its age means nothing until the
+          # gateway is up.
           livenessProbe:
-            exec: {command: ["sh", "-c", "hermes gateway status >/dev/null 2>&1"]}
+            exec: {command: ["sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /opt/data/gateway_state.json) )) -lt 180"]}
             periodSeconds: 60
-            timeoutSeconds: 20
+            timeoutSeconds: 10
             failureThreshold: 3
       volumes:
         - {name: data, persistentVolumeClaim: {claimName: hermes-data}}
