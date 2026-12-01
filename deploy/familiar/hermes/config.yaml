@@ -99,13 +99,22 @@ model_catalog:
   enabled: false
 
 # Providers for toolsets GIDEON doesn't have (image and video generation, web
-# search, browsers). Loaded code and attack surface for nothing; plugin
-# discovery reruns every minute. Re-check the list on each Hermes upgrade.
+# search, browsers), and every messaging platform but Matrix. Loaded code and
+# attack surface for nothing; plugin discovery reruns every minute. Re-check
+# the list on each Hermes upgrade: `hermes plugins list` with this file shows
+# what is still enabled (in v0.23.3: matrix-platform, the dashboard-auth
+# providers and the default delegation provider).
 plugins:
   disabled: [browser-browser-use, browser-browserbase, browser-firecrawl,
              deepinfra, fal, krea, meta-ai-image-gen, openai, openai-codex, openrouter, xai,
              web-brave-free, web-ddgs, web-exa, web-firecrawl, web-keenable, web-openai-native,
-             web-parallel, web-perplexity, web-tavily, web-xai]
+             web-parallel, web-perplexity, web-searxng, web-tavily, web-xai,
+             a2a-platform, bluebubbles-platform, buzz-platform, dingtalk-platform, discord-platform,
+             email-platform, feishu-platform, google_chat-platform, irc-platform, line-platform,
+             mattermost-platform, ntfy-platform, photon-platform, qqbot-platform, raft-platform,
+             signal-platform, simplex-platform, slack-platform, sms-platform, teams-platform,
+             telegram-platform, wecom-platform, weixin-platform, whatsapp-platform,
+             whatsapp_cloud-platform]
 
 mcp_servers:
   cluster-read:
