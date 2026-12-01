@@ -56,7 +56,13 @@ spec:
         # Any refused connection that isn't a DNS lookup: a bare-IP attempt,
         # or a connection to an in-cluster service outside the allowlist.
         - alert: GideonEgressDenied
-          expr: sum by (source_namespace, destination_namespace, protocol, reason) (increase(hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"}[10m])) > 0
+          # The second half catches a drop on a path never refused before: the
+          # counter appears already at its value, and increase() can't see that
+          # first step (containment drill, 2026-12-01). After a Prometheus outage
+          # longer than the window it fires once for every existing series.
+          expr: >-
+            sum by (source_namespace, destination_namespace, protocol, reason) (increase(hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"}[10m])) > 0
+            or sum by (source_namespace, destination_namespace, protocol, reason) (hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"} unless hubble_drop_total offset 10m)
           labels: {severity: info}
           annotations:
             summary: "{{ $labels.source_namespace }} was refused {{ $labels.protocol }} ({{ $labels.reason }}) to {{ if $labels.destination_namespace }}{{ $labels.destination_namespace }}{{ else }}outside the cluster{{ end }}"
