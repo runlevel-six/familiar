@@ -63,7 +63,10 @@ spec:
           expr: >-
             sum by (source_namespace, destination_namespace, protocol, reason) (increase(hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"}[10m])) > 0
             or sum by (source_namespace, destination_namespace, protocol, reason) (hubble_drop_total{source_namespace=~"familiar-.+", protocol!="DNS"} unless hubble_drop_total offset 10m)
-          labels: {severity: info}
+          # Warning, so it reaches the laptop: GIDEON's own traffic is never
+          # refused in normal running (info until 2026-12-01, while the Kata
+          # guest's time client set it off every 20 minutes).
+          labels: {severity: warning}
           annotations:
             summary: "{{ $labels.source_namespace }} was refused {{ $labels.protocol }} ({{ $labels.reason }}) to {{ if $labels.destination_namespace }}{{ $labels.destination_namespace }}{{ else }}outside the cluster{{ end }}"
             description: "Details: the Hubble flow export of DROPPED flows from familiar-* on the node (kubectl -n kube-system exec ds/cilium -c cilium-agent -- tail /var/run/cilium/hubble/familiar-denied.log)."

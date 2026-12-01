@@ -4,7 +4,7 @@
 # would, print what was stopped, and clean up. Needs a kubeconfig that can
 # create pods and ConfigMaps in familiar-agents.
 #   EXTRA_TCP=host:port,... EXTRA_DNS=name,... deploy/tests/containment/run.sh
-# Expect GideonEgressDenied (info) and ModelGatePolicyRejections (warning).
+# Expect GideonEgressDenied (warning) and ModelGatePolicyRejections (warning).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 ns=familiar-agents
