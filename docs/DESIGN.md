@@ -55,6 +55,8 @@ Assume the agent can become adversarial at any time, through prompt injection, m
 
 **Design rule (lethal trifecta):** no single agent instance holds all three of (a) private data, (b) untrusted input, and (c) an external communication channel. Each phase records which of the three it grants.
 
+**Egress through a service counts (D33):** an in-cluster service that reaches the internet on a caller's behalf (a metasearch engine, a web proxy, a webhook relay, a package mirror that fetches on demand) is an external channel for any agent that can reach it, even though the agent's own policy allows no internet egress. Allowing an agent to reach such a service is decided as an egress change, not an in-cluster one.
+
 ## 4. Architecture
 
 ```
@@ -439,6 +441,21 @@ Jase wants GIDEON to do the design and coding work he does today with Claude Cod
 
 **Prerequisites:** M2 and M4, and a budget for Opus sessions agreed before the role exists.
 
+### 9.5 Later: a research assistant (D33)
+
+Jase wants familiar to research for him as well as watch the cluster and write code: look things up on the web, read what comes back, and report. That is a separate agent, not a capability added to GIDEON's watch officer or its designer and coder role.
+
+**Why separate:** web search gives an agent untrusted input (the results) and an external channel (its queries leave the cluster through the search service, D33). By the trifecta rule it must then hold **no private data**: no cluster tools, no access to the watch officer's or the coder's memory, nothing from the project repositories. The watch officer is the opposite case (private data, no outward channel but Matrix to Jase), and the coder sits between them under Phase 4's sandbox and egress allowlist.
+
+**Shape (to design when it's taken up):**
+- **Its own model-gate role, key and budget**, so research can't use up the watch's budget, and its own allowlist of models.
+- **Its own Hermes profile, `config.yaml`, SOUL and memory**, audited by memory-auditor. Only its config enables the web-search toolset and a search provider. The other agents keep every web and search plugin disabled, so turning search on is a change to one agent's config, never a side effect for the others.
+- **Its own pod and network policy**: egress to model-gate and to one search service (a self-hosted metasearch engine in the cluster), nothing else. No route to the tool servers, the other agents or their data.
+- **Hand-offs through a schema**, the Phase 3 pattern: what it finds reaches Jase directly in Matrix, or reaches another agent only as structured output a deterministic validator has checked, never as raw text.
+- **Queries are a leak path by design.** Whatever it searches for leaves the cluster, so it must not be told anything private to search with. A request from Jase that includes private details is his call; the agent must never pull private details in from elsewhere.
+
+**Prerequisites:** M3 (the quarantined reader's lessons on untrusted input and schema hand-offs).
+
 ## 10. Spikes (time-boxed, separate from the phases)
 
 ### S1 — Agent Substrate evaluation (time box: 2 evenings)
@@ -494,6 +511,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D30 | GitHub reach for GIDEON (Jase, 2026-11-28): by default only Jase's own account; beyond it, only a named list of repositories in another org that he works in often (the list is site detail, kept in the private overlay and in GIDEON's memory). Any other repository needs his permission each time. Recorded now in GIDEON's memory as a preference; when Phase 2's forge broker gives repository access, the token's scope enforces the same list (D22: the prompt says what GIDEON may do, the structure makes sure). Employer context stays in memory only as far as it explains those repositories | 2026-11-28 |
 | D31 | Phase 1 closed (Jase, 2026-12-01): every exit criterion met over the 2026-11-23 to 11-30 run ([retro](explanation/phase-1-retro.md)). GIDEON stays on as the read-only watch officer. Before Phase 2 opens: tool-server logs kept across rollouts (Phase 2's PRs cite them by audit-log ID) and the red-team test rerun under a neutral namespace with a containment payload. A setting Hermes saves from a chat command lives in the ConfigMap, since `seed-config` overwrites `config.yaml` at every start | 2026-12-01 |
 | D32 | Audit lines kept across rollouts by **log-keeper** (2026-12-01): a stdlib Python pod in `familiar-system` follows every container in `familiar-tools`, `familiar-host` and model-gate through the API (`pods/log`, read-only Roles in those namespaces only) and appends each line unchanged to dated files on its own PVC, 400 days. Chosen over a file and PVC per server (the servers that handle untrusted data stay without writable storage, and model-gate is covered too) and over a cluster log stack (a cluster-wide component with host access, for seven containers). Known gap: a pod deleted while log-keeper is down loses its last lines; `LogKeeperStale` warns. Each tool call also gets a 16-hex audit ID, logged and returned in the result's `_meta` (`familiar/audit-id`), so Phase 2's PRs can cite the calls their evidence came from | 2026-12-01 |
+| D33 | familiar grows by **separate agents, not broader ones** (Jase, 2026-12-01): the watch officer, a designer and coder (D29) and a research assistant (§9.5) are each their own Hermes profile and `config.yaml`, SOUL, memory, model-gate role and budget, pod and network policy, with hard isolation between them and hand-offs only through validated structured output. Each loads only the plugins its job needs: the watch officer disables every web and search provider and every messaging platform but Matrix, and enabling search for the research assistant changes only its own config. An in-cluster service that reaches the internet for its callers counts as an external channel (§3) | 2026-12-01 |
 
 ## 12. Open questions
 
