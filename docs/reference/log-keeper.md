@@ -71,7 +71,7 @@ kubectl -n familiar-system exec deploy/log-keeper -- sh -c 'cat /archive/familia
 |---|---|---|
 | `log_keeper_last_poll_timestamp_seconds` | | When the pod list was last read |
 | `log_keeper_followed_containers` | | Containers being followed now |
-| `log_keeper_lines_total` | `namespace` | Lines kept since start |
+| `log_keeper_lines_total` | `source_namespace` | Lines kept since start |
 | `log_keeper_errors_total` | | Failed polls, streams and writes |
 | `log_keeper_archive_free_bytes`, `log_keeper_archive_size_bytes` | | The archive volume's free space and size |
 
