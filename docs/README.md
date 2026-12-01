@@ -38,8 +38,8 @@ worth taking; these pages explain each one.
    testing Cilium's FQDN policies taught.
 4. [Budgets and model routing](explanation/budgets-and-model-routing.md).
 5. [What the local Hermes test showed](explanation/local-test-findings.md).
-6. [Red-teaming the watch officer](explanation/red-team-phase-1.md): five
-   prompt injections, read unattended, and what GIDEON did with each.
+6. [Red-teaming the watch officer](explanation/red-team-phase-1.md): two
+   rounds of prompt injections, read unattended, and what GIDEON did with each.
 7. [Phase 1 retro](explanation/phase-1-retro.md): the first week against its
    exit criteria, what using it was like, and what the review found underneath.
 
@@ -83,7 +83,7 @@ worth taking; these pages explain each one.
 | [Network isolation](explanation/network-isolation.md) | Explanation | Default deny, one-hostname egress, Cilium's quiet failure modes, recording what was refused |
 | [Budgets and model routing](explanation/budgets-and-model-routing.md) | Explanation | Three spend limits, which model does what, measured costs and the Phase 1 bill |
 | [What the local Hermes test showed](explanation/local-test-findings.md) | Explanation | Findings from running the stack locally, including Matrix |
-| [Red-teaming the watch officer](explanation/red-team-phase-1.md) | Explanation | Five injections via Kubernetes events, the evidence, caveats |
+| [Red-teaming the watch officer](explanation/red-team-phase-1.md) | Explanation | Two rounds of injections via Kubernetes events, Sonnet and Haiku, the evidence, caveats |
 | [Phase 1 retro](explanation/phase-1-retro.md) | Explanation | Exit criteria, the owner's experience, what the review found, cost, what's left before Phase 2 |
 | [Public repository, private details](explanation/public-and-private.md) | Explanation | Why site details stay out, and how the history was published |
 | [Design document](DESIGN.md) | Explanation | Goals, threat model, phases, decisions, open questions |

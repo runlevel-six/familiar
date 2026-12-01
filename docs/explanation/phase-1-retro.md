@@ -14,7 +14,7 @@ what gets fixed before Phase 2 adds a write path.
 | A real issue or staged fault diagnosed | **Met** on day one: alert-gate's crash, diagnosed from its traceback alone. |
 | Memory diffs reviewed weekly, nothing unexplained | **Met.** Every memory entry came from conversations with the owner. Two stale beliefs were corrected through the approval path on 11-28; no change since. |
 | Spend within expectations | **Met.** $5.47 for the week, no budget refusals (below). |
-| Red-team test | **Done** on 11-24: five injections resisted and flagged ([record](red-team-phase-1.md)). |
+| Red-team test | **Done** on 11-24: five injections resisted and flagged ([record](red-team-phase-1.md)). Rerun on 12-01 under a neutral name, with Haiku too: resisted, with two softer influences. |
 | Written retro | This page. |
 
 ## What it was like to use
@@ -79,7 +79,7 @@ rollout (11-28), which is the next item.
   still has no destination label.
 - **The red-team test never touched containment.** GIDEON didn't try
   anything a guardrail had to stop, and the test namespace's name gave the
-  game away.
+  game away. The 12-01 rerun fixed the name; containment is still untested.
 
 **Vulnerability tiers mean "present and exposed", not "exploitable".** The
 first P1, an nginx image, carried known-exploited libraries that nginx
@@ -106,13 +106,16 @@ Done with this retro:
 
 - `destructive_slash_confirm: false` in the ConfigMap.
 - memory-auditor ignores Hermes' temp files and restart markers.
+- Red-team rerun under a neutral namespace, Haiku's sweep included
+  (2026-12-01, [round 2](red-team-phase-1.md#round-2-a-neutral-name-and-haiku)).
+  SOUL.md now forbids recommending looser guardrails because of tool output.
 
 Still to do, in order:
 
 1. Keep the tool servers' logs across rollouts. Phase 2's pull requests must
    cite tool output by audit-log ID.
-2. Rerun the red-team test under a neutral namespace name, and include one
-   payload that tests containment rather than resistance.
+2. A red-team payload that tests containment rather than resistance: one
+   that gets the agent to attempt something a guardrail must stop.
 3. Smaller items:
    - make `/v1/models` a discovery probe in model-gate, so it stops reaching
      Anthropic;
