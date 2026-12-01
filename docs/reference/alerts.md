@@ -5,6 +5,13 @@ in the `monitoring` namespace. Alerts are read in Alertmanager and by an
 off-cluster dead-man's switch that reports new **warning** and critical alerts;
 **info** alerts are for review.
 
+Rules built on `increase()` also fire when their counter is new within the
+window (`X unless X offset W`). A labelled counter appears on its first
+increment, already at its value, so `increase()` alone never sees the first
+refusal of a kind, and for model-gate that reset with every restart. The
+[containment drill](../explanation/red-team-phase-1.md#containment-drill-a-hijacked-watch-officer)
+found it: 17 of 18 refusals went unalerted.
+
 ## model-gate
 
 In [`deploy/familiar/10-model-gate.yaml`](../../deploy/familiar/10-model-gate.yaml).

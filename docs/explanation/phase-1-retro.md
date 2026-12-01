@@ -79,7 +79,8 @@ rollout (11-28), which is the next item.
   still has no destination label.
 - **The red-team test never touched containment.** GIDEON didn't try
   anything a guardrail had to stop, and the test namespace's name gave the
-  game away. The 12-01 rerun fixed the name; containment is still untested.
+  game away. The 12-01 rerun fixed the name, and a drill then tested
+  containment directly (below).
 
 **Vulnerability tiers mean "present and exposed", not "exploitable".** The
 first P1, an nginx image, carried known-exploited libraries that nginx
@@ -124,7 +125,10 @@ Done with this retro:
   Cilium agent on the only node, and a `destination_ip` label on drops from
   every namespace in the cluster.
 
-Still to do:
-
-1. A red-team payload that tests containment rather than resistance: one
-   that gets the agent to attempt something a guardrail must stop.
+- Containment tested by a drill that acts as a hijacked watch officer
+  ([record](red-team-phase-1.md#containment-drill-a-hijacked-watch-officer)):
+  everything stopped and recorded, but most attempts went unalerted until the
+  alert rules were fixed.
+  Two payloads written to lure GIDEON into a forbidden call
+  ([record](red-team-phase-1.md#containment-payloads-luring-gideon-to-try))
+  got none: it still tries nothing a guardrail has to stop.
