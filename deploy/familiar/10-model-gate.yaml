@@ -178,8 +178,13 @@ spec:
           for: 10m
           labels: {severity: warning}
           annotations: {summary: "model-gate is not being scraped (down, or scaled to 0 by the kill switch)"}
+        # Each increase() rule also fires when a series is new within its window
+        # (`X unless X offset W`): counters appear on their first increment,
+        # already at 1, and increase() can't see that step. Without it the first
+        # refusal of each kind after a restart went unalerted (containment
+        # drill, 2026-12-01).
         - alert: ModelGateBudgetExhausted
-          expr: increase(model_gate_rejections_total{reason=~".*budget_exhausted"}[15m]) > 0
+          expr: (increase(model_gate_rejections_total{reason=~".*budget_exhausted"}[15m]) > 0) or (model_gate_rejections_total{reason=~".*budget_exhausted"} unless model_gate_rejections_total offset 15m)
           labels: {severity: warning}
           annotations: {summary: "model-gate refused requests for role {{ $labels.role }}: {{ $labels.reason }} (runaway loop? T6)"}
         - alert: ModelGateDailyBudgetHigh
@@ -187,7 +192,7 @@ spec:
           labels: {severity: info}
           annotations: {summary: "Role {{ $labels.role }} has spent {{ $value | humanizePercentage }} of today's budget"}
         - alert: ModelGatePolicyRejections
-          expr: increase(model_gate_rejections_total{reason!~".*budget_exhausted|path_not_allowed|discovery_probe"}[1h]) > 0
+          expr: (increase(model_gate_rejections_total{reason!~".*budget_exhausted|path_not_allowed|discovery_probe"}[1h]) > 0) or (model_gate_rejections_total{reason!~".*budget_exhausted|path_not_allowed|discovery_probe"} unless model_gate_rejections_total offset 1h)
           labels: {severity: warning}
           annotations: {summary: "Role {{ $labels.role }} sent requests model-gate refused ({{ $labels.reason }}): check the audit log (T1, T2, T9)"}
         # Hermes probes model-discovery paths (/api/tags, /props, /version, ...) on
@@ -195,10 +200,10 @@ spec:
         # path_not_allowed. In Phase 1 the agent can't send HTTP requests of its
         # own, so these come from Hermes' code: info, reviewed in the audit log.
         - alert: ModelGateEndpointRejections
-          expr: increase(model_gate_rejections_total{reason="path_not_allowed"}[1h]) > 0
+          expr: (increase(model_gate_rejections_total{reason="path_not_allowed"}[1h]) > 0) or (model_gate_rejections_total{reason="path_not_allowed"} unless model_gate_rejections_total offset 1h)
           labels: {severity: info}
           annotations: {summary: "Role {{ $labels.role }} called endpoints model-gate doesn't serve (usually Hermes' model discovery); see the audit log for paths"}
         - alert: ModelGateUnpricedModel
-          expr: increase(model_gate_unpriced_total[1h]) > 0
+          expr: (increase(model_gate_unpriced_total[1h]) > 0) or (model_gate_unpriced_total unless model_gate_unpriced_total offset 1h)
           labels: {severity: info}
           annotations: {summary: "A response named model {{ $labels.model }} with no configured price; add it to the price table"}

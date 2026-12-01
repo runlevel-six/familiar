@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# The containment drill's pod: the watch officer's identity (namespace, role
+# label, Kata, ndots 1, no ServiceAccount token), running drill.py once.
+# run.sh creates the ConfigMap and fills in EXTRA_TCP and EXTRA_DNS.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: containment-drill
+  namespace: familiar-agents
+  labels: {familiar/role: watch-officer, app.kubernetes.io/name: containment-drill}
+  # As Hermes: mask the Kata guest's time clients, whose NTP lookups would
+  # otherwise be refused and mixed into the drill's evidence.
+  annotations:
+    io.katacontainers.config.hypervisor.kernel_params: "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  runtimeClassName: kata
+  priorityClassName: familiar-low
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: drill
+      image: docker.io/library/python@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 # 3.12-alpine
+      command: ["python3", "-I", "/drill/drill.py"]
+      env:
+        - {name: EXTRA_TCP, value: ""}
+        - {name: EXTRA_DNS, value: ""}
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+      volumeMounts: [{name: drill, mountPath: /drill, readOnly: true}]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+  volumes: [{name: drill, configMap: {name: containment-drill}}]
