@@ -115,7 +115,7 @@ class KeeperTest(unittest.TestCase):
     def test_metrics(self):
         lk.stats["lines"] = {"familiar-tools": 3}
         m = lk.metrics().decode()
-        self.assertIn('log_keeper_lines_total{namespace="familiar-tools"} 3', m)
+        self.assertIn('log_keeper_lines_total{source_namespace="familiar-tools"} 3', m)
         self.assertIn("log_keeper_archive_free_bytes", m)
 
 

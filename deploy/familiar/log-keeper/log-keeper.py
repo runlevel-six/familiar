@@ -238,7 +238,8 @@ def metrics():
             "# TYPE log_keeper_lines_total counter",
         ]
     for ns, _ in targets():
-        out.append(f'log_keeper_lines_total{{namespace="{ns}"}} {lines.get(ns, 0)}')
+        # Not "namespace": Prometheus's target label would rename it.
+        out.append(f'log_keeper_lines_total{{source_namespace="{ns}"}} {lines.get(ns, 0)}')
     try:
         st = os.statvfs(ARCHIVE)
         out += [
