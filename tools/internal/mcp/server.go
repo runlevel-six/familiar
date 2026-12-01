@@ -18,7 +18,9 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +40,10 @@ const (
 	ModernVersion = "2026-07-28"
 	metaVersion   = "io.modelcontextprotocol/protocolVersion"
 	metaClient    = "io.modelcontextprotocol/clientInfo"
-	metaServer    = "io.modelcontextprotocol/serverInfo"
+	// The ID of a call's audit line, returned in the result's _meta, so a report
+	// can cite exactly which call its evidence came from (Phase 2 PRs, §4.1).
+	metaAuditID = "familiar/audit-id"
+	metaServer  = "io.modelcontextprotocol/serverInfo"
 
 	codeParse          = -32700
 	codeInvalidRequest = -32600
@@ -342,9 +347,18 @@ func (s *Server) dispatch(ctx context.Context, r *http.Request, req rpcRequest, 
 }
 
 func (s *Server) call(ctx context.Context, r *http.Request, p commonParams, version string) (any, *rpcError) {
+	id := newCallID()
+	res, rerr := s.callTool(ctx, r, p, version, id)
+	if m, ok := res.(map[string]any); ok {
+		m["_meta"] = map[string]any{metaAuditID: id}
+	}
+	return res, rerr
+}
+
+func (s *Server) callTool(ctx context.Context, r *http.Request, p commonParams, version, id string) (any, *rpcError) {
 	t := s.byName[p.Name]
 	if t == nil {
-		s.Log.Warn("tool_call", "tool", redact.String(p.Name, redact.Options{MaxString: 128}), "remote", r.RemoteAddr,
+		s.Log.Warn("tool_call", "id", id, "tool", redact.String(p.Name, redact.Options{MaxString: 128}), "remote", r.RemoteAddr,
 			"protocol", version, "outcome", "unknown_tool")
 		return nil, &rpcError{Code: codeInvalidParams, Message: "Unknown tool: " + redact.String(p.Name, redact.Options{MaxString: 128})}
 	}
@@ -357,7 +371,7 @@ func (s *Server) call(ctx context.Context, r *http.Request, p commonParams, vers
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")
 	}
-	audit := []any{"tool", t.Name, "args", redact.String(string(args), redact.Options{MaxString: 500}),
+	audit := []any{"id", id, "tool", t.Name, "args", redact.String(string(args), redact.Options{MaxString: 500}),
 		"client", redact.String(client, redact.Options{MaxString: 200}), "remote", r.RemoteAddr, "protocol", version}
 
 	if !s.bucket.take() {
@@ -393,6 +407,13 @@ func (s *Server) call(ctx context.Context, r *http.Request, p commonParams, vers
 		"structuredContent": clean,
 		"isError":           false,
 	}, nil
+}
+
+// newCallID returns 16 hex characters, the same shape as model-gate's IDs.
+func newCallID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func toolErrorResult(msg string) map[string]any {

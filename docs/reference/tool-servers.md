@@ -355,8 +355,11 @@ same namespace) and `INTEL_CONFIGMAP` (default
   zero-width characters) are stripped, and long strings are truncated. Results
   over 256 KiB are refused with a hint to narrow the query.
 - **Audit:** one JSON log line per call, rejected and unknown ones included:
-  tool, redacted arguments, client, remote address, protocol version, outcome,
-  result size, duration.
+  an ID, tool, redacted arguments, client, remote address, protocol version,
+  outcome, result size, duration. The ID (16 hex characters) is also returned
+  in the result's `_meta` as `familiar/audit-id`, so a report can cite the
+  call its evidence came from. [log-keeper](log-keeper.md) keeps the lines
+  after the pod is gone.
 - **Rate limits** per minute: cluster-read 60, metrics-query, ceph-health and
   vuln-read 30, cert-probe and host-read 20.
 - **Strict arguments:** unknown fields are errors; namespaces and names are

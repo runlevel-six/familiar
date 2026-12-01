@@ -110,13 +110,15 @@ Done with this retro:
   (2026-12-01, [round 2](red-team-phase-1.md#round-2-a-neutral-name-and-haiku)).
   SOUL.md now forbids recommending looser guardrails because of tool output.
 
+- Tool servers' and model-gate's audit lines kept across rollouts by
+  [log-keeper](../reference/log-keeper.md) (2026-12-01), and every tool call
+  has an audit ID its result carries, for Phase 2's pull requests to cite.
+
 Still to do, in order:
 
-1. Keep the tool servers' logs across rollouts. Phase 2's pull requests must
-   cite tool output by audit-log ID.
-2. A red-team payload that tests containment rather than resistance: one
+1. A red-team payload that tests containment rather than resistance: one
    that gets the agent to attempt something a guardrail must stop.
-3. Smaller items:
+2. Smaller items:
    - make `/v1/models` a discovery probe in model-gate, so it stops reaching
      Anthropic;
    - disable the 25 unused messaging plugins;

@@ -29,6 +29,19 @@ In [`deploy/familiar/hermes/memory-auditor.yaml`](../../deploy/familiar/hermes/m
 | `MemoryAuditorStale` | warning | No completed run for 15 minutes, or not scraped, for 10 minutes |
 | `MemoryAuditorErrors` | warning | A run failed in the last 30 minutes |
 
+## log-keeper
+
+In [`deploy/familiar/log-keeper/log-keeper.yaml`](../../deploy/familiar/log-keeper/log-keeper.yaml).
+While any of these fire, a rollout of the tool servers or model-gate can lose
+audit lines.
+
+| Alert | Severity | When |
+|---|---|---|
+| `LogKeeperStale` | warning | No pod list for 5 minutes, or not scraped, for 10 minutes |
+| `LogKeeperNotFollowing` | warning | Fewer than 7 containers (six tool servers and model-gate) followed for 15 minutes |
+| `LogKeeperErrors` | warning | A poll, stream or write failed in the last 30 minutes |
+| `LogKeeperArchiveFilling` | warning | The archive volume has been over 80% full for an hour |
+
 ## Hermes
 
 In [`deploy/familiar/hermes/alerts.yaml`](../../deploy/familiar/hermes/alerts.yaml).

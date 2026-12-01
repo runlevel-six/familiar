@@ -55,8 +55,9 @@ worth taking; these pages explain each one.
 ### Change the code
 
 1. [model-gate reference](reference/model-gate.md),
-   [tool servers reference](reference/tool-servers.md) and
-   [memory-auditor reference](reference/memory-auditor.md).
+   [tool servers reference](reference/tool-servers.md),
+   [memory-auditor reference](reference/memory-auditor.md) and
+   [log-keeper reference](reference/log-keeper.md).
 2. [Build and publish the images](how-to/build-and-publish-images.md).
 3. [Keep site details out of the repository](how-to/keep-site-details-private.md).
 4. [Design document](DESIGN.md): goals, threat model, the phased plan, and the
@@ -76,6 +77,7 @@ worth taking; these pages explain each one.
 | [model-gate](reference/model-gate.md) | Reference | Flags, configuration, every check, headers, metering, audit log, metrics |
 | [Tool servers](reference/tool-servers.md) | Reference | Every tool and parameter, metrics-query's templates, environment, guardrails, protocol |
 | [memory-auditor](reference/memory-auditor.md) | Reference | Settings, what it records and skips, metrics |
+| [log-keeper](reference/log-keeper.md) | Reference | What it keeps and where, settings, access, reading the archive, metrics |
 | [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |
 | [Alerts](reference/alerts.md) | Reference | Every alert rule and what it means |
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |

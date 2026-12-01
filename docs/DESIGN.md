@@ -119,7 +119,7 @@ Assume the agent can become adversarial at any time, through prompt injection, m
 
 ### 4.2 Namespaces and RBAC boundaries
 
-- `familiar-system`: model-gate. (memory-auditor moved to `familiar-agents`, see §4.1.) Agent has no network or API access here except model-gate's port.
+- `familiar-system`: model-gate and log-keeper (D32). (memory-auditor moved to `familiar-agents`, see §4.1.) Agent has no network or API access here except model-gate's port.
 - `familiar-agents`: Hermes instances. No ServiceAccount tokens mounted.
 - `familiar-tools`: tool servers.
 - `familiar-host`: `host-read` only, because it needs the host's PID namespace (Pod Security `privileged`, warn `restricted`; the pod itself is non-root with no capabilities). Added 2026-11-26.
@@ -493,6 +493,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D29 | GIDEON will later do design-assistant and coding work, as Jase does now with Claude Code on the custom projects hosted here (Jase, 2026-11-28), once Phases 2 and 4 have given it the access (§9.4). It uses **Opus** whenever it is on Anthropic's API. It is a separate role: its own model-gate role, key and budget (the watch officer's budget and model allowlist stay as they are, so design work can't use up the watch), and its own Hermes profile, SOUL and memory. Not before M2 and M4 | 2026-11-28 |
 | D30 | GitHub reach for GIDEON (Jase, 2026-11-28): by default only Jase's own account; beyond it, only a named list of repositories in another org that he works in often (the list is site detail, kept in the private overlay and in GIDEON's memory). Any other repository needs his permission each time. Recorded now in GIDEON's memory as a preference; when Phase 2's forge broker gives repository access, the token's scope enforces the same list (D22: the prompt says what GIDEON may do, the structure makes sure). Employer context stays in memory only as far as it explains those repositories | 2026-11-28 |
 | D31 | Phase 1 closed (Jase, 2026-12-01): every exit criterion met over the 2026-11-23 to 11-30 run ([retro](explanation/phase-1-retro.md)). GIDEON stays on as the read-only watch officer. Before Phase 2 opens: tool-server logs kept across rollouts (Phase 2's PRs cite them by audit-log ID) and the red-team test rerun under a neutral namespace with a containment payload. A setting Hermes saves from a chat command lives in the ConfigMap, since `seed-config` overwrites `config.yaml` at every start | 2026-12-01 |
+| D32 | Audit lines kept across rollouts by **log-keeper** (2026-12-01): a stdlib Python pod in `familiar-system` follows every container in `familiar-tools`, `familiar-host` and model-gate through the API (`pods/log`, read-only Roles in those namespaces only) and appends each line unchanged to dated files on its own PVC, 400 days. Chosen over a file and PVC per server (the servers that handle untrusted data stay without writable storage, and model-gate is covered too) and over a cluster log stack (a cluster-wide component with host access, for seven containers). Known gap: a pod deleted while log-keeper is down loses its last lines; `LogKeeperStale` warns. Each tool call also gets a 16-hex audit ID, logged and returned in the result's `_meta` (`familiar/audit-id`), so Phase 2's PRs can cite the calls their evidence came from | 2026-12-01 |
 
 ## 12. Open questions
 
