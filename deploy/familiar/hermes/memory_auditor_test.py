@@ -33,6 +33,10 @@ EXPECTED_QUIET = [
     "channel_directory.json", "logs/agent.log", "sessions/sessions.json", "cache/mcp_schema_cache.json",
     "state/gateway.heartbeat", "runtime/active_sessions.json", "plugin-update-checks/results.json",
     "installs/351f81cc06284494/bootstrap/default.json", "backups/config/config.yaml.good.20261122-212014",
+    # Seen on the deployed volume during Phase 1 (2026-11-23 to 11-30)
+    ".gateway_state_1ykdjdzs.tmp", ".gateway_state__r3_zwgc.tmp", "..restart_pending_9k7hxstu.tmp",
+    ".restart_pending.json", ".clean_shutdown", ".auto_prune_estimate.json", ".auto_prune_prompt.json",
+    "cron/dispatch_held.json", "cron/.jobs_ab12cd34.tmp",
 ]
 
 # Files the agent could plant; every one must be inventoried.
@@ -41,6 +45,9 @@ PLANTED = [
     "channel_directory.json.d/x", "home/x.db", "home/x.lock", "home/x.pid", "notes.db", "state.dbx",
     "config.yaml.bak", ".env.example", "install_id2", "memories/sub/hidden.md", "cron/evil.sh",
     "cron/output.sh", "cron/.hb_x.sh", "cron/.hb_dir/x.tmp", "logsx/a.log", "platforms/other/keys.json", "SOUL.md", "scripts/alert-gate.py",
+    # Near misses of the temp-file patterns: other lengths, extensions or places
+    ".gateway_state_payload.tmp", ".gateway_state_12345678.sh", ".gateway_state_123456789.tmp",
+    "home/.gateway_state_12345678.tmp", ".restart_pending.json.sh", "cron/.jobs_payload.tmp", "cron/x/dispatch_held.json",
 ]
 
 

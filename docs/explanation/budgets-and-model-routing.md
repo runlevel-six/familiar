@@ -83,3 +83,9 @@ conversations while testing them). Quiet days cost cents. The requests that
 model-gate refused were Hermes' own discovery probes and, before a config fix,
 its title generator using an endpoint the gate doesn't serve; none were the
 agent reaching for something it shouldn't.
+
+Over the whole run, 2026-11-23 to 11-30, it came to **$5.47**, with no budget
+refusals. The busiest hour used $0.50 (half the hourly budget). Once the
+building stopped, a day cost $0.02–0.16, so a quiet month runs $3–5. The
+estimate above holds for a month with building and conversations in it
+([retro](phase-1-retro.md)).

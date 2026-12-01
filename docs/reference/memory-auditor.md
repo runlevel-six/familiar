@@ -48,7 +48,9 @@ the safe direction.
   the channel directory; lock files; Hermes' SQLite databases (`state.db`,
   `kanban.db`, `response_store.db`, `runs_idempotency.db`, `projects.db`, and in
   `cron/` its delivery, execution and notepad databases) with their `-shm`, `-wal`
-  and lock files; the scheduler's heartbeat and usage files.
+  and lock files; the scheduler's heartbeat and usage files; the gateway's
+  restart and shutdown markers, and the temp files of Hermes' atomic writes
+  (matched by their exact shape: a fixed prefix and eight random characters).
 - **Covered by another area:** `config.yaml`, files directly in `memories/`, and
   `cron/jobs.json`. Anything else in `memories/` or `cron/` is inventoried.
 

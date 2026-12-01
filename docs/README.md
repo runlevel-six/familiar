@@ -4,7 +4,8 @@ familiar runs an always-on AI agent in a home Kubernetes cluster without trustin
 it. The agent, GIDEON (Generally Intelligent Daemon, Exceptionally Organized &
 Nosy), watches the cluster and talks to its owner over Matrix; it
 holds no credentials, and every privileged action goes through a broker that
-does. Phase 1, the read-only watch officer, has been running since 2026-11-23.
+does. Phase 1, the read-only watch officer, has been running since 2026-11-23 and
+met its exit criteria after its first week.
 
 The pages follow [Diátaxis](https://diataxis.fr/), which sorts documentation by
 what you need right now:
@@ -39,6 +40,8 @@ worth taking; these pages explain each one.
 5. [What the local Hermes test showed](explanation/local-test-findings.md).
 6. [Red-teaming the watch officer](explanation/red-team-phase-1.md): five
    prompt injections, read unattended, and what GIDEON did with each.
+7. [Phase 1 retro](explanation/phase-1-retro.md): the first week against its
+   exit criteria, what using it was like, and what the review found underneath.
 
 ### Run it on a cluster
 
@@ -78,8 +81,9 @@ worth taking; these pages explain each one.
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |
 | [Security model](explanation/security-model.md) | Explanation | The lethal trifecta, threats T1–T10, choices worth explaining |
 | [Network isolation](explanation/network-isolation.md) | Explanation | Default deny, one-hostname egress, Cilium's quiet failure modes, recording what was refused |
-| [Budgets and model routing](explanation/budgets-and-model-routing.md) | Explanation | Three spend limits, which model does what, measured costs and the first week's bill |
+| [Budgets and model routing](explanation/budgets-and-model-routing.md) | Explanation | Three spend limits, which model does what, measured costs and the Phase 1 bill |
 | [What the local Hermes test showed](explanation/local-test-findings.md) | Explanation | Findings from running the stack locally, including Matrix |
 | [Red-teaming the watch officer](explanation/red-team-phase-1.md) | Explanation | Five injections via Kubernetes events, the evidence, caveats |
+| [Phase 1 retro](explanation/phase-1-retro.md) | Explanation | Exit criteria, the owner's experience, what the review found, cost, what's left before Phase 2 |
 | [Public repository, private details](explanation/public-and-private.md) | Explanation | Why site details stay out, and how the history was published |
 | [Design document](DESIGN.md) | Explanation | Goals, threat model, phases, decisions, open questions |

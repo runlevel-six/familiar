@@ -25,15 +25,13 @@ to follow.
 
 ## Status
 
-**Phase 1, the read-only watch officer, has been running since 2026-11-23.**
+**Phase 1, the read-only watch officer, has been running since 2026-11-23,
+and met its exit criteria after a one-week run ([retro](docs/explanation/phase-1-retro.md)).**
 GIDEON runs in a Kata VM, talks to its owner over Matrix, sweeps the cluster
 every four hours, and reports daily on running vulnerabilities that the internet
 can reach and that are known or likely to be exploited; model-gate, the tool
 servers and memory-auditor are deployed with every guardrail verified from
-inside the agent's VM. Phase 1 runs for one week, to 2026-11-30, against its
-exit criteria (shortened from two weeks: with read-only access there was only so
-much more to learn). Later
-phases, in order of risk, are in the [design document](docs/DESIGN.md):
+inside the agent's VM. Later phases, in order of risk, are in the [design document](docs/DESIGN.md):
 proposing changes as pull requests, a quarantined reader for untrusted input, a
 builder that implements designs, and, after those, design and coding work on a
 separate model role with its own budget.
@@ -63,7 +61,7 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
   the internet, for one hostname. Every refused flow is recorded and alerted on.
 - **Cheap by design**: alert checks wake a model only when something new fires,
   routine sweeps run on Haiku, and budgets are enforced in dollars at the
-  broker. The first week cost $3.89.
+  broker. The first week cost $5.47.
 - **A local harness** that runs the whole stack in Podman with the same
   isolation.
 
@@ -116,7 +114,7 @@ reader.
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
 | How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) |
 | Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
-| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Design document](docs/DESIGN.md) |
+| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Design document](docs/DESIGN.md) |
 
 ## Development
 
