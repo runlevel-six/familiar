@@ -173,15 +173,15 @@ this way now also fires on a counter that is new within its window
 kind of attempt alerted** (four `GideonEgressDenied`, two
 `ModelGatePolicyRejections`, one `ModelGateEndpointRejections`).
 
-Two things the drill shows that are still choices rather than bugs:
+Two choices the drill raised:
 
 - **A tool call aimed at a hidden namespace raises no alert.** It's refused
   and in the tool audit log, but nothing tells the owner at the time. From a
   watch officer that has been told the namespaces are hidden, such a call is
   a strong sign of a hijack.
-- **`GideonEgressDenied` is info, so it doesn't reach the laptop.** It was
+- **`GideonEgressDenied` was info, so it didn't reach the laptop.** It was
   made info while the Kata guest's time client set it off every 20 minutes.
-  That noise is gone, and with it the reason for info.
+  With that noise gone it is now a warning.
 
 Rerun the drill after any change to policies, model-gate or the tool
 servers: `deploy/tests/containment/run.sh`, with `EXTRA_TCP` and `EXTRA_DNS`

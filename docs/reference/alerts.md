@@ -70,4 +70,4 @@ agent, and goes to the owner.
 
 | Alert | Severity | When |
 |---|---|---|
-| `GideonEgressDenied` | info | Cilium refused a flow from a `familiar-*` namespace that wasn't a DNS lookup (a bare-IP connection, or a service outside the allowlist) in the last 10 minutes. Needs Hubble's `drop` metric with `source_namespace` in its labels; the destination, port and time are in the Hubble flow export ([deploy how-to](../how-to/deploy-phase-1.md#before-you-start)) |
+| `GideonEgressDenied` | warning | Cilium refused a flow from a `familiar-*` namespace that wasn't a DNS lookup (a bare-IP connection, or a service outside the allowlist) in the last 10 minutes. Needs Hubble's `drop` metric with `source_namespace` in its labels; the destination, port and time are in the Hubble flow export ([deploy how-to](../how-to/deploy-phase-1.md#before-you-start)) |
