@@ -74,6 +74,12 @@ approvals:
   cron_mode: deny
   single_query_mode: deny
   unattended_mode: deny
+  # No confirmation for /reset and the other destructive slash commands. The
+  # owner chose "always" in Matrix, but Hermes saves that choice into this
+  # file, which seed-config overwrites from the ConfigMap at every start, so it
+  # never lasted past a restart (Phase 1 retro). Only the owner can send
+  # commands (MATRIX_ALLOWED_USERS).
+  destructive_slash_confirm: false
 
 memory:
   write_approval: true

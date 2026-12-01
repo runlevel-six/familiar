@@ -62,13 +62,18 @@ NOISY = (
     "pending_messages/", ".local/", "gateway/", "kanban/", "plugin-update-checks/", "installs/", "backups/",
     "gateway-starts.log", "gateway.lock", "gateway.pid", "gateway.sock", "gateway_state.json",
     "spawn-ledger.json", "spawn-ledger.json.lock", "channel_directory.json", ".install_id.lock", ".mcp-discovery.lock",
+    # Gateway restart and housekeeping markers, and the temp files of Hermes'
+    # atomic writes (tempfile: exactly 8 random characters). Seen in Phase 1:
+    # they made GideonControlStateChanged fire about 60 times in a week.
+    ".gateway_state_????????.tmp", "..restart_pending_????????.tmp", ".restart_pending.json", ".clean_shutdown",
+    ".auto_prune_estimate.json", ".auto_prune_prompt.json",
     # SQLite databases and their side files, top level only
     *(f"{db}{suffix}" for db in ("state.db", "kanban.db", "response_store.db", "runs_idempotency.db", "projects.db")
       for suffix in ("", "-shm", "-wal", "-journal", ".*.lock")),
     # cron/: the scheduler's own state (jobs.json is the cron area)
     "cron/output/", "cron/admissions/", "cron/.fire-*.lock", "cron/.jobs.lock", "cron/.tick.lock",
     "cron/ticker_heartbeat", "cron/ticker_last_success", "cron/usage_audit.jsonl", "cron/.hb_*.tmp",
-    "cron/alert-gate-state.json", "cron/alert-gate-test-state.json",
+    "cron/alert-gate-state.json", "cron/alert-gate-test-state.json", "cron/dispatch_held.json", "cron/.jobs_????????.tmp",
     *(f"cron/{db}{suffix}" for db in ("deliveries.db", "executions.db", "notepad.db")
       for suffix in ("", "-shm", "-wal", "-journal")),
 )
