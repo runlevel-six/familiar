@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+# log-keeper (design §4.1, D32): keeps the tool servers' and model-gate's audit
+# lines across rollouts, which the kubelet deletes with each pod. Code and
+# behaviour: log-keeper.py.
+#
+# It reads logs through the API (pods/log, read-only) in the namespaces it
+# keeps, and nothing else; it has no other egress, and the agent can't reach
+# it (default deny, and the familiar-* namespaces are hidden from the tools).
+# A pod deleted while log-keeper is down loses its last lines: LogKeeperStale
+# covers that window.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: log-keeper, namespace: familiar-system}
+automountServiceAccountToken: false
+---
+# Read-only, per namespace. RBAC can't limit pods/log to some pods, so in
+# familiar-system the label selector in TARGETS (model-gate) is enforced by the
+# code, not here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: log-keeper, namespace: familiar-tools}
+rules: [{apiGroups: [""], resources: [pods, pods/log], verbs: [get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: log-keeper, namespace: familiar-tools}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-keeper}
+subjects: [{kind: ServiceAccount, name: log-keeper, namespace: familiar-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: log-keeper, namespace: familiar-host}
+rules: [{apiGroups: [""], resources: [pods, pods/log], verbs: [get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: log-keeper, namespace: familiar-host}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-keeper}
+subjects: [{kind: ServiceAccount, name: log-keeper, namespace: familiar-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: log-keeper, namespace: familiar-system}
+rules: [{apiGroups: [""], resources: [pods, pods/log], verbs: [get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: log-keeper, namespace: familiar-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-keeper}
+subjects: [{kind: ServiceAccount, name: log-keeper, namespace: familiar-system}]
+---
+# A few hundred lines a day, well under 100 MB a year at the default
+# retention (400 days). Backed up with the other PVCs (host Kopia, §7).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: log-archive, namespace: familiar-system}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-keeper
+  namespace: familiar-system
+  labels: {app.kubernetes.io/name: log-keeper, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: log-keeper}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: log-keeper, app.kubernetes.io/part-of: familiar}
+    spec:
+      serviceAccountName: log-keeper
+      automountServiceAccountToken: true # needs its own token for the API
+      enableServiceLinks: false
+      priorityClassName: familiar-low
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: log-keeper
+          image: docker.io/library/python@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 # 3.12-alpine
+          command: ["python3", "-I", "/app/log-keeper.py"]
+          env:
+            - {name: TARGETS, value: "familiar-tools,familiar-host,familiar-system:app.kubernetes.io/name=model-gate"}
+            - {name: ARCHIVE, value: /archive}
+            - {name: RETAIN_DAYS, value: "400"}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 30}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 60, failureThreshold: 5}
+          volumeMounts:
+            - {name: archive, mountPath: /archive}
+            - {name: app, mountPath: /app, readOnly: true}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      volumes:
+        - {name: archive, persistentVolumeClaim: {claimName: log-archive}}
+        - {name: app, configMap: {name: log-keeper, defaultMode: 0444}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: log-keeper, namespace: familiar-system, labels: {app.kubernetes.io/name: log-keeper}}
+spec:
+  selector: {app.kubernetes.io/name: log-keeper}
+  ports: [{name: metrics, port: 9100, targetPort: metrics}]
+---
+# The API server and Prometheus's scrape; nothing else (default deny).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: log-keeper, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: log-keeper}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9100", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: log-keeper, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-system]}
+  selector: {matchLabels: {app.kubernetes.io/name: log-keeper}}
+  endpoints: [{port: metrics, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: log-keeper, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.log-keeper
+      rules:
+        # Warning reaches Jase through the laptop dead-man's switch (D17). While
+        # it's down, a rollout loses the old pod's last audit lines.
+        - alert: LogKeeperStale
+          expr: time() - log_keeper_last_poll_timestamp_seconds > 300 or absent(log_keeper_last_poll_timestamp_seconds)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "log-keeper hasn't listed pods in 5 minutes (or isn't being scraped): audit lines from a rollout now would be lost"
+        # Every tool server and model-gate should be followed; fewer means a
+        # stream keeps failing.
+        - alert: LogKeeperNotFollowing
+          expr: log_keeper_followed_containers < 7
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "log-keeper is following {{ $value }} containers, expected 7 (six tool servers and model-gate): see its log"
+        - alert: LogKeeperErrors
+          expr: increase(log_keeper_errors_total[30m]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "log-keeper streams or writes are failing (see its log)"
+        - alert: LogKeeperArchiveFilling
+          expr: log_keeper_archive_free_bytes / log_keeper_archive_size_bytes < 0.2
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "log-keeper's archive volume is over 80% full: lower RETAIN_DAYS or grow the PVC"

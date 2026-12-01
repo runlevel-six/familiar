@@ -14,7 +14,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata: {name: quota, namespace: familiar-system}
 spec:
-  hard: {requests.cpu: 500m, requests.memory: 512Mi, limits.memory: 1Gi, pods: "6", persistentvolumeclaims: "2", requests.storage: 2Gi}
+  hard: {requests.cpu: 500m, requests.memory: 512Mi, limits.memory: 1Gi, pods: "6", persistentvolumeclaims: "3", requests.storage: 3Gi} # model-gate-state and log-archive; one spare so KubeQuotaFullyUsed stays quiet
 ---
 apiVersion: v1
 kind: ResourceQuota

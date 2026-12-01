@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# kubectl apply -k deploy/familiar/log-keeper
+# The ConfigMap name carries a content hash, so changing log-keeper.py rolls
+# the pod. No global `namespace:`: the Roles live in the namespaces they read,
+# and the ServiceMonitor and PrometheusRule in `monitoring`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - log-keeper.yaml
+configMapGenerator:
+  - name: log-keeper
+    namespace: familiar-system
+    files: [log-keeper.py]

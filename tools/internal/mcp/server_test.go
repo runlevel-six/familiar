@@ -268,6 +268,27 @@ func TestToolErrorsAndLimits(t *testing.T) {
 	}
 }
 
+func TestAuditIDInLogAndResult(t *testing.T) {
+	logs := &bytes.Buffer{}
+	s := testServer(logs)
+	ids := map[string]bool{}
+	for _, text := range []string{"hello", "fail"} { // a result and a tool error
+		_, m := do(t, s, call{body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"` + text + `"}}}`})
+		meta, _ := m["result"].(map[string]any)["_meta"].(map[string]any)
+		id, _ := meta[metaAuditID].(string)
+		if len(id) != 16 {
+			t.Fatalf("%s: audit id = %q, want 16 hex characters (%v)", text, id, m)
+		}
+		if !strings.Contains(logs.String(), `"id":"`+id+`"`) {
+			t.Errorf("%s: id %s not in the audit log:\n%s", text, id, logs)
+		}
+		ids[id] = true
+	}
+	if len(ids) != 2 {
+		t.Error("audit ids repeat")
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	s := testServer(&bytes.Buffer{})
 	s.RatePerMinute = 4 // burst 5
