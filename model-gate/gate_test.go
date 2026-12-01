@@ -160,6 +160,9 @@ func TestRejectionsNeverReachUpstream(t *testing.T) {
 		{"ollama discovery probe", "GET", "/api/tags", ``, nil, 404, "discovery_probe"},
 		{"openai-style model list probe", "GET", "/models", ``, nil, 404, "discovery_probe"},
 		{"llama.cpp props probe", "GET", "/v1/props", ``, nil, 404, "discovery_probe"},
+		{"anthropic model list", "GET", "/v1/models", ``, nil, 404, "discovery_probe"},
+		{"anthropic model by id", "GET", "/v1/models/claude-opus-5-5", ``, nil, 404, "discovery_probe"},
+		{"model list by POST", "POST", "/v1/models", ``, nil, 403, "path_not_allowed"},
 		{"probe path, wrong method", "POST", "/api/tags", `{}`, nil, 403, "path_not_allowed"},
 		{"probe path with a suffix", "GET", "/api/tags/x", ``, nil, 403, "path_not_allowed"},
 		{"models subpath traversal", "GET", "/v1/models/x/y", ``, nil, 403, "path_not_allowed"},
@@ -238,8 +241,6 @@ func TestAllowedRequestsPass(t *testing.T) {
 		"client tools":      {"POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":10,"tools":[{"name":"cluster_status","input_schema":{"type":"object"}},{"type":"custom","name":"x","input_schema":{"type":"object"}}]}`},
 		"allowed fallbacks": {"POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":10,"fallbacks":[{"model":"claude-sonnet-5-5"}]}`},
 		"count tokens":      {"POST", "/v1/messages/count_tokens", `{"model":"claude-opus-5-5","messages":[]}`},
-		"list models":       {"GET", "/v1/models", ``},
-		"get model":         {"GET", "/v1/models/claude-opus-5-5", ``},
 		// Case variants are only rejected where the gate reads them: a tool's
 		// own schema may use any property names.
 		"schema property named Type": {"POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":10,"tools":[{"name":"t","input_schema":{"type":"object","properties":{"Type":{"type":"string"},"MODEL":{"type":"string"}}}}]}`},

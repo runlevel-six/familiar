@@ -69,7 +69,7 @@ and carry an `X-Model-Gate: rejected` header.
 
 | Check | On failure |
 |---|---|
-| Endpoint is `POST /v1/messages`, `POST /v1/messages/count_tokens` or `GET /v1/models[/{id}]` | 403 `path_not_allowed`, or 405 for the wrong method. Hermes' model-discovery probes (`GET` of exactly `/models`, `/api/v1/models`, `/api/tags`, `/props`, `/v1/props` or `/version`) get 404 `discovery_probe` instead, answered locally, so they don't count as endpoint rejections |
+| Endpoint is `POST /v1/messages` or `POST /v1/messages/count_tokens` | 403 `path_not_allowed`, or 405 for the wrong method. Hermes' model-discovery probes (`GET` of exactly `/v1/models`, `/v1/models/{id}`, `/models`, `/api/v1/models`, `/api/tags`, `/props`, `/v1/props` or `/version`) get 404 `discovery_probe` instead, answered locally, so they don't count as endpoint rejections |
 | Hourly and daily budget not yet spent (`count_tokens` and `models` are free) | 429 `hourly_budget_exhausted` / `daily_budget_exhausted` |
 | Body within `max_request_bytes` | 413 `request_too_large` |
 | Body is JSON | 400 `invalid_json` |

@@ -25,16 +25,18 @@ import (
 var allowedRoutes = map[string]string{
 	"/v1/messages":              http.MethodPost,
 	"/v1/messages/count_tokens": http.MethodPost,
-	"/v1/models":                http.MethodGet,
 }
 
 // Model-discovery probes Hermes sends to every custom provider, looking for a
 // model list or a local server (Ollama, llama.cpp, LM Studio), even with
 // discover_models off. Answered 404 here and never forwarded, with their own
 // reason so they don't set off the endpoint alert. Exact paths, GET only:
-// anything else unknown is still path_not_allowed.
+// anything else unknown is still path_not_allowed. Anthropic's own model list
+// (/v1/models, /v1/models/{id}) is one too: forwarded, it returned 400 to
+// Hermes several times a day (Phase 1 retro), and the role's models are fixed
+// by this gate's config anyway.
 var discoveryProbes = map[string]bool{
-	"/models": true, "/api/v1/models": true, "/api/tags": true, "/props": true, "/v1/props": true, "/version": true,
+	"/v1/models": true, "/models": true, "/api/v1/models": true, "/api/tags": true, "/props": true, "/v1/props": true, "/version": true,
 }
 
 // Server-side tools that make Anthropic reach the network on the caller's
@@ -311,11 +313,9 @@ func setMaxTokens(body []byte, n int64) ([]byte, error) {
 func checkRoute(req *http.Request) *rejection {
 	path := req.URL.Path
 	method, ok := allowedRoutes[path]
-	if !ok && strings.HasPrefix(path, "/v1/models/") && !strings.Contains(path[len("/v1/models/"):], "/") {
-		method, ok = http.MethodGet, true
-	}
+	modelID := strings.HasPrefix(path, "/v1/models/") && len(path) > len("/v1/models/") && !strings.Contains(path[len("/v1/models/"):], "/")
 	switch {
-	case !ok && req.Method == http.MethodGet && discoveryProbes[path]:
+	case !ok && req.Method == http.MethodGet && (discoveryProbes[path] || modelID):
 		return &rejection{http.StatusNotFound, "discovery_probe", "model-gate: not found: " + path}
 	case !ok:
 		return &rejection{http.StatusForbidden, "path_not_allowed", "model-gate: endpoint not allowed: " + path}

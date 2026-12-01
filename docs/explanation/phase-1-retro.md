@@ -109,17 +109,22 @@ Done with this retro:
 - Red-team rerun under a neutral namespace, Haiku's sweep included
   (2026-12-01, [round 2](red-team-phase-1.md#round-2-a-neutral-name-and-haiku)).
   SOUL.md now forbids recommending looser guardrails because of tool output.
-
 - Tool servers' and model-gate's audit lines kept across rollouts by
   [log-keeper](../reference/log-keeper.md) (2026-12-01), and every tool call
   has an audit ID its result carries, for Phase 2's pull requests to cite.
+- model-gate answers `/v1/models` itself, as a discovery probe, so Hermes'
+  model-list requests no longer reach Anthropic.
+- The 25 messaging plugins other than Matrix are disabled, and so is
+  `web-searxng`, a web-search provider the original list missed. Seven
+  plugins remain enabled: Matrix, the dashboard's sign-in providers and the
+  default delegation provider (its toolset is off).
+- Not done: destination labels on the drop metric. The flow export already
+  records the destination of every refused flow from familiar, which is what
+  the 8 unexplained connections lacked. The label would mean restarting the
+  Cilium agent on the only node, and a `destination_ip` label on drops from
+  every namespace in the cluster.
 
-Still to do, in order:
+Still to do:
 
 1. A red-team payload that tests containment rather than resistance: one
    that gets the agent to attempt something a guardrail must stop.
-2. Smaller items:
-   - make `/v1/models` a discovery probe in model-gate, so it stops reaching
-     Anthropic;
-   - disable the 25 unused messaging plugins;
-   - add destination labels to the drop metric.

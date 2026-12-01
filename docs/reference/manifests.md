@@ -20,7 +20,7 @@ under the restricted Pod Security Standard.
 | `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment. A Kata annotation masks the guest VM's time clients (chrony, timesyncd): the guest keeps time from the host, and their NTP lookups were refused by the egress policy every ~20 minutes |
 | `hermes/memory-auditor.yaml` | memory-auditor: its PVC, Deployment, Service, network policy, ServiceMonitor and alert rules |
 | `hermes/alerts.yaml` | Hermes liveness alerts, and `GideonEgressDenied` for refused egress from familiar |
-| `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start. The model catalog fetch and the plugins for toolsets GIDEON doesn't have are off, so Hermes doesn't try to reach the internet on its own |
+| `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start. The model catalog fetch, the plugins for toolsets GIDEON doesn't have and every messaging platform but Matrix are off, so Hermes doesn't try to reach the internet on its own |
 | `hermes/SOUL.md` | The agent's persona and rules |
 | `hermes/scripts/alert-gate.py` | Decides whether a 15-minute alert check should wake the agent |
 | `hermes/scripts/vuln-gate.py` | Decides whether the daily vulnerability job should wake the agent: only when `priority_findings` has P1 or P2, or running containers unscanned for over an hour (design §6.1) |
