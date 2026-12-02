@@ -351,9 +351,11 @@ var templates = map[string]tmpl{
 			by := `max by (namespace, container) `
 			return strings.Join([]string{
 				`label_replace(` + by + `(max_over_time(` + mem + `[` + w + `])), "check", "memory_peak_bytes", "", "")`,
-				`label_replace(` + by + `(quantile_over_time(0.95, ` + mem + `[` + w + `])), "check", "memory_p95_bytes", "", "")`,
+				// p95s over the merged series: a per-pod p95 of a pod started
+				// minutes ago is mostly start-up and would win the max.
+				`label_replace(quantile_over_time(0.95, (` + by + `(` + mem + `))[` + w + `:5m]), "check", "memory_p95_bytes", "", "")`,
 				`label_replace(` + by + `(max_over_time(` + cpu + `[` + w + `:5m])), "check", "cpu_peak_cores", "", "")`,
-				`label_replace(` + by + `(quantile_over_time(0.95, ` + cpu + `[` + w + `:5m])), "check", "cpu_p95_cores", "", "")`,
+				`label_replace(quantile_over_time(0.95, (` + by + `(` + cpu + `))[` + w + `:5m]), "check", "cpu_p95_cores", "", "")`,
 				`label_replace(` + by + `((time() - min_over_time(timestamp(` + mem + `)[` + w + `:5m])) / 3600), "check", "history_hours", "", "")`,
 			}, " or ")
 		}},

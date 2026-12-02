@@ -45,10 +45,18 @@ site applies it (the author's is in `local/`).
 The packages are public, so the cluster pulls without credentials. Check a new
 digest pulls anonymously before applying.
 
-After a new tool-servers image rolls out, restart Hermes
-(`kubectl -n familiar-agents rollout restart deploy/hermes`). Hermes reads each
-MCP server's tool list once, at start, so until then it keeps the old tools and
-descriptions and can't call new templates.
+Hermes reads each MCP server's tool list once, at start, so after a new
+tool-servers image it must restart too, or it keeps the old tools and
+descriptions and can't call new templates. Stop it before the tool servers
+roll, not after: a running Hermes holds connections to the old tool-server
+pods, and its next packet to a deleted pod's IP is refused by policy and fires
+`GideonEgressDenied` (seen 2026-12-02). So:
+
+```sh
+kubectl -n familiar-agents scale deploy/hermes --replicas=0
+kubectl -n familiar-agents wait --for=delete pod -l app.kubernetes.io/name=hermes --timeout=180s
+kubectl apply -k <overlay>      # sets Hermes back to one replica
+```
 
 ## Check what you ship
 

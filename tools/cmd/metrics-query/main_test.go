@@ -397,4 +397,12 @@ func TestContainerUsagePeak(t *testing.T) {
 	if !strings.Contains(q, "max by (namespace, container)") || strings.Contains(q, "by (namespace, pod") {
 		t.Errorf("peaks must merge pods by container name:\n%s", q)
 	}
+	// p95 is taken over the merged series, never per pod (a new pod's short
+	// history is mostly start-up and would win a max of per-pod p95s).
+	for _, want := range []string{"quantile_over_time(0.95, (max by (namespace, container) (container_memory_working_set_bytes{",
+		"quantile_over_time(0.95, (max by (namespace, container) (rate(container_cpu_usage_seconds_total{"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("p95 not over the merged series, missing %q:\n%s", want, q)
+		}
+	}
 }
