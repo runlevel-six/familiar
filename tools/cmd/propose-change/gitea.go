@@ -181,6 +181,12 @@ func (g *gitea) openPR(ctx context.Context, head, base, title, body string) (*pu
 	return &pr, err
 }
 
+// requestReview asks users to review PR number.
+func (g *gitea) requestReview(ctx context.Context, number int, users []string) error {
+	return g.do(ctx, http.MethodPost, fmt.Sprintf("%s/pulls/%d/requested_reviewers", g.repoPath(), number),
+		map[string][]string{"reviewers": users}, nil)
+}
+
 // pulls lists PRs in state (open, closed, all), newest first, up to limit.
 func (g *gitea) pulls(ctx context.Context, state string, limit int) ([]pullRequest, error) {
 	var out []pullRequest

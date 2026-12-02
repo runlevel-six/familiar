@@ -375,3 +375,26 @@ func TestPortForwardsNameTheirTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerUsagePeak(t *testing.T) {
+	f := &fakeProm{}
+	if _, err := run(t, f, "query_metric", `{"template":"container_usage_peak","window":"7d"}`); err == nil || !strings.Contains(err.Error(), "needs a namespace") {
+		t.Fatalf("no namespace: %v", err)
+	}
+	if len(f.queries) != 0 {
+		t.Fatalf("a refused call reached Prometheus: %v", f.queries)
+	}
+	if _, err := run(t, f, "query_metric", `{"template":"container_usage_peak","namespace":"shop","window":"7d"}`); err != nil {
+		t.Fatal(err)
+	}
+	q := f.queries[0]
+	for _, want := range []string{`namespace="shop"`, `max_over_time(container_memory_working_set_bytes{`, `[7d]`, `[7d:5m]`,
+		`quantile_over_time(0.95, `, `container!~"POD|pause"`, `"check", "memory_peak_bytes"`, `"check", "cpu_p95_cores"`, `"check", "history_hours"`} {
+		if !strings.Contains(q, want) {
+			t.Errorf("query lacks %q:\n%s", want, q)
+		}
+	}
+	if !strings.Contains(q, "max by (namespace, container)") || strings.Contains(q, "by (namespace, pod") {
+		t.Errorf("peaks must merge pods by container name:\n%s", q)
+	}
+}

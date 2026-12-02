@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -176,15 +178,45 @@ func (b *broker) propose(ctx context.Context, in proposal) (any, error) {
 	if err != nil {
 		return nil, wrap(err, "commit")
 	}
-	pr, err := b.g.openPR(ctx, branch, baseBranch, t, prBody(id, in, changes))
+	pr, err := b.g.openPR(ctx, branch, baseBranch, t, prBody(id, in, changes, b.namespaces(ctx, changes)))
 	if err != nil {
 		return nil, wrap(err, "pull request (the branch "+branch+" was pushed)")
 	}
-	return map[string]any{"pull_request": pr.Number, "url": pr.HTMLURL, "branch": branch, "commit": sha,
-		"note": "Jase reviews and merges; nothing changes in the cluster until he applies it."}, nil
+	out := map[string]any{"pull_request": pr.Number, "url": pr.HTMLURL, "branch": branch, "commit": sha,
+		"note": "Jase reviews and merges; nothing changes in the cluster until he applies it.", "review_requested": false}
+	// A failed review request doesn't undo the proposal; say so instead.
+	if err := b.g.requestReview(ctx, pr.Number, []string{b.owner}); err == nil {
+		out["review_requested"] = true
+	}
+	return out, nil
 }
 
-func prBody(id string, in proposal, changes []fileChange) string {
+var kustomizeNSRe = regexp.MustCompile(`(?m)^namespace:\s*["']?([a-z0-9][a-z0-9-]*)["']?\s*$`)
+
+// namespaces maps each changed file's directory to the namespace its
+// kustomization sets. Exported manifests carry no namespace of their own, so
+// applying one without -n would create it in default.
+func (b *broker) namespaces(ctx context.Context, changes []fileChange) map[string]string {
+	out := map[string]string{}
+	for _, c := range changes {
+		dir := path.Dir(c.Path)
+		if _, done := out[dir]; done {
+			continue
+		}
+		out[dir] = ""
+		for _, name := range []string{"kustomization.yaml", "kustomization.yml"} {
+			if f, err := b.g.file(ctx, dir+"/"+name, baseBranch); err == nil {
+				if m := kustomizeNSRe.FindSubmatch(f.Content); m != nil {
+					out[dir] = string(m[1])
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
+func prBody(id string, in proposal, changes []fileChange, nsByDir map[string]string) string {
 	var sb strings.Builder
 	sb.WriteString("Proposed by **GIDEON**, the watch officer, through `propose-change`. ")
 	sb.WriteString("Review it like any untrusted contribution: GIDEON reads cluster output that the apps themselves can influence. ")
@@ -200,7 +232,33 @@ func prBody(id string, in proposal, changes []fileChange) string {
 	for _, c := range changes {
 		fmt.Fprintf(&sb, "- `%s`\n", c.Path)
 	}
-	sb.WriteString("\nMerging changes nothing in the cluster: apply it by hand, then re-export and run `push-gitea.sh --merged-applied`.\n")
+	sb.WriteString("\n### Applying\n\nMerging changes nothing in the cluster. After merging, apply the merged files from `main`")
+	sb.WriteString(" (exported manifests carry no namespace, so `-n` is required), then re-export and run `push-gitea.sh --merged-applied`:\n\n```sh\n")
+	byNS := map[string][]string{}
+	var order []string
+	for _, c := range changes {
+		ns := nsByDir[path.Dir(c.Path)]
+		if _, ok := byNS[ns]; !ok {
+			order = append(order, ns)
+		}
+		byNS[ns] = append(byNS[ns], c.Path)
+	}
+	for _, ns := range order {
+		target := "-n " + ns
+		if ns == "" {
+			target = "-n <namespace: not found in the kustomization, check before applying>"
+		}
+		fmt.Fprintf(&sb, "kubectl diff --server-side %s", target)
+		for _, f := range byNS[ns] {
+			fmt.Fprintf(&sb, " -f %s", f)
+		}
+		fmt.Fprintf(&sb, "\nkubectl apply --server-side %s", target)
+		for _, f := range byNS[ns] {
+			fmt.Fprintf(&sb, " -f %s", f)
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("```\n")
 	return sb.String()
 }
 
@@ -294,7 +352,7 @@ func (b *broker) tools() []mcp.Tool {
 			Name: "propose_change", Title: "Propose a change as a pull request", Write: true,
 			Description: "Open a pull request on the app repository for Jase to review. Each file you list replaces that existing file's whole content on a new gideon/* branch. " +
 				"Only existing .yaml files in the app directories can be changed (not kustomization files), and not RBAC, network policies, Secrets, or anything that gives a pod the node. " +
-				"Nothing reaches the cluster until Jase merges and applies it. Give the diagnosis (what is wrong, how you know, why this fixes it) and, as evidence, the audit IDs of the tool calls that showed it. " +
+				"Jase is asked to review it automatically. Nothing reaches the cluster until he merges and applies it. Give the diagnosis (what is wrong, how you know, why this fixes it) and, as evidence, the audit IDs of the tool calls that showed it. " +
 				"Only propose a change Jase asked for or agreed to in conversation.",
 			InputSchema: mcp.Object(map[string]any{
 				"title":     mcp.Str("One line: what the change does"),
