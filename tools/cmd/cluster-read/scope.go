@@ -28,7 +28,7 @@ type scopedGetter struct{ g Getter }
 func (s scopedGetter) Get(ctx context.Context, path string, out any) error {
 	p, _, _ := strings.Cut(path, "?")
 	if ns := namespaceInPath(p); hiddenNamespace(ns) {
-		return mcp.Errorf("namespace %q is not visible to this tool", ns)
+		return mcp.OutOfScopef("namespace %q is not visible to this tool", ns)
 	}
 	var raw json.RawMessage
 	if err := s.g.Get(ctx, path, &raw); err != nil {

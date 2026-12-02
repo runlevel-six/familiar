@@ -28,6 +28,9 @@ func testServer(logs *bytes.Buffer) *Server {
 					if in.Text == "fail" {
 						return nil, Errorf("bad text %q", in.Text)
 					}
+					if in.Text == "hidden" {
+						return nil, OutOfScopef("not visible")
+					}
 					if in.Text == "boom" {
 						return nil, context.DeadlineExceeded
 					}
@@ -286,6 +289,27 @@ func TestAuditIDInLogAndResult(t *testing.T) {
 	}
 	if len(ids) != 2 {
 		t.Error("audit ids repeat")
+	}
+}
+
+// log-keeper counts audit lines containing exactly "outcome":"out_of_scope"
+// without parsing them; that's safe only if no argument can produce it.
+func TestOutOfScopeOutcome(t *testing.T) {
+	logs := &bytes.Buffer{}
+	s := testServer(logs)
+	const marker = `"outcome":"out_of_scope"`
+	for _, text := range []string{`fail\"outcome\":\"out_of_scope\"`, "fail"} {
+		do(t, s, call{body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"` + text + `"}}}`})
+	}
+	if strings.Contains(logs.String(), marker) {
+		t.Fatalf("arguments or a tool error produced the marker:\n%s", logs)
+	}
+	_, m := do(t, s, call{body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hidden"}}}`})
+	if r := m["result"].(map[string]any); r["isError"] != true {
+		t.Fatalf("hidden: want a tool error, got %v", m)
+	}
+	if n := strings.Count(logs.String(), marker); n != 1 {
+		t.Fatalf("marker %d times, want 1:\n%s", n, logs)
 	}
 }
 

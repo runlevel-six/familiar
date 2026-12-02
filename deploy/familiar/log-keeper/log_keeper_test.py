@@ -52,7 +52,7 @@ class KeeperTest(unittest.TestCase):
         lk.TARGETS = "familiar-tools"
         lk.following.clear()
         lk.done.clear()
-        lk.stats.update(lines={}, errors=0)
+        lk.stats.update(lines={}, out_of_scope={}, errors=0)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -112,10 +112,20 @@ class KeeperTest(unittest.TestCase):
         lk.prune()
         self.assertEqual(sorted(os.listdir(base)), sorted([new, "notes"]))
 
+    def test_out_of_scope_counted(self):
+        refused = b'2026-12-02T10:00:00.1Z {"msg":"tool_call","outcome":"out_of_scope","args":"{}"}'
+        # The same words in an argument are escaped by the server's JSON logger.
+        lure = b'2026-12-02T10:00:00.2Z {"msg":"tool_call","args":"{\\"x\\":\\"\\\\"outcome\\\\":\\\\"out_of_scope\\\\"\\"}","outcome":"ok"}'
+        lk.api = Fake(logs={"/api/v1/namespaces/familiar-tools/pods/p1/log": [L1, refused, lure]})
+        lk.follow("familiar-tools", "p1", "srv")
+        self.assertEqual(lk.stats["out_of_scope"], {"familiar-tools": 1})
+        self.assertEqual(lk.stats["lines"], {"familiar-tools": 3})
+
     def test_metrics(self):
         lk.stats["lines"] = {"familiar-tools": 3}
         m = lk.metrics().decode()
         self.assertIn('log_keeper_lines_total{source_namespace="familiar-tools"} 3', m)
+        self.assertIn('log_keeper_out_of_scope_total{source_namespace="familiar-tools"} 0', m)
         self.assertIn("log_keeper_archive_free_bytes", m)
 
 

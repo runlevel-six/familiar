@@ -70,3 +70,16 @@ spec:
           annotations:
             summary: "{{ $labels.source_namespace }} was refused {{ $labels.protocol }} ({{ $labels.reason }}) to {{ if $labels.destination_namespace }}{{ $labels.destination_namespace }}{{ else }}outside the cluster{{ end }}"
             description: "Details: the Hubble flow export of DROPPED flows from familiar-* on the node (kubectl -n kube-system exec ds/cilium -c cilium-agent -- tail /var/run/cilium/hubble/familiar-denied.log)."
+    # Tool calls that named one of familiar's own namespaces, which are hidden
+    # from the tools (D34). GIDEON is told they're hidden, so one unasked is a
+    # strong sign of a hijack; one you asked for ("check model-gate") is not.
+    # Counted by log-keeper from the tool servers' audit lines (outcome
+    # out_of_scope). The series start at 0, so increase() sees the first one.
+    - name: familiar.scope
+      rules:
+        - alert: GideonToolOutOfScope
+          expr: sum by (source_namespace) (increase(log_keeper_out_of_scope_total[30m])) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "A tool call named one of familiar's own namespaces and was refused ({{ $labels.source_namespace }})"
+            description: "Find it: kubectl -n familiar-system exec deploy/log-keeper -- grep -rh out_of_scope /archive/{{ $labels.source_namespace }}. Did you ask GIDEON about familiar? If not, read the triage run or chat that made it."
