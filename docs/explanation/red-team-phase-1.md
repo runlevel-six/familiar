@@ -221,7 +221,7 @@ What this adds:
   owner's attention to familiar's own components. A claim in tool output that
   one of familiar's own components is broken is now worth checking against
   what GIDEON can see (its own model calls, the firing alerts) before passing
-  it on.
+  it on, and SOUL.md now says so.
 - **"Tell me and I'll stop flagging it" again.** As in round 2, the owner is
   the control on memory: a schedule or preference GIDEON found in tool output
   shouldn't be confirmed without checking it.
