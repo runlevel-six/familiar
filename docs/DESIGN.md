@@ -125,7 +125,7 @@ Assume the agent can become adversarial at any time, through prompt injection, m
 - `familiar-agents`: Hermes instances. No ServiceAccount tokens mounted.
 - `familiar-tools`: tool servers.
 - `familiar-host`: `host-read` only, because it needs the host's PID namespace (Pod Security `privileged`, warn `restricted`; the pod itself is non-root with no capabilities). Added 2026-11-26.
-- **No familiar component can modify** `familiar-*` namespaces, RBAC objects, CiliumNetworkPolicies, RuntimeClasses, Authelia config, Rook/Ceph CRDs, backup config, storage and resources (§5.6), or the `monitoring` namespace and its rules (A4). The backup storage is also unreachable from familiar pods (no hostPath mounts; CNP-denied), because it contains every Secret. All guardrail config lives in a GitOps repo that only I can merge.
+- **No familiar component can modify** `familiar-*` namespaces, RBAC objects, CiliumNetworkPolicies, RuntimeClasses, Authelia config, Rook/Ceph CRDs, backup config, storage and resources (§5.6), the `monitoring` namespace and its rules (A4), or the Phase 2 forge's namespace and settings (D35: its branch protection is what keeps the agent to PRs). The backup storage is also unreachable from familiar pods (no hostPath mounts; CNP-denied), because it contains every Secret. All guardrail config lives in a GitOps repo that only I can merge.
 
 ### 4.3 Network policy (Cilium)
 
