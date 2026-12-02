@@ -174,7 +174,7 @@ Order: A1, then A2 → A3, then A4 → A5 → A6. A7 and A8 can run in parallel.
 - [x] Read-only persistence points. **Done 2026-11-22:** `SOUL.md`, `hooks/`, `plugins/`, `scripts/` and `skills/` mounted read-only; Hermes runs normally. `cron/` can't be (the scheduler writes `jobs.json` every run); the `cronjob` toolset is disabled instead, and memory-auditor should watch `cron/jobs.json`.
 
 **Tier B: deferred, tracked**
-- Argo CD or Flux (revisit when Phase 2 needs automated PRs/merges)
+- Argo CD or Flux (revisit when Phase 2 needs automated PRs/merges; Jase wants true GitOps eventually, 2026-12-02, likely Argo CD reading the Gitea repos, which would make them the source of truth instead of the export)
 - Falco
 - `log-summary` tool and anything that feeds raw logs to the agent (only after the Phase 1 red-team test)
 - Phase 3 and spikes S1/S2
@@ -376,7 +376,7 @@ Costs to plan for: requests for the server and node-agent; the node-agent's elev
 ## 7. Phase 2 — Proposed changes via PR
 
 **Adds:** write path, but only as PRs.
-- **The forge is a self-hosted Gitea on the home cluster (D35)**, holding one repository of app-namespace manifests, seeded from the live export. familiar's own manifests stay in this repo on GitHub, which the write path can't reach at all.
+- **The forge is a self-hosted Gitea on the home cluster (D35)**, holding the whole live export in two repositories (Jase, 2026-12-02): `apps` (app namespaces) and `platform` (auth, ingress, DNS, certificates, storage, the node). Gitea grants access per repository, not per path, so the split is what keeps the plumbing out of the agent's reach, read and write alike; later agents (D33) get their own bot accounts and per-repository grants. A sync script copies each committed export into both and stops if `apps` has merged PRs not yet applied live. familiar's own manifests stay in this repo on GitHub, which the write path can't reach at all.
 - `propose-change` tool server is the broker. It holds the credential of a Gitea bot user that is a Write collaborator on the app repository only, with a **path allowlist** (app namespaces only; never `familiar-*`, RBAC, CNPs, RuntimeClasses, Authelia, Rook). It creates `gideon/*` branches and opens PRs; the agent never sees the credential.
 - Branch protection, enforced by Gitea rather than the broker: the bot user is on neither the push nor the merge allowlist of the default branch, so it can open PRs but cannot merge or push there, even with the broker compromised. Verify both (direct push and the merge API) on a test instance before the bot gets its token.
 - **Read scope (D30):** any repository read access the forge broker gives GIDEON is limited to Jase's own GitHub account plus a named list of repositories in other orgs that he works in often. Anything else needs his permission for that repository, each time. The token's scope enforces it; GIDEON's memory records the same rule only as a preference.
