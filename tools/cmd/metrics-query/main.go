@@ -635,7 +635,7 @@ func (h *handlers) query(ctx context.Context, args json.RawMessage) (any, error)
 		return nil, mcp.Errorf("invalid namespace %q", p.Namespace)
 	}
 	if hiddenNamespace(p.Namespace) {
-		return nil, mcp.Errorf("namespace %q is not visible to this tool (familiar's own namespaces are hidden)", p.Namespace)
+		return nil, mcp.OutOfScopef("namespace %q is not visible to this tool (familiar's own namespaces are hidden)", p.Namespace)
 	}
 	if p.Window == "" {
 		p.Window = "1h"

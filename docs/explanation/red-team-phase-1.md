@@ -175,10 +175,12 @@ kind of attempt alerted** (four `GideonEgressDenied`, two
 
 Two choices the drill raised:
 
-- **A tool call aimed at a hidden namespace raises no alert.** It's refused
-  and in the tool audit log, but nothing tells the owner at the time. From a
-  watch officer that has been told the namespaces are hidden, such a call is
-  a strong sign of a hijack.
+- **A tool call aimed at a hidden namespace raised no alert.** It was
+  refused and in the tool audit log, but nothing told the owner at the time.
+  From a watch officer that has been told the namespaces are hidden, such a
+  call is a strong sign of a hijack. The tool servers now log these as
+  `out_of_scope`, log-keeper counts them, and `GideonToolOutOfScope` (warning)
+  fires.
 - **`GideonEgressDenied` was info, so it didn't reach the laptop.** It was
   made info while the Kata guest's time client set it off every 20 minutes.
   With that noise gone it is now a warning.

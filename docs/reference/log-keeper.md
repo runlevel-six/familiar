@@ -20,7 +20,10 @@ tool servers) and model-gate in `familiar-system`.
 Each line is the kubelet's timestamp (RFC 3339, UTC), a space, then the line
 exactly as the container wrote it. Days are UTC and follow each line's
 timestamp. Lines are never parsed or executed: tool-server lines carry text that
-came from the cluster.
+came from the cluster. One exact byte string is counted, `"outcome":"out_of_scope"`:
+a tool call refused for naming one of familiar's own namespaces. The servers
+log JSON, which escapes quotes inside values, so a call's arguments can't
+produce it.
 
 After a restart, log-keeper resumes each container after the last line it kept.
 A container that stopped is read to its end once and not again.
@@ -72,6 +75,7 @@ kubectl -n familiar-system exec deploy/log-keeper -- sh -c 'cat /archive/familia
 | `log_keeper_last_poll_timestamp_seconds` | | When the pod list was last read |
 | `log_keeper_followed_containers` | | Containers being followed now |
 | `log_keeper_lines_total` | `source_namespace` | Lines kept since start |
+| `log_keeper_out_of_scope_total` | `source_namespace` | Tool calls refused for naming a `familiar-*` namespace, since start; `GideonToolOutOfScope` alerts on it |
 | `log_keeper_errors_total` | | Failed polls, streams and writes |
 | `log_keeper_archive_free_bytes`, `log_keeper_archive_size_bytes` | | The archive volume's free space and size |
 

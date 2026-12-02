@@ -359,7 +359,10 @@ same namespace) and `INTEL_CONFIGMAP` (default
   outcome, result size, duration. The ID (16 hex characters) is also returned
   in the result's `_meta` as `familiar/audit-id`, so a report can cite the
   call its evidence came from. [log-keeper](log-keeper.md) keeps the lines
-  after the pod is gone.
+  after the pod is gone. Outcomes: `ok`, `tool_error` (bad arguments, not
+  found), `out_of_scope` (the call named a `familiar-*` namespace; log-keeper
+  counts these and `GideonToolOutOfScope` alerts), `rate_limited`,
+  `result_too_large`, `unknown_tool`, `internal_error`, `encode_error`.
 - **Rate limits** per minute: cluster-read 60, metrics-query, ceph-health and
   vuln-read 30, cert-probe and host-read 20.
 - **Strict arguments:** unknown fields are errors; namespaces and names are

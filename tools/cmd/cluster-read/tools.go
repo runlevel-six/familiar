@@ -35,7 +35,7 @@ func checkNamespace(ns string, optional bool) error {
 		return mcp.Errorf("invalid namespace %q", ns)
 	}
 	if hiddenNamespace(ns) {
-		return mcp.Errorf("namespace %q is not visible to this tool (familiar's own namespaces are hidden)", ns)
+		return mcp.OutOfScopef("namespace %q is not visible to this tool (familiar's own namespaces are hidden)", ns)
 	}
 	return nil
 }

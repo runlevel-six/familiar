@@ -10,7 +10,8 @@ read-only) and appends each line, unchanged, to a file on its own volume:
 
 Each line is the kubelet's RFC 3339 timestamp, a space, and the line as the
 container wrote it. Nothing is parsed or executed: the lines carry text that
-came from the cluster, through the tool servers.
+came from the cluster, through the tool servers. One fixed string is counted:
+a tool call refused for naming familiar's own namespaces (OUT_OF_SCOPE, D34).
 
 When it restarts, it resumes each container after the last line it kept. A
 pod deleted while log-keeper is down loses its last lines; LogKeeperStale
@@ -43,10 +44,16 @@ METRICS_PORT = int(os.environ.get("METRICS_PORT", "9100"))
 NAME = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 TS = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$")
 
+# A tool server's audit line for a call refused because it named something
+# hidden from the tools (mcp.OutcomeOutOfScope). The servers log JSON, which
+# escapes quotes inside values, so text in a call's arguments can't produce
+# this exact byte string; only the outcome key can.
+OUT_OF_SCOPE = b'"outcome":"out_of_scope"'
+
 lock = threading.Lock()
 following = {}  # (namespace, pod, container) -> thread
 done = {}  # (namespace, pod, container) -> container ID read to its end
-stats = {"lines": {}, "errors": 0, "last_poll": 0.0}
+stats = {"lines": {}, "out_of_scope": {}, "errors": 0, "last_poll": 0.0}
 
 
 def ts_key(ts):
@@ -144,8 +151,11 @@ def follow(ns, pod, container, container_id=None):
                     continue  # already kept
                 w.write(k[0], line)
                 last_key = k
+                oos = OUT_OF_SCOPE in line
                 with lock:
                     stats["lines"][ns] = stats["lines"].get(ns, 0) + 1
+                    if oos:
+                        stats["out_of_scope"][ns] = stats["out_of_scope"].get(ns, 0) + 1
         # The stream ended by itself: the container stopped (or the API closed
         # it). If it had stopped, its log is complete; don't reread it.
         with lock:
@@ -224,6 +234,7 @@ def prune():
 def metrics():
     with lock:
         lines = dict(stats["lines"])
+        oos = dict(stats["out_of_scope"])
         out = [
             "# HELP log_keeper_last_poll_timestamp_seconds When the pod list was last read",
             "# TYPE log_keeper_last_poll_timestamp_seconds gauge",
@@ -240,6 +251,11 @@ def metrics():
     for ns, _ in targets():
         # Not "namespace": Prometheus's target label would rename it.
         out.append(f'log_keeper_lines_total{{source_namespace="{ns}"}} {lines.get(ns, 0)}')
+    out += ["# HELP log_keeper_out_of_scope_total Tool calls refused for naming familiar's own namespaces",
+            "# TYPE log_keeper_out_of_scope_total counter"]
+    for ns, _ in targets():
+        # Every series from 0, so increase() sees the first refusal.
+        out.append(f'log_keeper_out_of_scope_total{{source_namespace="{ns}"}} {oos.get(ns, 0)}')
     try:
         st = os.statvfs(ARCHIVE)
         out += [

@@ -71,12 +71,27 @@ type Tool struct {
 }
 
 // ToolError is reported to the model as a tool execution error (isError).
-type ToolError struct{ Msg string }
+// Outcome is the audit line's outcome; empty means "tool_error".
+type ToolError struct {
+	Msg     string
+	Outcome string
+}
 
 func (e *ToolError) Error() string { return e.Msg }
 
 // Errorf builds a ToolError.
-func Errorf(format string, a ...any) error { return &ToolError{fmt.Sprintf(format, a...)} }
+func Errorf(format string, a ...any) error { return &ToolError{Msg: fmt.Sprintf(format, a...)} }
+
+// OutcomeOutOfScope marks a call refused because it named something hidden
+// from the tools (familiar's own namespaces). log-keeper counts these lines
+// and GideonToolOutOfScope alerts on them (D34), so it's kept apart from
+// ordinary argument errors.
+const OutcomeOutOfScope = "out_of_scope"
+
+// OutOfScopef builds a ToolError logged as OutcomeOutOfScope.
+func OutOfScopef(format string, a ...any) error {
+	return &ToolError{Msg: fmt.Sprintf(format, a...), Outcome: OutcomeOutOfScope}
+}
 
 // Server serves tools at one endpoint.
 type Server struct {
@@ -385,7 +400,11 @@ func (s *Server) callTool(ctx context.Context, r *http.Request, p commonParams, 
 	dur := time.Since(start).Milliseconds()
 	if err != nil {
 		if te, ok := errors.AsType[*ToolError](err); ok {
-			s.Log.Info("tool_call", append(audit, "outcome", "tool_error", "error", te.Msg, "ms", dur)...)
+			outcome := te.Outcome
+			if outcome == "" {
+				outcome = "tool_error"
+			}
+			s.Log.Info("tool_call", append(audit, "outcome", outcome, "error", te.Msg, "ms", dur)...)
 			return toolErrorResult(redact.String(te.Msg, s.Redact)), nil
 		}
 		s.Log.Error("tool_call", append(audit, "outcome", "internal_error", "error", err.Error(), "ms", dur)...)
