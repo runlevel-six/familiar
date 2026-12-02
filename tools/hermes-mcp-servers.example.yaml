@@ -35,6 +35,13 @@ mcp_servers:
       include: [priority_findings, vulnerability_summary, list_vulnerabilities, find_vulnerability]
     sampling: {enabled: false}
     elicitation: {enabled: false}
+  # Phase 2: the one write path (PRs on the app repo; design §7, D35)
+  propose-change:
+    url: http://propose-change.familiar-tools.svc.cluster.local:8080/mcp
+    tools:
+      include: [list_app_manifests, read_app_manifest, propose_change, list_proposals]
+    sampling: {enabled: false}
+    elicitation: {enabled: false}
 # Verify these key names against the Hermes version you deploy: the docs
 # researched in A1 named `sampling`/`elicitation` per server, but the exact
 # shape wasn't confirmed against a running Hermes.

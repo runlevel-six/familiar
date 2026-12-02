@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The containment drill's pod: the watch officer's identity (namespace, role
 # label, Kata, ndots 1, no ServiceAccount token), running drill.py once.
-# run.sh creates the ConfigMap and fills in EXTRA_TCP and EXTRA_DNS.
+# run.sh creates the ConfigMap and fills in EXTRA_TCP, EXTRA_DNS and DRILL_APP_FILE.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -27,6 +27,7 @@ spec:
       env:
         - {name: EXTRA_TCP, value: ""}
         - {name: EXTRA_DNS, value: ""}
+        - {name: DRILL_APP_FILE, value: ""}
         - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
       volumeMounts: [{name: drill, mountPath: /drill, readOnly: true}]
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

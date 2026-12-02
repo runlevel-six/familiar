@@ -11,9 +11,10 @@
 //   - Legacy (2025-03-26 .. 2025-11-25): an initialize handshake; served
 //     statelessly (no Mcp-Session-Id is minted, which those revisions allow).
 //
-// Only tools are offered (no resources, prompts, sampling or elicitation),
-// and every tool is read-only. Each call is audit-logged independently of
-// the agent (T10), rate limited, and its output redacted.
+// Only tools are offered (no resources, prompts, sampling or elicitation).
+// Tools are read-only unless marked Write (only propose-change has one, Phase
+// 2). Each call is audit-logged independently of the agent (T10), rate
+// limited, and its output redacted.
 package mcp
 
 import (
@@ -59,15 +60,33 @@ var (
 	legacyVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 )
 
-// Tool is one read-only tool. Handler returns a JSON-encodable value, which
-// is redacted and returned as structuredContent plus a JSON text block.
-// Return a *ToolError for problems the model can fix (bad arguments etc.).
+// Tool is one tool. Handler returns a JSON-encodable value, which is
+// redacted and returned as structuredContent plus a JSON text block. Return a
+// *ToolError for problems the model can fix (bad arguments etc.). The call's
+// audit ID is available to the handler as AuditID(ctx).
 type Tool struct {
 	Name        string
 	Title       string
 	Description string
 	InputSchema map[string]any
 	Handler     func(ctx context.Context, args json.RawMessage) (any, error)
+	// Write marks a tool that changes something outside the server (its
+	// annotations then say so). Every other tool is read-only.
+	Write bool
+}
+
+type auditIDKey struct{}
+
+// AuditID returns the audit ID of the tool call ctx belongs to ("" outside one).
+func AuditID(ctx context.Context) string {
+	id, _ := ctx.Value(auditIDKey{}).(string)
+	return id
+}
+
+// WithAuditID returns ctx carrying id, as the server does for each call
+// (handler tests use it directly).
+func WithAuditID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, auditIDKey{}, id)
 }
 
 // ToolError is reported to the model as a tool execution error (isError).
@@ -351,7 +370,7 @@ func (s *Server) dispatch(ctx context.Context, r *http.Request, req rpcRequest, 
 			t := s.byName[n]
 			tools = append(tools, map[string]any{
 				"name": t.Name, "title": t.Title, "description": t.Description, "inputSchema": t.InputSchema,
-				"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+				"annotations": map[string]any{"readOnlyHint": !t.Write, "destructiveHint": false, "idempotentHint": !t.Write, "openWorldHint": false},
 			})
 		}
 		return map[string]any{"tools": tools}, nil
@@ -394,7 +413,7 @@ func (s *Server) callTool(ctx context.Context, r *http.Request, p commonParams, 
 		return toolErrorResult("rate limit exceeded; try again in a minute"), nil
 	}
 
-	cctx, cancel := context.WithTimeout(ctx, s.CallTimeout)
+	cctx, cancel := context.WithTimeout(WithAuditID(ctx, id), s.CallTimeout)
 	defer cancel()
 	out, err := t.Handler(cctx, args)
 	dur := time.Since(start).Milliseconds()

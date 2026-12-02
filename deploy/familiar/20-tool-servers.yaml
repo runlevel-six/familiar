@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Read-only MCP tool servers (DRAFT, not applied). Design §4.1; code in tools/.
+# MCP tool servers: read-only, plus propose-change (Phase 2). Design §4.1; code in tools/.
 # One image holds all the tool binaries, pinned by digest (T8; pushed 2026-11-22). Each server
 # listens on :8080 (/mcp and /healthz) and writes one audit line per call.
 #
@@ -314,6 +314,78 @@ spec:
             app.kubernetes.io/name: traefik
       toPorts: [{ports: [{port: "8443", protocol: TCP}]}]
 
+# ---------- propose-change: Phase 2's write path, Gitea only (§7, D35) ----------
+# Holds the Gitea bot's token (Secret propose-change-gitea, key token, created
+# by hand; never in git) and turns proposed manifest edits into PRs on the app
+# repository. Gitea's branch protection keeps the bot to PRs, not this server.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: propose-change, namespace: familiar-tools}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: propose-change
+  namespace: familiar-tools
+  labels: &pclabels {app.kubernetes.io/name: propose-change, app.kubernetes.io/part-of: familiar, familiar/kind: tool-server}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: propose-change}}
+  template:
+    metadata: {labels: *pclabels}
+    spec:
+      serviceAccountName: propose-change
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: propose-change
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:5a36a0e102480708e74955c4765c2ea331e19ab3c8b8b35aa837eeac1ffc9318 # 0.14.0-4be5a24
+          command: ["/propose-change"]
+          env:
+            - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
+            - {name: GITEA_REPO, value: "owner/apps"}
+            - {name: BOT_USER, value: "gideon-bot"}
+            # Placeholders: the site overlay sets the real app directories and
+            # the namespaces no proposal may name.
+            - {name: APP_DIRS, value: "example-app"}
+            - {name: DENY_NAMESPACES, value: "gitea,kube-system,monitoring"}
+            - {name: MAX_OPEN_PROPOSALS, value: "5"}
+            - {name: GITEA_TOKEN_FILE, value: /secrets/token}
+          ports: [{name: mcp, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: mcp}, periodSeconds: 15}
+          volumeMounts: [{name: gitea, mountPath: /secrets, readOnly: true}]
+      volumes:
+        - name: gitea
+          secret: {secretName: propose-change-gitea, defaultMode: 0440, items: [{key: token, path: token}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: propose-change-egress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: propose-change}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: gitea.gitea.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: gitea
+            app.kubernetes.io/name: gitea
+      toPorts: [{ports: [{port: "3000", protocol: TCP}]}]
+
 # ---------- Services and who may call the tool servers ----------
 ---
 apiVersion: v1
@@ -340,6 +412,11 @@ apiVersion: v1
 kind: Service
 metadata: {name: cert-probe, namespace: familiar-tools}
 spec: {selector: {app.kubernetes.io/name: cert-probe}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: propose-change, namespace: familiar-tools}
+spec: {selector: {app.kubernetes.io/name: propose-change}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -376,6 +453,7 @@ spec:
               - matchName: ceph-health.familiar-tools.svc.cluster.local
               - matchName: cert-probe.familiar-tools.svc.cluster.local
               - matchName: vuln-read.familiar-tools.svc.cluster.local
+              - matchName: propose-change.familiar-tools.svc.cluster.local
               - matchName: host-read.familiar-host.svc.cluster.local
               - matchName: ess-synapse.matrix.svc.cluster.local
     - toEndpoints:

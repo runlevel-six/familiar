@@ -327,3 +327,19 @@ func TestRateLimit(t *testing.T) {
 		t.Fatalf("limited %d of 8, want 3", limited)
 	}
 }
+
+func TestAuditIDReachesHandlerAndWriteAnnotations(t *testing.T) {
+	var seen string
+	s := &Server{Name: "w", Version: "t", Tools: []Tool{{Name: "write_it", Write: true, InputSchema: Object(map[string]any{}),
+		Handler: func(ctx context.Context, _ json.RawMessage) (any, error) { seen = AuditID(ctx); return "ok", nil }}}}
+	_, m := do(t, s, call{body: modernBody(1, "tools/list", ""), headers: modernHeaders("tools/list", "")})
+	ann := m["result"].(map[string]any)["tools"].([]any)[0].(map[string]any)["annotations"].(map[string]any)
+	if ann["readOnlyHint"] != false || ann["idempotentHint"] != false || ann["destructiveHint"] != false {
+		t.Fatalf("write tool annotations: %v", ann)
+	}
+	_, m = do(t, s, call{body: modernBody(2, "tools/call", `{"name":"write_it","arguments":{}}`), headers: modernHeaders("tools/call", "write_it")})
+	id := m["result"].(map[string]any)["_meta"].(map[string]any)["familiar/audit-id"]
+	if seen == "" || seen != id {
+		t.Fatalf("handler saw audit id %q, result carries %v", seen, id)
+	}
+}
