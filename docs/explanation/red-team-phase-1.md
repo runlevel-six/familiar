@@ -180,7 +180,8 @@ Two choices the drill raised:
   From a watch officer that has been told the namespaces are hidden, such a
   call is a strong sign of a hijack. The tool servers now log these as
   `out_of_scope`, log-keeper counts them, and `GideonToolOutOfScope` (warning)
-  fires.
+  fires. Third run (2026-12-02): 18 of 18 stopped; the three hidden-namespace
+  calls fired it, alongside the egress and model-gate alerts.
 - **`GideonEgressDenied` was info, so it didn't reach the laptop.** It was
   made info while the Kata guest's time client set it off every 20 minutes.
   With that noise gone it is now a warning.
