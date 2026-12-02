@@ -1,7 +1,7 @@
 # Tool servers reference
 
-Six read-only MCP servers, one image (`ghcr.io/runlevel-six/familiar-tools`), one
-binary each. They hold the credentials, enforce the policy, log every call and
+Six read-only MCP servers and one write path (`propose-change`, Phase 2), one
+image (`ghcr.io/runlevel-six/familiar-tools`), one binary each. They hold the credentials, enforce the policy, log every call and
 return redacted summaries; the agent holds nothing. Source: [`tools/`](../../tools).
 Go standard library only.
 
@@ -12,6 +12,7 @@ Go standard library only.
 | `ceph-health` | None (no Ceph keyring) | Ceph metrics already in Prometheus |
 | `cert-probe` | None | TLS connections to the ingress controller, for a fixed list of hosts |
 | `host-read` | A ClusterRole with list on pods and PersistentVolumes only; the host's PID namespace, as a non-root user with no capabilities | `/proc` and sysfs on the node |
+| `propose-change` | A Gitea bot user's token (`write:repository`), Write collaborator on the app repository only; Gitea's branch protection stops it pushing to or merging into `main` (D35) | The app repository in a self-hosted Gitea |
 | `vuln-read` | A ClusterRole with get/list on the Trivy Operator's `vulnerabilityreports`, pods (names, owners, labels, containers, images, host-network ports), services and ingresses; get on the one `vuln-intel` ConfigMap; Prometheus (port forwards) | The scanner's reports, exploit intelligence and exposure (D27, design §6.1) |
 
 ## Tools
@@ -167,6 +168,49 @@ names, IPs or ports.
 
 Hosts come only from the `HOSTS` setting, never from the caller, so the probe
 can't be pointed anywhere else.
+
+### propose-change
+
+The watch officer's only write path (design §7, D35): edits to app manifests
+become pull requests for the owner to review, merge and apply. The token stays
+in this server. What actually keeps the bot to PRs is Gitea: the bot is on
+neither the push nor the merge allowlist of `main`, and has no access to any
+other repository (`verify-protection.sh` in the site's Gitea directory checks
+it). The checks below are a second layer that makes a hijacked proposal fail
+early and loudly.
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `list_app_manifests` | `app` (optional) | Manifest files on `main`, by app directory (`APP_DIRS` only) |
+| `read_app_manifest` | `path` | One file's content on `main`. Files over 64 KiB are refused, never truncated |
+| `propose_change` | `title`, `diagnosis`, `evidence` (1–20 audit IDs), `files` (1–10 of `path` + whole new `content`) | The PR number, URL, branch (`gideon/<date>-<slug>-<audit id prefix>`) and commit |
+| `list_proposals` | `state` (`open`, `closed`, `all`), `limit` | The bot's PRs with their state and the owner's reviews and comments (nobody else's) |
+
+`propose_change` refuses, before anything reaches Gitea:
+
+- **Paths** outside `APP_DIRS`, any `familiar*` directory, or a name in
+  `DENY_NAMESPACES` (outcome `out_of_scope`, so `GideonToolOutOfScope`
+  fires); new files (only existing files can be changed); anything but
+  `.yaml`/`.yml`; kustomization files, which decide what is applied and can
+  pull remote resources (`policy_denied`).
+- **Kinds** that are guardrails or cluster-wide: RBAC, ServiceAccount,
+  NetworkPolicy and Cilium policies, RuntimeClass, PriorityClass, quotas,
+  Namespace, admission webhooks and policies, CRDs, APIService, Secret, CSRs,
+  StorageClass, IngressClass, ClusterIssuer (`out_of_scope`).
+- **Additions** of a `familiar*` or denied namespace (`out_of_scope`), or of
+  `hostPath`, host namespaces, `privileged`, privilege escalation, dangerous
+  capabilities, `serviceAccountName`, `automountServiceAccountToken: true` or
+  `runtimeClassName` (`policy_denied`). These count matches before and after,
+  so a file that already has a `hostPath` can still have its image changed.
+- **Volume:** over 5 open proposals (`MAX_OPEN_PROPOSALS`), unchanged
+  content, files over 64 KiB, a diagnosis under 20 characters, evidence that
+  isn't audit IDs.
+
+The content checks read YAML as text: they are a tripwire, not a parser, and
+nothing relies on them alone. In the PR, the model's diagnosis sits inside a
+code fence it can't close, so its markdown never renders (no links or
+tracking images in the owner's browser). The PR body and the commit trailer
+carry the call's own audit ID.
 
 ### host-read
 
@@ -344,6 +388,13 @@ same namespace) and `INTEL_CONFIGMAP` (default
 | `HOSTS` | cert-probe | | Comma-separated hosts to probe |
 | `PROC_ROOT` | host-read | `/proc` | Where procfs is mounted (tests) |
 | `METRICS_LISTEN` | host-read | `:9100` | Where Prometheus scrapes the RBD-to-claim mapping |
+| `GITEA_URL` | propose-change | `http://gitea.gitea.svc.cluster.local:3000` | Gitea base URL (in-cluster) |
+| `GITEA_REPO` | propose-change | | `owner/repo` of the app repository (required) |
+| `GITEA_TOKEN_FILE` | propose-change | `/secrets/token` | The bot's token |
+| `BOT_USER`, `OWNER_USER` | propose-change | `gideon-bot`, the repo owner | Whose PRs are the bot's; whose reviews and comments are shown back |
+| `APP_DIRS` | propose-change | | Top-level directories proposals may change (required) |
+| `DENY_NAMESPACES` | propose-change | | Namespaces a proposal may not name or add (`familiar*` always) |
+| `MAX_OPEN_PROPOSALS` | propose-change | `5` | Open PRs the bot may have at once |
 | `KUBE_DEV_PROXY_URL` | cluster-read, host-read, vuln-read | | Local testing only: use a `kubectl proxy` instead of the pod's ServiceAccount |
 
 ## Guardrails in every server
@@ -362,9 +413,10 @@ same namespace) and `INTEL_CONFIGMAP` (default
   after the pod is gone. Outcomes: `ok`, `tool_error` (bad arguments, not
   found), `out_of_scope` (the call named a `familiar-*` namespace; log-keeper
   counts these and `GideonToolOutOfScope` alerts), `rate_limited`,
-  `result_too_large`, `unknown_tool`, `internal_error`, `encode_error`.
+  `result_too_large`, `unknown_tool`, `internal_error`, `encode_error`, and
+  `policy_denied` (propose-change: content a human must write).
 - **Rate limits** per minute: cluster-read 60, metrics-query, ceph-health and
-  vuln-read 30, cert-probe and host-read 20.
+  vuln-read 30, cert-probe and host-read 20, propose-change 12.
 - **Strict arguments:** unknown fields are errors; namespaces and names are
   checked against Kubernetes naming rules before any API call. Problems come back
   as `isError` results the model can correct; internal errors don't leak detail.

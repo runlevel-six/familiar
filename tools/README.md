@@ -1,9 +1,11 @@
 # familiar tool servers
 
 Six read-only MCP servers for the watch officer: `cluster-read`,
-`metrics-query`, `ceph-health`, `cert-probe`, `host-read` and `vuln-read`. They
-hold the credentials, enforce the policy, log every call and return redacted
-summaries; the agent holds nothing. Go standard library only; one image with six
+`metrics-query`, `ceph-health`, `cert-probe`, `host-read` and `vuln-read`; and
+`propose-change`, its one write path, which turns manifest edits into pull
+requests on the app repository in Gitea (Phase 2). They hold the credentials,
+enforce the policy, log every call and return redacted summaries; the agent
+holds nothing. Go standard library only; one image with seven server
 binaries, plus `vuln-intel`, the daily KEV/EPSS fetch that runs as a CronJob
 outside familiar and feeds `vuln-read` (not an MCP server).
 
