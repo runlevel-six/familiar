@@ -47,11 +47,14 @@ type tmpl struct {
 	// Zones lists result labels holding UniFi firewall zone IDs, replaced
 	// by their configured names (zoneName).
 	Zones []string
+	// NeedsNamespace refuses the template without one (long look-backs
+	// over every container are too heavy for one call).
+	NeedsNamespace bool
 }
 
 var (
 	reNS     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
-	windows  = []string{"5m", "15m", "1h", "6h", "24h"}
+	windows  = []string{"5m", "15m", "1h", "6h", "24h", "7d"}
 	nsSel    = func(p params) string { return nsMatcher(p.Namespace) }
 	topLimit = func(p params) int { return p.Limit }
 )
@@ -337,6 +340,22 @@ var templates = map[string]tmpl{
 	"top_container_memory": {Description: "Pods using the most memory (working set bytes).", Uses: []string{"namespace", "limit"},
 		Build: func(p params) string {
 			return fmt.Sprintf(`topk(%d, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",%s}))`, topLimit(p), nsSel(p))
+		}},
+	"container_usage_peak": {Description: "Per container in one namespace, over the window (use 7d for sizing): memory working set peak and p95 (bytes), CPU peak and p95 (cores, 5m rate), and how many hours of history there are (history_hours; less than the window means the numbers cover only that). Pods are merged by container name, so a rollout inside the window is covered. Use it before proposing resource requests or limits.",
+		Uses: []string{"namespace", "window"}, NeedsNamespace: true,
+		Build: func(p params) string {
+			sel := `container!="",container!~"POD|pause",` + nsSel(p)
+			mem := `container_memory_working_set_bytes{` + sel + `}`
+			cpu := `rate(container_cpu_usage_seconds_total{` + sel + `}[5m])`
+			w := p.Window
+			by := `max by (namespace, container) `
+			return strings.Join([]string{
+				`label_replace(` + by + `(max_over_time(` + mem + `[` + w + `])), "check", "memory_peak_bytes", "", "")`,
+				`label_replace(` + by + `(quantile_over_time(0.95, ` + mem + `[` + w + `])), "check", "memory_p95_bytes", "", "")`,
+				`label_replace(` + by + `(max_over_time(` + cpu + `[` + w + `:5m])), "check", "cpu_peak_cores", "", "")`,
+				`label_replace(` + by + `(quantile_over_time(0.95, ` + cpu + `[` + w + `:5m])), "check", "cpu_p95_cores", "", "")`,
+				`label_replace(` + by + `((time() - min_over_time(timestamp(` + mem + `)[` + w + `:5m])) / 3600), "check", "history_hours", "", "")`,
+			}, " or ")
 		}},
 	"cpu_throttling": {Description: "Containers throttled more than 25% of CFS periods over 5m.", Uses: []string{"namespace"},
 		Build: func(p params) string {
@@ -636,6 +655,9 @@ func (h *handlers) query(ctx context.Context, args json.RawMessage) (any, error)
 	}
 	if hiddenNamespace(p.Namespace) {
 		return nil, mcp.OutOfScopef("namespace %q is not visible to this tool (familiar's own namespaces are hidden)", p.Namespace)
+	}
+	if t.NeedsNamespace && p.Namespace == "" {
+		return nil, mcp.Errorf("template %s needs a namespace", in.Template)
 	}
 	if p.Window == "" {
 		p.Window = "1h"

@@ -20,22 +20,24 @@ import (
 
 // fakeGitea serves the handful of endpoints the broker uses, on owner/apps.
 type fakeGitea struct {
-	mu       sync.Mutex
-	files    map[string]string // path -> content on main
-	pulls    []map[string]any
-	reviews  map[int][]map[string]any
-	comments map[int][]map[string]any
-	commits  []map[string]any // bodies of POST /contents
-	opened   []map[string]any // bodies of POST /pulls
-	auth     []string
+	mu         sync.Mutex
+	files      map[string]string // path -> content on main
+	pulls      []map[string]any
+	reviews    map[int][]map[string]any
+	comments   map[int][]map[string]any
+	commits    []map[string]any // bodies of POST /contents
+	opened     []map[string]any // bodies of POST /pulls
+	reviewRq   []map[string]any // bodies of POST /pulls/N/requested_reviewers
+	failReview bool
+	auth       []string
 }
 
 func newFake() *fakeGitea {
 	return &fakeGitea{files: map[string]string{
 		"webapp/deployment-webapp.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: webapp\nspec:\n  template:\n    spec:\n      containers:\n        - name: webapp\n          image: webapp:1\n",
-		"webapp/kustomization.yaml":      "resources: [deployment-webapp.yaml]\n",
-		"media/deployment-media.yaml":       "kind: Deployment\nspec:\n  template:\n    spec:\n      volumes:\n        - name: media\n          hostPath: {path: /media}\n      containers:\n        - image: media:1\n",
-		"authelia/deployment.yaml":        "kind: Deployment\n",
+		"webapp/kustomization.yaml":     "namespace: webapp\nresources: [deployment-webapp.yaml]\n",
+		"media/deployment-media.yaml":   "kind: Deployment\nspec:\n  template:\n    spec:\n      volumes:\n        - name: media\n          hostPath: {path: /media}\n      containers:\n        - image: media:1\n",
+		"authelia/deployment.yaml":      "kind: Deployment\n",
 	}, reviews: map[int][]map[string]any{}, comments: map[int][]map[string]any{}}
 }
 
@@ -75,6 +77,15 @@ func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"user": map[string]any{"login": "gideon-bot"}, "head": map[string]any{"ref": m["head"]}}
 		f.pulls = append(f.pulls, pr)
 		js(pr)
+	case r.Method == "POST" && strings.HasSuffix(p, "/requested_reviewers"):
+		if f.failReview {
+			http.Error(w, `{"message":"forbidden"}`, 403)
+			return
+		}
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		f.reviewRq = append(f.reviewRq, m)
+		js(map[string]any{})
 	case r.Method == "GET" && p == "/pulls":
 		js(f.pulls)
 	case r.Method == "GET" && strings.HasSuffix(p, "/reviews"):
@@ -141,8 +152,15 @@ func TestProposeOpensPRWithFencedBody(t *testing.T) {
 		t.Errorf("commit message lacks the audit ID: %q", f.commits[0]["message"])
 	}
 	body := f.opened[0]["body"].(string)
-	if strings.Count(body, "```") != 2 {
-		t.Errorf("diagnosis could close the fence early:\n%s", body)
+	diag := body[strings.Index(body, "### Diagnosis"):strings.Index(body, "### Evidence")]
+	if strings.Count(diag, "```") != 2 {
+		t.Errorf("diagnosis could close the fence early:\n%s", diag)
+	}
+	if !strings.Contains(body, "kubectl apply --server-side -n webapp -f webapp/deployment-webapp.yaml") {
+		t.Errorf("apply line lacks the namespace:\n%s", body)
+	}
+	if res["review_requested"] != true || len(f.reviewRq) != 1 || f.reviewRq[0]["reviewers"].([]any)[0] != "owner" {
+		t.Errorf("review request = %v, %v", res["review_requested"], f.reviewRq)
 	}
 	for _, want := range []string{"`0123456789abcdef`", "- `aaaaaaaaaaaaaaaa`", "- `webapp/deployment-webapp.yaml`"} {
 		if !strings.Contains(body, want) {
@@ -201,6 +219,24 @@ func TestProposeRefusals(t *testing.T) {
 				t.Errorf("wrote to Gitea despite refusing")
 			}
 		})
+	}
+}
+
+func TestReviewRequestFailureKeepsProposal(t *testing.T) {
+	f := newFake()
+	f.failReview = true
+	b := newBroker(t, f)
+	c := strings.Replace(f.files["media/deployment-media.yaml"], "media:1", "media:2", 1)
+	out, err := b.propose(auditCtx(), good("media/deployment-media.yaml", c))
+	if err != nil {
+		t.Fatalf("a failed review request failed the proposal: %v", err)
+	}
+	if out.(map[string]any)["review_requested"] != false {
+		t.Errorf("review_requested should be false: %v", out)
+	}
+	// media has no kustomization: the apply line must say so, not guess.
+	if body := f.opened[0]["body"].(string); !strings.Contains(body, "-n <namespace: not found") {
+		t.Errorf("missing-namespace apply line:\n%s", body)
 	}
 }
 

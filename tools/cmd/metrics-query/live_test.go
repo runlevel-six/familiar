@@ -44,7 +44,7 @@ func TestLive(t *testing.T) {
 var liveArgs = map[string][]string{
 	"query_metric": {`{"template":"node_cpu_cores_used"}`, `{"template":"cpu_requests_vs_allocatable"}`, `{"template":"firing_alerts"}`,
 		`{"template":"backup_age_hours"}`, `{"template":"pod_restarts","window":"24h"}`, `{"template":"top_container_memory","limit":3}`,
-		`{"template":"pvc_usage","namespace":"monitoring"}`, `{"template":"kubelet_restarts","window":"6h"}`, `{"template":"node_filesystems"}`,
+		`{"template":"pvc_usage","namespace":"monitoring"}`, `{"template":"container_usage_peak","namespace":"monitoring","window":"7d"}`, `{"template":"kubelet_restarts","window":"6h"}`, `{"template":"node_filesystems"}`,
 		`{"template":"cpu_throttling"}`, `{"template":"targets_down"}`, `{"template":"node_memory"}`,
 		`{"template":"port_forwards"}`, `{"template":"inbound_firewall_rules"}`},
 	"metric_history": {`{"template":"node_cpu_cores_used","hours":2}`},

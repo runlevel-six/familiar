@@ -67,7 +67,7 @@ more than `kubectl top` reports from inside the VM.
 
 | Tool | Parameters |
 |---|---|
-| `query_metric` | `template` (required); `namespace`, `window` (`5m`, `15m`, `1h`, `6h`, `24h`; default `1h`), `limit` (1–20, default 10) for templates that take them |
+| `query_metric` | `template` (required); `namespace`, `window` (`5m`, `15m`, `1h`, `6h`, `24h`, `7d`; default `1h`), `limit` (1–20, default 10) for templates that take them |
 | `metric_history` | `template` (`node_cpu_cores_used`, `node_memory_used_fraction`, `self_usage`, `node_cpu_by_mode`, `node_pressure`, `disk_busy_fraction`, `lan_devices_down`, `wan_latency_ms`, `volume_writes_per_s` or `volume_write_wait_ms`); `hours` (1–168, default 6). At most 120 points |
 
 | Template | Parameters | Returns |
@@ -91,6 +91,7 @@ more than `kubectl top` reports from inside the VM.
 | `pod_restarts` | `namespace`, `window` | Containers that restarted within the window |
 | `top_container_cpu` | `namespace`, `limit` | Pods using the most CPU |
 | `top_container_memory` | `namespace`, `limit` | Pods using the most memory (working set) |
+| `container_usage_peak` | `namespace` (required), `window` | Per container: memory working set peak and p95, CPU peak and p95 (5m rate), and `history_hours`, over the window. Pods are merged by container name, so a rollout inside the window is covered. For sizing requests and limits (use `7d`) |
 | `cpu_throttling` | `namespace` | Containers throttled in more than 25% of CFS periods over 5 minutes |
 | `pvc_usage` | `namespace` | Used fraction of each mounted PVC |
 | `firing_alerts` | | Firing alerts, except `Watchdog`, `InfoInhibitor` and familiar's detection alerts (operational ones about familiar are included; see above) |
@@ -183,7 +184,7 @@ early and loudly.
 |---|---|---|
 | `list_app_manifests` | `app` (optional) | Manifest files on `main`, by app directory (`APP_DIRS` only) |
 | `read_app_manifest` | `path` | One file's content on `main`. Files over 64 KiB are refused, never truncated |
-| `propose_change` | `title`, `diagnosis`, `evidence` (1–20 audit IDs), `files` (1–10 of `path` + whole new `content`) | The PR number, URL, branch (`gideon/<date>-<slug>-<audit id prefix>`) and commit |
+| `propose_change` | `title`, `diagnosis`, `evidence` (1–20 audit IDs), `files` (1–10 of `path` + whole new `content`) | The PR number, URL, branch (`gideon/<date>-<slug>-<audit id prefix>`), commit, and whether the owner's review was requested (`review_requested`; a failed request doesn't undo the PR) |
 | `list_proposals` | `state` (`open`, `closed`, `all`), `limit` | The bot's PRs with their state and the owner's reviews and comments (nobody else's) |
 
 `propose_change` refuses, before anything reaches Gitea:
@@ -210,7 +211,11 @@ The content checks read YAML as text: they are a tripwire, not a parser, and
 nothing relies on them alone. In the PR, the model's diagnosis sits inside a
 code fence it can't close, so its markdown never renders (no links or
 tracking images in the owner's browser). The PR body and the commit trailer
-carry the call's own audit ID.
+carry the call's own audit ID. The body ends with the exact `kubectl diff` and
+`kubectl apply --server-side -n <namespace>` lines for the merged files, with
+the namespace read from each directory's kustomization. Exported manifests
+carry no namespace of their own, so a plain `apply -f` would create them in
+`default`.
 
 ### host-read
 
