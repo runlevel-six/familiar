@@ -257,6 +257,7 @@ async def connect():
     olm.send_keys_min_trust = TrustState.UNVERIFIED
     await olm.load()
     await olm.share_keys()
+    await cross_sign(olm)
     client.crypto = olm
     # Invites are never accepted and room messages are never read (no
     # handlers for either): the sync loop only feeds the crypto machine and
@@ -264,6 +265,35 @@ async def connect():
     # it would also skip its to-device events and the room's member list.
     client.start(None)
     return client
+
+
+async def cross_sign(olm):
+    """Sign ARGUS's device with its own cross-signing key, so clients don't
+    flag its messages as sent from a device its owner hasn't verified.
+
+    On first start this creates ARGUS's cross-signing keys, stores them in
+    the account's secret storage, and keeps the recovery key in DATA (mode
+    0600, on ARGUS's own volume). Later starts unlock them with that key.
+    mautrix has no interactive (emoji) verification, so the owner can't verify
+    ARGUS as a user; this only removes the device warning. Failures are logged,
+    not fatal: messages still decrypt without it.
+    """
+    path = os.path.join(DATA, "recovery-key")
+    try:
+        if await olm.get_own_cross_signing_public_keys() is None:
+            key = await olm.generate_recovery_key()
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(key)
+            log.info("created cross-signing keys; recovery key kept in %s", path)
+        elif os.path.exists(path):
+            with open(path) as f:
+                await olm.verify_with_recovery_key(f.read().strip())
+            log.info("device signed with the cross-signing key")
+        else:
+            log.warning("cross-signing keys exist but %s is missing: device stays unsigned", path)
+    except Exception as exc:
+        log.warning("cross-signing failed (messages still decrypt): %s", exc)
 
 
 async def post(client, body, formatted):
