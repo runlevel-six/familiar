@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,8 +27,9 @@ import (
 const advisoriesScope = "Security advisories read from feeds by familiar's quarantined reader, a model that " +
 	"reads untrusted text and may only answer in fixed fields. Every field here is an allowed value or a checked " +
 	"identifier; there is no advisory text. The fields are the reader's claims, not verified facts: products " +
-	"are kept only when they match an image running in the cluster (running lists where), and scanner_found_in " +
-	"lists containers where the scanner independently found one of the CVE IDs, which corroborates the claim. " +
+	"are kept only when they match an image running in the cluster (running lists where, with fix_status from " +
+	"the image tag's version against the claimed fixed version and affected ranges), and scanner_found_in lists " +
+	"containers where the scanner independently found one of the CVE or GHSA IDs, which corroborates the claim. " +
 	"A hostile feed item can make the reader claim the wrong product, severity or version; it cannot add text. " +
 	"Jase reads the human-readable summaries separately, by item_id."
 
@@ -77,6 +79,18 @@ func (ix *index) loadAdvisories(ctx context.Context) ([]advisory.Record, advisor
 	return out, st
 }
 
+// imageTag returns an image reference's tag ("" for none or a digest only).
+func imageTag(image string) string {
+	ref := image
+	if i := strings.Index(ref, "@"); i >= 0 {
+		ref = ref[:i]
+	}
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[i+1:]
+	}
+	return ""
+}
+
 // imageNames returns the lowercase path segments of an image reference's
 // repository (registry host, tag and digest removed): docker.io/rook/ceph:v1
 // gives rook and ceph. A product matches when it equals one of them.
@@ -106,6 +120,7 @@ type advRunning struct {
 	Workload  string `json:"workload"`
 	Container string `json:"container"`
 	Image     string `json:"image"`
+	FixStatus string `json:"fix_status,omitempty"` // running only; advisory.FixStatus
 }
 
 type advOut struct {
@@ -118,6 +133,7 @@ type advOut struct {
 	ExploitedInWild string             `json:"exploited_in_wild"`
 	Severity        string             `json:"severity_claimed"`
 	CVEIDs          []string           `json:"cve_ids"`
+	GHSAIDs         []string           `json:"ghsa_ids"`
 	Products        []advisory.Product `json:"products"`
 	Unmatched       int                `json:"products_not_running,omitempty"`
 	Running         []advRunning       `json:"running"`
@@ -128,6 +144,7 @@ type advOut struct {
 func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, error) {
 	var in struct {
 		IncludeNotRunning bool `json:"include_not_running"`
+		IncludePatched    bool `json:"include_patched"`
 		SinceDays         int  `json:"since_days"`
 		Limit             int  `json:"limit"`
 	}
@@ -150,27 +167,31 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 	byName := map[string][]advRunning{}
 	for _, r := range run {
 		for _, n := range imageNames(r.Image) {
-			byName[n] = append(byName[n], advRunning{r.Namespace, r.Workload, r.Container, r.Image})
+			byName[n] = append(byName[n], advRunning{Namespace: r.Namespace, Workload: r.Workload, Container: r.Container, Image: r.Image})
 		}
 	}
 	byCVE := map[string][]advRunning{}
 	for _, t := range latest(ts) {
 		for _, v := range t.Vulns {
-			byCVE[v.ID] = append(byCVE[v.ID], advRunning{t.Namespace, t.Workload, t.Container, t.Image})
+			byCVE[v.ID] = append(byCVE[v.ID], advRunning{Namespace: t.Namespace, Workload: t.Workload, Container: t.Container, Image: t.Image})
 		}
 	}
 
 	out := []advOut{}
-	notRunning := 0
+	notRunning, patched := 0, 0
 	for _, r := range recs {
 		if r.Published < cutoff {
 			continue
 		}
 		o := advOut{ItemID: r.ItemID, Source: r.Source, Published: time.Unix(r.Published, 0).UTC().Format(time.RFC3339),
 			VulnClass: r.VulnClass, AttackVector: r.AttackVector, AuthRequired: r.AuthRequired,
-			ExploitedInWild: r.ExploitedInWild, Severity: r.Severity, CVEIDs: r.CVEIDs,
+			ExploitedInWild: r.ExploitedInWild, Severity: r.Severity, CVEIDs: r.CVEIDs, GHSAIDs: r.GHSAIDs,
 			Products: []advisory.Product{}, Running: []advRunning{}, ScannerFoundIn: []advRunning{}}
+		if o.GHSAIDs == nil {
+			o.GHSAIDs = []string{}
+		}
 		seen := map[string]bool{}
+		allHidden := true
 		for _, p := range r.Products {
 			where, ok := byName[p.Name]
 			if !ok {
@@ -179,30 +200,48 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 			}
 			o.Products = append(o.Products, p)
 			for _, w := range where {
+				w.FixStatus = advisory.FixStatus(imageTag(w.Image), p)
+				allHidden = allHidden && advisory.Hidden(w.FixStatus)
 				if k := w.Namespace + "/" + w.Workload + "/" + w.Container; !seen[k] {
 					seen[k] = true
 					o.Running = append(o.Running, w)
 				}
 			}
 		}
-		for _, id := range r.CVEIDs {
+		for _, id := range append(slices.Clone(r.CVEIDs), r.GHSAIDs...) {
 			o.ScannerFoundIn = append(o.ScannerFoundIn, byCVE[id]...)
 		}
-		if len(o.Running) == 0 && len(o.ScannerFoundIn) == 0 {
+		switch {
+		case len(o.Running) == 0 && len(o.ScannerFoundIn) == 0:
 			notRunning++
 			if !in.IncludeNotRunning {
+				continue
+			}
+		case len(o.ScannerFoundIn) == 0 && allHidden:
+			// Every running match is at or past the fix, outside the affected
+			// ranges, or on a newer line than the fix. A scanner finding
+			// overrides the version compare.
+			patched++
+			if !in.IncludePatched {
 				continue
 			}
 		}
 		o.Line = advisory.Render(r, o.Products)
 		out = append(out, o)
 	}
-	// Corroborated first, then exploited, then by severity claimed, newest first.
+	// Corroborated first, then below the fix on the running line, then
+	// exploited, then by severity claimed, newest first.
 	rank := map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "unknown": 4}
+	belowFix := func(o advOut) bool {
+		return slices.ContainsFunc(o.Running, func(w advRunning) bool { return w.FixStatus == advisory.StatusBelowFix })
+	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if (len(a.ScannerFoundIn) > 0) != (len(b.ScannerFoundIn) > 0) {
 			return len(a.ScannerFoundIn) > 0
+		}
+		if belowFix(a) != belowFix(b) {
+			return belowFix(a)
 		}
 		if (a.ExploitedInWild == "yes") != (b.ExploitedInWild == "yes") {
 			return a.ExploitedInWild == "yes"
@@ -218,7 +257,7 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 	}
 	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "reader": st,
 		"advisories": out, "count": len(out), "truncated": truncated,
-		"not_affecting_running_images": notRunning, "since_days": in.SinceDays, "scope": advisoriesScope}, nil
+		"not_affecting_running_images": notRunning, "already_patched_or_not_affected": patched, "since_days": in.SinceDays, "scope": advisoriesScope}, nil
 }
 
 func advisoriesTool(h *handlers) mcp.Tool {
@@ -226,11 +265,14 @@ func advisoriesTool(h *handlers) mcp.Tool {
 		Name: "advisories", Title: "Security advisories",
 		Description: "Security advisories from feeds, as fixed fields recorded by familiar's quarantined reader: " +
 			"vulnerability class, attack vector, whether authentication is required, whether exploited in the wild, " +
-			"severity as claimed, CVE IDs and affected products with versions. Only advisories whose products match " +
-			"a running image, or whose CVE IDs the scanner found in a running container, are listed unless " +
-			"include_not_running is set. Corroborated by the scanner first. " + advisoriesScope,
+			"severity as claimed, CVE and GHSA IDs and affected products with versions. Only advisories whose products " +
+			"match a running image, or whose IDs the scanner found in a running container, are listed unless " +
+			"include_not_running is set; advisories every running match is already patched against (by the image " +
+			"tag's version) are left out unless include_patched is set. Corroborated by the scanner first, then those " +
+			"below the fix on the running release line. " + advisoriesScope,
 		InputSchema: mcp.Object(map[string]any{
 			"include_not_running": mcp.Bool("Also list advisories that match nothing running (default false)"),
+			"include_patched":     mcp.Bool("Also list advisories every running match is already patched against, or outside the affected versions of (default false)"),
 			"since_days":          mcp.Int("Only advisories published in the last N days (default 30)", 1, 365),
 			"limit":               mcp.Int("Maximum advisories (default 20)", 1, 100),
 		}),
