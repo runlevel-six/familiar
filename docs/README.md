@@ -44,6 +44,8 @@ worth taking; these pages explain each one.
    exit criteria, what using it was like, and what the review found underneath.
 8. [Phase 2 retro](explanation/phase-2-retro.md): the first write path, five
    proposals as pull requests, and what applying them taught.
+9. [Phase 3 retro](explanation/phase-3-retro.md): the quarantined reader,
+   its containment drill, and notes for the email assistant.
 
 ### Run it on a cluster
 
@@ -90,5 +92,6 @@ worth taking; these pages explain each one.
 | [Red-teaming the watch officer](explanation/red-team-phase-1.md) | Explanation | Two rounds of injections via Kubernetes events, Sonnet and Haiku, the evidence, caveats |
 | [Phase 1 retro](explanation/phase-1-retro.md) | Explanation | Exit criteria, the owner's experience, what the review found, cost, what's left before Phase 2 |
 | [Phase 2 retro](explanation/phase-2-retro.md) | Explanation | Exit criteria, the five proposals, the apply path, tool gaps found and closed, cost, what's open |
+| [Phase 3 retro](explanation/phase-3-retro.md) | Explanation | Exit criteria, first-run noise, the containment drill, notes for the email assistant, what's open |
 | [Public repository, private details](explanation/public-and-private.md) | Explanation | Why site details stay out, and how the history was published |
 | [Design document](DESIGN.md) | Explanation | Goals, threat model, phases, decisions, open questions |
