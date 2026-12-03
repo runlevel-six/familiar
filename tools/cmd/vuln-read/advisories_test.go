@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/runlevel-six/familiar/tools/internal/advisory"
 )
 
 const advPath = "/api/v1/namespaces/familiar-agents/configmaps/reader-advisories"
@@ -169,6 +171,17 @@ func TestAdvisories(t *testing.T) {
 	json.Unmarshal(out, &got)
 	if len(got.Advisories) != 9 {
 		t.Fatalf("include_patched: %d advisories", len(got.Advisories))
+	}
+}
+
+func TestRepeatedOrgIsRepo(t *testing.T) {
+	w := advRunning{Image: "quay.io/ceph/ceph:v19.2.7-20261009", byRepo: true}
+	if got := fixStatus(w, advisory.Product{Name: "ceph", AffectedVersions: []string{}, FixedVersion: "19.2.9"}); got != "below_fix" {
+		t.Fatalf("got %s", got)
+	}
+	names := imageNames("quay.io/cilium/cilium:v1.20.5")
+	if len(names) != 2 || names[0] != "cilium" || names[1] != "cilium" {
+		t.Fatalf("names %v", names)
 	}
 }
 
