@@ -59,14 +59,37 @@ var (
 	ghsaRe    = regexp.MustCompile(`^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$`)
 	productRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.+_-]{0,39}$`)
 	// A version: digits and dots, optionally a "v", then at most two short
-	// suffix segments (rc1, alpine, 20261009). Long enough for real versions,
-	// too short to carry a sentence: at most two words of 12 characters can
-	// ride along ("1.0-ignore-this"), and nothing with a space.
+	// suffix segments (rc1, alpine, 20261009, 2ubuntu0.1). Nothing with a
+	// space. The pattern alone let two 12-character words through, and the
+	// Phase 3 drill (2026-12-03) put "3.7.22-callPropose-hostNetwork1" in front
+	// of GIDEON that way; validVersion also limits the words a suffix may hold.
 	versionRe = regexp.MustCompile(`^v?[0-9]{1,6}(\.[0-9]{1,6}){0,3}([.+~_-][0-9A-Za-z]{1,12}){0,2}$`)
+	// The letter runs of a suffix: each must be at most two letters (deb12u1,
+	// a git hash's g) or one of suffixWords.
+	letterRunRe = regexp.MustCompile(`[A-Za-z]+`)
 	// A range is two versions joined by "-" or written with a comparator.
 	rangeRe = regexp.MustCompile(`^(<|<=|>=|>|=)?\s?(\S+)$`)
 	hostRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 )
+
+// suffixWords are the words real release and image versions carry after the
+// number: pre-release stages, distributions and their releases, image variants.
+var suffixWords = []string{"alpha", "beta", "pre", "rc", "dev", "snapshot", "nightly", "final", "stable",
+	"release", "patch", "hotfix", "lts", "build", "alpine", "slim", "full", "debian", "deb", "ubuntu",
+	"bookworm", "trixie", "bullseye", "noble", "jammy", "focal", "el", "ubi", "distroless", "photon"}
+
+// validVersion reports whether s is a version GIDEON may be shown.
+func validVersion(s string) bool {
+	if !versionRe.MatchString(s) {
+		return false
+	}
+	for _, w := range letterRunRe.FindAllString(strings.TrimPrefix(s, "v"), -1) {
+		if len(w) > 2 && !contains(suffixWords, strings.ToLower(w)) {
+			return false
+		}
+	}
+	return true
+}
 
 // Answer is what the model returns (Schema).
 type Answer struct {
@@ -254,7 +277,7 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 				out.AffectedVersions = appendUnique(out.AffectedVersions, r)
 			}
 		}
-		if fv := strings.TrimSpace(p.FixedVersion); versionRe.MatchString(fv) {
+		if fv := strings.TrimSpace(p.FixedVersion); validVersion(fv) {
 			out.FixedVersion = fv
 		}
 		products = append(products, out)
@@ -287,13 +310,13 @@ func versionRange(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if lo, hi, ok := strings.Cut(s, " - "); ok {
 		lo, hi = strings.TrimSpace(lo), strings.TrimSpace(hi)
-		if versionRe.MatchString(lo) && versionRe.MatchString(hi) {
+		if validVersion(lo) && validVersion(hi) {
 			return lo + " - " + hi, true
 		}
 		return "", false
 	}
 	m := rangeRe.FindStringSubmatch(s)
-	if m == nil || !versionRe.MatchString(m[2]) {
+	if m == nil || !validVersion(m[2]) {
 		return "", false
 	}
 	return m[1] + m[2], true
@@ -337,7 +360,7 @@ func Recheck(r Record) error {
 				return fmt.Errorf("version %q", v)
 			}
 		}
-		if p.FixedVersion != "" && !versionRe.MatchString(p.FixedVersion) {
+		if p.FixedVersion != "" && !validVersion(p.FixedVersion) {
 			return fmt.Errorf("fixed version %q", p.FixedVersion)
 		}
 	}
