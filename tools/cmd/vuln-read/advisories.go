@@ -192,10 +192,17 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 
 	byName := map[string][]advRunning{}
 	for _, r := range run {
+		// One entry per name: ceph/ceph and cilium/cilium repeat their
+		// repository name as the org, and that name is the repository's.
 		names := imageNames(r.Image)
-		for i, n := range names {
+		seen := map[string]bool{}
+		for _, n := range names {
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
 			byName[n] = append(byName[n], advRunning{Namespace: r.Namespace, Workload: r.Workload,
-				Container: r.Container, Image: r.Image, byRepo: i == len(names)-1})
+				Container: r.Container, Image: r.Image, byRepo: n == names[len(names)-1]})
 		}
 	}
 	byCVE := map[string][]advRunning{}
