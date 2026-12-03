@@ -81,6 +81,7 @@ type pod struct {
 			Name         string `json:"name"`
 			Ready        bool   `json:"ready"`
 			RestartCount int    `json:"restartCount"`
+			ImageID      string `json:"imageID"`
 			State        struct {
 				Waiting *struct {
 					Reason string `json:"reason"`
@@ -106,17 +107,20 @@ type list[T any] struct {
 }
 
 type podSummary struct {
-	Namespace     string   `json:"namespace"`
-	Name          string   `json:"name"`
-	Phase         string   `json:"phase"`
-	Ready         string   `json:"ready"`
-	Restarts      int      `json:"restarts"`
-	Problem       string   `json:"problem,omitempty"`
-	LastRestart   string   `json:"last_restart,omitempty"`
-	Node          string   `json:"node,omitempty"`
-	Owner         string   `json:"owner,omitempty"`
-	AgeHours      float64  `json:"age_hours"`
-	Images        []string `json:"images,omitempty"`
+	Namespace   string   `json:"namespace"`
+	Name        string   `json:"name"`
+	Phase       string   `json:"phase"`
+	Ready       string   `json:"ready"`
+	Restarts    int      `json:"restarts"`
+	Problem     string   `json:"problem,omitempty"`
+	LastRestart string   `json:"last_restart,omitempty"`
+	Node        string   `json:"node,omitempty"`
+	Owner       string   `json:"owner,omitempty"`
+	AgeHours    float64  `json:"age_hours"`
+	Images      []string `json:"images,omitempty"`
+	// ImageIDs is what the kubelet actually pulled for each container
+	// (container=registry/repo@sha256:...): the digest behind a floating tag.
+	ImageIDs      []string `json:"image_ids,omitempty"`
 	unhealthyFlag bool
 }
 
@@ -136,6 +140,9 @@ func summarizePod(p pod, now time.Time) podSummary {
 			ready++
 		}
 		s.Restarts += cs.RestartCount
+		if cs.ImageID != "" {
+			s.ImageIDs = append(s.ImageIDs, cs.Name+"="+strings.TrimPrefix(cs.ImageID, "docker-pullable://"))
+		}
 		if w := cs.State.Waiting; w != nil && w.Reason != "" {
 			problems = append(problems, cs.Name+": "+w.Reason)
 		}
@@ -295,7 +302,7 @@ func (h *handlers) tools() []mcp.Tool {
 		},
 		{
 			Name: "list_pods", Title: "List pods",
-			Description: "Pods with phase, readiness, restart count, last restart reason, current problem (e.g. CrashLoopBackOff), node, owner and images. No environment variables, arguments or logs.",
+			Description: "Pods with phase, readiness, restart count, last restart reason, current problem (e.g. CrashLoopBackOff), node, owner, images as written in the spec, and image_ids: the exact digest each running container was pulled as (what a floating tag like :latest resolved to). No environment variables, arguments or logs.",
 			InputSchema: mcp.Object(map[string]any{
 				"namespace":      nsProp,
 				"only_unhealthy": mcp.Bool("Only pods that are not Running+Ready (default false)"),
@@ -305,7 +312,7 @@ func (h *handlers) tools() []mcp.Tool {
 		},
 		{
 			Name: "describe_workload", Title: "Describe a workload",
-			Description: "Status, conditions, containers (image, CPU/memory requests and limits) and pods of one Deployment, StatefulSet, DaemonSet, Job or CronJob, plus its recent warning events.",
+			Description: "Status, conditions, containers (image, CPU/memory requests and limits) and pods of one Deployment, StatefulSet, DaemonSet, Job or CronJob (each pod with image_ids: the exact digests its containers run), plus its recent warning events.",
 			InputSchema: mcp.Object(map[string]any{
 				"namespace": mcp.Str("Namespace"),
 				"kind":      mcp.Enum("Workload kind", "deployment", "statefulset", "daemonset", "job", "cronjob"),
@@ -410,7 +417,7 @@ func (h *handlers) overview(ctx context.Context, args json.RawMessage) (any, err
 	for _, p := range pods {
 		phases[p.Status.Phase]++
 		if s := summarizePod(p, h.now()); s.unhealthyFlag {
-			s.Images = nil
+			s.Images, s.ImageIDs = nil, nil
 			unhealthy = append(unhealthy, s)
 		}
 	}

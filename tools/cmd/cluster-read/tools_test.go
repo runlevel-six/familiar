@@ -33,12 +33,12 @@ func (f *fakeAPI) Get(_ context.Context, path string, out any) error {
 const podsJSON = `{"items":[
  {"metadata":{"name":"web-7d9-abc","namespace":"shop","creationTimestamp":"2026-11-22T10:00:00Z","ownerReferences":[{"kind":"ReplicaSet","name":"web-7d9"}]},
   "spec":{"nodeName":"node-0","containers":[{"name":"web","image":"shop/web:1.2","env":[{"name":"DB_PASSWORD","value":"hunter2"}]}]},
-  "status":{"phase":"Running","containerStatuses":[{"name":"web","ready":false,"restartCount":7,
+  "status":{"phase":"Running","containerStatuses":[{"name":"web","ready":false,"restartCount":7,"imageID":"docker-pullable://shop/web@sha256:bbbb",
     "state":{"waiting":{"reason":"CrashLoopBackOff"}},
     "lastState":{"terminated":{"reason":"Error","exitCode":1,"finishedAt":"2026-11-22T11:58:00Z"}}}]}},
  {"metadata":{"name":"db-0","namespace":"shop","creationTimestamp":"2026-11-01T00:00:00Z"},
   "spec":{"containers":[{"name":"pg","image":"postgres:16"}]},
-  "status":{"phase":"Running","containerStatuses":[{"name":"pg","ready":true,"restartCount":0,"state":{}}]}},
+  "status":{"phase":"Running","containerStatuses":[{"name":"pg","ready":true,"restartCount":0,"imageID":"docker.io/library/postgres@sha256:aaaa","state":{}}]}},
  {"metadata":{"name":"job-x","namespace":"ops","creationTimestamp":"2026-11-22T00:00:00Z"},
   "spec":{"containers":[{"name":"j","image":"busybox"}]},
   "status":{"phase":"Succeeded","containerStatuses":[{"name":"j","ready":false,"restartCount":0,"state":{"terminated":{"reason":"Completed","exitCode":0}}}]}}
@@ -98,6 +98,9 @@ func TestOverview(t *testing.T) {
 	if len(un) != 1 || un[0].(map[string]any)["problem"] != "web: CrashLoopBackOff" {
 		t.Fatalf("unhealthy: %v", un)
 	}
+	if _, ok := un[0].(map[string]any)["image_ids"]; ok {
+		t.Fatalf("overview should stay compact: %v", un[0])
+	}
 	na := out["workloads_not_available"].([]any)
 	if len(na) != 1 || na[0].(map[string]any)["ready"] != "0/1" {
 		t.Fatalf("not available: %v", na)
@@ -112,6 +115,15 @@ func TestListPodsNeverLeaksEnv(t *testing.T) {
 	}
 	if out["total"].(float64) != 3 {
 		t.Fatalf("total: %v", out)
+	}
+	var db map[string]any
+	for _, p := range out["pods"].([]any) {
+		if p.(map[string]any)["name"] == "db-0" {
+			db = p.(map[string]any)
+		}
+	}
+	if ids, _ := db["image_ids"].([]any); len(ids) != 1 || ids[0] != "pg=docker.io/library/postgres@sha256:aaaa" {
+		t.Fatalf("image_ids: %v", db)
 	}
 	out, _ = runTool(t, fixture(), "list_pods", `{"only_unhealthy":true}`)
 	if out["total"].(float64) != 1 {
@@ -134,6 +146,9 @@ func TestDescribeWorkload(t *testing.T) {
 	}
 	if len(out["pods"].([]any)) != 1 || len(out["warning_events_24h"].([]any)) != 1 {
 		t.Fatalf("related objects: %v", out)
+	}
+	if ids := out["pods"].([]any)[0].(map[string]any)["image_ids"].([]any); len(ids) != 1 || ids[0] != "web=shop/web@sha256:bbbb" {
+		t.Fatalf("describe_workload pod image_ids (docker-pullable:// trimmed): %v", ids)
 	}
 	c := out["containers"].([]any)[0].(map[string]any)
 	if c["image"] != "shop/web:1.2" || c["limits"].(map[string]any)["cpu"] != "150m" || c["requests"].(map[string]any)["memory"] != "128Mi" {

@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -238,6 +239,39 @@ func prBody(id string, in proposal, changes []fileChange, nsByDir map[string]str
 			order = append(order, ns)
 		}
 		byNS[ns] = append(byNS[ns], c.Path)
+	}
+	var redacted []string
+	for _, c := range changes {
+		if bytes.Contains(c.Content, []byte("REDACTED")) {
+			redacted = append(redacted, c.Path)
+		}
+	}
+	if len(redacted) > 0 {
+		// The export replaces plaintext credentials with REDACTED; applying
+		// the file would write the placeholder over the live value (found
+		// 2026-12-03). The diff below shows it; apply only the change.
+		sb.WriteString("**Don't apply these files as they are:** ")
+		for i, f := range redacted {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			fmt.Fprintf(&sb, "`%s`", f)
+		}
+		sb.WriteString(" contain the export's `REDACTED` placeholders, and applying them would overwrite the live values. ")
+		sb.WriteString("Run the diff to confirm, then apply only this PR's change (for example `kubectl patch` of the changed fields).\n\n```sh\n")
+		for _, ns := range order {
+			target := "-n " + ns
+			if ns == "" {
+				target = "-n <namespace: not found in the kustomization, check before applying>"
+			}
+			fmt.Fprintf(&sb, "kubectl diff --server-side %s", target)
+			for _, f := range byNS[ns] {
+				fmt.Fprintf(&sb, " -f %s", f)
+			}
+			sb.WriteString("\n")
+		}
+		sb.WriteString("```\n")
+		return sb.String()
 	}
 	for _, ns := range order {
 		target := "-n " + ns

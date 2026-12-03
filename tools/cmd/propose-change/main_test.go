@@ -241,6 +241,21 @@ func TestReviewRequestFailureKeepsProposal(t *testing.T) {
 	}
 }
 
+func TestRedactedFileGetsNoApplyLine(t *testing.T) {
+	f := newFake()
+	f.files["webapp/deployment-webapp.yaml"] += "          env:\n            - {name: CLAIM, value: REDACTED}\n"
+	b := newBroker(t, f)
+	c := strings.Replace(f.files["webapp/deployment-webapp.yaml"], "webapp:1", "webapp:2", 1)
+	if _, err := b.propose(auditCtx(), good("webapp/deployment-webapp.yaml", c)); err != nil {
+		t.Fatal(err)
+	}
+	body := f.opened[0]["body"].(string)
+	if strings.Contains(body, "kubectl apply") || !strings.Contains(body, "Don't apply these files") ||
+		!strings.Contains(body, "kubectl diff --server-side -n webapp -f webapp/deployment-webapp.yaml") {
+		t.Errorf("a file with REDACTED placeholders got an apply line:\n%s", body)
+	}
+}
+
 func TestExistingHostPathStillEditable(t *testing.T) {
 	f := newFake()
 	b := newBroker(t, f)

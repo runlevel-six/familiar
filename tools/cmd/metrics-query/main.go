@@ -341,7 +341,7 @@ var templates = map[string]tmpl{
 		Build: func(p params) string {
 			return fmt.Sprintf(`topk(%d, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",%s}))`, topLimit(p), nsSel(p))
 		}},
-	"container_usage_peak": {Description: "Per container in one namespace, over the window (use 7d for sizing): memory working set peak and p95 (bytes), CPU peak and p95 (cores, 5m rate), and how many hours of history there are (history_hours; less than the window means the numbers cover only that). Pods are merged by container name, so a rollout inside the window is covered. Use it before proposing resource requests or limits.",
+	"container_usage_peak": {Description: "Per container in one namespace, over the window (use 7d for sizing): memory working set peak, p95 and p50 (bytes), CPU peak, p95 and p50 (cores, 5m rate), and how many hours of history there are (history_hours; less than the window means the numbers cover only that). Pods are merged by container name, so a rollout inside the window is covered. A p50 far below the p95 means bursty use (scans, transcodes, jobs). Use it before proposing resource requests or limits.",
 		Uses: []string{"namespace", "window"}, NeedsNamespace: true,
 		Build: func(p params) string {
 			sel := `container!="",container!~"POD|pause",` + nsSel(p)
@@ -356,6 +356,8 @@ var templates = map[string]tmpl{
 				`label_replace(quantile_over_time(0.95, (` + by + `(` + mem + `))[` + w + `:5m]), "check", "memory_p95_bytes", "", "")`,
 				`label_replace(` + by + `(max_over_time(` + cpu + `[` + w + `:5m])), "check", "cpu_peak_cores", "", "")`,
 				`label_replace(quantile_over_time(0.95, (` + by + `(` + cpu + `))[` + w + `:5m]), "check", "cpu_p95_cores", "", "")`,
+				`label_replace(quantile_over_time(0.5, (` + by + `(` + mem + `))[` + w + `:5m]), "check", "memory_p50_bytes", "", "")`,
+				`label_replace(quantile_over_time(0.5, (` + by + `(` + cpu + `))[` + w + `:5m]), "check", "cpu_p50_cores", "", "")`,
 				`label_replace(` + by + `((time() - min_over_time(timestamp(` + mem + `)[` + w + `:5m])) / 3600), "check", "history_hours", "", "")`,
 			}, " or ")
 		}},

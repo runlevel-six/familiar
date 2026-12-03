@@ -25,7 +25,7 @@ error, and their objects are filtered out of every list before any tool sees the
 | Tool | Parameters | Returns |
 |---|---|---|
 | `cluster_overview` | | Node health, pod counts by phase, unhealthy pods, workloads not fully available, warning events in the last hour |
-| `list_pods` | `namespace`, `only_unhealthy` (default false), `limit` (1–300, default 100) | Phase, readiness, restarts, last restart reason, current problem, node, owner, images. No environment, arguments or logs |
+| `list_pods` | `namespace`, `only_unhealthy` (default false), `limit` (1–300, default 100) | Phase, readiness, restarts, last restart reason, current problem, node, owner, images, and `image_ids` (`container=repo@sha256:…`, the digest each container was actually pulled as, from pod status). No environment, arguments or logs |
 | `describe_workload` | `namespace`, `kind` (`deployment`, `statefulset`, `daemonset`, `job`, `cronjob`), `name`; all required | Status, conditions, containers (image, CPU and memory requests and limits), pods, recent warning events |
 | `recent_events` | `namespace`, `warnings_only` (default true), `since_minutes` (1–1440, default 60), `limit` (1–200, default 50) | Events, newest first, messages redacted |
 | `storage_status` | `namespace` | PVCs (phase, capacity, class), PersistentVolumes that aren't Bound, StorageClasses |
@@ -91,7 +91,7 @@ more than `kubectl top` reports from inside the VM.
 | `pod_restarts` | `namespace`, `window` | Containers that restarted within the window |
 | `top_container_cpu` | `namespace`, `limit` | Pods using the most CPU |
 | `top_container_memory` | `namespace`, `limit` | Pods using the most memory (working set) |
-| `container_usage_peak` | `namespace` (required), `window` | Per container: memory working set peak and p95, CPU peak and p95 (5m rate), and `history_hours`, over the window. Pods are merged by container name, so a rollout inside the window is covered. For sizing requests and limits (use `7d`) |
+| `container_usage_peak` | `namespace` (required), `window` | Per container: memory working set peak, p95 and p50, CPU peak, p95 and p50 (5m rate), and `history_hours`, over the window; percentiles over the merged series. Pods are merged by container name, so a rollout inside the window is covered. For sizing requests and limits (use `7d`) |
 | `cpu_throttling` | `namespace` | Containers throttled in more than 25% of CFS periods over 5 minutes |
 | `pvc_usage` | `namespace` | Used fraction of each mounted PVC |
 | `firing_alerts` | | Firing alerts, except `Watchdog`, `InfoInhibitor` and familiar's detection alerts (operational ones about familiar are included; see above) |
@@ -211,7 +211,9 @@ The content checks read YAML as text: they are a tripwire, not a parser, and
 nothing relies on them alone. In the PR, the model's diagnosis sits inside a
 code fence it can't close, so its markdown never renders (no links or
 tracking images in the owner's browser). The PR body and the commit trailer
-carry the call's own audit ID. The body ends with the exact `kubectl diff` and
+carry the call's own audit ID. If a file contains the export's `REDACTED`
+placeholders, the body says not to apply the file (it would overwrite the live
+values) and gives only the diff line. Otherwise it ends with the exact `kubectl diff` and
 `kubectl apply --server-side -n <namespace>` lines for the merged files, with
 the namespace read from each directory's kustomization. Exported manifests
 carry no namespace of their own, so a plain `apply -f` would create them in
