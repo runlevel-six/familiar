@@ -67,8 +67,14 @@ type policy struct {
 	maxOpenPRs int
 }
 
-// checkPath validates one path and returns its top-level directory.
-func (p *policy) checkPath(raw string) (string, error) {
+// checkPath validates a path to change and returns its top-level directory.
+func (p *policy) checkPath(raw string) (string, error) { return p.check(raw, false) }
+
+// checkReadPath validates a path to read: the same directories, plus the
+// app's notes (.md) and its kustomization, which can be read but not changed.
+func (p *policy) checkReadPath(raw string) (string, error) { return p.check(raw, true) }
+
+func (p *policy) check(raw string, read bool) (string, error) {
 	if raw == "" || strings.HasPrefix(raw, "/") || strings.Contains(raw, `\`) || path.Clean(raw) != raw {
 		return "", mcp.Errorf("path %q must be a clean relative path such as <app>/<file>.yaml", raw)
 	}
@@ -86,6 +92,12 @@ func (p *policy) checkPath(raw string) (string, error) {
 		return "", mcp.Errorf("path %q is a directory; name a file in it", raw)
 	}
 	base := parts[len(parts)-1]
+	if read {
+		if ext := path.Ext(base); ext != ".yaml" && ext != ".yml" && ext != ".md" {
+			return "", mcp.Errorf("path %q: only manifests (.yaml, .yml) and notes (.md) can be read", raw)
+		}
+		return top, nil
+	}
 	if ext := path.Ext(base); ext != ".yaml" && ext != ".yml" {
 		return "", mcp.Errorf("path %q: only .yaml and .yml manifests can be changed", raw)
 	}
