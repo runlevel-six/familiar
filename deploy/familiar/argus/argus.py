@@ -231,7 +231,15 @@ async def connect():
 
     with open(TOKEN_FILE) as f:
         token = f.read().strip()
-    state_db = Database.create(f"sqlite:///{DATA}/state.db", upgrade_table=PgStateStore.upgrade_table)
+    # One SQLite file for the crypto store and the state store, sharing one
+    # connection pool. mautrix runs state-store queries inside crypto-store
+    # transactions on the transaction's connection, so two files fail with
+    # "no such table: mx_user_profile" (seen 2026-12-03); its bridges share one
+    # database the same way.
+    crypto_db = Database.create(f"sqlite:///{DATA}/crypto.db", upgrade_table=PgCryptoStore.upgrade_table)
+    await crypto_db.start()
+    state_db = Database.create(f"sqlite:///{DATA}/crypto.db", upgrade_table=PgStateStore.upgrade_table)
+    state_db.override_pool(crypto_db)
     await state_db.start()
     state_store = PgStateStore(state_db)
     client = Client(mxid=UserID(USER_ID), device_id=DEVICE_ID, api=HTTPAPI(base_url=HOMESERVER, token=token),
@@ -240,8 +248,6 @@ async def connect():
     if who.user_id != USER_ID or (who.device_id and who.device_id != DEVICE_ID):
         raise RuntimeError(f"token is for {who.user_id}/{who.device_id}, expected {USER_ID}/{DEVICE_ID}")
 
-    crypto_db = Database.create(f"sqlite:///{DATA}/crypto.db", upgrade_table=PgCryptoStore.upgrade_table)
-    await crypto_db.start()
     crypto_store = PgCryptoStore(account_id=USER_ID, pickle_key=f"{USER_ID}:{DEVICE_ID}", db=crypto_db)
     await crypto_store.open()
     await crypto_store.put_device_id(DEVICE_ID)
@@ -292,10 +298,13 @@ async def run():
                 stats["items"] += len(fresh)
                 stats["last_post"] = time.time()
                 log.info("posted %d items, last %d", len(fresh), st["last_item_id"])
-            stats["last_check"] = time.time()
         except Exception as exc:  # retried next interval; the position only moves after a post
             stats["errors"] += 1
-            log.warning("check failed: %s", exc)
+            log.warning("check failed: %s", exc, exc_info=True)
+        finally:
+            # A check that ran counts, failed or not: ArgusErrors reports the
+            # failures, and readiness shouldn't flap on a homeserver hiccup.
+            stats["last_check"] = time.time()
         await asyncio.sleep(INTERVAL)
 
 
