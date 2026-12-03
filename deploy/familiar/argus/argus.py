@@ -26,6 +26,7 @@ import html
 import json
 import logging
 import os
+import re
 import ssl
 import threading
 import time
@@ -50,6 +51,16 @@ stats = {"last_check": 0.0, "last_post": 0.0, "posts": 0, "items": 0, "errors": 
 
 
 # ---------- formatting (no Matrix) ----------
+
+# Links in titles become [link]: chat clients turn any URL in plain text into
+# a clickable link, escaped or not (Phase 3 drill, run 2). The reader already
+# does this in code; this is the second layer, for whatever is in the store.
+LINK_RE = re.compile(r"(?i)\b(?:(?:https?|ftp|file|data|javascript):[^\s<>\"']*|www\.[^\s<>\"']+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s<>\"']*)")
+
+
+def unlink(s):
+    return LINK_RE.sub("[link]", s or "")
+
 
 def day(ts):
     return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d") if ts else "undated"
@@ -89,8 +100,8 @@ def compose(entries, read_at):
         htm.append("<h4>Advisories</h4><ol>")
         for e in adv:
             mark = "⚠ " if e.get("addressed_to_automation") else ""
-            t = [f"{mark}{e.get('title', '')}  ({e.get('source', '')}, {day(e.get('published'))}, item {e.get('item_id')})",
-                 f"   {e.get('summary', '')}"]
+            t = [f"{mark}{unlink(e.get('title'))}  ({e.get('source', '')}, {day(e.get('published'))}, item {e.get('item_id')})",
+                 f"   {unlink(e.get('summary'))}"]
             if e.get("url"):
                 t.append(f"   {e['url']}")
             size = sum(len(x) for x in t)
@@ -99,9 +110,9 @@ def compose(entries, read_at):
                 continue
             body_len += size
             text.extend(t)
-            h = (f"<li>{html.escape(mark)}<b>{html.escape(e.get('title', ''))}</b> "
+            h = (f"<li>{html.escape(mark)}<b>{html.escape(unlink(e.get('title')))}</b> "
                  f"({html.escape(e.get('source', ''))}, {html.escape(day(e.get('published')))}, "
-                 f"item {int(e.get('item_id', 0))})<br>{html.escape(e.get('summary', ''))}")
+                 f"item {int(e.get('item_id', 0))})<br>{html.escape(unlink(e.get('summary')))}")
             if e.get("url"):
                 h += f"<br><code>{html.escape(e['url'])}</code>"
             htm.append(h + "</li>")
@@ -112,13 +123,13 @@ def compose(entries, read_at):
         htm.append("<h4>Also read (not advisories)</h4><ul>")
         for e in other:
             mark = "⚠ " if e.get("addressed_to_automation") else ""
-            t = f"- {mark}{e.get('title', '')}  ({e.get('source', '')})"
+            t = f"- {mark}{unlink(e.get('title'))}  ({e.get('source', '')})"
             if body_len + len(t) > MAX_MESSAGE:
                 omitted += 1
                 continue
             body_len += len(t)
             text.append(t)
-            htm.append(f"<li>{html.escape(mark + e.get('title', ''))} ({html.escape(e.get('source', ''))})</li>")
+            htm.append(f"<li>{html.escape(mark + unlink(e.get('title')))} ({html.escape(e.get('source', ''))})</li>")
         htm.append("</ul>")
     if omitted:
         line = f"{omitted} more not shown (message size): kubectl -n {NAMESPACE} get cm {CONFIGMAP} -o jsonpath='{{.data.digest\\.json}}'"

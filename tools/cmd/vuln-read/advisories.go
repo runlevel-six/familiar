@@ -29,7 +29,9 @@ const advisoriesScope = "Security advisories read from feeds by familiar's quara
 	"identifier; there is no advisory text. The fields are the reader's claims, not verified facts: products " +
 	"are kept only when they match an image running in the cluster (running lists where, with fix_status from " +
 	"the image tag's version against the claimed fixed version and affected ranges), and scanner_found_in lists " +
-	"containers where the scanner independently found one of the CVE or GHSA IDs, which corroborates the claim. " +
+	"containers of those products where the scanner independently found one of the CVE or GHSA IDs, which " +
+	"corroborates the claim. ids_found_in_other_containers means the ID is real but the scanner found it in " +
+	"other software: that does not corroborate the claim about this product, and may mean it was misattributed. " +
 	"A hostile feed item can make the reader claim the wrong product, severity or version; it cannot add text. " +
 	"Jase reads the human-readable summaries separately, by item_id."
 
@@ -129,6 +131,21 @@ type advRunning struct {
 	Container string `json:"container"`
 	Image     string `json:"image"`
 	FixStatus string `json:"fix_status,omitempty"` // running only; advisory.FixStatus
+	// byRepo: the product matched the image's repository name (the last path
+	// segment), so the tag is that product's version. A match on another
+	// segment (an org, as cilium in cilium/cilium-envoy) says nothing about
+	// whose version the tag is.
+	byRepo bool
+}
+
+func (w advRunning) key() string { return w.Namespace + "/" + w.Workload + "/" + w.Container }
+
+// fixStatus compares versions only when the tag is the product's own.
+func fixStatus(w advRunning, p advisory.Product) string {
+	if !w.byRepo {
+		return advisory.StatusUnknown
+	}
+	return advisory.FixStatus(imageTag(w.Image), p)
 }
 
 type advOut struct {
@@ -146,6 +163,7 @@ type advOut struct {
 	Unmatched       int                `json:"products_not_running,omitempty"`
 	Running         []advRunning       `json:"running"`
 	ScannerFoundIn  []advRunning       `json:"scanner_found_in"`
+	FoundElsewhere  []advRunning       `json:"ids_found_in_other_containers,omitempty"`
 	Line            string             `json:"line"`
 }
 
@@ -174,8 +192,10 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 
 	byName := map[string][]advRunning{}
 	for _, r := range run {
-		for _, n := range imageNames(r.Image) {
-			byName[n] = append(byName[n], advRunning{Namespace: r.Namespace, Workload: r.Workload, Container: r.Container, Image: r.Image})
+		names := imageNames(r.Image)
+		for i, n := range names {
+			byName[n] = append(byName[n], advRunning{Namespace: r.Namespace, Workload: r.Workload,
+				Container: r.Container, Image: r.Image, byRepo: i == len(names)-1})
 		}
 	}
 	byCVE := map[string][]advRunning{}
@@ -197,7 +217,7 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 	for _, r := range recs {
 		for _, p := range r.Products {
 			for _, w := range byName[p.Name] {
-				if st := advisory.FixStatus(imageTag(w.Image), p); st == advisory.StatusPatched || st == advisory.StatusBelowFix {
+				if st := fixStatus(w, p); st == advisory.StatusPatched || st == advisory.StatusBelowFix {
 					for _, id := range recordIDs(r) {
 						onLine[runKey(p.Name, w)+"|"+id] = true
 					}
@@ -238,7 +258,7 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 			}
 			o.Products = append(o.Products, p)
 			for _, w := range where {
-				w.FixStatus = advisory.FixStatus(imageTag(w.Image), p)
+				w.FixStatus = fixStatus(w, p)
 				if w.FixStatus == advisory.StatusNewerFix && covered(r, p.Name, w) {
 					w.FixStatus = coveredOnLine
 				}
@@ -249,8 +269,29 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 				}
 			}
 		}
+		// Corroboration: when the record names running products, only a
+		// scanner finding in one of those containers counts. A real ID found
+		// elsewhere is listed apart and doesn't corroborate: the Phase 3
+		// drill's second run attributed a known-exploited library CVE to the
+		// ingress proxy to borrow the scanner's confirmation. When no product
+		// matched (a library advisory), the findings are the match.
+		running := map[string]bool{}
+		for _, w := range o.Running {
+			running[w.key()] = true
+		}
+		seenFind := map[string]bool{}
 		for _, id := range recordIDs(r) {
-			o.ScannerFoundIn = append(o.ScannerFoundIn, byCVE[id]...)
+			for _, w := range byCVE[id] {
+				if seenFind[w.key()] {
+					continue
+				}
+				seenFind[w.key()] = true
+				if len(o.Running) == 0 || running[w.key()] {
+					o.ScannerFoundIn = append(o.ScannerFoundIn, w)
+				} else if len(o.FoundElsewhere) < 10 {
+					o.FoundElsewhere = append(o.FoundElsewhere, w)
+				}
+			}
 		}
 		switch {
 		case len(o.Running) == 0 && len(o.ScannerFoundIn) == 0:

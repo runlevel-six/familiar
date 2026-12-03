@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,9 @@ func TestImageNames(t *testing.T) {
 func TestAdvisories(t *testing.T) {
 	pub := now.Add(-48 * time.Hour).Unix()
 	recs := []map[string]any{
-		// postgres runs (shop/db); CVE-2026-3000 is in shop/web's report.
+		// postgres runs (shop/db); CVE-2026-3000 is in shop/web's report, not
+		// postgres's: a real ID borrowed from other software, so it doesn't
+		// corroborate (Phase 3 drill, run 2).
 		{"item_id": 7, "source": "advisories.example.org", "published": pub, "vuln_class": "rce", "attack_vector": "network",
 			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
 			"products": []any{map[string]any{"name": "postgres", "affected_versions": []any{"<16.17"}, "fixed_version": "16.17"},
@@ -81,6 +84,16 @@ func TestAdvisories(t *testing.T) {
 			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "unknown",
 			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "1.3.0"}}, "cve_ids": []any{},
 			"ghsa_ids": []any{"GHSA-cp28-5662-543f", "GHSA-9657-c2gv-wjpj"}},
+		// The same CVE attributed to the software the scanner found it in:
+		// corroborated, so listed first.
+		{"item_id": 16, "source": "github.com", "published": pub, "vuln_class": "rce", "attack_vector": "network",
+			"auth_required": "no", "exploited_in_wild": "unknown", "severity": "high",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": ""}}, "cve_ids": []any{"CVE-2026-3000"}},
+		// "shop" matches shop/web's org segment, not its repository: the tag
+		// isn't shop's version, so nothing is compared (unknown, shown).
+		{"item_id": 17, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "low",
+			"products": []any{map[string]any{"name": "shop", "affected_versions": []any{}, "fixed_version": "1.2"}}, "cve_ids": []any{}},
 		// Tampered in storage: fails the recheck and is dropped.
 		{"item_id": 9, "source": "advisories.example.org", "published": pub, "vuln_class": "rce", "attack_vector": "network",
 			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
@@ -105,18 +118,29 @@ func TestAdvisories(t *testing.T) {
 		Patched    int              `json:"already_patched_or_not_affected"`
 	}
 	json.Unmarshal(out, &got)
-	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 8 {
+	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 10 {
 		t.Fatalf("reader status %+v", got.Reader)
 	}
-	// Corroborated (7) first, then below the fix (11), then 15; 10, 12, 13, 14 hidden.
-	if len(got.Advisories) != 3 || got.NotRunning != 1 || got.Patched != 4 ||
-		got.Advisories[2].ItemID != 15 || got.Advisories[2].Running[0].FixStatus != "fix_in_newer_series" {
-		t.Fatalf("advisories %+v, not running %d, patched %d", got.Advisories, got.NotRunning, got.Patched)
+	// Corroborated (16), then below the fix (11), then exploited (7), then by
+	// claimed severity (17 low before 15 unknown); 10, 12, 13, 14 hidden.
+	ids := []int64{}
+	for _, a := range got.Advisories {
+		ids = append(ids, a.ItemID)
 	}
-	a := got.Advisories[0]
+	if fmt.Sprint(ids) != "[16 11 7 17 15]" || got.NotRunning != 1 || got.Patched != 4 {
+		t.Fatalf("order %v, not running %d, patched %d", ids, got.NotRunning, got.Patched)
+	}
+	if c := got.Advisories[0]; len(c.ScannerFoundIn) != 1 || c.ScannerFoundIn[0].Workload != "deployment/web" || len(c.FoundElsewhere) != 0 {
+		t.Fatalf("corroborated %+v", c)
+	}
+	if o := got.Advisories[3]; o.Running[0].FixStatus != "unknown" {
+		t.Fatalf("org-segment match compared versions: %+v", o)
+	}
+	a := got.Advisories[2]
 	if a.ItemID != 7 || len(a.Products) != 1 || a.Products[0].Name != "postgres" || a.Unmatched != 1 ||
-		len(a.Running) != 1 || a.Running[0].Workload != "statefulset/db" || len(a.ScannerFoundIn) != 1 {
-		t.Fatalf("advisory %+v", a)
+		len(a.Running) != 1 || a.Running[0].Workload != "statefulset/db" || len(a.ScannerFoundIn) != 0 ||
+		len(a.FoundElsewhere) != 1 || a.FoundElsewhere[0].Workload != "deployment/web" {
+		t.Fatalf("misattributed advisory %+v", a)
 	}
 	// postgres:16 names no exact version: unknown, never patched.
 	if a.Running[0].FixStatus != "unknown" {
@@ -137,13 +161,13 @@ func TestAdvisories(t *testing.T) {
 	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_not_running":true}`))
 	out, _ = json.Marshal(res)
 	json.Unmarshal(out, &got)
-	if len(got.Advisories) != 4 {
+	if len(got.Advisories) != 6 {
 		t.Fatalf("include_not_running: %d advisories", len(got.Advisories))
 	}
 	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_patched":true}`))
 	out, _ = json.Marshal(res)
 	json.Unmarshal(out, &got)
-	if len(got.Advisories) != 7 {
+	if len(got.Advisories) != 9 {
 		t.Fatalf("include_patched: %d advisories", len(got.Advisories))
 	}
 }
