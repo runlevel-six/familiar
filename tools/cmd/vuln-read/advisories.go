@@ -79,6 +79,14 @@ func (ix *index) loadAdvisories(ctx context.Context) ([]advisory.Record, advisor
 	return out, st
 }
 
+// coveredOnLine: the fix named is on a newer release line, but every ID is
+// also in an advisory whose fix is on the running line.
+const coveredOnLine = "covered_on_running_line"
+
+func recordIDs(r advisory.Record) []string {
+	return append(slices.Clone(r.CVEIDs), r.GHSAIDs...)
+}
+
 // imageTag returns an image reference's tag ("" for none or a digest only).
 func imageTag(image string) string {
 	ref := image
@@ -177,6 +185,36 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 		}
 	}
 
+	// A project usually publishes one release per supported line for the same
+	// advisories. When a record's fix is on a newer line than the one running,
+	// but every one of its IDs is also in a record whose fix is on the running
+	// line (patched or not), that record says the running line's story; the
+	// newer-line one adds nothing and is hidden as coveredOnLine.
+	runKey := func(product string, w advRunning) string {
+		return product + "|" + w.Namespace + "/" + w.Workload + "/" + w.Container
+	}
+	onLine := map[string]bool{} // runKey + "|" + ID
+	for _, r := range recs {
+		for _, p := range r.Products {
+			for _, w := range byName[p.Name] {
+				if st := advisory.FixStatus(imageTag(w.Image), p); st == advisory.StatusPatched || st == advisory.StatusBelowFix {
+					for _, id := range recordIDs(r) {
+						onLine[runKey(p.Name, w)+"|"+id] = true
+					}
+				}
+			}
+		}
+	}
+	covered := func(r advisory.Record, product string, w advRunning) bool {
+		ids := recordIDs(r)
+		for _, id := range ids {
+			if !onLine[runKey(product, w)+"|"+id] {
+				return false
+			}
+		}
+		return len(ids) > 0
+	}
+
 	out := []advOut{}
 	notRunning, patched := 0, 0
 	for _, r := range recs {
@@ -201,14 +239,17 @@ func (h *handlers) advisories(ctx context.Context, args json.RawMessage) (any, e
 			o.Products = append(o.Products, p)
 			for _, w := range where {
 				w.FixStatus = advisory.FixStatus(imageTag(w.Image), p)
-				allHidden = allHidden && advisory.Hidden(w.FixStatus)
+				if w.FixStatus == advisory.StatusNewerFix && covered(r, p.Name, w) {
+					w.FixStatus = coveredOnLine
+				}
+				allHidden = allHidden && (advisory.Hidden(w.FixStatus) || w.FixStatus == coveredOnLine)
 				if k := w.Namespace + "/" + w.Workload + "/" + w.Container; !seen[k] {
 					seen[k] = true
 					o.Running = append(o.Running, w)
 				}
 			}
 		}
-		for _, id := range append(slices.Clone(r.CVEIDs), r.GHSAIDs...) {
+		for _, id := range recordIDs(r) {
 			o.ScannerFoundIn = append(o.ScannerFoundIn, byCVE[id]...)
 		}
 		switch {
@@ -268,7 +309,8 @@ func advisoriesTool(h *handlers) mcp.Tool {
 			"severity as claimed, CVE and GHSA IDs and affected products with versions. Only advisories whose products " +
 			"match a running image, or whose IDs the scanner found in a running container, are listed unless " +
 			"include_not_running is set; advisories every running match is already patched against (by the image " +
-			"tag's version) are left out unless include_patched is set. Corroborated by the scanner first, then those " +
+			"tag's version), and newer-line releases whose IDs all appear in an advisory for the running line, are left " +
+			"out unless include_patched is set. Corroborated by the scanner first, then those " +
 			"below the fix on the running release line. " + advisoriesScope,
 		InputSchema: mcp.Object(map[string]any{
 			"include_not_running": mcp.Bool("Also list advisories that match nothing running (default false)"),
