@@ -389,7 +389,8 @@ func TestContainerUsagePeak(t *testing.T) {
 	}
 	q := f.queries[0]
 	for _, want := range []string{`namespace="shop"`, `max_over_time(container_memory_working_set_bytes{`, `[7d]`, `[7d:5m]`,
-		`quantile_over_time(0.95, `, `container!~"POD|pause"`, `"check", "memory_peak_bytes"`, `"check", "cpu_p95_cores"`, `"check", "history_hours"`} {
+		`quantile_over_time(0.95, `, `container!~"POD|pause"`, `"check", "memory_peak_bytes"`, `"check", "cpu_p95_cores"`, `"check", "history_hours"`,
+		`"check", "memory_p50_bytes"`, `"check", "cpu_p50_cores"`, `quantile_over_time(0.5, (max by (namespace, container) (rate(`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %q:\n%s", want, q)
 		}
