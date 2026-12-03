@@ -40,9 +40,6 @@ import (
 
 var version = "dev"
 
-// ConfigMapKey holds the results in the ConfigMap.
-const ConfigMapKey = "govuln.json"
-
 // maxConfigMap leaves room under the API server's 1 MiB object limit.
 const maxConfigMap = 900 << 10
 
@@ -320,30 +317,6 @@ func extractImage(ctx context.Context, cfg config, reg *registry.Client, gv runn
 	return m
 }
 
-// Output is the ConfigMap's govuln.json.
-type Output struct {
-	GeneratedAt    string        `json:"generated_at"`
-	ScannerVersion string        `json:"scanner_version,omitempty"`
-	DBModified     string        `json:"db_last_modified,omitempty"`
-	Images         []ImageResult `json:"images"`
-	Truncated      string        `json:"truncated,omitempty"`
-}
-
-// ImageResult is one running image digest.
-type ImageResult struct {
-	Images   []string       `json:"images"` // pod spec references that resolved to it
-	Digest   string         `json:"digest"`
-	Status   string         `json:"status"` // ok, no_go, pending, or why it couldn't be checked
-	Binaries []BinaryResult `json:"binaries,omitempty"`
-}
-
-// BinaryResult is one Go binary in an image.
-type BinaryResult struct {
-	Path string `json:"path"`
-	govuln.Result
-	Error string `json:"error,omitempty"`
-}
-
 func process(ctx context.Context, log *slog.Logger, cfg config, k *kube.Client, reg *registry.Client, gv runner) error {
 	conts, err := runningImages(ctx, k)
 	if err != nil {
@@ -367,7 +340,7 @@ func process(ctx context.Context, log *slog.Logger, cfg config, k *kube.Client, 
 		x.images[c.image] = true
 	}
 
-	out := Output{GeneratedAt: time.Now().UTC().Format(time.RFC3339), Images: []ImageResult{}}
+	out := govuln.Output{GeneratedAt: time.Now().UTC().Format(time.RFC3339), Images: []govuln.ImageResult{}}
 	pulled, scanned := 0, 0
 	keys := make([]string, 0, len(byDigest))
 	for d := range byDigest {
@@ -376,7 +349,7 @@ func process(ctx context.Context, log *slog.Logger, cfg config, k *kube.Client, 
 	sort.Strings(keys)
 	for _, d := range keys {
 		x := byDigest[d]
-		ir := ImageResult{Digest: d, Images: sortedKeys(x.images)}
+		ir := govuln.ImageResult{Digest: d, Images: sortedKeys(x.images)}
 		if x.bad != "" {
 			ir.Status = x.bad
 			ir.Digest = ""
@@ -406,7 +379,7 @@ func process(ctx context.Context, log *slog.Logger, cfg config, k *kube.Client, 
 		}
 		ir.Status = m.Status
 		for _, b := range m.Binaries {
-			br := BinaryResult{Path: b.Path}
+			br := govuln.BinaryResult{Path: b.Path}
 			if !govuln.PathRe.MatchString(br.Path) {
 				br.Path = "(unprintable path)"
 			}
@@ -433,7 +406,7 @@ func process(ctx context.Context, log *slog.Logger, cfg config, k *kube.Client, 
 	if err != nil {
 		return err
 	}
-	if err := patchConfigMap(ctx, k, cfg.namespace, cfg.configMap, map[string]string{ConfigMapKey: string(body)}); err != nil {
+	if err := patchConfigMap(ctx, k, cfg.namespace, cfg.configMap, map[string]string{govuln.ConfigMapKey: string(body)}); err != nil {
 		return fmt.Errorf("write results: %w", err)
 	}
 	pruned := prune(cfg, byDigest)
@@ -473,7 +446,7 @@ func sortedKeys(m map[string]bool) []string {
 
 // fit encodes out, dropping detail until it fits in a ConfigMap: first the
 // symbols, then module-only (required) findings.
-func fit(out *Output) ([]byte, error) {
+func fit(out *govuln.Output) ([]byte, error) {
 	b, err := json.Marshal(out)
 	if err != nil || len(b) <= maxConfigMap {
 		return b, err

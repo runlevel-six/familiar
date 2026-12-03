@@ -45,6 +45,8 @@ func main() {
 		// The owner's accepted findings and app-login Ingresses, beside it
 		// (policy.go). Missing is fine: nothing is accepted.
 		ix.policyPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("POLICY_CONFIGMAP", "vuln-policy")
+		// The govuln CronJob's results (Go reachability), same namespace.
+		ix.govulnPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("GOVULN_CONFIGMAP", "govuln")
 	}
 	// The Phase 3 reader's records (design §8). Only this one ConfigMap is
 	// read; the reader's prose digest is not readable by this server.

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runlevel-six/familiar/tools/internal/govuln"
 	"github.com/runlevel-six/familiar/tools/internal/kube"
 	"github.com/runlevel-six/familiar/tools/internal/vulnintel"
 )
@@ -82,6 +83,14 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return fmt.Errorf("reading VulnerabilityReports: %w", err)
 	}
 	log.Info("CVE IDs in the reports", "count", len(ids))
+	// And the CVE aliases of govulncheck's Go findings (govuln ConfigMap,
+	// same namespace): the scanner doesn't see Go binaries, so without these
+	// a called Go finding would never get an EPSS score. Missing or
+	// unreadable is fine (govuln not deployed, or not run yet).
+	if ns != "" {
+		n := goIDs(ctx, k, ns, env("GOVULN_CONFIGMAP", "govuln"), ids)
+		log.Info("CVE IDs from Go findings", "added", n)
+	}
 
 	hc := feedClient()
 	kb, err := fetch(ctx, hc, env("KEV_URL", defaultKEV), maxKEVBytes)
@@ -169,6 +178,35 @@ func reportIDs(ctx context.Context, k *kube.Client) (map[string]bool, error) {
 			return ids, nil
 		}
 	}
+}
+
+// goIDs adds the CVE aliases in the govuln ConfigMap to ids and returns how
+// many were new.
+func goIDs(ctx context.Context, k *kube.Client, ns, name string, ids map[string]bool) int {
+	var cm struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := k.Get(ctx, "/api/v1/namespaces/"+ns+"/configmaps/"+name, &cm); err != nil {
+		return 0
+	}
+	var out govuln.Output
+	if json.Unmarshal([]byte(cm.Data[govuln.ConfigMapKey]), &out) != nil {
+		return 0
+	}
+	n := 0
+	for _, ir := range out.Images {
+		for _, b := range ir.Binaries {
+			for _, f := range b.Findings {
+				for _, a := range f.Aliases {
+					if vulnintel.ValidCVE(a) && !ids[a] {
+						ids[a] = true
+						n++
+					}
+				}
+			}
+		}
+	}
+	return n
 }
 
 // feedClient follows redirects only on the same host (EPSS redirects

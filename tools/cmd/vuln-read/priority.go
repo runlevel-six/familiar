@@ -28,7 +28,15 @@ const (
 	tierP3 = "P3"
 )
 
-func hot(v vuln) bool { return v.KEV || (v.EPSS != nil && *v.EPSS >= highEPSS) }
+// hot: known-exploited or likely to be. A Go finding counts only when
+// govulncheck found the vulnerable function called: a linked package whose
+// vulnerable code is never reached isn't exploitable through it.
+func hot(v vuln) bool {
+	if v.Reachability != "" && v.Reachability != "called" {
+		return false
+	}
+	return v.KEV || (v.EPSS != nil && *v.EPSS >= highEPSS)
+}
 
 func tierOf(v vuln, class string) string {
 	if !hot(v) {
@@ -57,6 +65,9 @@ func reasons(v vuln) []string {
 	}
 	if v.EPSS != nil && *v.EPSS >= highEPSS {
 		r = append(r, "EPSS at or above 0.1")
+	}
+	if v.Reachability == "called" {
+		r = append(r, "Go: govulncheck found the vulnerable function called in "+v.Binary)
 	}
 	if v.Fixed != "" {
 		r = append(r, "fix available")
@@ -232,7 +243,7 @@ func (h *handlers) priority(ctx context.Context, args json.RawMessage) (any, err
 	}
 	res := map[string]any{
 		"index_built": at.UTC().Format(time.RFC3339), "exposure_built": exAt.UTC().Format(time.RFC3339),
-		"intel": intel, "counts": counts, "groups": out, "truncated": total > len(out),
+		"intel": intel, "go_reachability": h.ix.goInfo(), "counts": counts, "groups": out, "truncated": total > len(out),
 		"unscanned_over_1h": unscanned,
 		"accepted":          accepted,
 		"policy":            pol.status,

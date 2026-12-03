@@ -155,11 +155,11 @@ func TestProcess(t *testing.T) {
 	if err := process(t.Context(), log, cfg, k, reg, fakeRunner(&extracts)); err != nil {
 		t.Fatal(err)
 	}
-	var out Output
-	if err := json.Unmarshal([]byte(w.cm[ConfigMapKey]), &out); err != nil {
+	var out govuln.Output
+	if err := json.Unmarshal([]byte(w.cm[govuln.ConfigMapKey]), &out); err != nil {
 		t.Fatal(err)
 	}
-	status := map[string]ImageResult{}
+	status := map[string]govuln.ImageResult{}
 	for _, ir := range out.Images {
 		status[strings.Join(ir.Images, ",")] = ir
 	}
@@ -189,7 +189,7 @@ func TestProcess(t *testing.T) {
 	if w.layerFetches.Load() != fetches || extracts != 1 {
 		t.Fatalf("second run pulled again: %d fetches, %d extracts", w.layerFetches.Load()-fetches, extracts)
 	}
-	if !strings.Contains(w.cm[ConfigMapKey], "GO-2026-6859") {
+	if !strings.Contains(w.cm[govuln.ConfigMapKey], "GO-2026-6859") {
 		t.Fatal("second run lost the findings")
 	}
 }
@@ -197,9 +197,9 @@ func TestProcess(t *testing.T) {
 func TestFit(t *testing.T) {
 	f := govuln.Finding{ID: "GO-2026-0001", Module: "stdlib", Found: "v1.0.0", Level: govuln.Required}
 	c := govuln.Finding{ID: "GO-2026-0002", Module: "stdlib", Found: "v1.0.0", Level: govuln.Called, Symbols: []string{strings.Repeat("x", 150)}}
-	out := Output{}
+	out := govuln.Output{}
 	for i := 0; i < 2000; i++ {
-		out.Images = append(out.Images, ImageResult{Digest: "d", Binaries: []BinaryResult{{Path: "/b", Result: govuln.Result{Findings: []govuln.Finding{f, f, c}}}}})
+		out.Images = append(out.Images, govuln.ImageResult{Digest: "d", Binaries: []govuln.BinaryResult{{Path: "/b", Result: govuln.Result{Findings: []govuln.Finding{f, f, c}}}}})
 	}
 	b, err := fit(&out)
 	if err != nil || len(b) > maxConfigMap || out.Truncated == "" {

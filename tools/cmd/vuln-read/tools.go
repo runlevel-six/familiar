@@ -40,7 +40,13 @@ const scope = "From the Trivy Operator's scans of running images (rescanned dail
 	"A running container with no report (containers_not_scanned) has unknown vulnerabilities: not scanned yet, " +
 	"or its report was too large to store. Never describe one as clean. " +
 	"kev (in CISA's Known Exploited Vulnerabilities catalog), kev_added, kev_ransomware, epss (probability of exploitation " +
-	"in the next 30 days) and epss_percentile come from the exploit intelligence fetched daily; see intel for its date and status."
+	"in the next 30 days) and epss_percentile come from the exploit intelligence fetched daily; see intel for its date and status. " +
+	"Go modules in compiled binaries are checked separately, nightly, by govulncheck: those findings have go_id, binary " +
+	"and reachability. reachability called means the vulnerable function is reachable from the binary's code; imported " +
+	"means its package is linked but the function isn't reached, so it isn't exploitable through this binary as built. " +
+	"Go findings have no severity rating (UNKNOWN): judge them by reachability, kev, epss and exposure. Only called ones " +
+	"count toward priority tiers. go_reachability gives the check's date and status; when it isn't ok, absent Go " +
+	"findings are unknown, not clean."
 
 func (h *handlers) tools() []mcp.Tool {
 	nsProp := mcp.Str("Namespace (familiar-* namespaces are not visible)")
@@ -134,6 +140,10 @@ type summaryRow struct {
 	UnratedSerious  int    `json:"unrated_critical_or_high"`
 	KEV             int    `json:"kev"`
 	HighEPSS        int    `json:"high_epss"`
+	// Go reachability (govulncheck); absent when the image wasn't checked.
+	GoCalled   *int `json:"go_called,omitempty"`
+	GoImported *int `json:"go_imported,omitempty"`
+	GoRequired *int `json:"go_module_only,omitempty"`
 }
 
 func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, error) {
@@ -192,7 +202,19 @@ func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, erro
 				r.HighEPSS++
 			}
 		}
-		if r.Critical+r.High+r.Medium == 0 {
+		if t.GoChecked {
+			called, imported, req := 0, 0, t.GoRequired
+			for _, v := range t.Vulns {
+				switch v.Reachability {
+				case "called":
+					called++
+				case "imported":
+					imported++
+				}
+			}
+			r.GoCalled, r.GoImported, r.GoRequired = &called, &imported, &req
+		}
+		if r.Critical+r.High+r.Medium == 0 && (r.GoCalled == nil || *r.GoCalled == 0) {
 			clean++
 		}
 		rows = append(rows, r)
@@ -220,7 +242,7 @@ func (h *handlers) summary(ctx context.Context, args json.RawMessage) (any, erro
 	return map[string]any{
 		"index_built": at.UTC().Format(time.RFC3339), "containers_scanned": total, "containers_without_findings": clean,
 		"containers": rows, "truncated": total > len(rows), "containers_not_scanned": missing, "scope": scope,
-		"intel": h.ix.intelInfo(),
+		"intel": h.ix.intelInfo(), "go_reachability": h.ix.goInfo(),
 	}, nil
 }
 
@@ -300,7 +322,14 @@ func (h *handlers) list(ctx context.Context, args json.RawMessage) (any, error) 
 		}
 		matched++
 		for _, v := range t.Vulns {
-			if sevRank[v.Severity] < minRank || (in.FixableOnly && v.Fixed == "") {
+			// Go findings carry no severity (the Go database doesn't rate
+			// them); called ones are always listed, imported ones only at
+			// min_severity medium.
+			low := sevRank[v.Severity] < minRank
+			if v.Reachability == "called" || (v.Reachability == "imported" && minRank <= 2) {
+				low = false
+			}
+			if low || (in.FixableOnly && v.Fixed == "") {
 				continue
 			}
 			fs = append(fs, finding{Namespace: t.Namespace, Workload: t.Workload, Container: t.Container, Image: t.Image, vuln: v})
@@ -326,7 +355,7 @@ func (h *handlers) list(ctx context.Context, args json.RawMessage) (any, error) 
 		}
 	}
 	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "total": total, "findings": fs, "truncated": total > len(fs),
-		"containers_not_scanned": missing, "scope": scope, "intel": h.ix.intelInfo()}, nil
+		"containers_not_scanned": missing, "scope": scope, "intel": h.ix.intelInfo(), "go_reachability": h.ix.goInfo()}, nil
 }
 
 func (h *handlers) find(ctx context.Context, args json.RawMessage) (any, error) {
@@ -357,5 +386,5 @@ func (h *handlers) find(ctx context.Context, args json.RawMessage) (any, error) 
 	}
 	sortFindings(fs)
 	return map[string]any{"index_built": at.UTC().Format(time.RFC3339), "id": id, "affected": fs, "count": len(fs), "scope": scope,
-		"intel": h.ix.intelInfo()}, nil
+		"intel": h.ix.intelInfo(), "go_reachability": h.ix.goInfo()}, nil
 }
