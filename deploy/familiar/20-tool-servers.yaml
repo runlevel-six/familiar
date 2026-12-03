@@ -67,7 +67,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: cluster-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/cluster-read"]
           ports: [{name: mcp, containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -143,7 +143,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: vuln-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/vuln-read"]
           env:
             - {name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}
@@ -152,6 +152,10 @@ spec:
             # kev/epss and priority_findings says why. vuln-policy (accepted
             # findings, app logins) is read from the same namespace.
             - {name: INTEL_NAMESPACE, value: trivy-system}
+            # The Phase 3 reader's records (advisories tool, §8). Read through
+            # a Role on that one ConfigMap (30-feed-reader.yaml); never the
+            # reader's digest.
+            - {name: ADVISORIES_NAMESPACE, value: familiar-agents}
           ports: [{name: mcp, containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           # Reports are read five at a time (each up to ~1 MB) and kept
@@ -195,7 +199,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: metrics-query
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/metrics-query"]
           env: [{name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}]
           ports: [{name: mcp, containerPort: 8080}]
@@ -223,7 +227,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: ceph-health
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/ceph-health"]
           env: [{name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}]
           ports: [{name: mcp, containerPort: 8080}]
@@ -280,7 +284,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: cert-probe
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/cert-probe"]
           env:
             - {name: TARGET, value: "traefik.traefik.svc.cluster.local:443"}
@@ -345,7 +349,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: propose-change
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:0cc8034efd8b74fbc515488cac63a5747bc5f7fedc37995f7ad01382ace6b40f # 0.17.1-1001c76
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
           command: ["/propose-change"]
           env:
             - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}

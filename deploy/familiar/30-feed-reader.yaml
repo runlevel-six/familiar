@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+# feed-reader: the Phase 3 quarantined reader (design §8, D37-D39). Code in
+# tools/cmd/feed-reader; the answer boundary in tools/internal/advisory.
+#
+# An hourly Job in a Kata VM. It reads new items from a feed archiver's Fever
+# API with its own read-only account (D39), asks model-gate's `reader` role
+# (no tools, structured output only) to fill fixed fields for each item, checks
+# every answer in code, and writes two ConfigMaps:
+#   reader-advisories  enum values and pattern-checked tokens only. GIDEON sees
+#                      these through vuln-read's `advisories` tool, which checks
+#                      them again; GIDEON never reads the ConfigMap itself.
+#   reader-digest      titles, links and prose summaries, for Jase only. No
+#                      familiar component that GIDEON can reach may read it.
+# It keeps no state but its position in the feed (in reader-advisories), so a
+# hostile item can't change what it does next run.
+#
+# Site-specific (set by an overlay): FEVER_URL, and two additions to
+# feed-reader-egress below: the archiver's Service name in the DNS rule, and
+# its pods on their container port (see ../overlays/example/).
+#
+# Before applying:
+#   1. The Fever key Secret, out of band (never in git): md5("user:password")
+#      for the reader's own feed account, as hex.
+#        kubectl -n familiar-agents create secret generic feed-reader-fever \
+#          --from-file=fever-key=/path/to/key
+#   2. model-gate's `reader` role and its key (10-model-gate.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: feed-reader, namespace: familiar-agents}
+automountServiceAccountToken: false
+---
+# Created empty; the reader fills them. Applying again leaves their data alone
+# (no `data` here to own).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reader-advisories
+  namespace: familiar-agents
+  labels: {app.kubernetes.io/name: feed-reader, app.kubernetes.io/part-of: familiar}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reader-digest
+  namespace: familiar-agents
+  labels: {app.kubernetes.io/name: feed-reader, app.kubernetes.io/part-of: familiar}
+---
+# The two ConfigMaps by name, get and patch. Nothing else: no list, no create,
+# no Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: feed-reader, namespace: familiar-agents}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [reader-advisories, reader-digest]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: feed-reader, namespace: familiar-agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: feed-reader}
+subjects: [{kind: ServiceAccount, name: feed-reader, namespace: familiar-agents}]
+---
+# vuln-read serves the records to GIDEON (advisories tool). The records only:
+# never reader-digest.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: vuln-read-advisories, namespace: familiar-agents}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [reader-advisories]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: vuln-read-advisories, namespace: familiar-agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: vuln-read-advisories}
+subjects: [{kind: ServiceAccount, name: vuln-read, namespace: familiar-tools}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: feed-reader
+  namespace: familiar-agents
+  labels: {app.kubernetes.io/name: feed-reader, app.kubernetes.io/part-of: familiar}
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid # one writer for the position
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A failed run keeps its position (the gate refused, or an API call
+      # failed); the next hour retries. No retries within the hour.
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: feed-reader
+            app.kubernetes.io/part-of: familiar
+            familiar/role: feed-reader # selects the CNPs and model-gate's reader port
+          annotations:
+            # As Hermes: mask the guest's time clients (they resolve NTP names
+            # the DNS policy refuses).
+            io.katacontainers.config.hypervisor.kernel_params: "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: feed-reader
+          automountServiceAccountToken: true # its own token, for the two ConfigMaps
+          enableServiceLinks: false
+          priorityClassName: familiar-low
+          # A6: a Kata VM, as the agent. The memory limit is the VM's RAM (the
+          # guest kernel takes ~60 MiB); the RuntimeClass adds 250m/320Mi
+          # overhead, counted by the quota.
+          runtimeClassName: kata
+          dnsConfig: {options: [{name: ndots, value: "1"}]} # strict-DNS CNP (A5)
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532 # makes the 0400 Secret file readable by this uid's group
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: feed-reader
+              image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
+              command: ["/feed-reader"]
+              env:
+                - {name: FEVER_URL, value: "http://feeds.example.svc.cluster.local/fever/"} # placeholder, set by the site overlay
+                - {name: GATE_URL, value: "http://model-gate.familiar-system.svc.cluster.local:8082"}
+                - {name: READER_MODEL, value: claude-haiku-5-5}
+                - {name: MAX_ITEMS, value: "40"}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
+              volumeMounts:
+                - {name: fever, mountPath: /etc/feed-reader, readOnly: true}
+          volumes:
+            - name: fever
+              secret: {secretName: feed-reader-fever, defaultMode: 0400}
+---
+# Default deny (02-default-deny.yaml) blocks the rest: no ingress at all. Out:
+# the API server, model-gate's reader port, and that one name. The overlay
+# appends the feed archiver (its name and its pods).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: feed-reader-egress, namespace: familiar-agents}
+spec:
+  endpointSelector: {matchLabels: {familiar/role: feed-reader}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: model-gate.familiar-system.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: feed-reader, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.feed-reader
+      rules:
+        # A failed run keeps its position, so one failure loses nothing; two
+        # hours without a success means the reader is stuck (gate budget, the
+        # archiver, the key).
+        - alert: FeedReaderStale
+          expr: time() - kube_cronjob_status_last_successful_time{namespace="familiar-agents", cronjob="feed-reader"} > 3 * 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "feed-reader hasn't completed a run in 3 hours: kubectl -n familiar-agents logs job/<latest>"
+        - alert: FeedReaderJobFailed
+          expr: kube_job_status_failed{namespace="familiar-agents", job_name=~"feed-reader-.*"} > 0
+          labels: {severity: info}
+          annotations:
+            summary: "feed-reader run {{ $labels.job_name }} failed; the next run retries from the same position"
