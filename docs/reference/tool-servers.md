@@ -183,7 +183,7 @@ early and loudly.
 | Tool | Parameters | Returns |
 |---|---|---|
 | `list_app_manifests` | `app` (optional) | Manifest files on `main`, by app directory (`APP_DIRS` only) |
-| `read_app_manifest` | `path` | One file's content on `main`. Files over 64 KiB are refused, never truncated |
+| `read_app_manifest` | `path` | One file's content on `main`: a manifest (`.yaml`, `.yml`, kustomization included) or the app's notes (`.md`), which can be read but never proposed. Files over 64 KiB are refused, never truncated |
 | `propose_change` | `title`, `diagnosis`, `evidence` (1–20 audit IDs), `files` (1–10 of `path` + whole new `content`) | The PR number, URL, branch (`gideon/<date>-<slug>-<audit id prefix>`), commit, and whether the owner's review was requested (`review_requested`; a failed request doesn't undo the PR) |
 | `list_proposals` | `state` (`open`, `closed`, `all`), `limit` | The bot's PRs with their state and the owner's reviews and comments (nobody else's) |
 

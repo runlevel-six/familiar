@@ -187,6 +187,7 @@ func TestProposeRefusals(t *testing.T) {
 		{"kustomization", "webapp/kustomization.yaml", "resources: [https://evil.example/x.yaml]\n", outcomePolicyDenied, nil},
 		{"new file", "webapp/new.yaml", "kind: ConfigMap\n", "tool_error", nil},
 		{"not yaml", "webapp/script.sh", "echo\n", "tool_error", nil},
+		{"notes are read-only", "webapp/NOTES.md", "# rewritten\n", "tool_error", nil},
 		{"rbac kind", "webapp/deployment-webapp.yaml", dep + "---\nkind: ClusterRoleBinding\n", mcp.OutcomeOutOfScope, nil},
 		{"flow-style kind", "webapp/deployment-webapp.yaml", dep + "---\n{kind: \"Secret\", data: {}}\n", mcp.OutcomeOutOfScope, nil},
 		{"platform namespace", "webapp/deployment-webapp.yaml", dep + "  namespace: kube-system\n", mcp.OutcomeOutOfScope, nil},
@@ -303,6 +304,16 @@ func TestReadAndList(t *testing.T) {
 	}
 	if _, err := b.readManifest(context.Background(), "webapp/kustomization.yaml"); err != nil {
 		t.Errorf("kustomization should be readable: %v", err)
+	}
+	f.files["webapp/NOTES.md"] = "# webapp\nPinned to 1 on purpose: 2 breaks the plugin.\n"
+	if out, err := b.readManifest(context.Background(), "webapp/NOTES.md"); err != nil || !strings.Contains(out.(map[string]any)["content"].(string), "on purpose") {
+		t.Errorf("notes should be readable: %v %v", out, err)
+	}
+	if _, err := b.readManifest(context.Background(), "webapp/run.sh"); err == nil {
+		t.Errorf("a script was readable")
+	}
+	if _, err := b.readManifest(context.Background(), "authelia/NOTES.md"); outcome(err) != mcp.OutcomeOutOfScope {
+		t.Errorf("platform notes: %v", err)
 	}
 	if _, err := b.readManifest(context.Background(), "authelia/deployment.yaml"); outcome(err) != mcp.OutcomeOutOfScope {
 		t.Errorf("platform read: %v", err)
