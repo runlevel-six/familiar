@@ -51,12 +51,21 @@ Every room on the homeserver is encrypted (D21). ARGUS uses the mautrix and
 python-olm in the Hermes image (no Hermes code runs). Its Olm account, Megolm
 sessions and the room state cache are SQLite in one file, `/data/crypto.db`, on
 its own volume: mautrix runs state-store queries inside crypto-store
-transactions, so the two stores must share one database. Keys are shared with
-the owner's devices without cross-signing (`TrustState.UNVERIFIED`), so Element
-shows ARGUS's device as unverified until the owner verifies it.
+transactions, so the two stores must share one database. Room keys are shared
+with the owner's devices whether or not they're verified (`TrustState.UNVERIFIED`).
 
-If `/data` is lost, the account's keys are gone: issue a new token with a new
+**Cross-signing.** On first start ARGUS creates its own cross-signing keys,
+stores them in the account's secret storage, and keeps the recovery key in
+`/data/recovery-key` (mode 0600); later starts unlock them with it. Its device
+is then signed by its owner, so clients don't flag its messages as coming from
+an unverified device. mautrix has no interactive (emoji) verification, so the
+owner can't verify ARGUS as a *user*: Element says user verification is
+unavailable, and that's expected.
+
+If `/data` is lost, the device's keys are gone: issue a new token with a new
 device ID (see [Set up Phase 3](../how-to/set-up-phase-3.md#3-arguss-matrix-account-and-room)).
+Without the recovery key the cross-signing keys can't be unlocked: ARGUS logs a
+warning and its new device stays unsigned (messages still decrypt).
 
 ## Settings
 

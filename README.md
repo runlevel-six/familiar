@@ -37,10 +37,17 @@ inside the agent's VM.
 2026-12-03 ([retro](docs/explanation/phase-2-retro.md)).** GIDEON's one write
 path is `propose-change`: edits of app manifests opened as pull requests on a
 self-hosted Gitea, whose branch protection, not the broker, keeps the agent to
-PRs; the owner reviews, merges and applies. Later phases, in order of risk, are
-in the [design document](docs/DESIGN.md): a quarantined reader for untrusted
-input, a builder that implements designs, and, after those, design and coding
-work on a separate model role with its own budget.
+PRs; the owner reviews, merges and applies.
+
+**Phase 3, a quarantined reader for untrusted input, met its exit criteria on
+2026-12-03 ([retro](docs/explanation/phase-3-retro.md)).** Security-advisory
+feeds are read by a stateless runner whose model may only answer in fixed
+fields; GIDEON sees those fields, never the feeds' text, and the owner gets the
+prose in a separate encrypted room. A containment drill of eight hostile feed
+items got two words to GIDEON, which called them bait; that path is now closed.
+Later phases, in order of risk, are in the [design document](docs/DESIGN.md): a
+builder that implements designs and, after it, design and coding work on a
+separate model role with its own budget.
 
 Images are published to `ghcr.io/runlevel-six/model-gate` and
 `ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64.
@@ -60,8 +67,16 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
   outside familiar; the agent never touches the internet. Decisions about
   findings (accepted risks, apps with their own sign-in) live in a ConfigMap
   only the owner writes: the agent can read them, never make them.
-- **memory-auditor**, which commits every change to the agent's memory, scheduled
-  jobs and files to a repository the agent can't reach, and alerts on them.
+- **A quarantined reader** for security-advisory feeds: one tool-less model
+  call per item, answered against a strict schema and checked again in code,
+  so only enum values, pattern-checked IDs and versions, and names of running
+  images reach the agent, matched to what's running by version. The prose goes
+  to the owner through **ARGUS** (Advisory Reader, Gated, Unprivileged,
+  Sandboxed), a separate bot that posts one end-to-end encrypted Matrix message
+  per run to a room the agent is never in.
+- **memory-auditor** and **log-keeper**: the first commits every change to the agent's memory, scheduled
+  jobs and files to a repository the agent can't reach, and alerts on them; the
+  second keeps every broker's audit lines after rollouts delete their pods.
 - **Network isolation** with Cilium: default deny everywhere; the agent reaches
   only its brokers and the in-cluster Matrix server, and only model-gate reaches
   the internet, for one hostname. Every refused flow is recorded and alerted on.
@@ -71,8 +86,8 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
 - **A local harness** that runs the whole stack in Podman with the same
   isolation.
 
-Both brokers are written in Go with the standard library only, so the components
-that hold credentials have no third-party dependencies.
+model-gate and the tool servers are written in Go with the standard library only,
+so the brokers that hold credentials have no third-party dependencies.
 
 ## If you're here for the architecture
 
@@ -118,9 +133,9 @@ reader.
 | | |
 |---|---|
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
-| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) |
-| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
-| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Design document](docs/DESIGN.md) |
+| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) |
+| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
+| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Phase 3 retro](docs/explanation/phase-3-retro.md) · [Design document](docs/DESIGN.md) |
 
 ## Development
 
@@ -129,6 +144,8 @@ git config core.hooksPath .githooks          # once per clone: private-data deny
 (cd model-gate && go vet ./... && go test -race ./...)
 (cd tools && go vet ./... && go test -race ./...)
 python3 -I deploy/familiar/hermes/memory_auditor_test.py
+python3 -I deploy/familiar/log-keeper/log_keeper_test.py
+python3 -I deploy/familiar/argus/argus_test.py
 ```
 
 Site-specific details (hostnames, the real deployment overlay, runbooks) live in
