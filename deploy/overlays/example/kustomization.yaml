@@ -8,6 +8,24 @@ kind: Kustomization
 resources:
   - ../../familiar
 patches:
+  # The Phase 3 reader's feed archiver (Fever API) and a policy to reach it: the
+  # Service name to resolve, and the archiver's pods on their container port
+  # (Cilium matches the pod port, not the Service port).
+  - target: {kind: CronJob, name: feed-reader, namespace: familiar-agents}
+    patch: |
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/0
+        value: {name: FEVER_URL, value: "http://feeds.feeds.svc.cluster.local/fever/"}
+  - target: {kind: CiliumNetworkPolicy, name: feed-reader-egress, namespace: familiar-agents}
+    patch: |
+      - op: add
+        path: /spec/egress/0/toPorts/0/rules/dns/-
+        value: {matchName: feeds.feeds.svc.cluster.local}
+      - op: add
+        path: /spec/egress/-
+        value:
+          toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: feeds, app.kubernetes.io/name: feeds}}]
+          toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
   # The certificates cert-probe checks: every host your ingress serves.
   - target: {kind: Deployment, name: cert-probe, namespace: familiar-tools}
     patch: |

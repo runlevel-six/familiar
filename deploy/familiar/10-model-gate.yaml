@@ -6,7 +6,8 @@
 #      package public (or add a pull secret) before applying.
 #   2. Create the key Secret out of band (never in git):
 #        kubectl -n familiar-system create secret generic model-gate-keys \
-#          --from-file=watch-officer=/path/to/key
+#          --from-file=watch-officer=/path/to/key --from-file=reader=/path/to/key2
+#      (one key per role, so each can be capped and revoked on its own)
 #   3. Confirm the budgets in the ConfigMap (Q9).
 apiVersion: v1
 kind: ServiceAccount
@@ -39,6 +40,18 @@ data:
           "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14"],
           "hourly_usd": 1.0,
           "daily_usd": 3.0
+        },
+        {
+          "name": "reader",
+          "listen": ":8082",
+          "key_file": "/etc/model-gate/keys/reader",
+          "models": ["claude-haiku-5-5"],
+          "max_tokens_per_request": 4000,
+          "clamp_max_tokens": false,
+          "allowed_betas": [],
+          "no_tools": true,
+          "hourly_usd": 0.25,
+          "daily_usd": 1.0
         }
       ]
     }
@@ -78,10 +91,11 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: model-gate
-          image: ghcr.io/runlevel-six/model-gate@sha256:a8e6a6924813a8a48c12514d4cff753a7bf661cf8896baf55b94026018fd19c9 # 0.2.3-a0c49b5
+          image: ghcr.io/runlevel-six/model-gate@sha256:90c98e8cc29f1f68087a0f5aa811deb6837f47f169e46742ccf68c7b600bced5 # 0.3.0-203269f
           args: ["-config", "/etc/model-gate/config.json"]
           ports:
             - {name: watch-officer, containerPort: 8081}
+            - {name: reader, containerPort: 8082}
             - {name: metrics, containerPort: 9090}
           securityContext:
             allowPrivilegeEscalation: false
@@ -114,10 +128,12 @@ spec:
   selector: {app.kubernetes.io/name: model-gate}
   ports:
     - {name: watch-officer, port: 8081, targetPort: watch-officer}
+    - {name: reader, port: 8082, targetPort: reader}
     - {name: metrics, port: 9090, targetPort: metrics}
 ---
-# Who may reach model-gate: the watch officer on its role port only, and
-# Prometheus on the metrics port. A role's port is its identity (§4.1).
+# Who may reach model-gate: the watch officer and the Phase 3 reader (§8), each
+# on its own role port only, and Prometheus on the metrics port. A role's port
+# is its identity (§4.1).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: model-gate-ingress, namespace: familiar-system}
@@ -129,6 +145,11 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-agents
             familiar/role: watch-officer
       toPorts: [{ports: [{port: "8081", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-agents
+            familiar/role: feed-reader
+      toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring

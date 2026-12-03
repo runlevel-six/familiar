@@ -11,5 +11,6 @@ resources:
   - 10-model-gate.yaml
   - 20-tool-servers.yaml
   - 21-host-read.yaml
+  - 30-feed-reader.yaml
   - log-keeper
   - hermes
