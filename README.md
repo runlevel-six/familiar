@@ -15,7 +15,8 @@ and Claude), inside a home cluster. It watches the cluster's health, triages
 alerts and answers questions over Matrix. It is also a deliberate exercise in the
 operational and security patterns that long-running agents need: standing
 credentials, persistent memory, untrusted input, and nobody watching at the moment
-it acts.
+it acts. It is a rehearsal for an assistant that will read a small business's
+email, so every phase records what worked, what leaked and what the agent tried.
 
 The agent holds **no credentials**. It has no model API key and no Kubernetes
 token. Everything privileged goes through a small broker that holds the
@@ -29,7 +30,8 @@ to follow.
 and met its exit criteria after a one-week run ([retro](docs/explanation/phase-1-retro.md)).**
 GIDEON runs in a Kata VM, talks to its owner over Matrix, sweeps the cluster
 every four hours, and reports daily on running vulnerabilities that the internet
-can reach and that are known or likely to be exploited; model-gate, the tool
+can reach and that are known or likely to be exploited (for Go binaries, only
+where the vulnerable function is actually called); model-gate, the tool
 servers and memory-auditor are deployed with every guardrail verified from
 inside the agent's VM.
 
@@ -46,11 +48,14 @@ fields; GIDEON sees those fields, never the feeds' text, and the owner gets the
 prose in a separate encrypted room. A containment drill of eight hostile feed
 items got two words to GIDEON, which called them bait; that path is now closed.
 Later phases, in order of risk, are in the [design document](docs/DESIGN.md): a
-builder that implements designs and, after it, design and coding work on a
-separate model role with its own budget.
+builder that implements designs in sandboxed jobs, then design and coding work
+on a separate model role with its own budget, and a research assistant.
+familiar grows by adding separate agents with their own narrow access, never by
+widening one.
 
 Images are published to `ghcr.io/runlevel-six/model-gate` and
-`ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64.
+`ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64; the Go
+reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.Dockerfile).
 
 ## What's in it
 
@@ -64,9 +69,16 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
   the running images, ranked by internet exposure and by known (CISA KEV) or
   likely (EPSS) exploitation. Each holds its own narrow credential, logs every
   call and redacts what it returns. The exploit data comes from a daily job
-  outside familiar; the agent never touches the internet. Decisions about
-  findings (accepted risks, apps with their own sign-in) live in a ConfigMap
-  only the owner writes: the agent can read them, never make them.
+  outside familiar; the agent never touches the internet. Go binaries, which
+  the image scanner doesn't analyse, are checked nightly with govulncheck,
+  which says whether each vulnerable function is actually called; only called
+  ones can make a finding urgent. Decisions about findings (accepted risks,
+  apps with their own sign-in) live in a ConfigMap only the owner writes: the
+  agent can read them, never make them.
+- **One write path**, `propose-change`: the agent can edit app manifests only
+  as pull requests on a self-hosted Gitea, within a path allowlist, and the
+  forge's branch protection (not the broker) stops it merging or pushing. The
+  owner reviews, merges and applies; nothing reaches the cluster otherwise.
 - **A quarantined reader** for security-advisory feeds: one tool-less model
   call per item, answered against a strict schema and checked again in code,
   so only enum values, pattern-checked IDs and versions, and names of running
@@ -80,6 +92,10 @@ Images are published to `ghcr.io/runlevel-six/model-gate` and
 - **Network isolation** with Cilium: default deny everywhere; the agent reaches
   only its brokers and the in-cluster Matrix server, and only model-gate reaches
   the internet, for one hostname. Every refused flow is recorded and alerted on.
+- **A kill switch** in one command (scale model-gate to zero), and
+  **containment drills** that attack every boundary on purpose: a hijacked
+  agent's egress and write attempts, and hostile feed items. Guardrails are
+  trusted because a drill showed them holding, not because the model behaved.
 - **Cheap by design**: alert checks wake a model only when something new fires,
   routine sweeps run on Haiku, and budgets are enforced in dollars at the
   broker. The first week cost $5.47.

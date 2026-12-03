@@ -95,7 +95,7 @@ Assume the agent can become adversarial at any time, through prompt injection, m
 - Writes a structured audit log line per request: role, model, input/output tokens, latency, status. No prompt bodies by default; there's a debug flag to capture them to a local volume.
 - Kill switch: `kubectl scale deploy/model-gate --replicas=0`.
 - **Blocks Anthropic's server-side tools** (web search, web fetch, code execution, MCP connector/toolset, `container`) by default: they make Anthropic reach the network on the agent's behalf, bypassing the cluster egress policy (T2, T9). Found while writing model-gate, 2026-11-22.
-- **Status (2026-11-22):** implemented and tested locally in `model-gate/` (Go stdlib only; unit tests plus an end-to-end run against a fake API). Budgets are in USD from a per-model price table, so cached reads aren't over-counted. Not yet deployed (Phase 1).
+- **Status (2026-11-22):** implemented and tested locally in `model-gate/` (Go stdlib only; unit tests plus an end-to-end run against a fake API). Budgets are in USD from a per-model price table, so cached reads aren't over-counted. Not yet deployed (Phase 1). **Since then:** deployed 2026-11-23; a second role, `reader` (Phase 3, `no_tools`), added 2026-12-03. Current behaviour: `docs/reference/model-gate.md`.
 
 *Why not LiteLLM or another off-the-shelf gateway:* this component holds the most valuable credential in the system, and LiteLLM's release pipeline was compromised twice in 2026 (March and October). A few hundred lines of auditable Go with no third-party dependencies is the conservative choice. Revisit if model-agnostic routing becomes a hard requirement. (Also evaluate: Envoy with a credential-injection filter; budget enforcement is the hard part there.)
 
@@ -109,7 +109,7 @@ Assume the agent can become adversarial at any time, through prompt injection, m
 | `cert-probe` | None (network only) | Served cert subject/issuer/notAfter per ingress host vs. cert-manager's view | — |
 | `ceph-health` | None (reads Ceph exporter metrics via Prometheus) | Health status, OSD fullness, PG states | Ceph admin keyring / Rook toolbox |
 | `host-read` | List pods and PersistentVolumes; host PID namespace as non-root, no capabilities (2026-11-26) | The node's processes: CPU, memory, state, blocked-on-I/O, grouped by pod or systemd unit; disk I/O per Ceph volume by claim and pod; familiar's own pods and volumes hidden | Command lines, environments, open files, per-process I/O, root, hostPath |
-| `vuln-read` | get/list on the Trivy Operator's `vulnerabilityreports`, pods, services and ingresses; get on the `vuln-intel` and `vuln-policy` ConfigMaps (by name); Prometheus (port forwards) (2026-11-27, widened 2026-11-28) | Findings as structured fields (IDs, severities, CVSS, packages, versions) with CISA KEV and EPSS, each workload's internet exposure, and `priority_findings` tiers (§6.1); running containers with no report named as unscanned | Advisory titles, descriptions and links (untrusted prose, for the Phase 3 reader); addresses; familiar's own namespaces |
+| `vuln-read` | get/list on the Trivy Operator's `vulnerabilityreports`, pods, services and ingresses; get on the `vuln-intel`, `vuln-policy` and `govuln` ConfigMaps and the Phase 3 reader's `reader-advisories` (by name); Prometheus (port forwards) (2026-11-27, widened 2026-11-28 and 2026-12-03) | Findings as structured fields (IDs, severities, CVSS, packages, versions) with CISA KEV and EPSS, each workload's internet exposure, and `priority_findings` tiers (§6.1); running containers with no report named as unscanned | Advisory titles, descriptions and links (untrusted prose, for the Phase 3 reader); addresses; familiar's own namespaces |
 
 **Tool server status (2026-11-22):** the four read-only tool servers (`cluster-read`, `metrics-query`, `ceph-health`, `cert-probe`) are implemented in `tools/` as MCP servers speaking both the current spec (2026-07-28, stateless, per-request `_meta`) and the older `initialize` handshake, so either Hermes era works. Tested with unit tests, live read-only runs against the cluster, and an MCP-over-HTTP run. Phase 1 manifests for them and for model-gate are drafted in `deploy/familiar/` (server-side dry-run validated, restricted-PSS compliant, not applied). `log-summary` isn't built (Tier B).
 
@@ -553,7 +553,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 - [x] M1 — Phase 1 deployed (2026-11-23)
 - [x] M1.5 — Phase 1 exit criteria met + retro (2026-12-01; run 2026-11-23 to 11-30, D28)
 - [x] M2 — Phase 2 exit criteria met (2026-12-03; [retro](explanation/phase-2-retro.md))
-- [ ] M3 — Phase 3 exit criteria met + notes for the email assistant
+- [x] M3 — Phase 3 exit criteria met + notes for the email assistant (2026-12-03; [retro](explanation/phase-3-retro.md))
 - [ ] S1 — Agent Substrate spike report
 - [ ] M4 — Phase 4 exit criteria met
 - [ ] M5 — GIDEON as design assistant and coder, on Opus (D29, §9.4; after M2 and M4)
