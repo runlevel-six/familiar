@@ -332,6 +332,9 @@ func checkBody(role *Role, info *requestInfo, isMessages bool) *rejection {
 	if isMessages && (info.MaxTokens <= 0 || info.MaxTokens > role.MaxTokensPerRequest) {
 		return &rejection{http.StatusBadRequest, "max_tokens_over_cap", fmt.Sprintf("model-gate: max_tokens must be 1..%d for role %s", role.MaxTokensPerRequest, role.Name)}
 	}
+	if role.NoTools && len(info.Tools) > 0 {
+		return &rejection{http.StatusForbidden, "tools_not_allowed", fmt.Sprintf("model-gate: role %s may not declare tools", role.Name)}
+	}
 	for _, t := range info.Tools {
 		if t.Type == "" || t.Type == "custom" || hasPrefixIn(role.AllowedToolTypes, t.Type) {
 			continue

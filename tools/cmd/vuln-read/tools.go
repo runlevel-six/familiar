@@ -84,6 +84,7 @@ func (h *handlers) tools() []mcp.Tool {
 			}, "id"),
 			Handler: h.find,
 		},
+		advisoriesTool(h),
 	}
 }
 

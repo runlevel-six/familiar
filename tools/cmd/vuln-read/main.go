@@ -46,6 +46,15 @@ func main() {
 		// (policy.go). Missing is fine: nothing is accepted.
 		ix.policyPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("POLICY_CONFIGMAP", "vuln-policy")
 	}
+	// The Phase 3 reader's records (design §8). Only this one ConfigMap is
+	// read; the reader's prose digest is not readable by this server.
+	if ns := os.Getenv("ADVISORIES_NAMESPACE"); ns != "" {
+		if !reNamespace.MatchString(ns) {
+			log.Error("fatal", "err", "invalid ADVISORIES_NAMESPACE")
+			os.Exit(1)
+		}
+		ix.advisoriesPath = "/api/v1/namespaces/" + ns + "/configmaps/" + mcp.Env("ADVISORIES_CONFIGMAP", "reader-advisories")
+	}
 	var q Querier
 	if u := os.Getenv("PROMETHEUS_URL"); u != "" {
 		q = prom.New(u)
@@ -53,7 +62,7 @@ func main() {
 	h := newHandlers(ix, q, time.Now)
 	s := &mcp.Server{
 		Name: "vuln-read", Version: version, Log: log, RatePerMinute: 30,
-		Instructions: "Known vulnerabilities in the images running in the cluster, from the Trivy Operator's scans, with CISA KEV and EPSS exploit intelligence and each workload's internet exposure. Start with priority_findings for what is exposed and exploitable, or vulnerability_summary for everything. Results are structured data (IDs, severities, versions, scores), never advisory text.",
+		Instructions: "Known vulnerabilities in the images running in the cluster, from the Trivy Operator's scans, with CISA KEV and EPSS exploit intelligence and each workload's internet exposure. Start with priority_findings for what is exposed and exploitable, or vulnerability_summary for everything. Results are structured data (IDs, severities, versions, scores), never advisory text. advisories lists security advisories from feeds, as fixed fields, matched to running images.",
 		Tools:        h.tools(),
 		Redact:       redact.Options{IPs: true},
 	}

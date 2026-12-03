@@ -642,3 +642,20 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatalf("haiku long-context tier missing: %+v", lc)
 	}
 }
+
+// The Phase 3 reader role (D37): no tools of any kind, custom ones included;
+// a structured-output request without tools passes.
+func TestNoToolsRole(t *testing.T) {
+	h := newHarness(t, jsonUpstream(okJSON), func(c *Config) { c.Roles[0].NoTools = true })
+	custom := `{"model":"claude-opus-5-5","max_tokens":10,"tools":[{"name":"fetch","description":"","input_schema":{"type":"object","properties":{}}}]}`
+	if rr := h.do(t, "POST", "/v1/messages", custom, nil); rr.Code != 403 || h.calls.Load() != 0 {
+		t.Fatalf("custom tool on no_tools role: status %d, calls %d", rr.Code, h.calls.Load())
+	}
+	if a := h.lastAudit(t); a["rejected"] != "tools_not_allowed" {
+		t.Fatalf("reason %v", a["rejected"])
+	}
+	structured := `{"model":"claude-opus-5-5","max_tokens":10,"tools":[],"output_config":{"effort":"low","format":{"type":"json_schema","schema":{"type":"object","properties":{"a":{"type":"string","enum":["x"]}},"required":["a"],"additionalProperties":false}}},"messages":[{"role":"user","content":"x"}]}`
+	if rr := h.do(t, "POST", "/v1/messages", structured, nil); rr.Code != 200 || h.calls.Load() != 1 {
+		t.Fatalf("structured output on no_tools role: status %d, calls %d: %s", rr.Code, h.calls.Load(), rr.Body)
+	}
+}
