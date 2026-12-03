@@ -46,6 +46,7 @@ decides which pods can reach which port, so a caller can't claim another role.
 | `hourly_usd`, `daily_usd` | | Budgets per fixed UTC hour and day. `0` disables a window |
 | `allowed_betas` | yes | Exact `anthropic-beta` values passed through; anything else is rejected. `[]` allows none |
 | `allowed_tool_types` | | Tool `type` prefixes allowed besides custom tools, e.g. `"bash_"`. Empty means custom tools only |
+| `no_tools` | | Refuse any request that declares tools, custom or not: 403 `tools_not_allowed`. For roles that must only answer, like the Phase 3 `reader` |
 | `allow_default_fallbacks` | | Allow `fallbacks: "default"`, where the API picks the fallback model, possibly outside `models` |
 | `debug_capture_dir` | | Write request and response bodies here. Off by default: bodies are prompts and may contain cluster data |
 
@@ -78,6 +79,7 @@ and carry an `X-Model-Gate: rejected` header.
 | `model` is in `models` (also for `count_tokens`) | 403 `model_not_allowed` |
 | `max_tokens` between 1 and the cap (after clamping, if on) | 400 `max_tokens_over_cap` |
 | Tools are custom, or their `type` matches `allowed_tool_types` | 403 `server_tool_not_allowed` for tools that reach the network from Anthropic's side (`web_search*`, `web_fetch*`, `code_execution*`, `mcp_toolset`), otherwise `tool_type_not_allowed` |
+| No tools at all, for a role with `no_tools` | 403 `tools_not_allowed` |
 | No `mcp_servers` | 403 `mcp_servers_not_allowed` |
 | No `container` | 403 `container_not_allowed` |
 | `fallbacks` name only allowed models; `"default"` only with `allow_default_fallbacks` | 403 `fallback_model_not_allowed` / `fallbacks_not_allowed`, 400 `fallbacks_invalid` |
@@ -146,3 +148,11 @@ and $3 a day, and the two betas Hermes v0.23.3 sends
 (`interleaved-thinking-2025-05-14`, `fine-grained-tool-streaming-2025-05-14`). A
 Hermes upgrade that sends a new beta shows up as `beta_not_allowed` rejections and
 the `ModelGatePolicyRejections` alert.
+
+## The reader role
+
+Phase 3's [feed-reader](feed-reader.md) on port 8082, which only its Job pods
+may reach: Haiku 5.5 only, `max_tokens` 4,000 without clamping, no betas,
+`no_tools`, $0.25 an hour and $1 a day, with its own API key (`reader` in
+`model-gate-keys`) so it can be capped and revoked apart from the watch
+officer. A first run of 40 items cost about $0.02.

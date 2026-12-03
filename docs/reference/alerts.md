@@ -49,6 +49,18 @@ audit lines.
 | `LogKeeperErrors` | warning | A poll, stream or write failed in the last 30 minutes |
 | `LogKeeperArchiveFilling` | warning | The archive volume has been over 80% full for an hour |
 
+## feed-reader and ARGUS
+
+In [`deploy/familiar/30-feed-reader.yaml`](../../deploy/familiar/30-feed-reader.yaml)
+and [`deploy/familiar/argus/argus.yaml`](../../deploy/familiar/argus/argus.yaml).
+
+| Alert | Severity | When |
+|---|---|---|
+| `FeedReaderStale` | warning | No successful reader run in 3 hours (from kube-state-metrics). A failed run keeps its position, so this means it's stuck: the gate's budget, the archiver or the key |
+| `FeedReaderJobFailed` | info | A reader run failed; the next one retries from the same position |
+| `ArgusStale` | warning | ARGUS hasn't checked the digest in 20 minutes, isn't scraped, or isn't connected to Matrix: the owner's digest isn't being delivered |
+| `ArgusErrors` | warning | ARGUS failed to read the digest or to post in the last 30 minutes; it retries from the same position |
+
 ## Hermes
 
 In [`deploy/familiar/hermes/alerts.yaml`](../../deploy/familiar/hermes/alerts.yaml).

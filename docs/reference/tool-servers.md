@@ -266,6 +266,7 @@ namespaces are hidden, as in cluster-read.
 | `vulnerability_summary` | `namespace`, `limit` (1–100, default 30) | Per scanned container (namespace, workload, container, image, OS, scan time): CRITICAL, HIGH and MEDIUM counts, how many CRITICAL and HIGH have a fixed version, how many of those are unrated by the distribution, and how many findings are in KEV (`kev`) or have EPSS ≥ 0.1 (`high_epss`); containers with KEV findings first, then worst. Also `containers_not_scanned`: running containers with no report |
 | `list_vulnerabilities` | `namespace` (required), `workload` (`deployment/web` or `web`), `min_severity` (`critical`, `high`, `medium`; default `high`), `fixable_only`, `limit` (1–200, default 40) | Findings: ID, effective and vendor severity, CVSS score, package, installed version, fixed version (empty when no fix is released), publication date; worst first. Also `containers_not_scanned` in that namespace or workload |
 | `find_vulnerability` | `id` (CVE, GHSA and similar IDs) | Every scanned container with that vulnerability, with package and versions |
+| `advisories` | `include_not_running`, `include_patched` (both default false), `since_days` (1–365, default 30), `limit` (1–100, default 20) | Security advisories recorded by the Phase 3 [reader](feed-reader.md), as fields only: class, attack vector, authentication, exploited in the wild, `severity_claimed`, CVE and GHSA IDs, products with versions, a fixed `line`, and whether the item addressed automated readers. Each record is checked again on load. Products are kept only when they name a running image (`running`, each with a `fix_status` from the image tag's version); `scanner_found_in` lists containers where the scanner found one of the IDs. See below |
 
 **Effective severity.** The scanner records the distribution's rating; a
 finding the distribution hasn't rated is `UNKNOWN`, and these are common and
@@ -378,10 +379,24 @@ On 2026-11-28 the live cluster had 3 P1, 1 P2 and 5 P3 groups, from 2 KEV
 CVEs among ~1,400. After per-container exposure and two acceptances: 0 P1,
 0 P2, 5 P3 and 2 accepted.
 
+**Advisories.** Each running match gets a `fix_status` comparing its image
+tag's version with the record's claimed fix and affected ranges:
+`below_fix` (same release line, older), `in_affected_range`,
+`fix_in_newer_series`, `unknown` (no usable version, e.g. `latest` or `16`),
+`patched`, `not_affected`, `fix_for_older_series`, and
+`covered_on_running_line` (the fix is on a newer line, but every ID is also in
+an advisory for the running line). An advisory whose every match is one of the
+last four is left out, counted in `already_patched_or_not_affected`, unless
+`include_patched`; a scanner match always keeps it. Order: corroborated by the
+scanner, then below the fix, then exploited, then claimed severity. `reader`
+reports whether the records could be read (`ok`, `missing`, `unreadable`,
+`invalid`, `not_configured`), how many failed the recheck, and the newest item.
+
 **Environment.** `PROMETHEUS_URL` (unset: `priority_findings` reports
 exposure unavailable), `INTEL_NAMESPACE`, `POLICY_CONFIGMAP` (default `vuln-policy`, in the
 same namespace) and `INTEL_CONFIGMAP` (default
-`vuln-intel`; unset namespace: no intel).
+`vuln-intel`; unset namespace: no intel), `ADVISORIES_NAMESPACE` (unset: `advisories`
+reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories`).
 
 ## Environment variables
 

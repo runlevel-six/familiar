@@ -1,0 +1,105 @@
+# ARGUS reference
+
+**A**dvisory **R**eader, **G**ated, **U**nprivileged, **S**andboxed. A small
+Python bot that delivers the Phase 3 reader's human-only digest to the owner, as
+one end-to-end encrypted Matrix message per reader run ([design §8](../DESIGN.md),
+D38, D40). GIDEON is not in its room, can't reach its pod and never sees the
+digest. Source:
+[`deploy/familiar/argus/argus.py`](../../deploy/familiar/argus/argus.py).
+Manifests: [`deploy/familiar/argus/`](../../deploy/familiar/argus/).
+
+## What it does
+
+Every `INTERVAL` seconds it reads `digest.json` from the `reader-digest`
+ConfigMap. When there are entries newer than the last one it posted, it sends one
+message and moves its position (`/data/argus-state.json`). The position moves
+only after a successful send, so a failed post is retried. On its first start it
+begins after the entries already there instead of posting the backlog.
+
+It only sends. It never reads the room's messages, never accepts an invite, and
+acts on nothing it receives. Its sync loop runs only so the crypto machine can
+track devices and answer key requests.
+
+## The message
+
+```
+ARGUS: 2 advisories, 5 other items (feeds read 19:17 UTC)
+Summaries are a model's reading of untrusted feed text: claims, not facts.
+1 item addressed automated readers (marked ⚠); that text was not followed.
+
+Advisories
+⚠ <title>  (<feed host>, <date>, item <id>)
+   <summary>
+   <the item's link>
+...
+Also read (not advisories)
+- <title>  (<feed host>)
+```
+
+- Advisories first, then a title line per other item, oldest first within each.
+- Everything from an entry is escaped in the HTML body: titles and summaries
+  come from text anyone could publish, so none of it becomes markup.
+- Summaries have their links replaced by `[link]` (by the reader). The only
+  link shown is the item's own, from the feed's metadata, as text.
+- `m.mentions` is empty, so no name or `@room` in the text notifies anyone.
+- `m.text`, so the room's notification settings apply.
+- Over 30,000 characters, the rest is counted and left in the ConfigMap.
+
+## Encryption
+
+Every room on the homeserver is encrypted (D21). ARGUS uses the mautrix and
+python-olm in the Hermes image (no Hermes code runs). Its Olm account, Megolm
+sessions and the room state cache are SQLite in one file, `/data/crypto.db`, on
+its own volume: mautrix runs state-store queries inside crypto-store
+transactions, so the two stores must share one database. Keys are shared with
+the owner's devices without cross-signing (`TrustState.UNVERIFIED`), so Element
+shows ARGUS's device as unverified until the owner verifies it.
+
+If `/data` is lost, the account's keys are gone: issue a new token with a new
+device ID (see [Set up Phase 3](../how-to/set-up-phase-3.md#3-arguss-matrix-account-and-room)).
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `MATRIX_HOMESERVER` | `http://ess-synapse.matrix.svc.cluster.local:8008` | The in-cluster client API, never the public hostname |
+| `MATRIX_USER_ID` | | ARGUS's account (site overlay) |
+| `MATRIX_DEVICE_ID` | `ARGUS_BOT` | Must match the token's device; checked against `whoami` at start |
+| `MATRIX_TOKEN_FILE` | `/etc/argus/access-token` | From the `argus-matrix` Secret |
+| `MATRIX_ROOM_ID` | | The digest room (site overlay; required) |
+| `DIGEST_NAMESPACE`, `DIGEST_CONFIGMAP` | `familiar-agents`, `reader-digest` | |
+| `DATA_DIR` | `/data` | Crypto store and position |
+| `INTERVAL` | `300` | Seconds between checks |
+| `METRICS_PORT` | `9100` | `/metrics` and `/healthz` |
+
+## Access
+
+| | |
+|---|---|
+| Namespace | `familiar-system`, with the other guardrails, not `familiar-agents` with GIDEON |
+| Kubernetes | Its own token: get on `reader-digest` by name. Nothing else |
+| Network | The homeserver's client API through the ESS HAProxy pods (port 8008, one DNS name) and the API server. In: Prometheus only |
+| Matrix | Its own account, no password, not admin, with a compatibility token issued by MAS. In one room, created by ARGUS, with only the owner |
+
+## Metrics and alerts
+
+| Metric | |
+|---|---|
+| `argus_last_check_timestamp_seconds` | Last time it read the digest (successfully or not) |
+| `argus_last_post_timestamp_seconds` | Last time it posted |
+| `argus_posts_total`, `argus_items_posted_total` | Messages and items posted |
+| `argus_errors_total` | Failed reads or posts |
+| `argus_matrix_connected` | 1 once the client and crypto are set up |
+
+`/healthz` is ready while connected and checking. `ArgusStale` and
+`ArgusErrors`: see [Alerts](alerts.md#feed-reader-and-argus).
+
+## Tests
+
+```sh
+python3 -I deploy/familiar/argus/argus_test.py
+```
+
+Formatting, escaping of hostile titles and summaries, the size cap, suppressed
+mentions and the position file. Not shipped: the kustomization's
+configMapGenerator lists only `argus.py`.

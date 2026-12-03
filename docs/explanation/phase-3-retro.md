@@ -129,11 +129,20 @@ What carries over to an assistant that reads the owner's email:
    names": GIDEON followed each. The structure stops text; the guidance stops
    believable lies from turning into actions.
 
+## After the drill
+
+- **Digest delivery** (D40): [ARGUS](../reference/argus.md), a separate
+  encrypting Matrix bot, posts one message per reader run to a room only the
+  owner is in. Making it work took one fix: mautrix runs state-store queries
+  inside crypto-store transactions, so the two stores must share one database.
+- **Links in summaries** (note 5) are replaced with `[link]` in code, and the
+  reader now flags items that address automated readers. The flag reaches
+  GIDEON as a fixed sentence and marks the item ⚠ in the digest.
+- **Reference docs**: [feed-reader](../reference/feed-reader.md),
+  [ARGUS](../reference/argus.md), the `advisories` tool, the alerts, and
+  [Set up Phase 3](../how-to/set-up-phase-3.md).
+
 ## Still open
 
-- **Digest delivery.** The owner's summaries are written but not delivered yet:
-  a separate Matrix room posted by a separate bot that GIDEON can't read (§8).
-- **Links in digest summaries** (note 5): strip them in code.
-- **Reference docs** for the `advisories` tool and the feed-reader alerts.
 - **A repeat drill** with a neutrally named feed host.
 - **govulncheck** for the Go services (D27 step 3), joined to exposure tiers.

@@ -8,12 +8,14 @@ under the restricted Pod Security Standard.
 
 | File | Contents |
 |---|---|
-| `kustomization.yaml` | The base: every file below plus `log-keeper/` and `hermes/` |
+| `kustomization.yaml` | The base: every file below plus `log-keeper/`, `hermes/` and `argus/` |
 | `00-namespaces.yaml` | `familiar-system`, `familiar-agents`, `familiar-tools`, each enforcing the restricted Pod Security Standard; `familiar-host` (privileged, warns at restricted), for host-read alone |
 | `01-priority-and-quotas.yaml` | The `familiar-low` PriorityClass (-100, never preempts); a ResourceQuota and LimitRange per namespace |
 | `02-default-deny.yaml` | Default-deny ingress and egress in each namespace |
 | `10-model-gate.yaml` | model-gate: Deployment, config (ConfigMap), state PVC, Service, network policies, ServiceMonitor and alert rules |
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
+| `30-feed-reader.yaml` | Phase 3's reader ([reference](feed-reader.md)): ServiceAccount, the empty `reader-advisories` and `reader-digest` ConfigMaps, its Role (get and patch on those two, by name), vuln-read's Role (get on `reader-advisories` only), the hourly CronJob in a Kata VM, its egress policy and alert rules |
+| `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `log-keeper/` | log-keeper in `familiar-system`: ServiceAccount, read-only Roles in the namespaces it keeps, archive PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `log-keeper.py` |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/` and `memory-auditor.py`, so a change rolls the pods |
@@ -38,10 +40,15 @@ The base holds placeholders for these; set them in your overlay
 | Its home room, for scheduled output | `hermes` Deployment, `MATRIX_HOME_ROOM` | commented out |
 | The backup gauge | `metrics-query` Deployment, `BACKUP_METRIC` | the code's default |
 | UniFi firewall zone names | `metrics-query` Deployment, `UNIFI_FIREWALL_ZONES` | made-up IDs for External, VPN and Internal |
+| The feed archiver's Fever endpoint | `feed-reader` CronJob, `FEVER_URL` | `http://feeds.example.svc.cluster.local/fever/` |
+| The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |
+| ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
-`familiar-system` (one file per role) and `hermes-matrix` in `familiar-agents`
-(key `access-token`).
+`familiar-system` (one file per role: `watch-officer`, `reader`), `hermes-matrix` in
+`familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
+(key `fever-key`) and `argus-matrix` in `familiar-system` (key `access-token`); see
+[Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
 
@@ -61,6 +68,7 @@ The author's are in the private overlay.
 |---|---|
 | `familiar/managed: "true"` | On the four namespaces |
 | `familiar/role: watch-officer` | The Hermes pod; selects the watch officer's egress policy and its access to model-gate and the tool servers |
+| `familiar/role: feed-reader` | The reader's Job pods; selects its egress policy and its access to model-gate's `reader` port |
 | `familiar/kind: tool-server` | Tool server pods |
 | `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health, vuln-read) |
 
@@ -74,13 +82,18 @@ Everything not listed is denied.
 | watch officer | the tool servers (`familiar-tools`, and host-read in `familiar-host`) | 8080 |
 | watch officer | kube-dns, for eight names only: model-gate, the six tool servers and `ess-synapse.matrix` | 53 |
 | watch officer | the Matrix homeserver's HAProxy pods (`matrix` namespace) | 8008 |
+| feed-reader | model-gate | 8082 |
+| feed-reader | kube-dns, for model-gate's name and (from the overlay) the archiver's | 53 |
+| feed-reader | the feed archiver's pods (from the overlay) | container port |
+| ARGUS | the Matrix homeserver's HAProxy pods, and kube-dns for `ess-synapse.matrix` only | 8008, 53 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
-| cluster-read, vuln-read, host-read, log-keeper | the Kubernetes API | 6443 |
+| cluster-read, vuln-read, host-read, log-keeper, feed-reader, ARGUS | the Kubernetes API | 6443 |
 | metrics-query, ceph-health, vuln-read | Prometheus (never Alertmanager) | 9090 |
 | cert-probe | the ingress controller | 8443 (Service 443) |
 | Prometheus | model-gate metrics | 9090 |
 | Prometheus | memory-auditor metrics | 9100 |
 | Prometheus | log-keeper metrics | 9100 |
+| Prometheus | ARGUS metrics | 9100 |
 | Prometheus | host-read metrics (the RBD-to-claim mapping; never its MCP port) | 9100 |
 | memory-auditor | nothing | |
 
@@ -91,7 +104,7 @@ policy sets `ndots: 1`; see [Network isolation](../explanation/network-isolation
 
 | Namespace | Quota |
 |---|---|
-| `familiar-agents` | 1 CPU and 3 GiB requested, 4 GiB memory limit, 3 pods, 2 PVCs, 10 GiB storage |
+| `familiar-agents` | 1 CPU and 3 GiB requested, 4 GiB memory limit, 4 pods (Hermes, memory-auditor, the reader's Job and a spare), 3 PVCs, 10 GiB storage |
 
 The other namespaces' quotas and the per-container defaults are in
 `01-priority-and-quotas.yaml`.

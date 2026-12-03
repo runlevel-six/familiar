@@ -9,9 +9,9 @@ does something unexpected, spend climbs, or you just want it quiet.
 kubectl -n familiar-system scale deploy/model-gate --replicas=0
 ```
 
-model-gate holds the only API key, so with it gone no familiar component can
-reach a model. Hermes gets connection errors and stops doing anything useful;
-nothing else depends on model-gate. `ModelGateDown` fires after ten minutes, as a
+model-gate holds the only API keys, so with it gone no familiar component can
+reach a model. Hermes gets connection errors and stops doing anything useful,
+and the Phase 3 reader's runs fail without moving their position. `ModelGateDown` fires after ten minutes, as a
 reminder that it's off.
 
 ## Stop the agent too
@@ -27,6 +27,18 @@ Leave memory-auditor running: it keeps the record of what the agent last
 changed. If you think the agent's memory or jobs were tampered with, continue
 with [Review and restore GIDEON's memory](review-and-restore-memory.md) before
 starting it again.
+
+## Stop the reader and its digest
+
+```sh
+kubectl -n familiar-agents patch cronjob feed-reader -p '{"spec":{"suspend":true}}'
+kubectl -n familiar-system scale deploy/argus --replicas=0
+```
+
+Suspending the reader keeps its position, so it resumes where it stopped.
+`FeedReaderStale` fires after three hours, and `ArgusStale` after about half an
+hour, as reminders. To cut off only the reader's model access, revoke its own
+key (`reader` in `model-gate-keys`); the watch officer's key is unaffected.
 
 ## Start again
 

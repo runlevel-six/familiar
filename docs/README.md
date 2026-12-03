@@ -51,6 +51,7 @@ worth taking; these pages explain each one.
 
 1. [Verify FQDN egress](how-to/verify-fqdn-egress.md) first.
 2. [Deploy the watch officer](how-to/deploy-phase-1.md).
+   Then [set up Phase 3](how-to/set-up-phase-3.md): the reader and its digest.
 3. [Manifests and policies](reference/manifests.md) and [Alerts](reference/alerts.md).
 4. [Review and restore GIDEON's memory](how-to/review-and-restore-memory.md),
    weekly.
@@ -60,8 +61,10 @@ worth taking; these pages explain each one.
 
 1. [model-gate reference](reference/model-gate.md),
    [tool servers reference](reference/tool-servers.md),
-   [memory-auditor reference](reference/memory-auditor.md) and
-   [log-keeper reference](reference/log-keeper.md).
+   [memory-auditor reference](reference/memory-auditor.md),
+   [log-keeper reference](reference/log-keeper.md),
+   [feed-reader reference](reference/feed-reader.md) and
+   [ARGUS reference](reference/argus.md).
 2. [Build and publish the images](how-to/build-and-publish-images.md).
 3. [Keep site details out of the repository](how-to/keep-site-details-private.md).
 4. [Design document](DESIGN.md): goals, threat model, the phased plan, and the
@@ -73,6 +76,7 @@ worth taking; these pages explain each one.
 |---|---|---|
 | [Run the watch officer locally](tutorials/run-the-watch-officer-locally.md) | Tutorial | Read-only access, the Podman harness, isolation checks, a first question, the audit trail |
 | [Deploy the watch officer](how-to/deploy-phase-1.md) | How-to | Prerequisites, an overlay, Secrets, applying, and verifying every boundary |
+| [Set up Phase 3](how-to/set-up-phase-3.md) | How-to | The reader's feed account and key, ARGUS's account and room, site values, applying, checking |
 | [Verify FQDN egress](how-to/verify-fqdn-egress.md) | How-to | Prove a Cilium policy limits a pod to one hostname |
 | [Review and restore GIDEON's memory](how-to/review-and-restore-memory.md) | How-to | Read memory-auditor's history; roll memory and jobs back |
 | [Stop everything](how-to/stop-everything.md) | How-to | The kill switch, restarting, revoking the key |
@@ -82,6 +86,8 @@ worth taking; these pages explain each one.
 | [Tool servers](reference/tool-servers.md) | Reference | Every tool and parameter, metrics-query's templates, environment, guardrails, protocol |
 | [memory-auditor](reference/memory-auditor.md) | Reference | Settings, what it records and skips, metrics |
 | [log-keeper](reference/log-keeper.md) | Reference | What it keeps and where, settings, access, reading the archive, metrics |
+| [feed-reader](reference/feed-reader.md) | Reference | Phase 3's reader: a run, the answer schema and its checks, outputs, settings, access |
+| [ARGUS](reference/argus.md) | Reference | The digest bot: the message, encryption, settings, access, metrics |
 | [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |
 | [Alerts](reference/alerts.md) | Reference | Every alert rule and what it means |
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |
