@@ -17,7 +17,7 @@ RUN go vet ./internal/govuln ./internal/registry ./cmd/govuln && \
 # govulncheck through a throwaway module: go get checks every module against
 # the Go checksum database (sum.golang.org), and go build cross-compiles.
 RUN mkdir /gvc && cd /gvc && go mod init govuln.local/build && \
-    go get golang.org/x/vuln@${GOVULNCHECK_VERSION} && \
+    go get golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION} && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/govulncheck golang.org/x/vuln/cmd/govulncheck
 
 FROM gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

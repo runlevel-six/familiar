@@ -88,6 +88,13 @@ type vuln struct {
 	KEVRansomware  bool     `json:"kev_ransomware,omitempty"`
 	EPSS           *float64 `json:"epss,omitempty"`
 	EPSSPercentile *float64 `json:"epss_percentile,omitempty"`
+	// Go findings from govulncheck (golang.go): the Go vulnerability ID,
+	// the binary it is in, and whether the vulnerable function is called
+	// or only its package linked. ID is the CVE alias when there is one.
+	GoID         string   `json:"go_id,omitempty"`
+	Binary       string   `json:"binary,omitempty"`
+	Reachability string   `json:"reachability,omitempty"`
+	Symbols      []string `json:"symbols,omitempty"`
 }
 
 // target is one scanned container of one workload.
@@ -99,6 +106,10 @@ type target struct {
 	OS        string
 	ScannedAt time.Time
 	Vulns     []vuln
+	// Set by mergeGo: govulncheck checked this container's image.
+	GoChecked  bool
+	GoBinaries int
+	GoRequired int // module-only Go findings, counted not listed
 }
 
 // running is one container of a running pod, for coverage: a container
@@ -191,13 +202,16 @@ type index struct {
 	// advisoriesPath is the Phase 3 reader's records ConfigMap; empty when
 	// unset (the advisories tool then says not_configured).
 	advisoriesPath string
-	mu             sync.Mutex
-	at             time.Time
-	targets        []target
-	running        []running
-	pods           []podInfo
-	intel          intelStatus
-	policy         policy
+	// govulnPath is the govuln ConfigMap (Go reachability); empty when unset.
+	govulnPath string
+	golang     goStatus
+	mu         sync.Mutex
+	at         time.Time
+	targets    []target
+	running    []running
+	pods       []podInfo
+	intel      intelStatus
+	policy     policy
 }
 
 // snap is everything the index holds at one refresh.
@@ -255,8 +269,11 @@ func (ix *index) getAll(ctx context.Context) ([]target, []running, time.Time, er
 	if err != nil {
 		return nil, nil, time.Time{}, err
 	}
+	goByImage, gst := ix.loadGovuln(ctx)
+	mergeGo(all, run, goByImage)
 	in, st := ix.loadIntel(ctx)
 	enrich(all, in)
+	ix.golang = gst
 	ix.policy = ix.loadPolicy(ctx)
 	ix.targets, ix.running, ix.pods, ix.intel, ix.at = all, run, pods, st, ix.now()
 	return all, run, ix.at, nil
