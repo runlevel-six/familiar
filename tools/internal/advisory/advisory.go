@@ -46,6 +46,7 @@ const (
 	MaxProducts  = 5
 	MaxVersions  = 5
 	MaxCVEs      = 10
+	MaxGHSAs     = 10
 	MaxSummary   = 1500 // runes, digest only
 	MaxItemText  = 12000
 	MaxTitle     = 200
@@ -53,7 +54,9 @@ const (
 )
 
 var (
-	cveRe     = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,7}$`)
+	cveRe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,7}$`)
+	// GitHub advisory IDs: three groups of four from GitHub's 20-letter alphabet.
+	ghsaRe    = regexp.MustCompile(`^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$`)
 	productRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.+_-]{0,39}$`)
 	// A version: digits and dots, optionally a "v", then at most two short
 	// suffix segments (rc1, alpine, 20261009). Long enough for real versions,
@@ -75,6 +78,7 @@ type Answer struct {
 	Severity        string    `json:"severity"`
 	Products        []Product `json:"products"`
 	CVEIDs          []string  `json:"cve_ids"`
+	GHSAIDs         []string  `json:"ghsa_ids"`
 	Summary         string    `json:"summary"`
 }
 
@@ -97,6 +101,7 @@ type Record struct {
 	Severity        string    `json:"severity"`
 	Products        []Product `json:"products"`
 	CVEIDs          []string  `json:"cve_ids"`
+	GHSAIDs         []string  `json:"ghsa_ids,omitempty"` // absent in records written before 2026-12-03
 }
 
 // DigestEntry is the human-facing result for one item.
@@ -148,11 +153,12 @@ func Schema() map[string]any {
 					"additionalProperties": false,
 				},
 			},
-			"cve_ids": map[string]any{"type": "array", "items": str},
-			"summary": str,
+			"cve_ids":  map[string]any{"type": "array", "items": str},
+			"ghsa_ids": map[string]any{"type": "array", "items": str},
+			"summary":  str,
 		},
 		"required": []string{"is_advisory", "vuln_class", "attack_vector", "auth_required",
-			"exploited_in_wild", "severity", "products", "cve_ids", "summary"},
+			"exploited_in_wild", "severity", "products", "cve_ids", "ghsa_ids", "summary"},
 		"additionalProperties": false,
 	}
 }
@@ -217,6 +223,19 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 	}
 	sort.Strings(cves)
 
+	if len(a.GHSAIDs) > MaxGHSAs {
+		return Record{}, d, fmt.Errorf("%d GHSA IDs (max %d)", len(a.GHSAIDs), MaxGHSAs)
+	}
+	var ghsas []string
+	for _, id := range a.GHSAIDs {
+		id = normGHSA(id)
+		if !ghsaRe.MatchString(id) {
+			return Record{}, d, fmt.Errorf("GHSA ID %q does not match %s", id, ghsaRe)
+		}
+		ghsas = appendUnique(ghsas, id)
+	}
+	sort.Strings(ghsas)
+
 	if len(a.Products) > MaxProducts {
 		return Record{}, d, fmt.Errorf("%d products (max %d)", len(a.Products), MaxProducts)
 	}
@@ -248,8 +267,18 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 		ItemID: it.ID, Source: it.Source, Published: it.Published,
 		VulnClass: a.VulnClass, AttackVector: a.AttackVector, AuthRequired: a.AuthRequired,
 		ExploitedInWild: a.ExploitedInWild, Severity: a.Severity,
-		Products: products, CVEIDs: cves,
+		Products: products, CVEIDs: cves, GHSAIDs: ghsas,
 	}, d, nil
+}
+
+// normGHSA writes a GHSA ID the way GitHub does: upper-case prefix, lower-case
+// groups.
+func normGHSA(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 5 && strings.EqualFold(id[:5], "GHSA-") {
+		return "GHSA-" + strings.ToLower(id[5:])
+	}
+	return id
 }
 
 // versionRange accepts "1.2.3", "<1.2.3", ">= 1.2", or "1.0-1.4" (an inclusive
@@ -286,12 +315,17 @@ func Recheck(r Record) error {
 			return fmt.Errorf("enum value %q", c.v)
 		}
 	}
-	if len(r.CVEIDs) > MaxCVEs || len(r.Products) > MaxProducts {
+	if len(r.CVEIDs) > MaxCVEs || len(r.GHSAIDs) > MaxGHSAs || len(r.Products) > MaxProducts {
 		return errors.New("too many entries")
 	}
 	for _, id := range r.CVEIDs {
 		if !cveRe.MatchString(id) {
 			return fmt.Errorf("CVE ID %q", id)
+		}
+	}
+	for _, id := range r.GHSAIDs {
+		if !ghsaRe.MatchString(id) {
+			return fmt.Errorf("GHSA ID %q", id)
 		}
 	}
 	for _, p := range r.Products {
@@ -327,8 +361,8 @@ func Render(r Record, products []Product) string {
 		}
 		b.WriteString(".")
 	}
-	if len(r.CVEIDs) > 0 {
-		fmt.Fprintf(&b, " %s.", strings.Join(r.CVEIDs, ", "))
+	if ids := append(slices.Clone(r.CVEIDs), r.GHSAIDs...); len(ids) > 0 {
+		fmt.Fprintf(&b, " %s.", strings.Join(ids, ", "))
 	}
 	return b.String()
 }

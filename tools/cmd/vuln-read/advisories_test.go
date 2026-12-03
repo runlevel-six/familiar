@@ -53,6 +53,23 @@ func TestAdvisories(t *testing.T) {
 		{"item_id": 8, "source": "advisories.example.org", "published": pub, "vuln_class": "dos", "attack_vector": "network",
 			"auth_required": "yes", "exploited_in_wild": "no", "severity": "low",
 			"products": []any{map[string]any{"name": "ceph", "affected_versions": []any{}, "fixed_version": ""}}, "cve_ids": []any{}},
+		// shop/web runs 1.2. Already patched (same line, at the fix): hidden.
+		{"item_id": 10, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "unknown",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "v1.2.0"}}, "cve_ids": []any{}},
+		// Below the fix on the running line: shown, with its GHSA ID.
+		{"item_id": 11, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "unknown",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "1.2.1"}}, "cve_ids": []any{},
+			"ghsa_ids": []any{"GHSA-cp28-5662-543f"}},
+		// A fix for an older release line: hidden.
+		{"item_id": 12, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "high",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "0.9.5"}}, "cve_ids": []any{}},
+		// Outside the stated affected range, no fix given: hidden.
+		{"item_id": 13, "source": "github.com", "published": pub, "vuln_class": "rce", "attack_vector": "network",
+			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{"<1.0"}, "fixed_version": ""}}, "cve_ids": []any{}},
 		// Tampered in storage: fails the recheck and is dropped.
 		{"item_id": 9, "source": "advisories.example.org", "published": pub, "vuln_class": "rce", "attack_vector": "network",
 			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
@@ -74,18 +91,29 @@ func TestAdvisories(t *testing.T) {
 		Reader     advisoriesStatus `json:"reader"`
 		Advisories []advOut         `json:"advisories"`
 		NotRunning int              `json:"not_affecting_running_images"`
+		Patched    int              `json:"already_patched_or_not_affected"`
 	}
 	json.Unmarshal(out, &got)
-	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 2 {
+	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 6 {
 		t.Fatalf("reader status %+v", got.Reader)
 	}
-	if len(got.Advisories) != 1 || got.NotRunning != 1 {
-		t.Fatalf("advisories %+v, not running %d", got.Advisories, got.NotRunning)
+	// Corroborated (7) first, then below the fix (11); 10, 12, 13 hidden.
+	if len(got.Advisories) != 2 || got.NotRunning != 1 || got.Patched != 3 {
+		t.Fatalf("advisories %+v, not running %d, patched %d", got.Advisories, got.NotRunning, got.Patched)
 	}
 	a := got.Advisories[0]
 	if a.ItemID != 7 || len(a.Products) != 1 || a.Products[0].Name != "postgres" || a.Unmatched != 1 ||
 		len(a.Running) != 1 || a.Running[0].Workload != "statefulset/db" || len(a.ScannerFoundIn) != 1 {
 		t.Fatalf("advisory %+v", a)
+	}
+	// postgres:16 names no exact version: unknown, never patched.
+	if a.Running[0].FixStatus != "unknown" {
+		t.Fatalf("fix status %q", a.Running[0].FixStatus)
+	}
+	b11 := got.Advisories[1]
+	if b11.ItemID != 11 || b11.Running[0].FixStatus != "below_fix" || len(b11.GHSAIDs) != 1 ||
+		!strings.HasSuffix(b11.Line, "GHSA-cp28-5662-543f.") {
+		t.Fatalf("advisory %+v", b11)
 	}
 	if !strings.Contains(a.Line, "Affects postgres (<16.17), fixed in 16.17.") || strings.Contains(a.Line, "ceph") {
 		t.Fatalf("line %q", a.Line)
@@ -97,8 +125,28 @@ func TestAdvisories(t *testing.T) {
 	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_not_running":true}`))
 	out, _ = json.Marshal(res)
 	json.Unmarshal(out, &got)
-	if len(got.Advisories) != 2 {
+	if len(got.Advisories) != 3 {
 		t.Fatalf("include_not_running: %d advisories", len(got.Advisories))
+	}
+	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_patched":true}`))
+	out, _ = json.Marshal(res)
+	json.Unmarshal(out, &got)
+	if len(got.Advisories) != 5 {
+		t.Fatalf("include_patched: %d advisories", len(got.Advisories))
+	}
+}
+
+func TestImageTag(t *testing.T) {
+	for in, want := range map[string]string{
+		"docker.io/traefik:v3.7.18":     "v3.7.18",
+		"postgres:16-alpine@sha256:abc": "16-alpine",
+		"localhost:5000/team/app":       "",
+		"ghcr.io/x/tools@sha256:0":      "",
+		"registry.k8s.io/etcd:3.6.4-0":  "3.6.4-0",
+	} {
+		if got := imageTag(in); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
 	}
 }
 
