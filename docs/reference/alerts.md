@@ -61,6 +61,15 @@ and [`deploy/familiar/argus/argus.yaml`](../../deploy/familiar/argus/argus.yaml)
 | `ArgusStale` | warning | ARGUS hasn't checked the digest in 20 minutes, isn't scraped, or isn't connected to Matrix: the owner's digest isn't being delivered |
 | `ArgusErrors` | warning | ARGUS failed to read the digest or to post in the last 30 minutes; it retries from the same position |
 
+## Beside the scanner (applied by the site)
+
+Shipped with the site's `govuln` manifest, not the base (see
+[Manifests](manifests.md#applied-by-the-site-outside-the-base)).
+
+| Alert | Severity | When |
+|---|---|---|
+| `GovulnStale` | warning | The `govuln` CronJob hasn't completed in two days: Go reachability results are going stale, and vuln-read reports `go_reachability` `stale` |
+
 ## Hermes
 
 In [`deploy/familiar/hermes/alerts.yaml`](../../deploy/familiar/hermes/alerts.yaml).

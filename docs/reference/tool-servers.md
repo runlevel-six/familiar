@@ -310,6 +310,31 @@ ransomware flag, and vuln-read validates it again on load. Every result has
 `unreadable`, `invalid` or `not_configured` (no `INTEL_NAMESPACE`); anything
 but `ok` means absent fields are unknown, not "not exploited".
 
+**Go reachability.** The scanner doesn't analyse compiled Go binaries. The
+`govuln` CronJob (beside `vuln-intel`, outside familiar; `cmd/govuln`,
+`internal/govuln`) runs govulncheck on every Go binary in the running images
+nightly and writes the results to the `govuln` ConfigMap. vuln-read checks
+every field again on load and adds them to each scanned container's findings:
+
+| Field | |
+|---|---|
+| `go_id` | The Go vulnerability ID; `id` is its CVE alias when there is one, so `kev` and `epss` attach |
+| `binary` | The binary's path in the image |
+| `reachability` | `called`: a vulnerable function is reachable from the binary's code. `imported`: the package is linked, the function isn't reached |
+| `symbols` | Up to three called functions, for `called` |
+
+Go findings have no severity (`UNKNOWN`): the Go database doesn't rate them.
+`list_vulnerabilities` always lists called ones, and imported ones at
+`min_severity` `medium`. Only called findings count toward
+`priority_findings`' tiers, with the reason "the vulnerable function called".
+Module-only findings (`required`: the module is in the binary but the
+vulnerable package isn't) are only counted, in `vulnerability_summary`'s
+`go_module_only`, beside `go_called` and `go_imported`; those three are absent
+when govulncheck didn't check the container's image. A container without a
+scanner report gets no Go findings, so it still reads as not scanned. Every
+result has `go_reachability`: `status` `ok`, `stale` (over 48 hours),
+`missing`, `unreadable`, `invalid` or `not_configured`, and the database date.
+
 **Exposure** (for `priority_findings`), per container, from live configuration,
 never DNS. Enabled UniFi port forwards come from Prometheus
 (`unpoller_port_forward_enabled`, node addresses from `kube_node_info`) and
@@ -407,7 +432,8 @@ reports whether the records could be read (`ok`, `missing`, `unreadable`,
 exposure unavailable), `INTEL_NAMESPACE`, `POLICY_CONFIGMAP` (default `vuln-policy`, in the
 same namespace) and `INTEL_CONFIGMAP` (default
 `vuln-intel`; unset namespace: no intel), `ADVISORIES_NAMESPACE` (unset: `advisories`
-reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories`).
+reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories`),
+`GOVULN_CONFIGMAP` (default `govuln`, in `INTEL_NAMESPACE`).
 
 ## Environment variables
 

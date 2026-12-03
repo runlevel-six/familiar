@@ -58,6 +58,7 @@ The author's are in the private overlay.
 | What | Where | Why outside familiar |
 |---|---|---|
 | `vuln-intel` CronJob, its egress policy and the `vuln-intel` ConfigMap | Beside the vulnerability scanner | It needs internet egress (two hostnames); nothing in familiar does ([design §6.1](../DESIGN.md)) |
+| `govuln` CronJob, its cache PVC, egress policy, alert and the `govuln` ConfigMap | Beside `vuln-intel` | It pulls images from registries and queries `vuln.go.dev` (design §6.1 part 6). Its own image, `ghcr.io/runlevel-six/familiar-govuln`. vuln-read and vuln-intel may `get` its ConfigMap |
 | The `vuln-policy` ConfigMap | Beside `vuln-intel` | The owner's decisions about findings (accepted risks, apps with their own sign-in). Written only by the owner; the agent can read it through vuln-read and can never write it ([tool servers](tool-servers.md)) |
 | A Role and RoleBinding giving vuln-read `get` on those two ConfigMaps, by name | Same namespace | Read access only, to two named objects |
 | Hubble's flow export of refused flows from `familiar-*` | Cilium's Helm values | A record of every refused connection; Hubble's own buffer holds seconds ([deploy how-to](../how-to/deploy-phase-1.md#before-you-start)) |
