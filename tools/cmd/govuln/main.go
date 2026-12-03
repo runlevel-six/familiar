@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ import (
 )
 
 var version = "dev"
+
+var hexDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // maxConfigMap leaves room under the API server's 1 MiB object limit.
 const maxConfigMap = 900 << 10
@@ -488,7 +491,8 @@ func prune(cfg config, running map[string]*img) int {
 	}
 	n := 0
 	for _, e := range entries {
-		if !e.IsDir() || running["sha256:"+e.Name()] != nil {
+		// Only digest directories: the volume also holds lost+found.
+		if !e.IsDir() || !hexDigestRe.MatchString(e.Name()) || running["sha256:"+e.Name()] != nil {
 			continue
 		}
 		fi, err := os.Stat(filepath.Join(cfg.cache, e.Name(), "meta.json"))

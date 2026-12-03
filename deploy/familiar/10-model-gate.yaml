@@ -91,7 +91,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: model-gate
-          image: ghcr.io/runlevel-six/model-gate@sha256:90c98e8cc29f1f68087a0f5aa811deb6837f47f169e46742ccf68c7b600bced5 # 0.3.0-203269f
+          image: ghcr.io/runlevel-six/model-gate@sha256:6c380e4400e756b9df8e3af2056e6c74e9e8db7f8fa0be5f07fc750420f2ef8e # 0.3.1-47aa65f
           args: ["-config", "/etc/model-gate/config.json"]
           ports:
             - {name: watch-officer, containerPort: 8081}
