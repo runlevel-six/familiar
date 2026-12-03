@@ -181,6 +181,8 @@ func TestProcess(t *testing.T) {
 		t.Fatalf("scanner %q, %d extracts", out.ScannerVersion, extracts)
 	}
 
+	// prune leaves directories that aren't digests (lost+found) alone.
+	os.MkdirAll(filepath.Join(cfg.cache, "lost+found"), 0o700)
 	// The second run uses the cache: no pulls, no extracts, same results.
 	fetches := w.layerFetches.Load()
 	if err := process(t.Context(), log, cfg, k, reg, fakeRunner(&extracts)); err != nil {
@@ -191,6 +193,9 @@ func TestProcess(t *testing.T) {
 	}
 	if !strings.Contains(w.cm[govuln.ConfigMapKey], "GO-2026-6859") {
 		t.Fatal("second run lost the findings")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.cache, "lost+found")); err != nil {
+		t.Fatal("prune deleted lost+found")
 	}
 }
 
