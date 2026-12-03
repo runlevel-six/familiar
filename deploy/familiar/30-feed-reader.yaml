@@ -127,7 +127,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           containers:
             - name: feed-reader
-              image: ghcr.io/runlevel-six/familiar-tools@sha256:d0d96319c84b86c782fbf35a92c8f671d74a32b1449f57144f0b0b94c6611d55 # 0.18.0-203269f
+              image: ghcr.io/runlevel-six/familiar-tools@sha256:03add2e7e2fbc9305c2ba4df49e309c20fa21701887b4e1f8d3de2e6135b8419 # 0.19.1-0e3f94f
               command: ["/feed-reader"]
               env:
                 - {name: FEVER_URL, value: "http://feeds.example.svc.cluster.local/fever/"} # placeholder, set by the site overlay
