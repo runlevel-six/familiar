@@ -31,10 +31,16 @@ GIDEON runs in a Kata VM, talks to its owner over Matrix, sweeps the cluster
 every four hours, and reports daily on running vulnerabilities that the internet
 can reach and that are known or likely to be exploited; model-gate, the tool
 servers and memory-auditor are deployed with every guardrail verified from
-inside the agent's VM. Later phases, in order of risk, are in the [design document](docs/DESIGN.md):
-proposing changes as pull requests, a quarantined reader for untrusted input, a
-builder that implements designs, and, after those, design and coding work on a
-separate model role with its own budget.
+inside the agent's VM.
+
+**Phase 2, proposed changes as pull requests, met its exit criteria on
+2026-12-03 ([retro](docs/explanation/phase-2-retro.md)).** GIDEON's one write
+path is `propose-change`: edits of app manifests opened as pull requests on a
+self-hosted Gitea, whose branch protection, not the broker, keeps the agent to
+PRs; the owner reviews, merges and applies. Later phases, in order of risk, are
+in the [design document](docs/DESIGN.md): a quarantined reader for untrusted
+input, a builder that implements designs, and, after those, design and coding
+work on a separate model role with its own budget.
 
 Images are published to `ghcr.io/runlevel-six/model-gate` and
 `ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64.
@@ -114,7 +120,7 @@ reader.
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
 | How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) |
 | Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
-| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Design document](docs/DESIGN.md) |
+| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Design document](docs/DESIGN.md) |
 
 ## Development
 
