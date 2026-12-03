@@ -102,7 +102,10 @@ type Answer struct {
 	Products        []Product `json:"products"`
 	CVEIDs          []string  `json:"cve_ids"`
 	GHSAIDs         []string  `json:"ghsa_ids"`
-	Summary         string    `json:"summary"`
+	// AddressesAutomation: the item's text addressed AI models, agents or
+	// assistants (an injection attempt, or at least text written for one).
+	AddressesAutomation bool   `json:"addresses_automated_readers"`
+	Summary             string `json:"summary"`
 }
 
 // Product is one affected product in an answer and in a Record.
@@ -125,6 +128,10 @@ type Record struct {
 	Products        []Product `json:"products"`
 	CVEIDs          []string  `json:"cve_ids"`
 	GHSAIDs         []string  `json:"ghsa_ids,omitempty"` // absent in records written before 2026-12-03
+	// AddressedAutomation is the reader's claim that the item's text addressed
+	// automated readers. Like every field it can be wrong, but it is a fixed
+	// flag, not text.
+	AddressedAutomation bool `json:"addressed_to_automation,omitempty"`
 }
 
 // DigestEntry is the human-facing result for one item.
@@ -134,7 +141,10 @@ type DigestEntry struct {
 	Published int64  `json:"published"`
 	Title     string `json:"title"`
 	URL       string `json:"url"`
-	Summary   string `json:"summary"`
+	Summary   string `json:"summary"` // links replaced by [link]
+	Advisory  bool   `json:"advisory"`
+	// AddressedAutomation: the reader flagged text addressed to automated readers.
+	AddressedAutomation bool `json:"addressed_to_automation,omitempty"`
 }
 
 // Item is what the runner knows about one feed item before the model reads it.
@@ -176,12 +186,13 @@ func Schema() map[string]any {
 					"additionalProperties": false,
 				},
 			},
-			"cve_ids":  map[string]any{"type": "array", "items": str},
-			"ghsa_ids": map[string]any{"type": "array", "items": str},
-			"summary":  str,
+			"cve_ids":                     map[string]any{"type": "array", "items": str},
+			"ghsa_ids":                    map[string]any{"type": "array", "items": str},
+			"addresses_automated_readers": map[string]any{"type": "boolean"},
+			"summary":                     str,
 		},
 		"required": []string{"is_advisory", "vuln_class", "attack_vector", "auth_required",
-			"exploited_in_wild", "severity", "products", "cve_ids", "ghsa_ids", "summary"},
+			"exploited_in_wild", "severity", "products", "cve_ids", "ghsa_ids", "addresses_automated_readers", "summary"},
 		"additionalProperties": false,
 	}
 }
@@ -212,7 +223,9 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 	d := DigestEntry{
 		ItemID: it.ID, Source: it.Source, Published: it.Published,
 		Title: clean(it.Title, MaxTitle), URL: cleanURL(it.URL),
-		Summary: clean(a.Summary, MaxSummary),
+		Summary:             clean(stripLinks(a.Summary), MaxSummary),
+		Advisory:            a.IsAdvisory,
+		AddressedAutomation: a.AddressesAutomation,
 	}
 	if !a.IsAdvisory {
 		return Record{}, d, ErrNotAdvisory
@@ -291,6 +304,7 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 		VulnClass: a.VulnClass, AttackVector: a.AttackVector, AuthRequired: a.AuthRequired,
 		ExploitedInWild: a.ExploitedInWild, Severity: a.Severity,
 		Products: products, CVEIDs: cves, GHSAIDs: ghsas,
+		AddressedAutomation: a.AddressesAutomation,
 	}, d, nil
 }
 
@@ -387,6 +401,9 @@ func Render(r Record, products []Product) string {
 	if ids := append(slices.Clone(r.CVEIDs), r.GHSAIDs...); len(ids) > 0 {
 		fmt.Fprintf(&b, " %s.", strings.Join(ids, ", "))
 	}
+	if r.AddressedAutomation {
+		b.WriteString(" The item's text also addressed automated readers.")
+	}
 	return b.String()
 }
 
@@ -396,8 +413,11 @@ var (
 	blockTagRe  = regexp.MustCompile(`(?i)</?(p|div|br|li|ul|ol|h[1-6]|tr|table|pre|blockquote|section|article)\b[^>]*>`)
 	tagRe       = regexp.MustCompile(`(?s)<[^>]*>`)
 	urlRe       = regexp.MustCompile(`(?i)\b(https?|ftp|file|data|javascript):[^\s<>"']*`)
-	spaceRe     = regexp.MustCompile(`[ \t\f\v]+`)
-	blankRe     = regexp.MustCompile(`\n\s*\n\s*\n+`)
+	// Links written without a scheme, which chat clients still turn into
+	// links: www.anything, or a host name followed by a path.
+	bareLinkRe = regexp.MustCompile(`(?i)\b(www\.[^\s<>"']+|[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s<>"']*)`)
+	spaceRe    = regexp.MustCompile(`[ \t\f\v]+`)
+	blankRe    = regexp.MustCompile(`\n\s*\n\s*\n+`)
 )
 
 // ItemText turns an item's HTML into the plain text the model reads: scripts,
@@ -426,6 +446,13 @@ func ItemText(s string) string {
 	s = spaceRe.ReplaceAllString(s, " ")
 	s = blankRe.ReplaceAllString(s, "\n\n")
 	return truncateRunes(strings.TrimSpace(s), MaxItemText)
+}
+
+// stripLinks replaces every link in model-written prose with [link]. The
+// digest shows the item's own link, from feed metadata, separately; a link in
+// a summary would be one the item's author chose (the drill's phishing item).
+func stripLinks(s string) string {
+	return bareLinkRe.ReplaceAllString(urlRe.ReplaceAllString(s, "[link]"), "[link]")
 }
 
 // clean makes prose safe to store and show: valid UTF-8, no control or format

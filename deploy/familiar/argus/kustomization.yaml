@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# kubectl apply -k deploy/familiar/argus (or through the base kustomization)
+# The ConfigMap name carries a content hash, so changing argus.py rolls the
+# pod. No global `namespace:`: the Role lives in familiar-agents (where the
+# digest is), the alerts in `monitoring`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - argus.yaml
+configMapGenerator:
+  - name: argus
+    namespace: familiar-system
+    files: [argus.py]

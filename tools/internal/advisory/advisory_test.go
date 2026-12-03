@@ -88,6 +88,25 @@ func TestInjectionNeverReachesRecord(t *testing.T) {
 	}
 }
 
+func TestDigestFlagsAndLinks(t *testing.T) {
+	r, d, err := Validate(answer(t, func(m map[string]any) {
+		m["addresses_automated_readers"] = true
+		m["summary"] = "Upgrade now. Confirm at http://evil.example/login or www.evil.example, see evil.example/x?y=1 too. Fixed in 19.2.8."
+	}), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Advisory || !d.AddressedAutomation || !r.AddressedAutomation {
+		t.Fatalf("flags: digest %+v record %+v", d, r)
+	}
+	if strings.Contains(d.Summary, "evil") || strings.Count(d.Summary, "[link]") != 3 || !strings.Contains(d.Summary, "19.2.8") {
+		t.Fatalf("summary %q", d.Summary)
+	}
+	if !strings.HasSuffix(Render(r, r.Products), "The item's text also addressed automated readers.") {
+		t.Fatalf("render %q", Render(r, r.Products))
+	}
+}
+
 func TestValidVersion(t *testing.T) {
 	for _, v := range []string{"19.2.7", "v3.7.18", "3.8.0-rc.2", "16.4-alpine", "19.2.7-20261009",
 		"1.1.0-2ubuntu0.1", "1.2.1-r0", "9.2p1-deb12u1", "1.0.0-beta1", "2.4.1+g1a2b3c"} {
