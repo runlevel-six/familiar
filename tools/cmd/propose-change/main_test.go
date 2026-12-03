@@ -286,6 +286,7 @@ func TestListProposalsShowsOnlyOwnerFeedback(t *testing.T) {
 	f.pulls = []map[string]any{
 		{"number": 1, "title": "mine", "state": "open", "user": map[string]any{"login": "gideon-bot"}, "head": map[string]any{"ref": "gideon/x"}},
 		{"number": 2, "title": "jase's", "state": "open", "user": map[string]any{"login": "owner"}, "head": map[string]any{"ref": "feature"}},
+		{"number": 3, "title": "merged, branch deleted", "state": "closed", "merged": true, "user": map[string]any{"login": "gideon-bot"}, "head": map[string]any{"ref": "refs/pull/3/head"}},
 	}
 	f.reviews[1] = []map[string]any{
 		{"state": "REQUEST_CHANGES", "body": "use 2.1", "submitted_at": "2026-12-02T01:00:00Z", "user": map[string]any{"login": "owner"}},
@@ -297,8 +298,8 @@ func TestListProposalsShowsOnlyOwnerFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps := out.(map[string]any)["proposals"].([]proposalSummary)
-	if len(ps) != 1 || ps[0].Number != 1 {
-		t.Fatalf("proposals = %+v", ps)
+	if len(ps) != 2 || ps[0].Number != 1 || ps[1].Number != 3 || ps[1].State != "merged" {
+		t.Fatalf("proposals (a merged PR whose branch is gone must still be listed) = %+v", ps)
 	}
 	fb := ps[0].Feedback
 	if len(fb) != 2 || fb[0].Kind != "request_changes" || fb[1].Kind != "comment" || strings.Contains(fb[1].Text, "```") {

@@ -315,7 +315,10 @@ func (b *broker) listProposals(ctx context.Context, state string, limit int) (an
 	}
 	out := []proposalSummary{}
 	for _, pr := range prs {
-		if pr.User.Login != b.bot || !strings.HasPrefix(pr.Head.Ref, "gideon/") {
+		// The author is enough: only this broker opens PRs as the bot. Not the
+		// branch: once a merged PR's branch is deleted, Gitea reports its
+		// head as refs/pull/N/head, and those PRs vanished from the list.
+		if pr.User.Login != b.bot {
 			continue
 		}
 		s := proposalSummary{Number: pr.Number, Title: pr.Title, State: pr.State, URL: pr.HTMLURL, Created: pr.Created, Updated: pr.Updated}
