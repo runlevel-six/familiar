@@ -2,8 +2,8 @@
 # All six read-only MCP tool servers in one static, distroless, non-root
 # image (design §4.1, T8), propose-change (Phase 2's PR broker, §7), plus vuln-intel, the daily KEV/EPSS fetch that
 # runs as a CronJob outside familiar (design §6.1; not an MCP server). Base images pinned by multi-arch index digest
-# (resolved 2026-11-22; see model-gate/Dockerfile for the tags).
-FROM --platform=$BUILDPLATFORM docker.io/library/golang@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS build
+# (resolved 2026-11-22; golang bumped to 1.27.4 on 2026-12-03 for GO-2026-6859; see model-gate/Dockerfile for the tags).
+FROM --platform=$BUILDPLATFORM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 WORKDIR /src
 COPY go.mod ./
 COPY internal ./internal
