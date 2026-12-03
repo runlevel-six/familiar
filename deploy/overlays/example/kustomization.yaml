@@ -8,6 +8,21 @@ kind: Kustomization
 resources:
   - ../../familiar
 patches:
+  # ARGUS: the owner's digest room (create the account and room first; see
+  # deploy/familiar/argus/argus.yaml).
+  - target: {kind: Deployment, name: argus, namespace: familiar-system}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: argus, namespace: familiar-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argus
+                env:
+                  - {name: MATRIX_USER_ID, value: "@argus:example.org"}
+                  - {name: MATRIX_ROOM_ID, value: "!digest-room:example.org"}
   # The Phase 3 reader's feed archiver (Fever API) and a policy to reach it: the
   # Service name to resolve, and the archiver's pods on their container port
   # (Cilium matches the pod port, not the Service port).

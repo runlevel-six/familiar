@@ -14,3 +14,4 @@ resources:
   - 30-feed-reader.yaml
   - log-keeper
   - hermes
+  - argus
