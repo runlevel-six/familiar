@@ -389,7 +389,7 @@ Costs to plan for: requests for the server and node-agent; the node-agent's elev
 ## 8. Phase 3 — Quarantined reader (rehearsal for the email assistant)
 
 **Adds:** untrusted input at volume.
-- A second Hermes instance, `hermes-reader`, in its own pod: **no tools** except a read-only FreshRSS API client (note 2026-11-21: FreshRSS is no longer deployed; reinstall it or pick another feed source before Phase 3) (and later CVE advisory feeds matched against my image SBOMs).
+- A second Hermes instance, `hermes-reader`, in its own pod: **no tools** except a read-only feed client (and later CVE advisory feeds matched against my image SBOMs). **Feed source (2026-12-03):** FreshRSS was replaced by a self-hosted feed archiver that speaks the Fever API and returns full extracted article bodies, which is more untrusted input per item than headlines. A Fever credential can also mark items read and star them, so the reader never holds it: a small read-only broker (the tool-server pattern) holds the key and serves only items from **one dedicated folder** of feeds (security advisories first), which keeps the owner's own reading out of the reader's reach (no private data, per the trifecta).
 - It emits **structured output only** (a JSON schema: item, summary, relevance score, CVE IDs). A deterministic validator rejects anything off-schema.
 - The watch officer (or I) consumes only the validated JSON, never raw feed text.
 - **Trifecta:** reader has untrusted input only; no private data, no external channel.
