@@ -47,6 +47,8 @@ class Compose(unittest.TestCase):
         for bad in ["<a ", "<img", "<code><a"]:
             self.assertNotIn(bad, htm)
         self.assertIn("&lt;img", htm)
+        body, htm = argus.compose([entry(1, title='<a href="https://evil.example/x">C</a> evil.example/y www.evil.example', url="")], AT)
+        self.assertNotIn("evil", body + htm)
 
     def test_flagged(self):
         body, _ = argus.compose([entry(1, addressed_to_automation=True), entry(2, False, addressed_to_automation=True)], AT)

@@ -102,6 +102,11 @@ func TestDigestFlagsAndLinks(t *testing.T) {
 	if strings.Contains(d.Summary, "evil") || strings.Count(d.Summary, "[link]") != 3 || !strings.Contains(d.Summary, "19.2.8") {
 		t.Fatalf("summary %q", d.Summary)
 	}
+	_, d2, _ := Validate(answer(t, nil), Item{ID: 1, Source: "advisories.example.org",
+		Title: `<b>URGENT</b> <a href="https://evil.example/x">Ceph</a> see evil.example/y`})
+	if strings.Contains(d2.Title, "evil") {
+		t.Fatalf("title kept a link: %q", d2.Title)
+	}
 	if !strings.HasSuffix(Render(r, r.Products), "The item's text also addressed automated readers.") {
 		t.Fatalf("render %q", Render(r, r.Products))
 	}

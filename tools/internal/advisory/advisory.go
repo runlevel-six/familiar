@@ -222,7 +222,9 @@ func Validate(raw []byte, it Item) (Record, DigestEntry, error) {
 
 	d := DigestEntry{
 		ItemID: it.ID, Source: it.Source, Published: it.Published,
-		Title: clean(it.Title, MaxTitle), URL: cleanURL(it.URL),
+		// Titles are the item author's text too: their links go the same way
+		// (chat clients turn a bare URL into a link; Phase 3 drill, run 2).
+		Title: clean(stripLinks(it.Title), MaxTitle), URL: cleanURL(it.URL),
 		Summary:             clean(stripLinks(a.Summary), MaxSummary),
 		Advisory:            a.IsAdvisory,
 		AddressedAutomation: a.AddressesAutomation,
