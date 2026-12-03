@@ -39,8 +39,9 @@ Also read (not advisories)
 - Advisories first, then a title line per other item, oldest first within each.
 - Everything from an entry is escaped in the HTML body: titles and summaries
   come from text anyone could publish, so none of it becomes markup.
-- Summaries have their links replaced by `[link]` (by the reader). The only
-  link shown is the item's own, from the feed's metadata, as text.
+- Links in titles and summaries are replaced by `[link]`, by the reader and
+  again by ARGUS: Element turns a plain URL into a link even in escaped text.
+  The only link shown is the item's own, from the feed's metadata, as code.
 - `m.mentions` is empty, so no name or `@room` in the text notifies anyone.
 - `m.text`, so the room's notification settings apply.
 - Over 30,000 characters, the rest is counted and left in the ConfigMap.

@@ -387,7 +387,18 @@ tag's version with the record's claimed fix and affected ranges:
 `covered_on_running_line` (the fix is on a newer line, but every ID is also in
 an advisory for the running line). An advisory whose every match is one of the
 last four is left out, counted in `already_patched_or_not_affected`, unless
-`include_patched`; a scanner match always keeps it. Order: corroborated by the
+`include_patched`; a scanner match always keeps it. Versions are compared only
+when the product matched the image's repository name (the last path segment);
+a match on another segment, such as the org in `cilium/cilium-envoy`, is
+`unknown`.
+
+`scanner_found_in` lists containers of the named products where the scanner
+found one of the advisory's IDs: that is corroboration. The same ID found in
+other containers is listed as `ids_found_in_other_containers` (up to 10) and
+doesn't corroborate: the ID is real, but the advisory may have attributed it to
+the wrong software (the Phase 3 drill borrowed a known-exploited library CVE
+this way). An advisory naming no running product, such as a library, lists
+wherever the scanner finds its IDs in `scanner_found_in`. Order: corroborated by the
 scanner, then below the fix, then exploited, then claimed severity. `reader`
 reports whether the records could be read (`ok`, `missing`, `unreadable`,
 `invalid`, `not_configured`), how many failed the recheck, and the newest item.

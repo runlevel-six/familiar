@@ -61,7 +61,9 @@ in the [Phase 3 drill](../explanation/phase-3-retro.md); the word check stops
 it.
 
 The record also carries the item's ID, its feed's host name (checked as a host
-name) and its publish time. No titles, URLs or prose.
+name) and its publish time. No titles, URLs or prose. In the digest, links in
+titles and summaries become `[link]`: chat clients turn a plain URL into a
+clickable link even when the text is escaped.
 
 ## Outputs
 
