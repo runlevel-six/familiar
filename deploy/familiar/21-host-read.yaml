@@ -48,7 +48,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: host-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:03add2e7e2fbc9305c2ba4df49e309c20fa21701887b4e1f8d3de2e6135b8419 # 0.19.1-0e3f94f
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:f2d77a3b790de36453e819fe9079e5b4b87764f940c8618c20611045a482050d # 0.19.2-1003bc6
           command: ["/host-read"]
           ports: [{name: mcp, containerPort: 8080}, {name: metrics, containerPort: 9100}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
