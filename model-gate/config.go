@@ -92,6 +92,11 @@ type Role struct {
 	// custom tools only, so a tool type Anthropic adds later is denied until
 	// someone decides it is safe.
 	AllowedToolTypes []string `json:"allowed_tool_types"`
+	// NoTools rejects any request that declares tools, even custom ones: for
+	// a role whose model reads untrusted text and must only answer (the
+	// Phase 3 reader, D37), so nothing in its context can be turned into a
+	// call, whatever the client sends.
+	NoTools bool `json:"no_tools"`
 	// DebugCaptureDir, if set, stores request and response bodies there.
 	// Off by default: bodies are prompts and may contain cluster data.
 	DebugCaptureDir string `json:"debug_capture_dir"`

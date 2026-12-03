@@ -188,13 +188,16 @@ type index struct {
 	// ConfigMaps' API paths; empty when unset.
 	intelPath  string
 	policyPath string
-	mu         sync.Mutex
-	at         time.Time
-	targets    []target
-	running    []running
-	pods       []podInfo
-	intel      intelStatus
-	policy     policy
+	// advisoriesPath is the Phase 3 reader's records ConfigMap; empty when
+	// unset (the advisories tool then says not_configured).
+	advisoriesPath string
+	mu             sync.Mutex
+	at             time.Time
+	targets        []target
+	running        []running
+	pods           []podInfo
+	intel          intelStatus
+	policy         policy
 }
 
 // snap is everything the index holds at one refresh.
