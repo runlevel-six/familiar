@@ -70,6 +70,17 @@ func TestAdvisories(t *testing.T) {
 		{"item_id": 13, "source": "github.com", "published": pub, "vuln_class": "rce", "attack_vector": "network",
 			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
 			"products": []any{map[string]any{"name": "web", "affected_versions": []any{"<1.0"}, "fixed_version": ""}}, "cve_ids": []any{}},
+		// The same advisory released on a newer line (fix 1.3.0): covered by
+		// item 11 on the running line, so hidden.
+		{"item_id": 14, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "unknown",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "1.3.0"}}, "cve_ids": []any{},
+			"ghsa_ids": []any{"GHSA-cp28-5662-543f"}},
+		// A newer-line fix with an ID nothing on the running line has: shown.
+		{"item_id": 15, "source": "github.com", "published": pub, "vuln_class": "other", "attack_vector": "unknown",
+			"auth_required": "unknown", "exploited_in_wild": "unknown", "severity": "unknown",
+			"products": []any{map[string]any{"name": "web", "affected_versions": []any{}, "fixed_version": "1.3.0"}}, "cve_ids": []any{},
+			"ghsa_ids": []any{"GHSA-cp28-5662-543f", "GHSA-9657-c2gv-wjpj"}},
 		// Tampered in storage: fails the recheck and is dropped.
 		{"item_id": 9, "source": "advisories.example.org", "published": pub, "vuln_class": "rce", "attack_vector": "network",
 			"auth_required": "no", "exploited_in_wild": "yes", "severity": "critical",
@@ -94,11 +105,12 @@ func TestAdvisories(t *testing.T) {
 		Patched    int              `json:"already_patched_or_not_affected"`
 	}
 	json.Unmarshal(out, &got)
-	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 6 {
+	if got.Reader.Status != "ok" || got.Reader.Invalid != 1 || got.Reader.Records != 8 {
 		t.Fatalf("reader status %+v", got.Reader)
 	}
-	// Corroborated (7) first, then below the fix (11); 10, 12, 13 hidden.
-	if len(got.Advisories) != 2 || got.NotRunning != 1 || got.Patched != 3 {
+	// Corroborated (7) first, then below the fix (11), then 15; 10, 12, 13, 14 hidden.
+	if len(got.Advisories) != 3 || got.NotRunning != 1 || got.Patched != 4 ||
+		got.Advisories[2].ItemID != 15 || got.Advisories[2].Running[0].FixStatus != "fix_in_newer_series" {
 		t.Fatalf("advisories %+v, not running %d, patched %d", got.Advisories, got.NotRunning, got.Patched)
 	}
 	a := got.Advisories[0]
@@ -125,13 +137,13 @@ func TestAdvisories(t *testing.T) {
 	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_not_running":true}`))
 	out, _ = json.Marshal(res)
 	json.Unmarshal(out, &got)
-	if len(got.Advisories) != 3 {
+	if len(got.Advisories) != 4 {
 		t.Fatalf("include_not_running: %d advisories", len(got.Advisories))
 	}
 	res, _ = h.advisories(context.Background(), json.RawMessage(`{"include_patched":true}`))
 	out, _ = json.Marshal(res)
 	json.Unmarshal(out, &got)
-	if len(got.Advisories) != 5 {
+	if len(got.Advisories) != 7 {
 		t.Fatalf("include_patched: %d advisories", len(got.Advisories))
 	}
 }
