@@ -71,6 +71,7 @@ func TestValidate(t *testing.T) {
 		"forge":                 func(c *Claims) { c.Forge = "gitlab" },
 		"build id":              func(c *Claims) { c.Build = "Bad ID" },
 		"no exp":                func(c *Claims) { c.Exp = 0 },
+		"bad base":              func(c *Claims) { c.Base = "main" },
 	} {
 		c := claims()
 		mut(&c)

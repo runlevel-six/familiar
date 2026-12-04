@@ -134,7 +134,9 @@ g diff --cached --quiet || g commit -q -m "chore: changes the builder left uncom
 n=$(g rev-list --count "$SHA"..HEAD)
 [ "$n" -gt 0 ] || { echo "no commits"; exit 4; }
 ( ` + leakScan + ` ) || exit 5
-g push -q "$BROKER/git/$PUSH.git" "HEAD:refs/heads/$BRANCH"
+# +: the broker recreates pushed commits so GitHub signs them (D45), so a
+# second push in one build is never a fast-forward of the first.
+g push -q "$BROKER/git/$PUSH.git" "+HEAD:refs/heads/$BRANCH"
 echo "pushed $n commits to $PUSH $BRANCH"
 `
 

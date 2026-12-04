@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,6 +50,9 @@ type fakeGH struct {
 	comments   map[int][]string
 	cmp        comparison
 	forkBehind comparison // upstream's changes the fork lacks
+	pulls      []map[string]any
+	checks     map[string][]map[string]string // head SHA -> check runs
+	checksCode int                            // non-zero: the check-runs endpoint answers with this
 	prs        []map[string]any
 }
 
@@ -158,6 +162,24 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		js(f.cmp)
+	case r.Method == "GET" && p == "/pulls":
+		var out []map[string]any
+		for _, pr := range f.pulls {
+			c := maps.Clone(pr)
+			var ls []map[string]string
+			for _, l := range f.labels[int(pr["number"].(int))] {
+				ls = append(ls, map[string]string{"name": l})
+			}
+			c["labels"] = ls
+			out = append(out, c)
+		}
+		js(out)
+	case r.Method == "GET" && match(`/commits/([0-9a-f]+)/check-runs`):
+		if f.checksCode != 0 {
+			http.Error(w, "Resource not accessible by integration", f.checksCode)
+			return
+		}
+		js(map[string]any{"check_runs": f.checks[m[1]]})
 	case r.Method == "POST" && p == "/pulls":
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
@@ -420,7 +442,7 @@ func TestHappyPath(t *testing.T) {
 		tok := s["stringData"].(map[string]any)["token"].(string)
 		var err error
 		c, err = buildtoken.Verify(testKey, tok, w.now)
-		if err != nil || c.Step != "prefetch" || c.Push != "runlevel-six-builds/stormkeep" || !strings.HasPrefix(c.Branch, "familiar/build-12-") {
+		if err != nil || c.Step != "prefetch" || c.Push != "runlevel-six-builds/stormkeep" || !strings.HasPrefix(c.Branch, "familiar/build-12-") || c.Base != sha {
 			t.Errorf("secret %s: %+v %v", name, c, err)
 		}
 	}
@@ -695,6 +717,61 @@ func TestDumpJobSpecs(t *testing.T) {
 		j, _ := json.MarshalIndent(d.jobSpec(b, s, "tok", 600), "", " ")
 		if err := os.WriteFile(filepath.Join(dir, s+".json"), j, 0o600); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestReportCI(t *testing.T) {
+	pr := func(n int, owner, ref, head string) map[string]any {
+		return map[string]any{"number": n, "head": map[string]any{"ref": ref, "sha": head, "repo": map[string]any{"owner": map[string]any{"login": owner}}}}
+	}
+	const h = "abcdef0123456789abcdef0123456789abcdef01"
+	run := func(name, status, conclusion string) map[string]string {
+		return map[string]string{"name": name, "status": status, "conclusion": conclusion, "html_url": "https://github.com/x/" + name}
+	}
+	for name, tt := range map[string]struct {
+		runs  []map[string]string
+		code  int
+		label string
+	}{
+		"no runs yet":   {nil, 0, ""},
+		"all skipped":   {[]map[string]string{run("Lint", "completed", "skipped"), run("Build", "completed", "skipped")}, 0, ""},
+		"still running": {[]map[string]string{run("Lint", "completed", "success"), run("Build", "in_progress", "")}, 0, ""},
+		"passed":        {[]map[string]string{run("Lint", "completed", "success"), run("Publish", "completed", "skipped")}, 0, labelCIPassed},
+		"failed":        {[]map[string]string{run("Lint", "completed", "failure"), run("Build", "completed", "success")}, 0, labelCIFailed},
+		"no permission": {nil, 403, ""},
+	} {
+		w := newWorld(t)
+		w.gh.pulls = []map[string]any{
+			pr(101, "runlevel-six-builds", "familiar/build-12-x", h),
+			pr(102, "someone", "familiar/build-1-y", h),        // not the fork
+			pr(103, "runlevel-six-builds", "feature/other", h), // not a build branch
+		}
+		w.gh.checks = map[string][]map[string]string{h: tt.runs}
+		w.gh.checksCode = tt.code
+		ciNoAccessLogged = time.Time{}
+		w.tick(t)
+		w.tick(t) // a second tick changes nothing
+		for _, n := range []int{102, 103} {
+			if len(w.gh.labels[n]) != 0 || len(w.gh.comments[n]) != 0 {
+				t.Errorf("%s: touched PR %d", name, n)
+			}
+		}
+		if tt.label == "" {
+			if len(w.gh.labels[101]) != 0 || len(w.gh.comments[101]) != 0 {
+				t.Errorf("%s: labels %v comments %v", name, w.gh.labels[101], w.gh.comments[101])
+			}
+			continue
+		}
+		if !w.gh.has(101, tt.label) {
+			t.Errorf("%s: labels %v", name, w.gh.labels[101])
+		}
+		wantComments := 0
+		if tt.label == labelCIFailed {
+			wantComments = 1
+		}
+		if len(w.gh.comments[101]) != wantComments || (wantComments == 1 && !strings.Contains(w.gh.comments[101][0], "[Lint](https://github.com/x/Lint): failure")) {
+			t.Errorf("%s: comments %v", name, w.gh.comments[101])
 		}
 	}
 }
