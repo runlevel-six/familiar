@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// github is the dispatcher's view of GitHub, as the PR App's installation on
+// the owner's account: it reads issues, labels and comments on them, reads
+// files and compares branches, and opens PRs. It can't push.
+type github struct {
+	api    string
+	tokens interface {
+		InstallationToken(ctx context.Context, account string) (string, error)
+	}
+	account string // where the PR App is installed: the owner
+	http    *http.Client
+}
+
+type apiError struct {
+	Status int
+	Body   string
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("GitHub HTTP %d: %.300s", e.Status, e.Body) }
+
+func (g *github) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(g.api, "/")+path, body)
+	if err != nil {
+		return err
+	}
+	tok, err := g.tokens.InstallationToken(ctx, g.account)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := g.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return &apiError{resp.StatusCode, string(b)}
+	}
+	if out == nil || len(b) == 0 {
+		return nil
+	}
+	return json.Unmarshal(b, out)
+}
+
+type issue struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	User   struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+	PullRequest *struct{} `json:"pull_request"` // set when the "issue" is a PR
+	CreatedAt   string    `json:"created_at"`
+}
+
+// approvedIssues lists open issues labelled build-approved, oldest first.
+func (g *github) approvedIssues(ctx context.Context, repo string) ([]issue, error) {
+	var out []issue
+	err := g.do(ctx, http.MethodGet, "/repos/"+repo+"/issues?state=open&labels="+labelApproved+"&sort=created&direction=asc&per_page=50", nil, &out)
+	return out, err
+}
+
+// labelledBy returns who most recently added label to the issue.
+func (g *github) labelledBy(ctx context.Context, repo string, n int, label string) (string, error) {
+	var who string
+	for page := 1; page <= 10; page++ {
+		var events []struct {
+			Event string `json:"event"`
+			Label struct {
+				Name string `json:"name"`
+			} `json:"label"`
+			Actor struct {
+				Login string `json:"login"`
+			} `json:"actor"`
+		}
+		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/timeline?per_page=100&page=%d", repo, n, page), nil, &events); err != nil {
+			return "", err
+		}
+		for _, e := range events {
+			if e.Event == "labeled" && e.Label.Name == label {
+				who = e.Actor.Login
+			}
+		}
+		if len(events) < 100 {
+			break
+		}
+	}
+	return who, nil
+}
+
+func (g *github) defaultBranchSHA(ctx context.Context, repo string) (string, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := g.do(ctx, http.MethodGet, "/repos/"+repo, nil, &r); err != nil {
+		return "", err
+	}
+	var c struct {
+		SHA string `json:"sha"`
+	}
+	if err := g.do(ctx, http.MethodGet, "/repos/"+repo+"/commits/"+url.PathEscape(r.DefaultBranch), nil, &c); err != nil {
+		return "", err
+	}
+	if !isOID(c.SHA) {
+		return "", errors.New("default branch: no commit SHA")
+	}
+	return c.SHA, nil
+}
+
+// file returns a file's contents at ref, or errNoFile.
+var errNoFile = errors.New("no such file")
+
+func (g *github) file(ctx context.Context, repo, path, ref string) ([]byte, error) {
+	var f struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	err := g.do(ctx, http.MethodGet, "/repos/"+repo+"/contents/"+path+"?ref="+url.QueryEscape(ref), nil, &f)
+	if ae, ok := errors.AsType[*apiError](err); ok && ae.Status == http.StatusNotFound {
+		return nil, errNoFile
+	}
+	if err != nil {
+		return nil, err
+	}
+	if f.Type != "file" || f.Encoding != "base64" {
+		return nil, errNoFile
+	}
+	return base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
+}
+
+func (g *github) addLabels(ctx context.Context, repo string, n int, labels ...string) error {
+	return g.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/labels", repo, n), map[string]any{"labels": labels}, nil)
+}
+
+func (g *github) removeLabel(ctx context.Context, repo string, n int, label string) error {
+	err := g.do(ctx, http.MethodDelete, fmt.Sprintf("/repos/%s/issues/%d/labels/%s", repo, n, url.PathEscape(label)), nil, nil)
+	if ae, ok := errors.AsType[*apiError](err); ok && ae.Status == http.StatusNotFound {
+		return nil // not there: fine
+	}
+	return err
+}
+
+func (g *github) comment(ctx context.Context, repo string, n int, body string) error {
+	return g.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, n), map[string]any{"body": body}, nil)
+}
+
+type comparison struct {
+	Status  string `json:"status"` // ahead, behind, diverged, identical
+	AheadBy int    `json:"ahead_by"`
+	Commits []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+	} `json:"commits"`
+	Files []struct {
+		Filename         string `json:"filename"`
+		PreviousFilename string `json:"previous_filename"`
+		Status           string `json:"status"`
+		Additions        int    `json:"additions"`
+		Deletions        int    `json:"deletions"`
+	} `json:"files"`
+}
+
+// compare compares base (a SHA in upstream) with branch on the fork.
+func (g *github) compare(ctx context.Context, upstream, base, forkOwner, branch string) (*comparison, error) {
+	var c comparison
+	err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s:%s?per_page=250", upstream, base, forkOwner, url.PathEscape(branch)), nil, &c)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// forkMissesWorkflows reports whether upstream has changes under
+// .github/workflows/ that the fork's branch lacks. The push App has no
+// workflows permission, so GitHub refuses any push carrying such a change,
+// and so does its "sync fork" API (both tested 2026-12-04): the owner syncs
+// the fork by hand when upstream's CI changes.
+func (g *github) forkMissesWorkflows(ctx context.Context, upstream, forkOwner, branch, sha string) (bool, error) {
+	var c comparison
+	err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s:%s...%s?per_page=250", upstream, forkOwner, url.PathEscape(branch), sha), nil, &c)
+	if err != nil {
+		return false, err
+	}
+	for _, f := range c.Files {
+		if strings.HasPrefix(f.Filename, ".github/workflows/") || strings.HasPrefix(f.PreviousFilename, ".github/workflows/") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (g *github) openPR(ctx context.Context, upstream, base, head, title, body string) (int, string, error) {
+	var pr struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+	}
+	err := g.do(ctx, http.MethodPost, "/repos/"+upstream+"/pulls", map[string]any{
+		"title": title, "head": head, "base": base, "body": body,
+		// Required: the PR App has no access to the fork, so it can't grant
+		// maintainers edit rights on it (tested 2026-12-04).
+		"maintainer_can_modify": false,
+	}, &pr)
+	return pr.Number, pr.HTMLURL, err
+}
+
+func (g *github) defaultBranch(ctx context.Context, repo string) (string, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	err := g.do(ctx, http.MethodGet, "/repos/"+repo, nil, &r)
+	return r.DefaultBranch, err
+}

@@ -433,12 +433,17 @@ Decided by Jase, 2026-12-04:
 | 3 | **build**: Job, Kata | Claude Code `-p` with a fixed prompt plus the design doc; it edits, runs the tests and pushes the branch | model-gate `builder` role; forge broker. **No internet, registries included** | per-build token: push one branch only |
 | 4 | **verify**: Job, Kata | fresh clone of the pushed branch; runs the project's test command | forge broker (read). Nothing else | per-build token, read only |
 
-Then the dispatcher scans the branch's diff without running it:
-- a secret scan (betterleaks);
-- diff-size limits;
-- a path denylist: CI config (`.github/`, `.gitea/`), `.familiar/`, and `go.mod` and `go.sum` unless the design doc allows them.
+Then the branch is checked without running it:
+- **Secret scan (betterleaks), twice.**
+  - **Before the push**, by the build script after the agent exits. This keeps an accidental leak off the fork, which is public. It's best-effort, because it runs where the agent ran.
+  - **In verify's init container**, on a fresh clone, before any of the branch's code runs. This is the scan that gates the PR.
+  - Both use only betterleaks' built-in rules. A repository's config file is never loaded, its ignore file is pointed at an empty directory, and inline `betterleaks:allow` comments are ignored. In a rehearsal (2026-12-04), an agent committing a key alongside all three evasions was caught before the push.
+- **The dispatcher's diff check**, through GitHub's compare API:
+  - size limits;
+  - a path denylist: CI config (`.github/`, `.gitea/`), `.familiar/`, `go.mod` and `go.sum` (always, for now: the build step can't fetch new modules anyway);
+  - the branch must only be ahead of the pinned commit.
 
-If the scan passes, it opens the PR, linked to the issue and labelled with the verify result. If not, it deletes the branch and comments on the issue why.
+If the checks pass, the dispatcher opens the PR, linked to the issue and labelled `verify-passed` or `verify-failed`. Tests that fail still get a PR, so the work can be looked at. If the checks fail, it comments on the issue why. The branch stays on the fork: the dispatcher holds only the PR App, which can't delete it, and nothing opens a PR from it.
 
 **Forges: two identities, neither of which can both push and touch the real repository (D42).**
 
@@ -471,8 +476,9 @@ If the scan passes, it opens the PR, linked to the issue and labelled with the v
 
 **Approval (dispatcher).**
 - Polls every 2 minutes for open issues labelled `build-approved` in an allowlist of repositories.
-- The label must have been added by Jase, checked in the issue's timeline. On GitHub anyone can open an issue, but only Jase can start a build.
-- The issue names a design doc by path, matched against `docs/designs/*.md`, in its body as last edited by Jase. The dispatcher pins the default branch's head SHA at approval time.
+- **The issue must be opened by Jase, and the label added by Jase**, checked in the issue's timeline. On GitHub anyone can open an issue, but only Jase can start a build. GitHub's REST API doesn't say who last edited an issue body. Only the author and collaborators can edit it, so requiring the author covers that.
+- The issue names its design doc on a line of its own, `Design: docs/designs/<name>.md`. The doc must be on the default branch, and the dispatcher pins that branch's head SHA when the build starts.
+- **The fork must have upstream's workflow changes.** The push App has no `workflows` permission, so GitHub refuses any push carrying a change under `.github/workflows/`, even one that comes from upstream, and so does GitHub's "sync fork" API. Both were tested 2026-12-04. That refusal is a useful extra layer, because the agent can't push a workflow change at all, so it's kept. The cost is that when upstream's CI changes, Jase clicks **Sync fork** once. The dispatcher checks this before starting, and comments with the link if the fork needs it.
 - **The issue text never reaches the agent.** The agent's input is the fixed prompt plus the design doc at the pinned SHA, which Jase merged.
 - Labels record state: `build-running`, `build-pr-open`, `build-failed`. One build runs at a time, and the queue order is the order labels were added.
 - Builds don't start between 02:45 and 04:45 UTC (the backup and Kopia window, §5.5).
