@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# dispatcher (DESIGN §9.1a, D42): runs Phase 4 builds. Code in
+# tools/cmd/dispatcher. Deterministic: no model.
+#
+# Before applying, create its Secret out of band (never in git):
+#   - dispatcher-github: the PR App's private key (Pull requests and Issues
+#     write, Contents read, installed on the owner's account, selected repos).
+#       kubectl -n familiar-system create secret generic dispatcher-github --from-file=key.pem=/path/to/pr-app.pem
+# It shares build-token-key with forge-broker (see 40-forge-broker.yaml).
+# The site overlay sets GITHUB_PR_APP_ID and the ConfigMap's owner, repos and images.
+#
+# Exception to §4.2 ("no familiar component can modify familiar-* namespaces"):
+# the dispatcher creates Jobs and Secrets in familiar-build, which exists for
+# that. Its Role allows nothing else, and nothing anywhere else.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: dispatcher, namespace: familiar-system}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: dispatcher, namespace: familiar-build}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: dispatcher, namespace: familiar-build}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: dispatcher}
+subjects: [{kind: ServiceAccount, name: dispatcher, namespace: familiar-system}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: dispatcher-config, namespace: familiar-system}
+data:
+  # Placeholders for owner, repos and images: the site overlay replaces this file.
+  config.json: |
+    {
+      "owner": "example-owner",
+      "namespace": "familiar-build",
+      "broker_url": "http://forge-broker.familiar-system.svc.cluster.local:8090",
+      "model_gate_url": "http://model-gate.familiar-system.svc.cluster.local:8083",
+      "images": {"1.26": "ghcr.io/runlevel-six/familiar-builder@sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+      "workspace_pvc": "build-work",
+      "poll_seconds": 120,
+      "blackout_utc": ["02:45", "04:45"],
+      "prefetch_deadline_seconds": 900,
+      "build_deadline_seconds": 3600,
+      "verify_deadline_seconds": 1800,
+      "max_changed_files": 40,
+      "max_changed_lines": 2000,
+      "deny_paths": [".github/", ".gitea/", ".familiar/", "go.mod", "go.sum"],
+      "repos": [{"upstream": "example-owner/example-repo", "fork_owner": "example-forks", "verify": "make check"}]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatcher
+  namespace: familiar-system
+  labels: &dlabels {app.kubernetes.io/name: dispatcher, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # never two dispatchers at once
+  selector: {matchLabels: {app.kubernetes.io/name: dispatcher}}
+  template:
+    metadata: {labels: *dlabels}
+    spec:
+      serviceAccountName: dispatcher
+      automountServiceAccountToken: true # its Role in familiar-build, nothing else
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: dispatcher
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:148e2a3b96f14b52a68d36977d69437edd5e6af8865f3882164bf9dc2ef8d3c6 # 0.23.0-30d30e9
+          command: ["/dispatcher"]
+          env:
+            - {name: GITHUB_PR_APP_ID, value: "0"} # site overlay
+            - {name: CONFIG_FILE, value: /etc/dispatcher/config.json}
+            - {name: BUILD_TOKEN_KEY_FILE, value: /secrets/build-token-key/key}
+            - {name: GITHUB_PR_APP_KEY_FILE, value: /secrets/github-pr-app/key.pem}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/dispatcher, readOnly: true}
+            - {name: build-token-key, mountPath: /secrets/build-token-key, readOnly: true}
+            - {name: github-pr-app, mountPath: /secrets/github-pr-app, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: dispatcher-config}
+        - name: build-token-key
+          secret: {secretName: build-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: github-pr-app
+          secret: {secretName: dispatcher-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+---
+# Where it may go: the Kubernetes API (its Role limits what it can do there)
+# and GitHub's API. No ingress at all (default deny).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: dispatcher-egress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: dispatcher}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: api.github.com
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]

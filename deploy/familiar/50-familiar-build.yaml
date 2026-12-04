@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Phase 4's build namespace (DESIGN §9.1a): the prefetch, build and verify
+# Jobs the dispatcher creates, one build at a time, under Kata. Nothing here
+# holds a forge or model credential: each step carries a token that lets it
+# reach forge-broker for one build, and only the build step reaches
+# model-gate's builder role.
+#
+# The workspace is a PersistentVolumeClaim on local-nvme. The PersistentVolume
+# and its host directory are site-specific, so they're in the site overlay.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-build
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: quota, namespace: familiar-build}
+spec:
+  # One step's pod at a time: 1 CPU / 2 Gi requested, 2 CPU / 4 Gi limit, plus
+  # the Kata pod overhead (250m / 320Mi, counted by the RuntimeClass).
+  hard: {requests.cpu: "1500m", requests.memory: 2560Mi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "1", requests.storage: 50Gi}
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: defaults, namespace: familiar-build}
+spec:
+  limits: [{type: Container, default: {memory: 512Mi}, defaultRequest: {cpu: 100m, memory: 256Mi}, max: {memory: 4Gi}}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: build-work, namespace: familiar-build}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-nvme
+  resources: {requests: {storage: 50Gi}}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-build}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+# prefetch: forge-broker, and the Go module proxy and checksum database. It
+# clones and downloads modules; no code from the repository runs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: prefetch-egress, namespace: familiar-build}
+spec:
+  endpointSelector: {matchLabels: {familiar/role: prefetch}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-broker.familiar-system.svc.cluster.local
+              - matchName: proxy.golang.org
+              - matchName: sum.golang.org
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: forge-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - toFQDNs:
+        - matchName: proxy.golang.org
+        - matchName: sum.golang.org
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+# build: forge-broker and model-gate's builder role. No internet at all.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: builder-egress, namespace: familiar-build}
+spec:
+  endpointSelector: {matchLabels: {familiar/role: builder}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-broker.familiar-system.svc.cluster.local
+              - matchName: model-gate.familiar-system.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: forge-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+# verify: forge-broker only (to clone the branch). Its tests run offline.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: verify-egress, namespace: familiar-build}
+spec:
+  endpointSelector: {matchLabels: {familiar/role: verify}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-broker.familiar-system.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: forge-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
