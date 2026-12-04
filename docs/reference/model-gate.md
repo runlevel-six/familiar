@@ -169,8 +169,9 @@ Phase 4's build step (DESIGN §9.1a) on port 8083. Only pods labelled
   deadline, so that's about $5 per build.
 - **Key:** its own API key, `builder` in `model-gate-keys`.
 
-The betas are the eight Claude Code 2.1.336 sends in headless mode (`claude -p`),
-recorded on 2026-12-04 against a fake upstream:
+The betas are the nine Claude Code 2.1.336 sends with the build Job's own flags
+(`claude -p … --output-format stream-json --verbose`), recorded on 2026-12-04
+against a fake upstream:
 
 - `claude-code-20250219`
 - `interleaved-thinking-2025-05-14`
@@ -180,6 +181,10 @@ recorded on 2026-12-04 against a fake upstream:
 - `thinking-token-count-2026-05-13`
 - `advanced-tool-use-2025-11-20`
 - `effort-2025-11-24`
+- `thinking-display-updates-2026-08-18`: sent only with `stream-json`. A capture
+  with `--output-format json` missed it, and the first in-cluster build was
+  refused for it.
 
 A Claude Code upgrade that adds a beta shows up as `beta_not_allowed`.
-Recheck the list whenever the builder image's Claude Code version changes.
+Recheck the list whenever the builder image's Claude Code version or the build
+script's `claude` flags change, recording with exactly those flags.

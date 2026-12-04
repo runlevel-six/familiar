@@ -109,7 +109,8 @@ const leakScan = `mkdir -p /tmp/no-ignore
 betterleaks git --log-opts="$SHA..HEAD" --gitleaks-ignore-path=/tmp/no-ignore --ignore-gitleaks-allow --redact --no-banner .
 `
 
-// Exit 3: the agent wrote FAMILIAR-BLOCKED.md. Exit 4: no commits. Exit 5:
+// Exit 3: the agent wrote FAMILIAR-BLOCKED.md. Exit 4: no commits. Exit 6:
+// Claude Code itself failed (an API error, say) before any commit. Exit 5:
 // the pre-push secret scan found something, so nothing reached the fork,
 // which is public. That scan is best-effort, since it runs where the agent
 // ran; verify's scan, in a fresh pod, gates the PR. The harness's own git
@@ -120,12 +121,13 @@ git config user.name familiar-builder
 git config user.email familiar-builder@users.noreply.github.com
 set +e
 claude -p "$PROMPT" --model claude-sonnet-5-5 --permission-mode bypassPermissions \
-  --disallowedTools WebFetch,WebSearch --max-turns 400 --output-format stream-json --verbose > /work/claude.jsonl
+  --disallowedTools WebFetch,WebSearch --max-turns 400 --output-format stream-json --verbose < /dev/null > /work/claude.jsonl
 rc=$?
 set -e
 tail -n 1 /work/claude.jsonl | cut -c1-2000
 echo "claude exit $rc"
 if [ -f FAMILIAR-BLOCKED.md ]; then echo "--- FAMILIAR-BLOCKED.md"; cat FAMILIAR-BLOCKED.md; exit 3; fi
+if [ "$rc" -ne 0 ] && [ "$(git rev-list --count "$SHA"..HEAD)" -eq 0 ]; then echo "the agent failed before committing anything"; exit 6; fi
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 g add -A
 g diff --cached --quiet || g commit -q -m "chore: changes the builder left uncommitted"

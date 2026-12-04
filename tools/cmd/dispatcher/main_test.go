@@ -581,6 +581,7 @@ func TestFailures(t *testing.T) {
 		"blocked":       {"build", "build", 3, "FAMILIAR-BLOCKED.md"},
 		"no commits":    {"build", "build", 4, "no commits"},
 		"pre-push scan": {"build", "build", 5, "nothing was pushed"},
+		"agent error":   {"build", "build", 6, "stopped with an error"},
 		"secret scan":   {"verify", "scan", 1, "secret scan"},
 	} {
 		w := newWorld(t)
