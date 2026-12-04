@@ -501,6 +501,11 @@ If the scan passes, it opens the PR, linked to the issue and labelled with the v
   - Prefetch would have to be wheels only (`--only-binary=:all:`) from a hashed lock file, because a source distribution can run `setup.py` while prefetch has registry access.
   - An "open cache" mode (a read-only pull-through cache per ecosystem) is deferred until a build needs it.
 
+**Builder image** (`builder/Dockerfile`, `ghcr.io/runlevel-six/familiar-builder`).
+- Contents: Go, gcc (for `-race`), `golangci-lint`, `misspell`, node, git, make, and Claude Code pinned by `package-lock.json`. Every tool a target's checks need must be in the image, because the build step can't download anything.
+- **One image per Go version, matching the target's `go.mod`.** The build step runs with `GOTOOLCHAIN=local`. `golangci-lint` also can't read the compiled packages of a newer Go than it was released for: tested 2026-12-04, Go 1.27.4 with golangci-lint 2.12.2 fails every typecheck. The dispatcher picks the image by the `go` line in `go.mod`, and refuses a version it has no image for.
+- **Rehearsed on stormkeep, 2026-12-04:** prefetch (`go mod download`, 297 MB), then `make check`, `golangci-lint`, `node --check` and `misspell` all passed with no network.
+
 **Node and storage.**
 - The workspace is one PVC on the `local-nvme` StorageClass (NVMe, not Ceph), reused by every build and wiped by prefetch.
 - Each pod runs at PriorityClass `familiar-low`, sized 2 CPU / 4 GiB plus the Kata overhead. `familiar-build` gets its own ResourceQuota.
