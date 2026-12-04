@@ -458,6 +458,9 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("prs %v", w.gh.prs)
 	}
 	pr := w.gh.prs[0]
+	if !strings.Contains(pr["body"].(string), "Closes #12.") {
+		t.Errorf("PR body doesn't close the issue: %s", pr["body"])
+	}
 	if pr["head"] != "runlevel-six-builds:"+c.Branch || pr["base"] != "master" || pr["maintainer_can_modify"] != false {
 		t.Errorf("pr %v", pr)
 	}

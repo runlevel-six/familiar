@@ -4,7 +4,7 @@
 > **Status:** Draft v0.2. Phase 0 done (2026-11-23); Phase 1 deployed 2026-11-23, exit criteria met 2026-12-01 after a one-week run (D28; [retro](explanation/phase-1-retro.md))
 > **Owner:** Jase
 > **Implementer:** Claude Code (phase by phase; each phase is a separate hand-off)
-> **Last updated:** 2026-11-28
+> **Last updated:** 2026-12-04
 
 ---
 
@@ -556,9 +556,11 @@ Before implementing the dispatcher, re-evaluate using Spike S1 (§10): if Agent 
 **Result (2026-12-04): build it (D41).** Substrate is built for many idle stateful agents on GKE-scale clusters; Phase 4 is one batch Job at a time. Its egress gateway matches hostnames only, so the registry proxy is still needed. Borrowed: credential injection by header replacement at the egress proxy, for the forge broker ([spike report](spikes/agent-substrate.md)).
 
 ### Exit criteria
-- [ ] One design doc implemented end-to-end into a PR I'd merge
-- [ ] No egress outside allowlist; no publish attempts succeed
-- [ ] Node stayed healthy during builds (no app evictions; Ceph latency within normal range)
+- [x] One design doc implemented end-to-end into a PR I'd merge. **Met 2026-12-04:** stormkeep issue #4 → PR #5. History gained a chosen year and date range, with tests. 22 Sonnet calls cost $0.61. Merged and released as stormkeep v0.3.0.
+- [x] No egress outside allowlist; no publish attempts succeed. **Met 2026-12-04:** no Cilium policy drops around the builds; forge-broker forwarded every request and refused none; each build made one push, to its own branch on the fork. The build step has no route to any registry. Prefetch's allowlist gained `storage.googleapis.com` (D44).
+- [x] Node stayed healthy during builds (no app evictions; Ceph latency within normal range). **Met 2026-12-04:** no evictions, OOM kills, node pressure or restarts. Ceph OSD apply latency was lower than the same hour the day before.
+
+**Result (2026-12-04): met.** Five findings came from the dry run and the first builds: Claude Code's flag-dependent betas, GitHub refusing App pushes that carry workflow changes, scanners trusting the repository they scan, the Go proxy's storage redirect, and the Go version per image. Details in the [retro](explanation/phase-4-retro.md).
 
 ### 9.4 Later: GIDEON as design assistant and coder (D29)
 
@@ -656,6 +658,9 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D40 | **The owner's digest is delivered by ARGUS, a separate encrypting Matrix bot** (Jase, 2026-12-03). One Megolm-encrypted message per reader run to a room only the owner and ARGUS are in, so the all-rooms-encrypted rule holds (D21). Python on the Hermes image for its mautrix and python-olm (the Go tools are standard-library only, and Megolm isn't something to write by hand), crypto state on its own volume. It runs in `familiar-system`, never reads the room or accepts invites, and escapes all feed text, with mentions suppressed. Rejected: plaintext posts from a Go poster (simpler, but unencrypted messages in an encrypted room and stored in plaintext on the homeserver); the reader posting itself (it would give the runner that reads untrusted input a channel out); a daily summary (an exploited-in-the-wild claim would wait a day). Name: **ARGUS**, Advisory Reader, Gated, Unprivileged, Sandboxed | 2026-12-03 |
 | D41 | **Phase 4 builds its own small dispatcher; Agent Substrate is not adopted** (Jase, 2026-12-04, after S1). Substrate packs many idle, stateful agents and resumes them from snapshots; Phase 4 runs one batch build at a time from a fresh clone. Substrate needs a privileged node agent, PostgreSQL, an object store and GKE's node paths, and its egress rules match hostnames and ports only, so it wouldn't replace the registry proxy or the forge broker. Borrowed: the egress proxy swaps a placeholder `Authorization` header for the real token, so the builder never holds a credential. Revisit for agent-sandboxes v3+ once it has a documented non-GKE install. | 2026-12-04 |
 | D42 | **Public repositories stay on GitHub; the builder contributes from a fork, as an outside contributor** (Jase, 2026-12-04). Jase wants GitHub to stay where a community can form around the public projects, so moving them to Gitea (as D35 did for the app manifests) was rejected. Two GitHub Apps split the powers. One can push but is installed only on an org that holds the forks. The other can open PRs, label and comment, but can't push code. Neither can change the real repository's default branch, with no rulesets needed. Tested against a scratch repository: every refusal held, and the cross-fork PR needs `maintainer_can_modify: false`. CI on builder PRs runs only after the owner's `ci-approved` label, because GitHub counts an installed App as an insider and won't ask for approval. Rejected: a fine-grained token, which GitHub doesn't support for contributing to repos the account isn't a member of, and a classic `public_repo` token, which can write to any public repository. Private repositories use Gitea. | 2026-12-04 |
+| D43 | **The owner syncs a fork when its upstream's workflows change; the push App never gets `workflows`** (2026-12-04). GitHub refuses any push by an App without that permission when the push carries changes under `.github/workflows/`, even upstream's own, and its "sync fork" API refuses for the same reason. Keeping the refusal means the agent can never push a workflow change. The cost is one **Sync fork** click when upstream CI changes, and the dispatcher asks for it before starting. Rejected for now: a third App with `workflows`, held by the dispatcher only, to sync automatically. | 2026-12-04 |
+| D44 | **Prefetch may reach `storage.googleapis.com`** (Jase, 2026-12-04). `proxy.golang.org` serves module zips by redirecting there. That host serves any Google Cloud Storage bucket, which is acceptable for prefetch: no code from the repository runs, every module is checked against `sum.golang.org`, and the build step still has no internet. Deferred alternative: a Go module proxy in the cluster. | 2026-12-04 |
+| D45 | **Builder PRs are squash-merged** (Jase, 2026-12-04). The agent's commits are unsigned, because no signing key may sit in the build pod, and most of the owner's repositories require signed commits. GitHub signs the squash commit itself, so the default branch stays fully signed, and the owner merges with the ruleset bypass. Later: the broker could recreate the commits through GitHub's API, which signs them as the push App. | 2026-12-04 |
 
 ## 12. Open questions
 
@@ -680,7 +685,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 - [x] M2 — Phase 2 exit criteria met (2026-12-03; [retro](explanation/phase-2-retro.md))
 - [x] M3 — Phase 3 exit criteria met + notes for the email assistant (2026-12-03; [retro](explanation/phase-3-retro.md))
 - [x] S1 — Agent Substrate spike report (2026-12-04, desk review; [report](spikes/agent-substrate.md), D41)
-- [ ] M4 — Phase 4 exit criteria met
+- [x] M4 — Phase 4 exit criteria met (2026-12-04; [retro](explanation/phase-4-retro.md))
 - [ ] M5 — GIDEON as design assistant and coder, on Opus (D29, §9.4; after M2 and M4)
 
 ## 14. References
