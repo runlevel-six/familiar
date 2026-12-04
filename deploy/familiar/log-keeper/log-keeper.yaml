@@ -14,8 +14,8 @@ metadata: {name: log-keeper, namespace: familiar-system}
 automountServiceAccountToken: false
 ---
 # Read-only, per namespace. RBAC can't limit pods/log to some pods, so in
-# familiar-system the label selector in TARGETS (model-gate) is enforced by the
-# code, not here.
+# familiar-system the label selectors in TARGETS (model-gate, forge-broker,
+# dispatcher) are enforced by the code, not here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: log-keeper, namespace: familiar-tools}
@@ -46,6 +46,17 @@ rules: [{apiGroups: [""], resources: [pods, pods/log], verbs: [get, list]}]
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: log-keeper, namespace: familiar-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-keeper}
+subjects: [{kind: ServiceAccount, name: log-keeper, namespace: familiar-system}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: log-keeper, namespace: familiar-build}
+rules: [{apiGroups: [""], resources: [pods, pods/log], verbs: [get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: log-keeper, namespace: familiar-build}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-keeper}
 subjects: [{kind: ServiceAccount, name: log-keeper, namespace: familiar-system}]
 ---
@@ -89,7 +100,9 @@ spec:
           image: docker.io/library/python@sha256:1b668429b3511ab407d8e00648891631b0b1a4d7e15e3ca70f38ab5b91ad4ab4 # 3.12-alpine
           command: ["python3", "-I", "/app/log-keeper.py"]
           env:
-            - {name: TARGETS, value: "familiar-tools,familiar-host,familiar-system:app.kubernetes.io/name=model-gate"}
+            # Phase 4: forge-broker's and the dispatcher's audit lines, and the
+            # build Jobs' output (their TTL deletes them, and their logs, after a day).
+            - {name: TARGETS, value: "familiar-tools,familiar-host,familiar-system:app.kubernetes.io/name=model-gate,familiar-system:app.kubernetes.io/name=forge-broker,familiar-system:app.kubernetes.io/name=dispatcher,familiar-build"}
             - {name: ARCHIVE, value: /archive}
             - {name: RETAIN_DAYS, value: "400"}
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}

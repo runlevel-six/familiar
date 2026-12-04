@@ -61,11 +61,11 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: forge-broker, namespace: familiar-system}
+metadata: {name: forge-broker, namespace: familiar-system, labels: {app.kubernetes.io/name: forge-broker}}
 spec: {selector: {app.kubernetes.io/name: forge-broker}, ports: [{name: git, port: 8090, targetPort: git}]}
 ---
 # Who may reach it: the Phase 4 Jobs in familiar-build (every step; the token
-# decides what each may do).
+# decides what each may do), and Prometheus for /metrics.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: forge-broker-ingress, namespace: familiar-system}
@@ -76,6 +76,11 @@ spec:
         - matchExpressions:
             - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [familiar-build]}
             - {key: familiar/role, operator: In, values: [prefetch, builder, verify]}
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 # Where it may go: GitHub's git host and API, nothing else.
@@ -99,3 +104,13 @@ spec:
         - matchName: github.com
         - matchName: api.github.com
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+# Scraped by the monitoring stack. Lives in `monitoring`, which familiar can't
+# modify (§4.2). Alerts are with the dispatcher's, in 51-dispatcher.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: forge-broker, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-system]}
+  selector: {matchLabels: {app.kubernetes.io/name: forge-broker}}
+  endpoints: [{port: git, path: /metrics, interval: 30s}]

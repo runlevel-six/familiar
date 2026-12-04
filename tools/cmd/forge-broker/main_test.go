@@ -165,7 +165,7 @@ func TestEndToEnd(t *testing.T) {
 
 	var logBuf bytes.Buffer
 	b := &broker{key: testKey, githubURL: forge.URL, push: fakeTokens{}, http: forge.Client(),
-		log: slog.New(slog.NewJSONHandler(&logBuf, nil)), now: time.Now, maxPush: 50 << 20}
+		log: slog.New(slog.NewJSONHandler(&logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newMetrics()}
 	srv := httptest.NewServer(b)
 	defer srv.Close()
 
@@ -234,6 +234,11 @@ func TestEndToEnd(t *testing.T) {
 	defer mu.Unlock()
 	for _, e := range forgeErrs {
 		t.Error(e)
+	}
+	var mb strings.Builder
+	b.metrics.Write(&mb)
+	if !strings.Contains(mb.String(), "forge_broker_refused_total 8") {
+		t.Errorf("refusals not counted (8 refused attempts in this test):\n%s", mb.String())
 	}
 	if !strings.Contains(logBuf.String(), `"decision":"forwarded"`) || !strings.Contains(logBuf.String(), `"reason":"push: only refs/heads/familiar/build-12-1 may be updated"`) {
 		t.Errorf("audit log missing lines:\n%s", logBuf.String())

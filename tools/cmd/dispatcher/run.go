@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/buildtoken"
+	"github.com/runlevel-six/familiar/tools/internal/promtext"
 )
 
 const (
@@ -42,12 +43,40 @@ const (
 var steps = []string{buildtoken.StepPrefetch, buildtoken.StepBuild, buildtoken.StepVerify}
 
 type dispatcher struct {
-	cfg  *config
-	gh   *github
-	kube *kubeAPI
-	key  []byte
-	now  func() time.Time
-	log  *slog.Logger
+	cfg     *config
+	gh      *github
+	kube    *kubeAPI
+	key     []byte
+	now     func() time.Time
+	log     *slog.Logger
+	metrics *promtext.Registry // nil in tests that don't look
+}
+
+func newMetrics() *promtext.Registry {
+	m := promtext.New()
+	m.Counter("dispatcher_ticks_total", "Polls run.")
+	m.Counter("dispatcher_tick_errors_total", "Polls that ended in an error.")
+	m.Gauge("dispatcher_last_success_timestamp_seconds", "When a poll last finished without an error.")
+	m.Counter("dispatcher_builds_total", "Builds and revisions finished, by kind (build, fix) and result (pr, revised, failed).")
+	m.Counter("dispatcher_build_failures_total", "Builds and revisions that failed.")
+	m.Zero("dispatcher_tick_errors_total")
+	m.Zero("dispatcher_build_failures_total")
+	return m
+}
+
+// count records a finished build or revision.
+func (d *dispatcher) count(b build, result string) {
+	if d.metrics == nil {
+		return
+	}
+	kind := "build"
+	if b.fix() {
+		kind = "fix"
+	}
+	d.metrics.Inc("dispatcher_builds_total", "kind", kind, "result", result)
+	if result == "failed" {
+		d.metrics.Inc("dispatcher_build_failures_total")
+	}
 }
 
 // tick does one round: report CI on the builder's open PRs, then advance the
@@ -433,6 +462,7 @@ func (d *dispatcher) markFinished(ctx context.Context, b build) error {
 
 func (d *dispatcher) fail(ctx context.Context, b build, msg string) error {
 	d.log.Info("build failed", "build", b.ID, "why", msg)
+	d.count(b, "failed")
 	if err := d.markFinished(ctx, b); err != nil {
 		return err
 	}
@@ -483,6 +513,7 @@ func (d *dispatcher) finish(ctx context.Context, b build, verified bool) error {
 		return err
 	}
 	d.log.Info("pr opened", "build", b.ID, "pr", num, "verified", verified, "files", len(cmp.Files))
+	d.count(b, "pr")
 	if err := d.gh.comment(ctx, b.Upstream, b.Issue, fmt.Sprintf("**familiar builder:** build `%s` opened %s (verify %s).", b.ID, url, map[bool]string{true: "passed", false: "**failed**"}[verified])); err != nil {
 		return err
 	}
@@ -774,5 +805,6 @@ func (d *dispatcher) finishFix(ctx context.Context, b build, cmp *comparison, ve
 		d.log.Warn("labelling the PR", "pr", b.PR, "err", err.Error())
 	}
 	d.log.Info("revision pushed", "build", b.ID, "pr", b.PR, "commits", len(added), "verified", verified)
+	d.count(b, "revised")
 	return d.gh.comment(ctx, b.Upstream, b.PR, sb.String())
 }

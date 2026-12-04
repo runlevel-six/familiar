@@ -439,7 +439,7 @@ func newWorld(t *testing.T) *world {
 	w.d = &dispatcher{cfg: cfg,
 		gh:   &github{api: ghs.URL, tokens: prTokens{}, account: owner, http: ghs.Client()},
 		kube: &kubeAPI{c: &kube.Client{BaseURL: ks.URL, HTTP: ks.Client()}, ns: "familiar-build"},
-		key:  testKey, now: func() time.Time { return w.now }, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		key:  testKey, now: func() time.Time { return w.now }, log: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: newMetrics()}
 	return w
 }
 
@@ -656,6 +656,11 @@ func TestFailures(t *testing.T) {
 		}
 		if len(w.kube.secrets) != 0 {
 			t.Errorf("%s: %d secrets left", name, len(w.kube.secrets))
+		}
+		var mb strings.Builder
+		w.d.metrics.Write(&mb)
+		if !strings.Contains(mb.String(), "dispatcher_build_failures_total 1") {
+			t.Errorf("%s: failure not counted", name)
 		}
 		w.tick(t)
 		if n := len(w.kube.steps()); n != slices.Index(steps, tt.step)+1 {
