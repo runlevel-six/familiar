@@ -121,6 +121,24 @@ class KeeperTest(unittest.TestCase):
         self.assertEqual(lk.stats["out_of_scope"], {"familiar-tools": 1})
         self.assertEqual(lk.stats["lines"], {"familiar-tools": 3})
 
+    def test_init_containers_followed(self):
+        p = pod("job1", container="test")
+        p["spec"]["initContainers"] = [{"name": "scan"}]
+        p["status"]["initContainerStatuses"] = [{"name": "scan", "containerID": "containerd://0", "state": {"terminated": {}}}]
+        fake = Fake(pods={"familiar-tools": [p]})
+        lk.api = fake
+        lk.poll()
+        for t in list(lk.following.values()):
+            t.join(5)
+        containers = sorted(q.get("container") for path, q in fake.calls if path.endswith("/log"))
+        self.assertEqual(containers, ["scan", "test"])
+
+    def test_namespace_listed_twice(self):
+        lk.TARGETS = "familiar-tools,familiar-system:app=a,familiar-system:app=b"
+        self.assertEqual(lk.namespaces(), ["familiar-tools", "familiar-system"])
+        m = lk.metrics().decode()
+        self.assertEqual(m.count('log_keeper_lines_total{source_namespace="familiar-system"}'), 1)
+
     def test_metrics(self):
         lk.stats["lines"] = {"familiar-tools": 3}
         m = lk.metrics().decode()

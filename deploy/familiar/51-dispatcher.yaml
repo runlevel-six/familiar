@@ -89,6 +89,10 @@ spec:
             - {name: CONFIG_FILE, value: /etc/dispatcher/config.json}
             - {name: BUILD_TOKEN_KEY_FILE, value: /secrets/build-token-key/key}
             - {name: GITHUB_PR_APP_KEY_FILE, value: /secrets/github-pr-app/key.pem}
+            - {name: METRICS_LISTEN, value: ":9090"}
+          ports: [{name: metrics, containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 15}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 30}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
           volumeMounts:
@@ -102,6 +106,24 @@ spec:
           secret: {secretName: build-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
         - name: github-pr-app
           secret: {secretName: dispatcher-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dispatcher, namespace: familiar-system, labels: {app.kubernetes.io/name: dispatcher}}
+spec: {selector: {app.kubernetes.io/name: dispatcher}, ports: [{name: metrics, port: 9090, targetPort: metrics}]}
+---
+# Who may reach it: Prometheus, for /metrics. Nothing else listens.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: dispatcher-ingress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: dispatcher}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
 ---
 # Where it may go: the Kubernetes API (its Role limits what it can do there),
 # GitHub's API, and GitHub's blob storage for Actions job logs, which the API
@@ -129,3 +151,64 @@ spec:
         - matchName: api.github.com
         - matchPattern: productionresultssa*.blob.core.windows.net
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: dispatcher, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-system]}
+  selector: {matchLabels: {app.kubernetes.io/name: dispatcher}}
+  endpoints: [{port: metrics, interval: 30s}]
+---
+# Phase 4's alerts (forge-broker and dispatcher). Policy drops from the build
+# pods are already GideonEgressDenied (any familiar-* namespace), and the
+# builder's spend and refusals are model-gate's alerts (per role).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: builder, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.builder
+      rules:
+        - alert: ForgeBrokerDown
+          expr: absent(up{job="forge-broker"} == 1)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "forge-broker isn't being scraped: builds can't clone or push"
+        # A build pod asked for something its token doesn't allow: another
+        # repository, another branch, a push from the wrong step. The build
+        # scripts never do; the agent might. The series starts at 0.
+        - alert: ForgeBrokerRefused
+          expr: increase(forge_broker_refused_total[15m]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "forge-broker refused a git request from a build"
+            description: "Which and why: kubectl -n familiar-system exec deploy/log-keeper -- grep -rh '\"decision\":\"refused\"' /archive/familiar-system | tail"
+        - alert: ForgeBrokerSigningFailed
+          expr: increase(forge_broker_sign_errors_total[1h]) > 0
+          labels: {severity: info}
+          annotations:
+            summary: "A build's commits couldn't be recreated for signing; its PR has unsigned commits (squash-merge with the bypass, D45)"
+        - alert: DispatcherDown
+          expr: absent(up{job="dispatcher"} == 1)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "The builder's dispatcher isn't being scraped: approved issues won't start"
+        - alert: DispatcherStale
+          expr: time() - dispatcher_last_success_timestamp_seconds > 900
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "The dispatcher hasn't finished a poll without an error in 15 minutes: kubectl -n familiar-system logs deploy/dispatcher"
+        - alert: DispatcherErrors
+          expr: increase(dispatcher_tick_errors_total[30m]) > 3
+          labels: {severity: info}
+          annotations:
+            summary: "The dispatcher's polls keep failing (GitHub or the API server): kubectl -n familiar-system logs deploy/dispatcher"
+        - alert: BuilderBuildFailed
+          expr: increase(dispatcher_build_failures_total[15m]) > 0
+          labels: {severity: info}
+          annotations:
+            summary: "A build or revision failed; the reason is in a comment on its issue or PR"

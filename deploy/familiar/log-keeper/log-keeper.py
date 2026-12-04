@@ -189,6 +189,11 @@ def targets():
             yield ns, sel
 
 
+def namespaces():
+    """Each target namespace once (a namespace may be listed with several selectors)."""
+    return list(dict.fromkeys(ns for ns, _ in targets()))
+
+
 def poll():
     seen = set()
     for ns, sel in targets():
@@ -197,8 +202,10 @@ def poll():
             pods = json.load(r)["items"]
         for p in pods:
             pod = p["metadata"]["name"]
-            statuses = {c["name"]: c for c in p.get("status", {}).get("containerStatuses", [])}
-            for c in p["spec"]["containers"]:
+            status = p.get("status", {})
+            # Init containers too: the build's secret scan runs in one.
+            statuses = {c["name"]: c for c in status.get("initContainerStatuses", []) + status.get("containerStatuses", [])}
+            for c in p["spec"].get("initContainers", []) + p["spec"]["containers"]:
                 name = c["name"]
                 cs = statuses.get(name, {})
                 st = cs.get("state", {})
@@ -222,7 +229,7 @@ def poll():
 
 def prune():
     cutoff = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=RETAIN_DAYS)).strftime("%Y-%m-%d")
-    for ns, _ in targets():
+    for ns in namespaces():
         base = os.path.join(ARCHIVE, ns)
         if not os.path.isdir(base):
             continue
@@ -248,12 +255,12 @@ def metrics():
             "# HELP log_keeper_lines_total Lines kept, by namespace",
             "# TYPE log_keeper_lines_total counter",
         ]
-    for ns, _ in targets():
+    for ns in namespaces():
         # Not "namespace": Prometheus's target label would rename it.
         out.append(f'log_keeper_lines_total{{source_namespace="{ns}"}} {lines.get(ns, 0)}')
     out += ["# HELP log_keeper_out_of_scope_total Tool calls refused for naming familiar's own namespaces",
             "# TYPE log_keeper_out_of_scope_total counter"]
-    for ns, _ in targets():
+    for ns in namespaces():
         # Every series from 0, so increase() sees the first refusal.
         out.append(f'log_keeper_out_of_scope_total{{source_namespace="{ns}"}} {oos.get(ns, 0)}')
     try:

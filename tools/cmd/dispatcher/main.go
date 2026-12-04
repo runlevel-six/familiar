@@ -87,11 +87,22 @@ func main() {
 		cfg: cfg,
 		gh: &github{api: api, account: cfg.Owner, http: hc,
 			tokens: &githubapp.App{ID: appID, Key: pk, API: api, HTTP: hc}},
-		kube: &kubeAPI{c: kc, ns: cfg.Namespace},
-		key:  key,
-		now:  time.Now,
-		log:  log,
+		kube:    &kubeAPI{c: kc, ns: cfg.Namespace},
+		key:     key,
+		now:     time.Now,
+		log:     log,
+		metrics: newMetrics(),
 	}
+	// /metrics and /healthz only; nothing else listens.
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", d.metrics.Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
+	go func() {
+		srv := &http.Server{Addr: mcp.Env("METRICS_LISTEN", ":9090"), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		if err := srv.ListenAndServe(); err != nil {
+			fail("metrics listener", err)
+		}
+	}()
 	log.Info("starting", "version", version, "repos", len(cfg.Repos), "poll_seconds", cfg.PollSeconds, "pr_app", appID)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -99,8 +110,12 @@ func main() {
 	defer t.Stop()
 	for {
 		tctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		d.metrics.Inc("dispatcher_ticks_total")
 		if err := d.tick(tctx); err != nil {
 			log.Error("tick", "err", err.Error())
+			d.metrics.Inc("dispatcher_tick_errors_total")
+		} else {
+			d.metrics.Set("dispatcher_last_success_timestamp_seconds", float64(time.Now().Unix()))
 		}
 		cancel()
 		if *once {

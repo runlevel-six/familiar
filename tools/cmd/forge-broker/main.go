@@ -38,6 +38,7 @@ import (
 	"github.com/runlevel-six/familiar/tools/internal/buildtoken"
 	"github.com/runlevel-six/familiar/tools/internal/githubapp"
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
+	"github.com/runlevel-six/familiar/tools/internal/promtext"
 )
 
 var version = "dev"
@@ -57,6 +58,19 @@ type broker struct {
 	log       *slog.Logger
 	now       func() time.Time
 	maxPush   int64
+	metrics   *promtext.Registry
+}
+
+func newMetrics() *promtext.Registry {
+	m := promtext.New()
+	m.Counter("forge_broker_requests_total", "Git requests, by step, service and decision.")
+	m.Counter("forge_broker_refused_total", "Git requests refused: a build pod asked for something its token doesn't allow.")
+	m.Counter("forge_broker_signed_commits_total", "Commits recreated through the API so GitHub signs them.")
+	m.Counter("forge_broker_sign_errors_total", "Pushes whose commits couldn't be signed (left as pushed).")
+	m.Zero("forge_broker_refused_total")
+	m.Zero("forge_broker_signed_commits_total")
+	m.Zero("forge_broker_sign_errors_total")
+	return m
 }
 
 const (
@@ -110,6 +124,14 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.log.Info("git", "build", a.build, "step", a.step, "repo", a.repo, "service", a.service,
 			"ref", a.ref, "decision", a.decision, "reason", a.reason, "status", a.status,
 			"bytes", a.bytes, "ms", b.now().Sub(start).Milliseconds())
+		if b.metrics != nil {
+			b.metrics.Inc("forge_broker_requests_total", "step", a.step, "service", a.service, "decision", a.decision)
+			// A 401 is git's credential challenge, not a refusal: the build
+			// scripts send their token up front, so it shouldn't happen at all.
+			if a.decision == "refused" && a.status != http.StatusUnauthorized {
+				b.metrics.Inc("forge_broker_refused_total")
+			}
+		}
 	}()
 	refuse := func(code int, reason string) {
 		a.status, a.reason = code, reason
@@ -212,8 +234,14 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n, err := b.signBranch(r.Context(), c)
 		if err != nil {
 			b.log.Warn("signing", "build", c.Build, "branch", c.Branch, "err", err.Error())
+			if b.metrics != nil {
+				b.metrics.Inc("forge_broker_sign_errors_total")
+			}
 		} else if n > 0 {
 			b.log.Info("signed", "build", c.Build, "branch", c.Branch, "commits", n)
+			if b.metrics != nil {
+				b.metrics.Add("forge_broker_signed_commits_total", float64(n))
+			}
 		}
 		w.WriteHeader(resp.StatusCode)
 		w.Write(out)
@@ -358,9 +386,11 @@ func main() {
 		log:       log,
 		now:       time.Now,
 		maxPush:   maxPush,
+		metrics:   newMetrics(),
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/git/", b)
+	mux.Handle("/metrics", b.metrics.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	addr := mcp.Env("LISTEN", ":8090")
 	log.Info("listening", "addr", addr, "version", version, "push_app", appID)
