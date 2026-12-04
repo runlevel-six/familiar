@@ -84,13 +84,30 @@ written down:
 
 - **Signed builder commits** (2026-12-04). forge-broker recreates the pushed
   commits through GitHub's API, which signs them as `familiar-builder-push[bot]`.
-  Rehearsed on the sandbox fork. The first live build with it will show it in
-  a PR.
 - **CI results on builder PRs** (2026-12-04). The dispatcher labels its PRs
   `ci-passed` or `ci-failed`, and comments which checks failed. No new
   permission was needed: the PR App can read a public repository's check runs.
 - **Builder PRs close their issue** (`Closes #N`).
 - **Revisions with `build-fix`** (2026-12-04, D46). The builder revises its open PR from the owner's comments since the last revision and the failed CI log tails, which are marked untrusted. Nobody else's text reaches the agent. Tested with a drive-by commenter's text and a CI log carrying instructions; both are verified in the dispatcher's tests.
+
+- **Operations** (2026-12-04):
+  - forge-broker and the dispatcher expose metrics and have alerts ([Alerts](../reference/alerts.md#builder)).
+  - log-keeper keeps their audit lines and the build Jobs' output past rollouts and the Jobs' one-day TTL.
+  - Reference pages for both, and [a how-to for adding a repository](../how-to/add-a-repo-to-the-builder.md).
+
+## Everything, live, on the sandbox (2026-12-04)
+
+A second real cycle in `builder-sandbox`, run with the owner's authorization
+while they were away, exercised everything built after M4:
+
+1. **Build:** design doc `shout.md` → issue #6 → PR #7 (verify passed). Its one commit arrived **verified**, from `familiar-builder-push[bot]`.
+2. **CI reporting:** after `ci-approved`, CI passed and the dispatcher labelled the PR `ci-passed`.
+3. **Revision:**
+   - **The feedback:** a changes-requested review, an inline comment on `main.go` and a PR comment, then `build-fix`.
+   - **What the agent got:** exactly those three notes, oldest first, and no CI section, since CI had passed.
+   - **The revision:** two new commits, both verified, that did all three things asked. Verify passed. The `ci-*` labels were reset, and after `ci-approved` again, CI passed and was labelled.
+4. **Merge:** squashed (verified); issue #6 closed through `Closes #6`.
+5. **Records:** log-keeper kept the build Jobs' output, the broker counted 0 refusals and 2 signed commits, and the dispatcher counted the revision.
 
 ## Still open
 
