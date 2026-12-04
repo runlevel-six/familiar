@@ -90,15 +90,13 @@ written down:
   `ci-passed` or `ci-failed`, and comments which checks failed. No new
   permission was needed: the PR App can read a public repository's check runs.
 - **Builder PRs close their issue** (`Closes #N`).
+- **Revisions with `build-fix`** (2026-12-04, D46). The builder revises its open PR from the owner's comments since the last revision and the failed CI log tails, which are marked untrusted. Nobody else's text reaches the agent. Tested with a drive-by commenter's text and a CI log carrying instructions; both are verified in the dispatcher's tests.
 
 ## Still open
 
-- **A `build-fix` loop:** feed a failed CI run back to the agent. Deciding
-  what of the CI log it may see is a design question.
 - **An in-cluster Go module proxy,** in place of prefetch's access to
   `storage.googleapis.com`.
 - **Automatic fork syncing.** This needs a third App with the `workflows`
   permission, held by the dispatcher only.
-- **Private repositories through Gitea (D42).** The broker still refuses Gitea
-  tokens.
+- **Private repositories:** deferred to a later phase (D47).
 - **Python** (wheels only, from a hashed lock file).

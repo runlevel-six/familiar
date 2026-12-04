@@ -483,7 +483,18 @@ If the checks pass, the dispatcher opens the PR, linked to the issue (`Closes #N
 - Labels record state: `build-running`, `build-pr-open`, `build-failed`. One build runs at a time, and the queue order is the order labels were added.
 - Builds don't start between 02:45 and 04:45 UTC (the backup and Kopia window, §5.5).
 
-**Forge broker (D41's borrowed idea).** A git smart-HTTP proxy in front of both forges.
+**Revisions: `build-fix` (D46).** To have the builder revise one of its open PRs, the owner adds `build-fix` to it.
+- **Checks:** the label must be the owner's, checked in the timeline as for `build-approved`. Fix builds share the one-at-a-time queue and go before new builds.
+- **The revision** is the same three Jobs on the PR's branch, starting at its current head. The design doc, read from the PR's own `Implements` line, is still the spec.
+- **The agent's extra input** is a feedback file outside the repository, holding:
+  - **only the owner's** PR comments, reviews and inline review comments since the last revision. They're trusted, like the design doc; everyone else's text is dropped.
+  - **the CI failures on the head:** each failed check's name and the last 50 lines of its log, with timestamps and terminal escapes removed. They're fenced and marked as untrusted program output, to be used as evidence only.
+  - The file is capped at 40,000 characters. With nothing new to act on, the dispatcher refuses and says so on the PR.
+- **Signing and checks:** the broker signs only the new commits (the token's `base` is the old head). Verify scans the whole PR's commits again, and the diff check covers the whole PR.
+- **Afterwards:** a "revision pushed" comment lists the new commits; the next revision's feedback starts after it. The verify label is updated, and `ci-approved` and the old CI result are removed, so CI on the new commits waits for the owner again.
+- **Egress:** Actions job logs are served by a redirect to GitHub's blob storage, so the dispatcher (not the build pods) may also reach `productionresultssa*.blob.core.windows.net`.
+
+**Forge broker (D41's borrowed idea)**. A git smart-HTTP proxy in front of both forges.
 - It holds the push identity's credentials (the GitHub App key, minting hour-long installation tokens; the Gitea bot token). Each build pod gets an HMAC token from the dispatcher with the repo, the branch `familiar/build-<issue>-<n>`, the build step and an expiry.
 - It refuses:
   - any push from a step other than build;
@@ -662,6 +673,8 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D43 | **The owner syncs a fork when its upstream's workflows change; the push App never gets `workflows`** (2026-12-04). GitHub refuses any push by an App without that permission when the push carries changes under `.github/workflows/`, even upstream's own, and its "sync fork" API refuses for the same reason. Keeping the refusal means the agent can never push a workflow change. The cost is one **Sync fork** click when upstream CI changes, and the dispatcher asks for it before starting. Rejected for now: a third App with `workflows`, held by the dispatcher only, to sync automatically. | 2026-12-04 |
 | D44 | **Prefetch may reach `storage.googleapis.com`** (Jase, 2026-12-04). `proxy.golang.org` serves module zips by redirecting there. That host serves any Google Cloud Storage bucket, which is acceptable for prefetch: no code from the repository runs, every module is checked against `sum.golang.org`, and the build step still has no internet. Deferred alternative: a Go module proxy in the cluster. | 2026-12-04 |
 | D45 | **Builder PRs are squash-merged** (Jase, 2026-12-04). The agent's commits are unsigned, because no signing key may sit in the build pod, and most of the owner's repositories require signed commits. GitHub signs the squash commit itself, so the default branch stays fully signed, and the owner merges with the ruleset bypass. **Since 2026-12-04 the broker recreates them through GitHub's API, which signs them as the push App** (§9.1a). That leaves branch protection's signature rule satisfied without a bypass. | 2026-12-04 |
+| D46 | **The builder revises its PRs from the owner's comments and CI failures, and from nothing else** (Jase, 2026-12-04). On a public repository anyone can comment, so only text whose author is the owner (by GitHub login) reaches the agent, as trusted instructions, the same as the design doc. CI log tails are included because they're what failed, but test output can print anything, so they're fenced, marked untrusted, and limited to 50 lines per failed check. Rejected: CI failures only (safe, but the owner's review couldn't steer the fix); everyone's comments (an injection path from any visitor). | 2026-12-04 |
+| D47 | **Private repositories are deferred to a later phase** (Jase, 2026-12-04). D42's Gitea route and a private-fork route on GitHub were both weighed; neither is needed until there's a private-repo design to build. The broker keeps refusing Gitea tokens. | 2026-12-04 |
 
 ## 12. Open questions
 

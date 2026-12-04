@@ -103,8 +103,10 @@ spec:
         - name: github-pr-app
           secret: {secretName: dispatcher-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
 ---
-# Where it may go: the Kubernetes API (its Role limits what it can do there)
-# and GitHub's API. No ingress at all (default deny).
+# Where it may go: the Kubernetes API (its Role limits what it can do there),
+# GitHub's API, and GitHub's blob storage for Actions job logs, which the API
+# redirects to (productionresultssa<N>.blob.core.windows.net; build-fix, D46).
+# No ingress at all (default deny).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: dispatcher-egress, namespace: familiar-system}
@@ -122,6 +124,8 @@ spec:
           rules:
             dns:
               - matchName: api.github.com
+              - matchPattern: productionresultssa*.blob.core.windows.net
     - toFQDNs:
         - matchName: api.github.com
+        - matchPattern: productionresultssa*.blob.core.windows.net
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
