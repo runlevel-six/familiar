@@ -49,6 +49,10 @@ spec:
 ---
 # prefetch: forge-broker, and the Go module proxy and checksum database. It
 # clones and downloads modules; no code from the repository runs.
+# proxy.golang.org serves module zips by redirecting to storage.googleapis.com
+# (found by the first stormkeep build, 2026-12-04). That host serves any GCS
+# bucket, which is acceptable here: nothing untrusted runs in this step, every
+# module is checked against sum.golang.org, and the build step has no internet.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: prefetch-egress, namespace: familiar-build}
@@ -66,6 +70,7 @@ spec:
               - matchName: forge-broker.familiar-system.svc.cluster.local
               - matchName: proxy.golang.org
               - matchName: sum.golang.org
+              - matchName: storage.googleapis.com
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-system
@@ -74,6 +79,7 @@ spec:
     - toFQDNs:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
+        - matchName: storage.googleapis.com
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
 ---
 # build: forge-broker and model-gate's builder role. No internet at all.
