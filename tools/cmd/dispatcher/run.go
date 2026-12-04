@@ -387,7 +387,7 @@ func (d *dispatcher) checkDiff(c *comparison) string {
 
 func (d *dispatcher) prBody(b build, c *comparison, verified bool) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Implements [`%s`](https://github.com/%s/blob/%s/%s) for #%d.\n\n", b.Doc, b.Upstream, b.SHA, b.Doc, b.Issue)
+	fmt.Fprintf(&sb, "Implements [`%s`](https://github.com/%s/blob/%s/%s).\n\nCloses #%d.\n\n", b.Doc, b.Upstream, b.SHA, b.Doc, b.Issue)
 	fmt.Fprintf(&sb, "Built by familiar's builder (Claude Code in a sandboxed Job, no network but the model) from %s, build `%s`. Its commits:\n\n", b.SHA[:12], b.ID)
 	for _, cm := range c.Commits {
 		first, _, _ := strings.Cut(cm.Commit.Message, "\n")
