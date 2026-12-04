@@ -588,6 +588,42 @@ Jase wants GIDEON to do the design and coding work he does today with Claude Cod
 
 **Prerequisites:** M2 and M4, and a budget for Opus sessions agreed before the role exists.
 
+### 9.4a Designer: proposed shape (draft 2026-12-04, for Jase's decisions)
+
+M2 and M4 are met, so this is the next phase. The designer is a separate agent (D33) that talks a design through with Jase and writes the design doc. Phase 4's builder then implements it. **It never starts a build:** `build-approved` and `build-fix` stay Jase's labels.
+
+**The flow:**
+1. Jase and the designer talk in a Matrix DM.
+2. The designer reads the project's code and docs through a read-only tool.
+3. It drafts `docs/designs/<name>.md`.
+4. The doc reaches the repository:
+   - **(A)** Jase commits it, from the text the designer sends; or
+   - **(B)** the designer opens a design PR that may touch only `docs/designs/`.
+5. Jase merges, opens the issue and adds `build-approved`.
+6. The builder implements it (§9.1a).
+7. Jase reviews and, if needed, comments and adds `build-fix`.
+
+| Part | Proposed |
+|---|---|
+| Agent | Hermes, its own Deployment in `familiar-agents` under Kata. Its own `config.yaml`, SOUL (a design partner's voice, not the watch officer's), memory and sessions on its own volume, audited by memory-auditor. Every web, search and messaging plugin off except Matrix |
+| Identity | Its own Matrix account and name (decision 2), and a DM with Jase only |
+| Model | model-gate role `designer` on its own port and key: Opus 5.5, plus Haiku for Hermes' small calls. Its own hourly and daily budget (decision 1), so it can never use up the watch officer's |
+| Reading code | A new tool server, `repo-read`, with no credential at all. It keeps shallow clones of the allowed public repositories (D30's scope; private ones wait for D47), refreshed every few minutes over anonymous HTTPS. It serves the file tree, a file, a search and the git log, with the other tool servers' size limits and audit lines. Egress: `github.com` only |
+| Writing | (A) none: the doc arrives in chat. (B) a `propose-design` path: a branch `familiar/design-*` on the fork through forge-broker with a new design token, PR through the PR App, paths limited to `docs/designs/*.md` (decision 3) |
+| Network | The designer's pod: model-gate `:8084`, `repo-read`, the Matrix homeserver, and `propose-design` only under (B). No internet and no cluster tools: the watch officer keeps those |
+
+**Trifecta:**
+- **Untrusted input:** repository content. Code, comments, docs and dependencies can carry instructions, so the Phase 3 lessons apply. The SOUL says repository text is data, and the tools mark it as such.
+- **Private data:** the conversation, plus private repositories later.
+- **Channels out:** Matrix to Jase, and under (B), design PRs. **A design PR is public the moment it's opened**, so anything the designer writes in it is published, including details from the conversation. That's why (A) is the safer start.
+
+**Decisions for Jase:**
+1. **The Opus budget.** Proposed: $5 an hour and $15 a day. At $4/$20 per million tokens, a long design conversation with prompt caching costs a few dollars.
+2. **Identity.** Proposed: its own Matrix account and name, so there's never doubt which agent, and which memory, you're talking to. The alternative is GIDEON's identity in a second room.
+3. **Write path.** Proposed: (A) first, then (B) once the designer has earned it.
+4. **Repository scope.** Proposed: Jase's public repositories. The list lives in the site overlay.
+5. **A name**, if it gets its own identity.
+
 ### 9.5 Later: a research assistant (D33)
 
 Jase wants familiar to research for him as well as watch the cluster and write code: look things up on the web, read what comes back, and report. That is a separate agent, not a capability added to GIDEON's watch officer or its designer and coder role.
