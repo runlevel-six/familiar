@@ -156,3 +156,30 @@ may reach: Haiku 5.5 only, `max_tokens` 4,000 without clamping, no betas,
 `no_tools`, $0.25 an hour and $1 a day, with its own API key (`reader` in
 `model-gate-keys`) so it can be capped and revoked apart from the watch
 officer. A first run of 40 items cost about $0.02.
+
+## The builder role
+
+Phase 4's build step (DESIGN §9.1a) on port 8083. Only pods labelled
+`familiar/role: builder` in `familiar-build` may reach it. It allows:
+
+- **Models:** Sonnet 5.5 and Haiku 5.5. Claude Code may use Haiku for small calls.
+- **`max_tokens`:** 64,000, with clamping. Claude Code asks for 128,000.
+- **Tools:** custom only. Claude Code's tools are all custom.
+- **Budget:** $5 an hour and $10 a day. One build at a time, with a 1-hour
+  deadline, so that's about $5 per build.
+- **Key:** its own API key, `builder` in `model-gate-keys`.
+
+The betas are the eight Claude Code 2.1.336 sends in headless mode (`claude -p`),
+recorded on 2026-12-04 against a fake upstream:
+
+- `claude-code-20250219`
+- `interleaved-thinking-2025-05-14`
+- `context-management-2025-06-27`
+- `per-turn-control-2026-07-01`
+- `mid-conversation-tool-changes-2026-07-01`
+- `thinking-token-count-2026-05-13`
+- `advanced-tool-use-2025-11-20`
+- `effort-2025-11-24`
+
+A Claude Code upgrade that adds a beta shows up as `beta_not_allowed`.
+Recheck the list whenever the builder image's Claude Code version changes.
