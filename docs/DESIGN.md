@@ -434,6 +434,8 @@ agent-sandboxes was built for workstations. What carries over, and how:
 ### 9.3 Decision gate: build it vs. adopt a runtime
 Before implementing the dispatcher, re-evaluate using Spike S1 (§10): if Agent Substrate (or a similar runtime) provides sandbox lifecycle, egress policy and secret injection that fit this cluster with acceptable overhead, prefer adopting it over building the dispatcher's lifecycle management.
 
+**Result (2026-12-04): build it (D41).** Substrate is built for many idle stateful agents on GKE-scale clusters; Phase 4 is one batch Job at a time. Its egress gateway matches hostnames only, so the registry proxy is still needed. Borrowed: credential injection by header replacement at the egress proxy, for the forge broker ([spike report](spikes/agent-substrate.md)).
+
 ### Exit criteria
 - [ ] One design doc implemented end-to-end into a PR I'd merge
 - [ ] No egress outside allowlist; no publish attempts succeed
@@ -471,6 +473,8 @@ Jase wants familiar to research for him as well as watch the cluster and write c
 ## 10. Spikes (time-boxed, separate from the phases)
 
 ### S1 — Agent Substrate evaluation (time box: 2 evenings)
+**Done 2026-12-04 as a desk review: not adopted (D41). [Report](spikes/agent-substrate.md).** The idle footprint wasn't measured; the decision doesn't depend on it.
+
 Context: Google is donating Agent Substrate (and gVisor) to the CNCF at Sandbox maturity. It separates stateful agent "Actors" from pre-warmed "Worker" pods and snapshots/resumes Actor state. Its stated design target is very large scale and density, which a single-node home cluster doesn't need. Its potential value here is suspend/resume for idle agents, gateway-style egress and secret injection, and its relevance to agent-sandboxes.
 
 Questions to answer:
@@ -531,6 +535,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D38 | **Only enums, pattern-checked tokens and allowlisted names cross from the reader to GIDEON; prose goes to Jase only** (Jase, 2026-12-03). A model-written summary of untrusted text can carry instructions inside valid JSON, and a validator can't reliably tell description from instruction. The schema is made richer instead (vulnerability class, attack vector, auth, exploited, products matched to running images, versions) and code renders the sentence, so injection can't reach GIDEON by construction. The prose summary goes to a store and a Matrix room GIDEON can't read. | 2026-12-03 |
 | D39 | **The reader uses its own account on the feed archiver, not a folder of the owner's** (Jase, 2026-12-03). The archiver isolates accounts completely, so the key can't read or mark the owner's archive even if the runner has a bug. This supersedes the "one folder behind a broker" plan in §8, and with it the separate broker: the runner holds the dedicated account's key and sends read requests only. | 2026-12-03 |
 | D40 | **The owner's digest is delivered by ARGUS, a separate encrypting Matrix bot** (Jase, 2026-12-03). One Megolm-encrypted message per reader run to a room only the owner and ARGUS are in, so the all-rooms-encrypted rule holds (D21). Python on the Hermes image for its mautrix and python-olm (the Go tools are standard-library only, and Megolm isn't something to write by hand), crypto state on its own volume. It runs in `familiar-system`, never reads the room or accepts invites, and escapes all feed text, with mentions suppressed. Rejected: plaintext posts from a Go poster (simpler, but unencrypted messages in an encrypted room and stored in plaintext on the homeserver); the reader posting itself (it would give the runner that reads untrusted input a channel out); a daily summary (an exploited-in-the-wild claim would wait a day). Name: **ARGUS**, Advisory Reader, Gated, Unprivileged, Sandboxed | 2026-12-03 |
+| D41 | **Phase 4 builds its own small dispatcher; Agent Substrate is not adopted** (Jase, 2026-12-04, after S1). Substrate packs many idle, stateful agents and resumes them from snapshots; Phase 4 runs one batch build at a time from a fresh clone. Substrate needs a privileged node agent, PostgreSQL, an object store and GKE's node paths, and its egress rules match hostnames and ports only, so it wouldn't replace the registry proxy or the forge broker. Borrowed: the egress proxy swaps a placeholder `Authorization` header for the real token, so the builder never holds a credential. Revisit for agent-sandboxes v3+ once it has a documented non-GKE install. | 2026-12-04 |
 
 ## 12. Open questions
 
@@ -554,7 +559,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 - [x] M1.5 — Phase 1 exit criteria met + retro (2026-12-01; run 2026-11-23 to 11-30, D28)
 - [x] M2 — Phase 2 exit criteria met (2026-12-03; [retro](explanation/phase-2-retro.md))
 - [x] M3 — Phase 3 exit criteria met + notes for the email assistant (2026-12-03; [retro](explanation/phase-3-retro.md))
-- [ ] S1 — Agent Substrate spike report
+- [x] S1 — Agent Substrate spike report (2026-12-04, desk review; [report](spikes/agent-substrate.md), D41)
 - [ ] M4 — Phase 4 exit criteria met
 - [ ] M5 — GIDEON as design assistant and coder, on Opus (D29, §9.4; after M2 and M4)
 
