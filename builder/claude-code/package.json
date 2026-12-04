@@ -1,0 +1,5 @@
+{
+  "name": "familiar-builder-claude-code",
+  "private": true,
+  "dependencies": {"@anthropic-ai/claude-code": "2.1.336"}
+}
