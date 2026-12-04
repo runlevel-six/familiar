@@ -415,6 +415,112 @@ Costs to plan for: requests for the server and node-agent; the node-agent's elev
 - Output is always a PR. CI builds images; deploy is a GitOps PR that I merge.
 - Concurrency: 1 build at a time. Lowest PriorityClass in the cluster.
 
+### 9.1a Dispatcher design (2026-12-04, D41, D42)
+
+Decided by Jase, 2026-12-04:
+- **Forges:** public repositories stay on **GitHub**, where a community can find them; the builder contributes as an outside contributor from a fork (D42). Private repositories use the home **Gitea**.
+- **Approval:** an issue plus a label.
+- **Agent:** Claude Code headless on Sonnet (Opus at M5).
+- **Tests:** the builder runs them itself, with no CI runner on the node. Images are still built after merge, as today.
+- **Ecosystems:** Go only at first.
+
+**Flow.** A build is four steps, and only one of them runs an LLM. Each step is its own pod, so each gets only the network access that step needs.
+
+| # | Step | Runs | Network | Credentials |
+|---|---|---|---|---|
+| 1 | **dispatch**: dispatcher Deployment, `familiar-system` | polls the forge; checks the approval; creates steps 2–4 one at a time; scans the diff; opens the PR | forge API, Kubernetes API | the forge's PR identity (below); RBAC to create Jobs in `familiar-build` only |
+| 2 | **prefetch**: Job, Kata | clones the repo at the approved commit; `go mod download` from `go.sum`. No code from the repo runs | forge broker (read); the Go module proxy and checksum database (`toFQDNs`) | per-build token, read only |
+| 3 | **build**: Job, Kata | Claude Code `-p` with a fixed prompt plus the design doc; it edits, runs the tests and pushes the branch | model-gate `builder` role; forge broker. **No internet, registries included** | per-build token: push one branch only |
+| 4 | **verify**: Job, Kata | fresh clone of the pushed branch; runs the project's test command | forge broker (read). Nothing else | per-build token, read only |
+
+Then the dispatcher scans the branch's diff without running it:
+- a secret scan (betterleaks);
+- diff-size limits;
+- a path denylist: CI config (`.github/`, `.gitea/`), `.familiar/`, and `go.mod` and `go.sum` unless the design doc allows them.
+
+If the scan passes, it opens the PR, linked to the issue and labelled with the verify result. If not, it deletes the branch and comments on the issue why.
+
+**Forges: two identities, neither of which can both push and touch the real repository (D42).**
+
+| | GitHub (public repos) | Gitea (private repos) |
+|---|---|---|
+| Where the branch goes | the repo's fork in a separate GitHub org that holds only forks | a branch in the repo itself |
+| Push identity (forge broker) | GitHub App with **Contents: write**, installed **only on the forks org**: it has no access to the real repo at all | Gitea bot, Write collaborator; branch protection on the default branch |
+| PR identity (dispatcher) | GitHub App with **Pull requests and Issues: write, Contents: read**, installed on the owner's account for allowlisted repos: it can open PRs, label and comment, but can't push | the same Gitea bot |
+| Main branch safe because | the push identity has no access to the real repo, and the PR identity can't push code | branch protection, plus the broker's ref check |
+
+- PRs are opened with `maintainer_can_modify: false`. GitHub refuses the default: the PR App can't grant edit rights on a fork it can't reach.
+- **CI on GitHub needs the owner's label.** An App installed on the repo counts as an insider, so the "approve all outside contributors" setting doesn't hold builder PRs (tested 2026-12-04). The fork-PR limits still apply: no secrets, read-only `GITHUB_TOKEN`.
+  - Each target repository's CI therefore skips bot-authored PRs unless the event is the `ci-approved` label added by the owner. The PR App adding that label itself is also skipped.
+  - The path denylist keeps the builder from changing the workflow that enforces this.
+  - The job guard:
+    ```yaml
+    on:
+      pull_request:
+        types: [opened, synchronize, reopened, labeled]
+    jobs:
+      test:
+        if: >-
+          github.event_name != 'pull_request' ||
+          github.event.pull_request.user.type != 'Bot' ||
+          (github.event.action == 'labeled' && github.event.label.name == 'ci-approved' &&
+           github.event.sender.login == '<owner>')
+    ```
+- `scripts/check-github-builder-forge.sh` checks the App split end to end against a scratch repository. Rerun it after any change to either App.
+- A fine-grained personal access token can't do this: GitHub documents "contribute to public repos where the user is not a member" as unsupported. A classic `public_repo` token could, but it can write to every public repository on GitHub. Both were rejected.
+
+**Approval (dispatcher).**
+- Polls every 2 minutes for open issues labelled `build-approved` in an allowlist of repositories.
+- The label must have been added by Jase, checked in the issue's timeline. On GitHub anyone can open an issue, but only Jase can start a build.
+- The issue names a design doc by path, matched against `docs/designs/*.md`, in its body as last edited by Jase. The dispatcher pins the default branch's head SHA at approval time.
+- **The issue text never reaches the agent.** The agent's input is the fixed prompt plus the design doc at the pinned SHA, which Jase merged.
+- Labels record state: `build-running`, `build-pr-open`, `build-failed`. One build runs at a time, and the queue order is the order labels were added.
+- Builds don't start between 02:45 and 04:45 UTC (the backup and Kopia window, §5.5).
+
+**Forge broker (D41's borrowed idea).** A git smart-HTTP proxy in front of both forges.
+- It holds the push identity's credentials (the GitHub App key, minting hour-long installation tokens; the Gitea bot token). Each build pod gets an HMAC token from the dispatcher with the repo, the branch `familiar/build-<issue>-<n>`, the build step and an expiry.
+- It refuses:
+  - any push from a step other than build;
+  - any ref other than that branch;
+  - deletes and force pushes;
+  - any repository other than that one.
+- It parses the ref-update commands in the receive-pack request before forwarding.
+- It could run as part of propose-change, or as its own binary next to it. Which one is still open.
+
+**Model access.** A new model-gate role `builder` on its own port, with its own key:
+- Models: `claude-sonnet-5-5` and `claude-haiku-5-5` (Claude Code uses Haiku for small background calls). Custom tools only; server tools stay refused, so web search and fetch can't run on Anthropic's side.
+- `allowed_betas`: what Claude Code sends, recorded from a test run.
+- Budget: **$5 an hour and $10 a day**. With one build at a time and a 1-hour `activeDeadlineSeconds`, that's about $5 a build.
+- Claude Code runs with `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and WebFetch and WebSearch are disallowed. All of that is backed by the network policy, which allows nothing else.
+
+**Install-not-publish, structurally.**
+- The build step has no route to any registry. Modules come only from the prefetched cache (`GOFLAGS=-mod=mod GOPROXY=off`), so publishing is impossible, not just disallowed.
+- **A design that needs a new dependency fails at build.** The agent says so in its output, and the dispatcher reports it on the issue. Jase adds the dependency and re-approves. A dependency-bump mode, where prefetch resolves the new version, comes later.
+- This also closes the exfiltration channel an open registry cache would leave: a module path such as `github.com/x/y/@v/<data>.info` would carry data out through the proxy.
+- Python waits:
+  - Prefetch would have to be wheels only (`--only-binary=:all:`) from a hashed lock file, because a source distribution can run `setup.py` while prefetch has registry access.
+  - An "open cache" mode (a read-only pull-through cache per ecosystem) is deferred until a build needs it.
+
+**Node and storage.**
+- The workspace is one PVC on the `local-nvme` StorageClass (NVMe, not Ceph), reused by every build and wiped by prefetch.
+- Each pod runs at PriorityClass `familiar-low`, sized 2 CPU / 4 GiB plus the Kata overhead. `familiar-build` gets its own ResourceQuota.
+- Jobs have `backoffLimit: 0` and a TTL after finishing.
+- Exit criterion 3 is read from Prometheus for each build window: evictions, and Ceph OSD apply and commit latency.
+
+**Trifecta.**
+- **Untrusted input:** the repository's dependencies and existing code.
+- **Private data:** the project source, for private repositories only.
+- **Channels out:**
+  - the model provider, through model-gate;
+  - a branch on a fork (GitHub) or on the home Gitea, which only Jase merges from;
+  - GitHub CI, which runs only after Jase's label.
+- No secret ever sits in a build pod, and every token is scoped to one build and one branch and expires.
+- **Residual risk:** the code sent to Anthropic, the same as Jase's own Claude Code sessions.
+
+**Still open:**
+- Which repository and design doc to use for the first run.
+- Whether the broker lives in propose-change.
+
 ### 9.2 Replicating agent-sandboxes on the cluster
 
 agent-sandboxes was built for workstations. What carries over, and how:
@@ -536,6 +642,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D39 | **The reader uses its own account on the feed archiver, not a folder of the owner's** (Jase, 2026-12-03). The archiver isolates accounts completely, so the key can't read or mark the owner's archive even if the runner has a bug. This supersedes the "one folder behind a broker" plan in §8, and with it the separate broker: the runner holds the dedicated account's key and sends read requests only. | 2026-12-03 |
 | D40 | **The owner's digest is delivered by ARGUS, a separate encrypting Matrix bot** (Jase, 2026-12-03). One Megolm-encrypted message per reader run to a room only the owner and ARGUS are in, so the all-rooms-encrypted rule holds (D21). Python on the Hermes image for its mautrix and python-olm (the Go tools are standard-library only, and Megolm isn't something to write by hand), crypto state on its own volume. It runs in `familiar-system`, never reads the room or accepts invites, and escapes all feed text, with mentions suppressed. Rejected: plaintext posts from a Go poster (simpler, but unencrypted messages in an encrypted room and stored in plaintext on the homeserver); the reader posting itself (it would give the runner that reads untrusted input a channel out); a daily summary (an exploited-in-the-wild claim would wait a day). Name: **ARGUS**, Advisory Reader, Gated, Unprivileged, Sandboxed | 2026-12-03 |
 | D41 | **Phase 4 builds its own small dispatcher; Agent Substrate is not adopted** (Jase, 2026-12-04, after S1). Substrate packs many idle, stateful agents and resumes them from snapshots; Phase 4 runs one batch build at a time from a fresh clone. Substrate needs a privileged node agent, PostgreSQL, an object store and GKE's node paths, and its egress rules match hostnames and ports only, so it wouldn't replace the registry proxy or the forge broker. Borrowed: the egress proxy swaps a placeholder `Authorization` header for the real token, so the builder never holds a credential. Revisit for agent-sandboxes v3+ once it has a documented non-GKE install. | 2026-12-04 |
+| D42 | **Public repositories stay on GitHub; the builder contributes from a fork, as an outside contributor** (Jase, 2026-12-04). Jase wants GitHub to stay where a community can form around the public projects, so moving them to Gitea (as D35 did for the app manifests) was rejected. Two GitHub Apps split the powers. One can push but is installed only on an org that holds the forks. The other can open PRs, label and comment, but can't push code. Neither can change the real repository's default branch, with no rulesets needed. Tested against a scratch repository: every refusal held, and the cross-fork PR needs `maintainer_can_modify: false`. CI on builder PRs runs only after the owner's `ci-approved` label, because GitHub counts an installed App as an insider and won't ask for approval. Rejected: a fine-grained token, which GitHub doesn't support for contributing to repos the account isn't a member of, and a classic `public_repo` token, which can write to any public repository. Private repositories use Gitea. | 2026-12-04 |
 
 ## 12. Open questions
 

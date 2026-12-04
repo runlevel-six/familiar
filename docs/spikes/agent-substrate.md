@@ -26,7 +26,7 @@ The API server, controller, router, IdP and pod-certificate controller declare n
 - `gvisor`: `runsc`.
 - `microvm`: "Kata Containers on Cloud Hypervisor", which needs `/dev/kvm`, exposed as the `ate.dev/kvm` device resource.
 
-The `microvm` class matches the Phase 0 runtime choice (DESIGN §5.3). It runs Kata inside its own worker pods, not through our `kata` RuntimeClass, so it would bring a second Kata install. Plain containers aren't supported.
+The `microvm` class uses the same family as the Phase 0 runtime choice (DESIGN §5.3), but not the same setup: ours is Kata on QEMU (`kata-qemu-runtime-rs`), and Substrate runs Kata on Cloud Hypervisor inside its own worker pods, not through our `kata` RuntimeClass. That would be a second Kata install. Plain containers aren't supported.
 
 ### How egress and secret injection are enforced
 - **Egress:** in each sandbox, nftables sends all TCP except DNS to `atunnel`. atunnel opens an mTLS CONNECT tunnel to the egress gateway (Envoy), which applies the actor's `EgressPolicy`.
