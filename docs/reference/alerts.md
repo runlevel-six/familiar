@@ -45,7 +45,7 @@ audit lines.
 | Alert | Severity | When |
 |---|---|---|
 | `LogKeeperStale` | warning | No pod list for 5 minutes, or not scraped, for 10 minutes |
-| `LogKeeperNotFollowing` | warning | Fewer than 7 containers (six tool servers and model-gate) followed for 15 minutes |
+| `LogKeeperNotFollowing` | warning | Fewer than 9 containers (six tool servers, model-gate, forge-broker and the dispatcher) followed for 15 minutes |
 | `LogKeeperErrors` | warning | A poll, stream or write failed in the last 30 minutes |
 | `LogKeeperArchiveFilling` | warning | The archive volume has been over 80% full for an hour |
 
@@ -60,6 +60,24 @@ and [`deploy/familiar/argus/argus.yaml`](../../deploy/familiar/argus/argus.yaml)
 | `FeedReaderJobFailed` | info | A reader run failed; the next one retries from the same position |
 | `ArgusStale` | warning | ARGUS hasn't checked the digest in 20 minutes, isn't scraped, or isn't connected to Matrix: the owner's digest isn't being delivered |
 | `ArgusErrors` | warning | ARGUS failed to read the digest or to post in the last 30 minutes; it retries from the same position |
+
+## builder
+
+In [`deploy/familiar/51-dispatcher.yaml`](../../deploy/familiar/51-dispatcher.yaml).
+
+Two existing alerts already cover parts of Phase 4:
+- policy drops from the build pods raise `GideonEgressDenied`, which matches any `familiar-*` namespace;
+- the builder's spend and refusals are model-gate's alerts, `role="builder"`.
+
+| Alert | Severity | When |
+|---|---|---|
+| `ForgeBrokerDown` | warning | forge-broker hasn't been scraped for 10 minutes: builds can't clone or push |
+| `ForgeBrokerRefused` | warning | The broker refused a git request from a build in the last 15 minutes: a build pod asked for another repository, another branch, or a push from the wrong step. The build scripts never do this; the agent might. The audit line in log-keeper's archive says what and why |
+| `ForgeBrokerSigningFailed` | info | A build's commits couldn't be recreated for signing; its PR carries unsigned commits (squash-merge with the bypass, D45) |
+| `DispatcherDown` | warning | The dispatcher hasn't been scraped for 10 minutes: approved issues won't start |
+| `DispatcherStale` | warning | No poll has finished without an error for 15 minutes |
+| `DispatcherErrors` | info | More than 3 failed polls in 30 minutes (GitHub or the API server) |
+| `BuilderBuildFailed` | info | A build or revision failed; the reason is in a comment on its issue or PR |
 
 ## Beside the scanner (applied by the site)
 

@@ -164,14 +164,15 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "log-keeper hasn't listed pods in 5 minutes (or isn't being scraped): audit lines from a rollout now would be lost"
-        # Every tool server and model-gate should be followed; fewer means a
-        # stream keeps failing.
+        # Every tool server, model-gate, forge-broker and the dispatcher should
+        # be followed (build pods come and go on top); fewer means a stream
+        # keeps failing.
         - alert: LogKeeperNotFollowing
-          expr: log_keeper_followed_containers < 7
+          expr: log_keeper_followed_containers < 9
           for: 15m
           labels: {severity: warning}
           annotations:
-            summary: "log-keeper is following {{ $value }} containers, expected 7 (six tool servers and model-gate): see its log"
+            summary: "log-keeper is following {{ $value }} containers, expected at least 9 (six tool servers, model-gate, forge-broker, dispatcher): see its log"
         - alert: LogKeeperErrors
           expr: increase(log_keeper_errors_total[30m]) > 0
           labels: {severity: warning}

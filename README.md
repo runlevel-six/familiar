@@ -47,14 +47,22 @@ feeds are read by a stateless runner whose model may only answer in fixed
 fields; GIDEON sees those fields, never the feeds' text, and the owner gets the
 prose in a separate encrypted room. A containment drill of eight hostile feed
 items got two words to GIDEON, which called them bait; that path is now closed.
-Later phases, in order of risk, are in the [design document](docs/DESIGN.md): a
-builder that implements designs in sandboxed jobs, then design and coding work
-on a separate model role with its own budget, and a research assistant.
+**Phase 4, a builder that implements design docs in sandboxed jobs, met its
+exit criteria on 2026-12-04 ([retro](docs/explanation/phase-4-retro.md)).**
+- **The pipeline:** an issue the owner approves becomes three Kata Jobs: prefetch, build (Claude Code with no internet, through model-gate) and verify. The result is a pull request from a fork.
+- **Credentials:** none in the build pods. A broker holds a GitHub App that can push only to the fork, and signs the agent's commits through GitHub's API; a second App opens the PR and can't push at all.
+- **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
+- **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
+
+Later phases, in order of risk, are in the [design document](docs/DESIGN.md):
+design and coding work on a separate model role with its own budget, then a
+research assistant.
 familiar grows by adding separate agents with their own narrow access, never by
 widening one.
 
-Images are published to `ghcr.io/runlevel-six/model-gate` and
-`ghcr.io/runlevel-six/familiar-tools` for amd64 and arm64; the Go
+Images are published to `ghcr.io/runlevel-six/model-gate`,
+`ghcr.io/runlevel-six/familiar-tools` and `ghcr.io/runlevel-six/familiar-builder`
+(one tag per Go version) for amd64 and arm64; the Go
 reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.Dockerfile).
 
 ## What's in it
@@ -149,9 +157,9 @@ reader.
 | | |
 |---|---|
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
-| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) |
-| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
-| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Phase 3 retro](docs/explanation/phase-3-retro.md) · [Design document](docs/DESIGN.md) |
+| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) · [Add a repo to the builder](docs/how-to/add-a-repo-to-the-builder.md) |
+| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [dispatcher](docs/reference/dispatcher.md) · [forge-broker](docs/reference/forge-broker.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
+| Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Phase 3 retro](docs/explanation/phase-3-retro.md) · [Phase 4 retro](docs/explanation/phase-4-retro.md) · [S1: Agent Substrate](docs/spikes/agent-substrate.md) · [Design document](docs/DESIGN.md) |
 
 ## Development
 

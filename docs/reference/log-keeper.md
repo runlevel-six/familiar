@@ -11,7 +11,12 @@ unchanged, to a file on its own volume. Source:
 ## What it keeps
 
 By default: every container in `familiar-tools` and `familiar-host` (the six
-tool servers) and model-gate in `familiar-system`.
+tool servers) and model-gate in `familiar-system`. The deployed config adds:
+- forge-broker's and the dispatcher's audit lines;
+- every container in `familiar-build`, so the build Jobs' output outlives their one-day TTL.
+
+Init containers are kept too, such as the verify step's secret scan. A
+namespace may be listed more than once, with a different selector each time.
 
 ```
 /archive/<namespace>/<YYYY-MM-DD>/<pod>_<container>.log
@@ -37,7 +42,7 @@ firing.
 
 | Variable | Default | |
 |---|---|---|
-| `TARGETS` | `familiar-tools,familiar-host,familiar-system:app.kubernetes.io/name=model-gate` | Namespaces to keep, each with an optional label selector after `:` |
+| `TARGETS` | `familiar-tools,familiar-host,familiar-system:app.kubernetes.io/name=model-gate` | Namespaces to keep, each with an optional equality label selector after `:`. The deployment also lists forge-broker, the dispatcher and `familiar-build` |
 | `ARCHIVE` | `/archive` | Where the files go |
 | `RETAIN_DAYS` | `400` | Day directories older than this are deleted (checked hourly) |
 | `POLL` | `15` | Seconds between pod lists |
@@ -46,8 +51,8 @@ firing.
 
 ## Access
 
-Its ServiceAccount has `get` and `list` on `pods` and `pods/log` in the three
-namespaces, and nothing else. RBAC can't limit `pods/log` to some pods, so in
+Its ServiceAccount has `get` and `list` on `pods` and `pods/log` in the four
+namespaces (`familiar-build` since Phase 4), and nothing else. RBAC can't limit `pods/log` to some pods, so in
 `familiar-system` the model-gate selector is enforced by the code. Its network
 policy allows the API server and Prometheus's scrape only.
 
