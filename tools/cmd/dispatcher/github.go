@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -182,8 +184,11 @@ func (g *github) comment(ctx context.Context, repo string, n int, body string) e
 }
 
 type comparison struct {
-	Status  string `json:"status"` // ahead, behind, diverged, identical
-	AheadBy int    `json:"ahead_by"`
+	Status    string `json:"status"` // ahead, behind, diverged, identical
+	AheadBy   int    `json:"ahead_by"`
+	MergeBase struct {
+		SHA string `json:"sha"`
+	} `json:"merge_base_commit"`
 	Commits []struct {
 		SHA    string `json:"sha"`
 		Commit struct {
@@ -229,8 +234,10 @@ func (g *github) forkMissesWorkflows(ctx context.Context, upstream, forkOwner, b
 }
 
 type pull struct {
-	Number int `json:"number"`
-	Head   struct {
+	Number    int    `json:"number"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	Head      struct {
 		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
 		Repo *struct {
@@ -270,6 +277,7 @@ func (g *github) builderPRs(ctx context.Context, upstream, forkOwner string) ([]
 }
 
 type checkRun struct {
+	ID         int64  `json:"id"` // for GitHub Actions, also the job's ID
 	Name       string `json:"name"`
 	Status     string `json:"status"`     // queued, in_progress, completed
 	Conclusion string `json:"conclusion"` // success, failure, skipped, ...
@@ -307,3 +315,139 @@ func (g *github) defaultBranch(ctx context.Context, repo string) (string, error)
 	err := g.do(ctx, http.MethodGet, "/repos/"+repo, nil, &r)
 	return r.DefaultBranch, err
 }
+
+// note is one piece of text the owner wrote on a PR: a comment, a review, or
+// an inline review comment.
+type note struct {
+	Kind string // "comment", "review", "inline"
+	At   string // RFC 3339, from GitHub
+	Body string
+	Path string // inline: the file
+	Line int    // inline: the line, when GitHub has one
+	// State is a review's verdict (CHANGES_REQUESTED, COMMENTED, APPROVED).
+	State string
+}
+
+type ghUser struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
+// prNotes returns what the owner wrote on PR n after since (RFC 3339; "" for
+// all), oldest first, and the time of the builder's own last "fix build
+// pushed" comment, which marks where the previous revision's feedback ended.
+func (g *github) prNotes(ctx context.Context, repo string, n int, owner, since string) ([]note, error) {
+	var out []note
+	var comments []struct {
+		User      ghUser `json:"user"`
+		Body      string `json:"body"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", repo, n), nil, &comments); err != nil {
+		return nil, err
+	}
+	for _, c := range comments {
+		if strings.EqualFold(c.User.Login, owner) && c.CreatedAt > since {
+			out = append(out, note{Kind: "comment", At: c.CreatedAt, Body: c.Body})
+		}
+	}
+	var reviews []struct {
+		User        ghUser `json:"user"`
+		Body        string `json:"body"`
+		State       string `json:"state"`
+		SubmittedAt string `json:"submitted_at"`
+	}
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d/reviews?per_page=100", repo, n), nil, &reviews); err != nil {
+		return nil, err
+	}
+	for _, r := range reviews {
+		if strings.EqualFold(r.User.Login, owner) && r.SubmittedAt > since && strings.TrimSpace(r.Body) != "" {
+			out = append(out, note{Kind: "review", At: r.SubmittedAt, Body: r.Body, State: r.State})
+		}
+	}
+	var inline []struct {
+		User      ghUser `json:"user"`
+		Body      string `json:"body"`
+		Path      string `json:"path"`
+		Line      int    `json:"line"`
+		Original  int    `json:"original_line"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100", repo, n), nil, &inline); err != nil {
+		return nil, err
+	}
+	for _, c := range inline {
+		if strings.EqualFold(c.User.Login, owner) && c.CreatedAt > since {
+			line := c.Line
+			if line == 0 {
+				line = c.Original
+			}
+			out = append(out, note{Kind: "inline", At: c.CreatedAt, Body: c.Body, Path: c.Path, Line: line})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b note) int { return strings.Compare(a.At, b.At) })
+	return out, nil
+}
+
+// lastFixPushed returns when the builder last commented that a fix build
+// pushed to PR n, or "".
+func (g *github) lastFixPushed(ctx context.Context, repo string, n int) (string, error) {
+	var comments []struct {
+		User      ghUser `json:"user"`
+		Body      string `json:"body"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := g.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/comments?per_page=100", repo, n), nil, &comments); err != nil {
+		return "", err
+	}
+	last := ""
+	for _, c := range comments {
+		if c.User.Type == "Bot" && strings.HasPrefix(c.Body, fixPushedMarker) && c.CreatedAt > last {
+			last = c.CreatedAt
+		}
+	}
+	return last, nil
+}
+
+// jobLogTail returns the last lines of a GitHub Actions job's log, with the
+// timestamps and terminal escapes removed. The log is served by a redirect
+// to GitHub's blob storage (productionresultssa*.blob.core.windows.net);
+// Go's client drops the Authorization header on that cross-host hop.
+func (g *github) jobLogTail(ctx context.Context, repo string, job int64, lines int) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/repos/%s/actions/jobs/%d/logs", strings.TrimRight(g.api, "/"), repo, job), nil)
+	if err != nil {
+		return "", err
+	}
+	tok, err := g.tokens.InstallationToken(ctx, g.account)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := g.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("job log: HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return "", err
+	}
+	all := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if len(all) > lines {
+		all = all[len(all)-lines:]
+	}
+	for i, l := range all {
+		l = ansiRe.ReplaceAllString(l, "")
+		l = logTimeRe.ReplaceAllString(l, "")
+		all[i] = strings.TrimRight(l, "\r")
+	}
+	return strings.Join(all, "\n"), nil
+}
+
+var (
+	ansiRe    = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	logTimeRe = regexp.MustCompile(`^\x{FEFF}?[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?`)
+)
