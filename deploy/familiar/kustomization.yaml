@@ -12,6 +12,7 @@ resources:
   - 20-tool-servers.yaml
   - 21-host-read.yaml
   - 30-feed-reader.yaml
+  - 40-forge-broker.yaml
   - log-keeper
   - hermes
   - argus

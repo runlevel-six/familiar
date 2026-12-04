@@ -36,7 +36,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: forge-broker
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:PLACEHOLDER # set when the tools image with forge-broker is pushed
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:46c5439aaf8e6b4157b4d777fd754731e8af903ba3d5165be55a5fd9a2bd0b27 # 0.22.0-6fe8305
           command: ["/forge-broker"]
           env:
             - {name: LISTEN, value: ":8090"}
