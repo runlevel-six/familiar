@@ -130,6 +130,8 @@ func (d *dispatcher) stepFailed(ctx context.Context, b build, step string, j job
 		return d.fail(ctx, b, "The builder stopped and explained why in FAMILIAR-BLOCKED.md (a new dependency, or something unclear in the design). See "+logs+".")
 	case step == buildtoken.StepBuild && code == 5:
 		return d.fail(ctx, b, "The secret scan before the push found something, so nothing was pushed. See "+logs+".")
+	case step == buildtoken.StepBuild && code == 6:
+		return d.fail(ctx, b, "The agent stopped with an error before committing anything (the model API refused or failed, for example). The last line of its output is in "+logs+".")
 	case step == buildtoken.StepBuild && code == 4:
 		return d.fail(ctx, b, "The builder made no commits. See "+logs+".")
 	case reason == "DeadlineExceeded":
