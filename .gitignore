@@ -3,3 +3,15 @@
 # Private: real deployment overlay, site runbooks, inventory, incidents,
 # denylist. Its own git repo, never pushed (see local/README.md).
 /local/
+
+# Local `go build ./cmd/<name>` output in tools/
+/tools/ceph-health
+/tools/cert-probe
+/tools/cluster-read
+/tools/feed-reader
+/tools/govuln
+/tools/host-read
+/tools/metrics-query
+/tools/propose-change
+/tools/vuln-intel
+/tools/vuln-read
