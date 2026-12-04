@@ -80,12 +80,19 @@ written down:
 - **The builder's commits are unsigned.** The pod holds no key, on purpose, and stormkeep's ruleset requires signed commits. The owner squash-merges with the bypass, and GitHub signs the squash commit (D45).
 - **I made my own mistake along the way.** I opened stormkeep's CI-guard PR without running its checks, and its US-spelling check failed on "labelling". The builder runs those checks; I hadn't.
 
+## Done after the run
+
+- **Signed builder commits** (2026-12-04). forge-broker recreates the pushed
+  commits through GitHub's API, which signs them as `familiar-builder-push[bot]`.
+  Rehearsed on the sandbox fork. The first live build with it will show it in
+  a PR.
+- **CI results on builder PRs** (2026-12-04). The dispatcher labels its PRs
+  `ci-passed` or `ci-failed`, and comments which checks failed. No new
+  permission was needed: the PR App can read a public repository's check runs.
+- **Builder PRs close their issue** (`Closes #N`).
+
 ## Still open
 
-- **The dispatcher could report CI results on its PRs.** It needs the PR App
-  to have `Checks: read`.
-- **Signed builder commits:** the broker could recreate the agent's commits
-  through GitHub's API, which signs them.
 - **A `build-fix` loop:** feed a failed CI run back to the agent. Deciding
   what of the CI log it may see is a design question.
 - **An in-cluster Go module proxy,** in place of prefetch's access to

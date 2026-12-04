@@ -41,12 +41,17 @@ type Claims struct {
 	Branch   string `json:"branch"`   // the one branch Push may receive, without refs/heads/
 	Step     string `json:"step"`
 	Exp      int64  `json:"exp"` // Unix seconds
+	// Base is the commit the build started from. When set, forge-broker
+	// recreates the commits pushed on top of it through GitHub's API, which
+	// signs them (D45 follow-up).
+	Base string `json:"base,omitempty"`
 }
 
 var (
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	branchRe = regexp.MustCompile(`^familiar/build-[a-z0-9][a-z0-9-]{0,80}$`)
 	buildRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,80}$`)
+	oidRe    = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // Validate checks the claims' shape. Sign and Verify both call it.
@@ -66,6 +71,8 @@ func (c Claims) Validate() error {
 		return errors.New("step must be prefetch, build or verify")
 	case c.Exp <= 0:
 		return errors.New("exp missing")
+	case c.Base != "" && !oidRe.MatchString(c.Base):
+		return errors.New("base: not a commit SHA")
 	}
 	return nil
 }

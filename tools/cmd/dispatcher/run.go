@@ -24,6 +24,8 @@ const (
 	labelFailed   = "build-failed"
 	labelVerifyOK = "verify-passed"
 	labelVerifyNo = "verify-failed"
+	labelCIPassed = "ci-passed"
+	labelCIFailed = "ci-failed"
 )
 
 var steps = []string{buildtoken.StepPrefetch, buildtoken.StepBuild, buildtoken.StepVerify}
@@ -37,9 +39,99 @@ type dispatcher struct {
 	log  *slog.Logger
 }
 
-// tick does one round: advance the build in progress, or start the oldest
-// approved one. One build at a time (DESIGN §9.1a).
+// tick does one round: report CI on the builder's open PRs, then advance the
+// build in progress, or start the oldest approved one. One build at a time
+// (DESIGN §9.1a).
 func (d *dispatcher) tick(ctx context.Context) error {
+	d.reportCI(ctx)
+	return d.step(ctx)
+}
+
+// ciNoAccessLogged limits the "needs Checks: read" warning to one an hour.
+var ciNoAccessLogged time.Time
+
+// reportCI labels each open builder PR ci-passed or ci-failed once GitHub CI
+// has finished on its head commit, and on a failure comments which checks
+// failed. CI on builder PRs runs only after the owner's ci-approved label, so
+// a PR with no runs, or only skipped ones, is left alone. Public repositories'
+// check runs are readable with the PR App as it is; for a private one it
+// would need "Checks: read", and without it this logs once an hour and does
+// nothing else. Problems never stop the build loop.
+func (d *dispatcher) reportCI(ctx context.Context) {
+	for _, rc := range d.cfg.Repos {
+		prs, err := d.gh.builderPRs(ctx, rc.Upstream, rc.ForkOwner)
+		if err != nil {
+			d.log.Warn("listing builder PRs", "repo", rc.Upstream, "err", err.Error())
+			continue
+		}
+		for _, p := range prs {
+			runs, err := d.gh.checkRuns(ctx, rc.Upstream, p.Head.SHA)
+			if ae, ok := errors.AsType[*apiError](err); ok && (ae.Status == 403 || ae.Status == 404) {
+				if d.now().Sub(ciNoAccessLogged) > time.Hour {
+					d.log.Info("CI reporting is off for this repository: the PR App can't read its check runs (a private repository needs Checks: read)", "repo", rc.Upstream)
+					ciNoAccessLogged = d.now()
+				}
+				return
+			}
+			if err != nil {
+				d.log.Warn("reading check runs", "repo", rc.Upstream, "pr", p.Number, "err", err.Error())
+				continue
+			}
+			verdict, failed := ciVerdict(runs)
+			if verdict == "" || p.hasLabel(verdict) {
+				continue
+			}
+			other := map[string]string{labelCIPassed: labelCIFailed, labelCIFailed: labelCIPassed}[verdict]
+			d.gh.removeLabel(ctx, rc.Upstream, p.Number, other)
+			if err := d.gh.addLabels(ctx, rc.Upstream, p.Number, verdict); err != nil {
+				d.log.Warn("labelling CI result", "pr", p.Number, "err", err.Error())
+				continue
+			}
+			d.log.Info("ci result", "repo", rc.Upstream, "pr", p.Number, "result", verdict, "sha", p.Head.SHA)
+			if verdict == labelCIFailed {
+				var sb strings.Builder
+				fmt.Fprintf(&sb, "**familiar builder:** GitHub CI failed on %s:\n\n", p.Head.SHA[:12])
+				for _, r := range failed {
+					fmt.Fprintf(&sb, "- [%s](%s): %s\n", r.Name, r.HTMLURL, r.Conclusion)
+				}
+				sb.WriteString("\nThe PR's verify label shows what the build's own checks found. If they disagree, CI usually checks something verify can't do offline, such as building images or downloading files.\n")
+				if err := d.gh.comment(ctx, rc.Upstream, p.Number, sb.String()); err != nil {
+					d.log.Warn("commenting CI result", "pr", p.Number, "err", err.Error())
+				}
+			}
+		}
+	}
+}
+
+// ciVerdict returns ci-passed, ci-failed, or "" while CI hasn't run (no runs,
+// or all skipped: not approved yet) or is still running.
+func ciVerdict(runs []checkRun) (string, []checkRun) {
+	var failed []checkRun
+	ran := false
+	for _, r := range runs {
+		if r.Status != "completed" {
+			return "", nil
+		}
+		switch r.Conclusion {
+		case "skipped", "neutral":
+		case "success":
+			ran = true
+		default: // failure, timed_out, cancelled, action_required, stale
+			ran = true
+			failed = append(failed, r)
+		}
+	}
+	switch {
+	case !ran:
+		return "", nil
+	case len(failed) > 0:
+		return labelCIFailed, failed
+	}
+	return labelCIPassed, nil
+}
+
+// step advances the build in progress, or starts the oldest approved one.
+func (d *dispatcher) step(ctx context.Context) error {
 	jobs, err := d.kube.listJobs(ctx, lblBuild+","+lblFinished+"!=true")
 	if err != nil {
 		return fmt.Errorf("listing build jobs: %w", err)
@@ -276,7 +368,7 @@ func tokenSecret(b build, step string) string { return jobName(b.ID, step) + "-t
 func (d *dispatcher) startStep(ctx context.Context, b build, step string) error {
 	deadline := d.deadline(step)
 	tok, err := buildtoken.Sign(d.key, buildtoken.Claims{Build: b.ID, Forge: "github", Upstream: b.Upstream,
-		Push: b.push(), Branch: b.Branch, Step: step, Exp: d.now().Add(time.Duration(deadline+300) * time.Second).Unix()})
+		Push: b.push(), Branch: b.Branch, Step: step, Base: b.SHA, Exp: d.now().Add(time.Duration(deadline+300) * time.Second).Unix()})
 	if err != nil {
 		return err
 	}

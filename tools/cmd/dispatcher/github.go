@@ -228,6 +228,64 @@ func (g *github) forkMissesWorkflows(ctx context.Context, upstream, forkOwner, b
 	return false, nil
 }
 
+type pull struct {
+	Number int `json:"number"`
+	Head   struct {
+		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
+		Repo *struct {
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		} `json:"repo"`
+	} `json:"head"`
+	Labels []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+func (p pull) hasLabel(name string) bool {
+	for _, l := range p.Labels {
+		if l.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// builderPRs lists the open PRs the builder opened: from the fork, on a
+// familiar/build-* branch.
+func (g *github) builderPRs(ctx context.Context, upstream, forkOwner string) ([]pull, error) {
+	var all []pull
+	if err := g.do(ctx, http.MethodGet, "/repos/"+upstream+"/pulls?state=open&per_page=50", nil, &all); err != nil {
+		return nil, err
+	}
+	var out []pull
+	for _, p := range all {
+		if p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.Owner.Login, forkOwner) && strings.HasPrefix(p.Head.Ref, "familiar/build-") {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+type checkRun struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`     // queued, in_progress, completed
+	Conclusion string `json:"conclusion"` // success, failure, skipped, ...
+	HTMLURL    string `json:"html_url"`
+}
+
+// checkRuns works for public repositories with the PR App's token as it is
+// (tested 2026-12-04); a private one would need "Checks: read".
+func (g *github) checkRuns(ctx context.Context, repo, sha string) ([]checkRun, error) {
+	var r struct {
+		CheckRuns []checkRun `json:"check_runs"`
+	}
+	err := g.do(ctx, http.MethodGet, "/repos/"+repo+"/commits/"+sha+"/check-runs?per_page=100", nil, &r)
+	return r.CheckRuns, err
+}
+
 func (g *github) openPR(ctx context.Context, upstream, base, head, title, body string) (int, string, error) {
 	var pr struct {
 		Number  int    `json:"number"`

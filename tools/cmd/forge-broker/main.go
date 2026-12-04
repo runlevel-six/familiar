@@ -51,6 +51,7 @@ type tokenSource interface {
 type broker struct {
 	key       []byte
 	githubURL string // https://github.com
+	githubAPI string // https://api.github.com, for signing (sign.go); empty: don't sign
 	push      tokenSource
 	http      *http.Client
 	log       *slog.Logger
@@ -200,6 +201,25 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(h, v)
 		}
 	}
+	// A build's push: hold the (small) response until its commits are
+	// recreated and signed, so the branch is final when git push returns.
+	if q.service == serviceReceive && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK && c.Base != "" && b.githubAPI != "" {
+		out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			refuse(http.StatusBadGateway, "reading the forge's reply")
+			return
+		}
+		n, err := b.signBranch(r.Context(), c)
+		if err != nil {
+			b.log.Warn("signing", "build", c.Build, "branch", c.Branch, "err", err.Error())
+		} else if n > 0 {
+			b.log.Info("signed", "build", c.Build, "branch", c.Branch, "commits", n)
+		}
+		w.WriteHeader(resp.StatusCode)
+		w.Write(out)
+		a.status, a.bytes, a.decision = resp.StatusCode, int64(len(out)), "forwarded"
+		return
+	}
 	w.WriteHeader(resp.StatusCode)
 	n, _ := io.Copy(w, resp.Body)
 	a.status, a.bytes, a.decision = resp.StatusCode, n, "forwarded"
@@ -332,6 +352,7 @@ func main() {
 	b := &broker{
 		key:       key,
 		githubURL: mcp.Env("GITHUB_URL", "https://github.com"),
+		githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
 		push:      &githubapp.App{ID: appID, Key: pk, API: mcp.Env("GITHUB_API", "https://api.github.com"), HTTP: &http.Client{Timeout: 30 * time.Second}},
 		http:      client,
 		log:       log,
