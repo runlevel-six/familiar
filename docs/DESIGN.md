@@ -481,11 +481,13 @@ If the scan passes, it opens the PR, linked to the issue and labelled with the v
 - It holds the push identity's credentials (the GitHub App key, minting hour-long installation tokens; the Gitea bot token). Each build pod gets an HMAC token from the dispatcher with the repo, the branch `familiar/build-<issue>-<n>`, the build step and an expiry.
 - It refuses:
   - any push from a step other than build;
-  - any ref other than that branch;
-  - deletes and force pushes;
-  - any repository other than that one.
+  - any ref other than that branch, tags included;
+  - deleting the branch, and more than one ref update per push;
+  - any repository other than the token's two.
+- A force push onto the build's own throwaway branch is allowed. It can't harm anything, and the agent may push more than once.
 - It parses the ref-update commands in the receive-pack request before forwarding.
-- It could run as part of propose-change, or as its own binary next to it. Which one is still open.
+- It reads the upstream repository anonymously, since GitHub targets are public. It uses the push App's installation token only for the fork.
+- It's its own binary, `tools/cmd/forge-broker`, in `familiar-system` (Jase, 2026-12-04), so the push App key and propose-change's Gitea token never share a process. Its tests drive real `git clone` and `git push` through it to `git http-backend`.
 
 **Model access.** A new model-gate role `builder` on its own port, with its own key:
 - Models: `claude-sonnet-5-5` and `claude-haiku-5-5` (Claude Code uses Haiku for small background calls). Custom tools only; server tools stay refused, so web search and fetch can't run on Anthropic's side.

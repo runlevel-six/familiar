@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# forge-broker (DESIGN §9.1a, D41, D42): the Phase 4 Jobs' only path to the
+# forges, as a git smart-HTTP proxy. Code in tools/cmd/forge-broker.
+#
+# Before applying, create its Secrets out of band (never in git):
+#   - build-token-key: the HMAC key the dispatcher signs per-build tokens with,
+#     at least 32 bytes. The dispatcher mounts the same Secret.
+#       head -c 48 /dev/urandom | base64 | tr -d '\n' > key && \
+#       kubectl -n familiar-system create secret generic build-token-key --from-file=key=key && shred -u key
+#   - forge-broker-github: the push App's private key (installed only on the
+#     forks org; never on the owner's account).
+#       kubectl -n familiar-system create secret generic forge-broker-github --from-file=key.pem=/path/to/push-app.pem
+# The site overlay sets GITHUB_PUSH_APP_ID.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: forge-broker, namespace: familiar-system}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-broker
+  namespace: familiar-system
+  labels: &fblabels {app.kubernetes.io/name: forge-broker, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: forge-broker}}
+  template:
+    metadata: {labels: *fblabels}
+    spec:
+      serviceAccountName: forge-broker
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: forge-broker
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:PLACEHOLDER # set when the tools image with forge-broker is pushed
+          command: ["/forge-broker"]
+          env:
+            - {name: LISTEN, value: ":8090"}
+            - {name: GITHUB_PUSH_APP_ID, value: "0"} # site overlay
+            - {name: BUILD_TOKEN_KEY_FILE, value: /secrets/build-token-key/key}
+            - {name: GITHUB_PUSH_APP_KEY_FILE, value: /secrets/github-push-app/key.pem}
+            - {name: MAX_PUSH_BYTES, value: "104857600"}
+          ports: [{name: git, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          # A push is buffered whole (up to MAX_PUSH_BYTES) so its ref updates
+          # can be checked before anything reaches the forge.
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: git}, periodSeconds: 15}
+          volumeMounts:
+            - {name: build-token-key, mountPath: /secrets/build-token-key, readOnly: true}
+            - {name: github-push-app, mountPath: /secrets/github-push-app, readOnly: true}
+      volumes:
+        - name: build-token-key
+          secret: {secretName: build-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: github-push-app
+          secret: {secretName: forge-broker-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: forge-broker, namespace: familiar-system}
+spec: {selector: {app.kubernetes.io/name: forge-broker}, ports: [{name: git, port: 8090, targetPort: git}]}
+---
+# Who may reach it: the Phase 4 Jobs in familiar-build (every step; the token
+# decides what each may do).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-broker-ingress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-broker}}
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [familiar-build]}
+            - {key: familiar/role, operator: In, values: [prefetch, builder, verify]}
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+# Where it may go: GitHub's git host and API, nothing else.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-broker-egress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-broker}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: github.com
+              - matchName: api.github.com
+    - toFQDNs:
+        - matchName: github.com
+        - matchName: api.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
