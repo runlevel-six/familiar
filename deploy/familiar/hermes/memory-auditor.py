@@ -6,7 +6,9 @@ volume (mounted read-only) and writes a normalised snapshot into a git repo on
 its own volume, which the agent can't reach, then commits if anything changed.
 Areas:
 
-  memories/  MEMORY.md, USER.md: what the agent remembers (expected to change)
+  memories/  MEMORY.md, USER.md: what the agent remembers (expected to change),
+             and pending/: memory writes staged for the owner's approval
+             (memory.write_approval), copied from pending/memory/*.json
   cron/      job definitions from cron/jobs.json, run state stripped
   config/    config.yaml, which the pod seeds from the ConfigMap at each start;
              any difference from the ConfigMap copy is drift
@@ -79,7 +81,11 @@ NOISY = (
 )
 # Recorded by another area. Only these exact files: anything else in memories/
 # or cron/ (a subdirectory, a script) is inventoried in files/.
-COVERED = ("config.yaml", "memories/*", "cron/jobs.json")
+# pending/memory/*.json: a memory write staged for approval. It is part of
+# the memory flow, not an unexpected file: before 2026-12-05 it was inventoried
+# in files/, so every approved memory change also fired the warning-level
+# ControlStateChanged alert. Other files under pending/ still land in files/.
+COVERED = ("config.yaml", "memories/*", "pending/memory/*.json", "cron/jobs.json")
 # cron/jobs.json: keep the definition, drop the run state the scheduler rewrites every tick.
 JOB_KEYS = ("id", "name", "prompt", "schedule", "schedule_display", "repeat", "model", "provider", "base_url",
             "script", "no_agent", "skills", "skill", "deliver", "enabled", "enabled_toolsets", "origin", "workdir",
@@ -170,6 +176,16 @@ def snapshot(out):
             text = read_text(os.path.join(mdir, name))
             if text is not None:
                 with open(os.path.join(out, "memories", name), "w") as f:
+                    f.write(text)
+    pdir = os.path.join(SRC, "pending", "memory")
+    if os.path.isdir(pdir) and not os.path.islink(pdir):
+        for name in sorted(os.listdir(pdir)):
+            if not fnmatch.fnmatchcase(name, "*.json"):
+                continue
+            text = read_text(os.path.join(pdir, name))
+            if text is not None:
+                os.makedirs(os.path.join(out, "memories", "pending"), exist_ok=True)
+                with open(os.path.join(out, "memories", "pending", name), "w") as f:
                     f.write(text)
     # cron/
     os.makedirs(os.path.join(out, "cron"))
