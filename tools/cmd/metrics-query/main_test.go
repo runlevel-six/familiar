@@ -136,7 +136,7 @@ func TestFamiliarHidden(t *testing.T) {
 			t.Errorf("%s: %s", name, q)
 		}
 	}
-	if q := templates["firing_alerts"].Build(params{}); !strings.Contains(q, "Gideon.*") || !strings.Contains(q, "ModelGate.*") {
+	if q := templates["firing_alerts"].Build(params{}); !strings.Contains(q, "Gideon.*") || !strings.Contains(q, "ModelGate.*") || !strings.Contains(q, "Jethro.*") || !strings.Contains(q, "RepoRead.*") {
 		t.Errorf("firing_alerts keeps familiar's alerts: %s", q)
 	}
 }
