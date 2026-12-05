@@ -588,7 +588,7 @@ Jase wants GIDEON to do the design and coding work he does today with Claude Cod
 
 **Prerequisites:** M2 and M4, and a budget for Opus sessions agreed before the role exists.
 
-### 9.4a Designer: proposed shape (draft 2026-12-04, for Jase's decisions)
+### 9.4a Designer: shape (decided 2026-12-05, D48)
 
 M2 and M4 are met, so this is the next phase. The designer is a separate agent (D33) that talks a design through with Jase and writes the design doc. Phase 4's builder then implements it. **It never starts a build:** `build-approved` and `build-fix` stay Jase's labels.
 
@@ -617,7 +617,7 @@ M2 and M4 are met, so this is the next phase. The designer is a separate agent (
 - **Private data:** the conversation, plus private repositories later.
 - **Channels out:** Matrix to Jase, and under (B), design PRs. **A design PR is public the moment it's opened**, so anything the designer writes in it is published, including details from the conversation. That's why (A) is the safer start.
 
-**Decisions for Jase:**
+**Decisions for Jase** (all four proposals taken 2026-12-05, D48; the name is still open):
 1. **The Opus budget.** Proposed: $5 an hour and $15 a day. At $4/$20 per million tokens, a long design conversation with prompt caching costs a few dollars.
 2. **Identity.** Proposed: its own Matrix account and name, so there's never doubt which agent, and which memory, you're talking to. The alternative is GIDEON's identity in a second room.
 3. **Write path.** Proposed: (A) first, then (B) once the designer has earned it.
@@ -711,6 +711,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 | D45 | **Builder PRs are squash-merged** (Jase, 2026-12-04). The agent's commits are unsigned, because no signing key may sit in the build pod, and most of the owner's repositories require signed commits. GitHub signs the squash commit itself, so the default branch stays fully signed, and the owner merges with the ruleset bypass. **Since 2026-12-04 the broker recreates them through GitHub's API, which signs them as the push App** (§9.1a). That leaves branch protection's signature rule satisfied without a bypass. | 2026-12-04 |
 | D46 | **The builder revises its PRs from the owner's comments and CI failures, and from nothing else** (Jase, 2026-12-04). On a public repository anyone can comment, so only text whose author is the owner (by GitHub login) reaches the agent, as trusted instructions, the same as the design doc. CI log tails are included because they're what failed, but test output can print anything, so they're fenced, marked untrusted, and limited to 50 lines per failed check. Rejected: CI failures only (safe, but the owner's review couldn't steer the fix); everyone's comments (an injection path from any visitor). | 2026-12-04 |
 | D47 | **Private repositories are deferred to a later phase** (Jase, 2026-12-04). D42's Gitea route and a private-fork route on GitHub were both weighed; neither is needed until there's a private-repo design to build. The broker keeps refusing Gitea tokens. | 2026-12-04 |
+| D48 | **The designer (M5) is a separate agent with its own Matrix account, an Opus budget of $5 an hour and $15 a day, and read access to all of the owner's public repositories; design docs arrive in chat first** (Jase, 2026-12-05). Shape as §9.4a. Its own account and name, so there's never doubt which agent, and which memory, is talking. It reads through `repo-read`, which has no credential and clones the public repositories listed in the site overlay; private ones wait for D47. Write path (A): the designer sends the doc in chat and the owner commits it. Design PRs (B) come later, once it has earned them, because a design PR is public the moment it opens. It never starts a build. Rejected: GIDEON's identity in a second room (personas and memories blur); (B) from the start; only the builder's repositories. | 2026-12-05 |
 
 ## 12. Open questions
 
