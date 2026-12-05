@@ -137,6 +137,10 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sha := f.heads[full]
+		if sha == "" {
+			http.Error(w, `{"message":"Git Repository is empty."}`, http.StatusConflict)
+			return
+		}
 		if r.Header.Get("If-None-Match") == `"`+sha+`"` {
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -326,6 +330,24 @@ func TestPrivateRepoWithoutAccessShowsError(t *testing.T) {
 	}
 	if _, err := call(t, st, "read_file", map[string]any{"repository": "samaritanark/narthex", "path": "docs/plan.md"}); err == nil || !strings.Contains(err.Error(), "hasn't synced") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestEmptyRepositoryIsNotAFailure(t *testing.T) {
+	f, st, m := setup(t)
+	f.mu.Lock()
+	f.public = append(f.public, repoMeta{FullName: "runlevel-six/empty"})
+	f.repos["runlevel-six/empty"] = repoMeta{FullName: "runlevel-six/empty", DefaultBranch: "main"}
+	f.mu.Unlock()
+	st.syncAll(context.Background())
+	r, ok := st.get("runlevel-six/empty")
+	if !ok || !strings.Contains(r.Err, "empty") {
+		t.Fatalf("got %+v", r)
+	}
+	var b strings.Builder
+	m.Write(&b)
+	if !strings.Contains(b.String(), "repo_read_repositories_failing 0") {
+		t.Errorf("empty repository counted as failing:\n%s", b.String())
 	}
 }
 

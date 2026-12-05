@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -215,6 +216,19 @@ func (s *store) syncOne(ctx context.Context, key string, publicOnly bool) error 
 		etag = prev.etag
 	}
 	sha, newETag, err := s.gh.headSHA(ctx, key, meta.DefaultBranch, etag)
+	var ae *apiError
+	if errors.As(err, &ae) && ae.Status == http.StatusConflict {
+		// GitHub answers 409 for a repository with no commits yet: listed,
+		// nothing to read, and not a failure.
+		s.mu.Lock()
+		if prev != nil && prev.dir != "" {
+			_ = os.RemoveAll(prev.dir)
+		}
+		s.repos[key] = &repoState{Name: meta.FullName, Private: meta.Private, Description: meta.Description,
+			Branch: meta.DefaultBranch, Synced: s.now(), Err: "empty repository: no commits yet"}
+		s.mu.Unlock()
+		return nil
+	}
 	if err != nil {
 		return fail(err)
 	}
