@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: Apache-2.0
+# repo-read (D48, §9.4a): the designer's read-only view of the owner's
+# repositories. Only the designer may call it.
+#
+# Not labelled familiar/kind: tool-server on purpose: that label lets the
+# watch officer reach a server (tool-servers-ingress, watch-officer-egress),
+# and GIDEON's GitHub reach stays as D30 set it. repo-read holds private code.
+#
+# Site values: the allowlist (ConfigMap below; the overlay replaces it) and
+# the read tokens, one key per resource owner, made outside git:
+#   kubectl -n familiar-tools create secret generic repo-read-github \
+#     --from-file=<owner>=<(printf %s "$TOKEN") ...
+# Fine-grained tokens, Contents: read and Metadata: read, selected
+# repositories only. Without the Secret, public repositories still work.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: repo-read-allowlist, namespace: familiar-tools}
+data:
+  # "owner <name>": every public, non-fork repository of that owner, now and
+  # later. "repo <owner>/<name>": one repository, public or private (private
+  # needs that owner's token). Placeholder: the site overlay replaces it.
+  allowlist: |
+    owner example-owner
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: repo-read
+  namespace: familiar-tools
+  labels: &rrlabels {app.kubernetes.io/name: repo-read, app.kubernetes.io/part-of: familiar, familiar/kind: designer-tool}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  template:
+    metadata: {labels: *rrlabels}
+    spec:
+      automountServiceAccountToken: false # no Kubernetes API at all
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: repo-read
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000 # set at build
+          command: ["/repo-read"]
+          env:
+            - {name: ALLOWLIST, value: /config/allowlist}
+            - {name: TOKENS_DIR, value: /secrets/github}
+            - {name: DATA_DIR, value: /data}
+            - {name: REFRESH, value: 5m}
+          ports: [{name: mcp, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: mcp}, periodSeconds: 15}
+          volumeMounts:
+            - {name: allowlist, mountPath: /config, readOnly: true}
+            - {name: tokens, mountPath: /secrets/github, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: allowlist
+          configMap: {name: repo-read-allowlist}
+        - name: tokens
+          secret: {secretName: repo-read-github, defaultMode: 0440, optional: true}
+        # Fetched again at every start; on the node's root disk.
+        - name: data
+          emptyDir: {sizeLimit: 4Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: repo-read, namespace: familiar-tools, labels: {app.kubernetes.io/name: repo-read}}
+spec: {selector: {app.kubernetes.io/name: repo-read}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
+---
+# Who may call it: the designer only (familiar/role: designer, D48), and
+# Prometheus for /metrics.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: repo-read-ingress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-agents
+            familiar/role: designer
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# Where it may go: GitHub's API, and codeload, where tarballs redirect.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: repo-read-egress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: api.github.com
+              - matchName: codeload.github.com
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: codeload.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: repo-read, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-tools]}
+  selector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  endpoints: [{port: mcp, path: /metrics, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: repo-read, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.repo-read
+      rules:
+        - alert: RepoReadDown
+          expr: absent(up{job="repo-read"} == 1)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "repo-read isn't being scraped: the designer can't read repositories"
+        # Fine-grained tokens expire; renew before they do (§9.4a).
+        - alert: RepoReadTokenExpiring
+          expr: repo_read_token_expiry_timestamp_seconds - time() < 14 * 86400
+          labels: {severity: warning}
+          annotations:
+            summary: "repo-read's {{ $labels.owner }} token expires in {{ $value | humanizeDuration }}: make a new one and replace its key in the repo-read-github Secret"
+        - alert: RepoReadSyncFailing
+          expr: repo_read_repositories_failing > 0
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $value }} repositories haven't refreshed for 30 minutes (an expired or revoked token shows as 401/404): kubectl -n familiar-tools logs deploy/repo-read | grep 'sync failed'"
+        - alert: RepoReadStale
+          expr: time() - repo_read_last_sync_timestamp_seconds > 3600
+          labels: {severity: warning}
+          annotations:
+            summary: "repo-read hasn't finished a refresh in an hour"
