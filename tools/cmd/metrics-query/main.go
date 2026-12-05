@@ -73,8 +73,12 @@ var (
 const (
 	hiddenNamespacePrefix = "familiar-"
 	notFamiliar           = `namespace!~"familiar-.*"`
-	familiarAlerts        = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*|Jethro.*|RepoRead.*`
-	operationalAlerts     = `HermesDown|HermesRestarting|HermesIdle|ModelGateDown|ModelGateDailyBudgetHigh|ModelGateBudgetExhausted|ModelGateUnpricedModel|` +
+	// Every alert family familiar ships (deploy/familiar), by name: several
+	// come from absent(), which leaves no namespace label to hide them by.
+	// TestEveryFamiliarAlertIsHidden keeps this list complete.
+	familiarAlerts = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*|Jethro.*|RepoRead.*|` +
+		`ForgeBroker.*|Dispatcher.*|Builder.*|LogKeeper.*|Argus.*|FeedReader.*`
+	operationalAlerts = `HermesDown|HermesRestarting|HermesIdle|ModelGateDown|ModelGateDailyBudgetHigh|ModelGateBudgetExhausted|ModelGateUnpricedModel|` +
 		`KubeQuotaAlmostFull|KubeQuotaFullyUsed|KubeQuotaExceeded|KubePodCrashLooping|KubePodNotReady|KubeContainerWaiting|` +
 		`KubeDeploymentReplicasMismatch|KubeDeploymentRolloutStuck|KubePersistentVolumeFillingUp|KubePersistentVolumeErrors|CPUThrottlingHigh`
 )
