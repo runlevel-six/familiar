@@ -16,11 +16,13 @@ under the restricted Pod Security Standard.
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
 | `30-feed-reader.yaml` | Phase 3's reader ([reference](feed-reader.md)): ServiceAccount, the empty `reader-advisories` and `reader-digest` ConfigMaps, its Role (get and patch on those two, by name), vuln-read's Role (get on `reader-advisories` only), the hourly CronJob in a Kata VM, its egress policy and alert rules |
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
+| `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `log-keeper/` | log-keeper in `familiar-system`: ServiceAccount, read-only Roles in the namespaces it keeps, archive PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `log-keeper.py` |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/` and `memory-auditor.py`, so a change rolls the pods |
 | `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment. A Kata annotation masks the guest VM's time clients (chrony, timesyncd): the guest keeps time from the host, and their NTP lookups were refused by the egress policy every ~20 minutes |
 | `hermes/memory-auditor.yaml` | memory-auditor: its PVC, Deployment, Service, network policy, ServiceMonitor and alert rules |
+| `hermes/jethro/` | [JETHRO](jethro.md), the designer: `deployment.yaml` (ServiceAccount, data PVC, Deployment, `designer-egress`, alert rules), `memory-auditor.yaml` (its auditor, PVC, Service, ServiceMonitor, alert rules), `config.yaml` and `SOUL.md` (ConfigMap `jethro-config`) |
 | `hermes/alerts.yaml` | Hermes liveness alerts, and `GideonEgressDenied` for refused egress from familiar |
 | `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start. The model catalog fetch, the plugins for toolsets GIDEON doesn't have and every messaging platform but Matrix are off, so Hermes doesn't try to reach the internet on its own |
 | `hermes/SOUL.md` | The agent's persona and rules |
@@ -43,11 +45,13 @@ The base holds placeholders for these; set them in your overlay
 | The feed archiver's Fever endpoint | `feed-reader` CronJob, `FEVER_URL` | `http://feeds.example.svc.cluster.local/fever/` |
 | The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |
 | ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
+| JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
+| What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
-`familiar-system` (one file per role: `watch-officer`, `reader`), `hermes-matrix` in
+`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`), `hermes-matrix` and `jethro-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`) and `argus-matrix` in `familiar-system` (key `access-token`); see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) and `repo-read-github` in `familiar-tools` (one read-only token per owner); see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
@@ -70,7 +74,9 @@ The author's are in the private overlay.
 | `familiar/managed: "true"` | On the four namespaces |
 | `familiar/role: watch-officer` | The Hermes pod; selects the watch officer's egress policy and its access to model-gate and the tool servers |
 | `familiar/role: feed-reader` | The reader's Job pods; selects its egress policy and its access to model-gate's `reader` port |
-| `familiar/kind: tool-server` | Tool server pods |
+| `familiar/role: designer` | JETHRO's pod; selects `designer-egress`, model-gate's `designer` port and repo-read's ingress |
+| `familiar/kind: tool-server` | Tool server pods the watch officer may reach |
+| `familiar/kind: designer-tool` | repo-read. Deliberately not `tool-server`, so the watch officer can't reach it |
 | `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health, vuln-read) |
 
 ## What each policy allows
@@ -87,16 +93,21 @@ Everything not listed is denied.
 | feed-reader | kube-dns, for model-gate's name and (from the overlay) the archiver's | 53 |
 | feed-reader | the feed archiver's pods (from the overlay) | container port |
 | ARGUS | the Matrix homeserver's HAProxy pods, and kube-dns for `ess-synapse.matrix` only | 8008, 53 |
+| JETHRO | model-gate | 8084 |
+| JETHRO | repo-read | 8080 |
+| JETHRO | the Matrix homeserver's HAProxy pods, and kube-dns for model-gate, repo-read and `ess-synapse.matrix` only | 8008, 53 |
+| repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
 | cluster-read, vuln-read, host-read, log-keeper, feed-reader, ARGUS | the Kubernetes API | 6443 |
 | metrics-query, ceph-health, vuln-read | Prometheus (never Alertmanager) | 9090 |
 | cert-probe | the ingress controller | 8443 (Service 443) |
 | Prometheus | model-gate metrics | 9090 |
-| Prometheus | memory-auditor metrics | 9100 |
+| Prometheus | memory-auditor metrics (both auditors) | 9100 |
+| Prometheus | repo-read metrics | 8080 |
 | Prometheus | log-keeper metrics | 9100 |
 | Prometheus | ARGUS metrics | 9100 |
 | Prometheus | host-read metrics (the RBD-to-claim mapping; never its MCP port) | 9100 |
-| memory-auditor | nothing | |
+| memory-auditor, JETHRO's memory-auditor | nothing | |
 
 Names are fully qualified (`*.svc.cluster.local`), and every pod under a strict-DNS
 policy sets `ndots: 1`; see [Network isolation](../explanation/network-isolation.md).
@@ -105,7 +116,7 @@ policy sets `ndots: 1`; see [Network isolation](../explanation/network-isolation
 
 | Namespace | Quota |
 |---|---|
-| `familiar-agents` | 1 CPU and 3 GiB requested, 4 GiB memory limit, 4 pods (Hermes, memory-auditor, the reader's Job and a spare), 3 PVCs, 10 GiB storage |
+| `familiar-agents` | 2 CPU and 5 GiB requested, 6 GiB memory limit, 7 pods (GIDEON and JETHRO, each with a memory-auditor, the reader's Job and spares), 5 PVCs, 16 GiB storage. Raised for JETHRO on 2026-12-05 |
 
 The other namespaces' quotas and the per-container defaults are in
 `01-priority-and-quotas.yaml`.

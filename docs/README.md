@@ -63,8 +63,10 @@ worth taking; these pages explain each one.
    [tool servers reference](reference/tool-servers.md),
    [memory-auditor reference](reference/memory-auditor.md),
    [log-keeper reference](reference/log-keeper.md),
-   [feed-reader reference](reference/feed-reader.md) and
-   [ARGUS reference](reference/argus.md).
+   [feed-reader reference](reference/feed-reader.md),
+   [ARGUS reference](reference/argus.md),
+   [JETHRO reference](reference/jethro.md) and
+   [repo-read reference](reference/repo-read.md).
 2. [Build and publish the images](how-to/build-and-publish-images.md).
 3. [Keep site details out of the repository](how-to/keep-site-details-private.md).
 4. [Design document](DESIGN.md): goals, threat model, the phased plan, and the
@@ -88,6 +90,9 @@ worth taking; these pages explain each one.
 | [log-keeper](reference/log-keeper.md) | Reference | What it keeps and where, settings, access, reading the archive, metrics |
 | [feed-reader](reference/feed-reader.md) | Reference | Phase 3's reader: a run, the answer schema and its checks, outputs, settings, access |
 | [ARGUS](reference/argus.md) | Reference | The digest bot: the message, encryption, settings, access, metrics |
+| [JETHRO](reference/jethro.md) | Reference | The designer: model, tools, config, SOUL, network, operating it |
+| [repo-read](reference/repo-read.md) | Reference | The designer's read-only view of repositories: allowlist, fetching, tools, tokens, access, metrics |
+| [Grant JETHRO a repository](how-to/grant-jethro-a-repository.md) | How-to | The allowlist, private repositories, making and replacing read tokens |
 | [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |
 | [Alerts](reference/alerts.md) | Reference | Every alert rule and what it means |
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |

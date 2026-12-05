@@ -54,9 +54,15 @@ exit criteria on 2026-12-04 ([retro](docs/explanation/phase-4-retro.md)).**
 - **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
 - **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
 
-Later phases, in order of risk, are in the [design document](docs/DESIGN.md):
-design and coding work on a separate model role with its own budget, then a
-research assistant.
+**Phase 5's designer, JETHRO, has been live since 2026-12-05 ([reference](docs/reference/jethro.md)).**
+It's a second agent that talks a design through with the owner and writes the
+design doc the builder implements.
+- **Model:** Opus, on its own model-gate role and budget.
+- **Reading code:** a read-only repository server (public and private repositories, by allowlist) that GIDEON can't reach.
+- **Writing:** none. Docs arrive in chat, and the owner commits them.
+
+Its exit criterion, one design taken from conversation to a merged build, is
+open. After that comes a research assistant ([design document](docs/DESIGN.md)).
 familiar grows by adding separate agents with their own narrow access, never by
 widening one.
 
@@ -157,8 +163,8 @@ reader.
 | | |
 |---|---|
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
-| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) · [Add a repo to the builder](docs/how-to/add-a-repo-to-the-builder.md) |
-| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [dispatcher](docs/reference/dispatcher.md) · [forge-broker](docs/reference/forge-broker.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) |
+| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) · [Add a repo to the builder](docs/how-to/add-a-repo-to-the-builder.md) · [Grant JETHRO a repository](docs/how-to/grant-jethro-a-repository.md) |
+| Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [dispatcher](docs/reference/dispatcher.md) · [forge-broker](docs/reference/forge-broker.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) · [JETHRO](docs/reference/jethro.md) · [repo-read](docs/reference/repo-read.md) |
 | Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Phase 3 retro](docs/explanation/phase-3-retro.md) · [Phase 4 retro](docs/explanation/phase-4-retro.md) · [S1: Agent Substrate](docs/spikes/agent-substrate.md) · [Design document](docs/DESIGN.md) |
 
 ## Development

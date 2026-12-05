@@ -7,6 +7,10 @@ for Prometheus scraping its metrics. Source:
 [`deploy/familiar/hermes/memory-auditor.py`](../../deploy/familiar/hermes/memory-auditor.py).
 How to use what it records: [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md).
 
+Two instances run the same script: `memory-auditor` on GIDEON's volume and
+`jethro-memory-auditor` on [JETHRO](jethro.md)'s, each with its own audit
+repository. Their metrics are told apart by `job`, and so are their alerts.
+
 ## Environment variables
 
 | Variable | Default | |
@@ -21,7 +25,7 @@ How to use what it records: [Review and restore GIDEON's memory](../how-to/revie
 
 | Area | Contents |
 |---|---|
-| `memories/` | Every file directly in `memories/` (`MEMORY.md`, `USER.md`) |
+| `memories/` | Every file directly in `memories/` (`MEMORY.md`, `USER.md`), and in `memories/pending/` every memory write staged for the owner's approval (`pending/memory/*.json`). Before 2026-12-05 these landed in `files/`, so each approved memory change also fired the warning-level `ControlStateChanged` alert |
 | `cron/jobs.json` | Job definitions, keeping only definition fields (id, name, prompt, schedule, model, provider, script, delivery, enabled toolsets, …) and dropping the run state the scheduler rewrites every tick, including `repeat.completed` (the run counter; `repeat.times` is kept) |
 | `config/` | `config.yaml` as it is on the volume, and `drift.txt` saying whether it matches the ConfigMap |
 | `files/inventory.tsv` | Path, size and SHA-256 of every other file; symlinks as their target |

@@ -188,3 +188,19 @@ against a fake upstream:
 A Claude Code upgrade that adds a beta shows up as `beta_not_allowed`.
 Recheck the list whenever the builder image's Claude Code version or the build
 script's `claude` flags change, recording with exactly those flags.
+
+## The designer role
+
+[JETHRO](jethro.md) (DESIGN §9.4a, D48) on port 8084. Only pods labelled
+`familiar/role: designer` in `familiar-agents` may reach it. It allows:
+
+- **Models:** Opus 5.5 for the conversation, and Haiku 5.5 for Hermes' side tasks.
+- **`max_tokens`:** 32,000, with clamping.
+- **Betas:** the watch officer's two, since both run Hermes v0.23.3.
+- **Budget:** $5 an hour and $15 a day, separate from GIDEON's, so a long design
+  session can never use up the watch officer's.
+- **Key:** its own API key, `designer` in `model-gate-keys`.
+
+A missing key file stops model-gate at start, taking every role down with it, so
+add the key to the Secret before applying a new role. The first conversation
+(9 repo-read calls, a long answer with line references) cost $0.34, mostly cache reads.
