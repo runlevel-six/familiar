@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+# JETHRO's memory-auditor (§9.4a): the same script as GIDEON's
+# (../memory-auditor.py, ../memory-auditor.yaml explains it), on JETHRO's
+# volume, with its own audit repository. Labelled familiar/role:
+# memory-auditor, so ../memory-auditor.yaml's ingress policy covers it (no
+# egress; Prometheus only). Its metrics carry job="jethro-memory-auditor",
+# which keeps them apart from GIDEON's alerts.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: jethro-memory-audit, namespace: familiar-agents}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jethro-memory-auditor
+  namespace: familiar-agents
+  labels: {app.kubernetes.io/name: jethro-memory-auditor}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: jethro-memory-auditor}}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jethro-memory-auditor
+        familiar/role: memory-auditor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: familiar-low
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: auditor
+          image: docker.io/nousresearch/hermes-agent@sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355 # v0.23.3
+          command: ["/opt/hermes/.venv/bin/python3", "/app/memory-auditor.py"]
+          env:
+            - {name: SRC, value: /hermes}
+            - {name: REPO, value: /audit/repo}
+            - {name: BASELINE_CONFIG, value: /baseline/config.yaml}
+            - {name: INTERVAL, value: "300"}
+            - {name: HOME, value: /tmp}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 30}
+          volumeMounts:
+            - {name: hermes-data, mountPath: /hermes, readOnly: true}
+            - {name: audit, mountPath: /audit}
+            - {name: app, mountPath: /app, readOnly: true}
+            - {name: baseline, mountPath: /baseline, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+      volumes:
+        - {name: hermes-data, persistentVolumeClaim: {claimName: jethro-data, readOnly: true}}
+        - {name: audit, persistentVolumeClaim: {claimName: jethro-memory-audit}}
+        - {name: app, configMap: {name: memory-auditor, defaultMode: 0444}}
+        - {name: baseline, configMap: {name: jethro-config, items: [{key: config.yaml, path: config.yaml}]}}
+        - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: jethro-memory-auditor, namespace: familiar-agents, labels: {app.kubernetes.io/name: jethro-memory-auditor}}
+spec:
+  selector: {app.kubernetes.io/name: jethro-memory-auditor}
+  ports: [{name: metrics, port: 9100, targetPort: metrics}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: jethro-memory-auditor, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-agents]}
+  selector: {matchLabels: {app.kubernetes.io/name: jethro-memory-auditor}}
+  endpoints: [{port: metrics, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: jethro-memory-auditor, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.jethro-memory-auditor
+      rules:
+        - alert: JethroControlStateChanged
+          expr: increase(memory_auditor_changes_total{job="jethro-memory-auditor",area=~"cron|config|files"}[15m]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "JETHRO's {{ $labels.area }} state changed (cron jobs, config drift or an unexpected file)"
+            description: "Review: kubectl -n familiar-agents exec deploy/jethro-memory-auditor -- git -C /audit/repo log -p -3"
+        - alert: JethroMemoryChanged
+          expr: increase(memory_auditor_changes_total{job="jethro-memory-auditor",area="memories"}[15m]) > 0
+          labels: {severity: info}
+          annotations:
+            summary: "JETHRO's memory changed"
+            description: "Review weekly: kubectl -n familiar-agents exec deploy/jethro-memory-auditor -- git -C /audit/repo log -p -- memories"

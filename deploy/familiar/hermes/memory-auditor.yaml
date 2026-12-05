@@ -115,14 +115,15 @@ spec:
       rules:
         # Warning reaches Jase through the laptop dead-man's switch (D17).
         - alert: GideonControlStateChanged
-          expr: increase(memory_auditor_changes_total{area=~"cron|config|files"}[15m]) > 0
+          expr: increase(memory_auditor_changes_total{job="memory-auditor",area=~"cron|config|files"}[15m]) > 0
           labels: {severity: warning}
           annotations:
             summary: "GIDEON's {{ $labels.area }} state changed (cron jobs, config drift or an unexpected file)"
             description: "Review: kubectl -n familiar-agents exec deploy/memory-auditor -- git -C /audit/repo log -p -3"
+        # GIDEON's auditor only (job): JETHRO's has its own alerts (jethro/).
         # Memory changes are expected; reviewed weekly (Phase 1 exit criteria).
         - alert: GideonMemoryChanged
-          expr: increase(memory_auditor_changes_total{area="memories"}[15m]) > 0
+          expr: increase(memory_auditor_changes_total{job="memory-auditor",area="memories"}[15m]) > 0
           labels: {severity: info}
           annotations:
             summary: "GIDEON's memory changed"
@@ -132,9 +133,9 @@ spec:
           for: 10m
           labels: {severity: warning}
           annotations:
-            summary: "memory-auditor hasn't completed a run in 15 minutes (or isn't being scraped)"
+            summary: "{{ $labels.job }} hasn't completed a run in 15 minutes (or isn't being scraped)"
         - alert: MemoryAuditorErrors
           expr: increase(memory_auditor_errors_total[30m]) > 0
           labels: {severity: warning}
           annotations:
-            summary: "memory-auditor runs are failing (see its log)"
+            summary: "{{ $labels.job }} runs are failing (see its log)"

@@ -73,7 +73,7 @@ var (
 const (
 	hiddenNamespacePrefix = "familiar-"
 	notFamiliar           = `namespace!~"familiar-.*"`
-	familiarAlerts        = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*`
+	familiarAlerts        = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*|Jethro.*|RepoRead.*`
 	operationalAlerts     = `HermesDown|HermesRestarting|HermesIdle|ModelGateDown|ModelGateDailyBudgetHigh|ModelGateBudgetExhausted|ModelGateUnpricedModel|` +
 		`KubeQuotaAlmostFull|KubeQuotaFullyUsed|KubeQuotaExceeded|KubePodCrashLooping|KubePodNotReady|KubeContainerWaiting|` +
 		`KubeDeploymentReplicasMismatch|KubeDeploymentRolloutStuck|KubePersistentVolumeFillingUp|KubePersistentVolumeErrors|CPUThrottlingHigh`
