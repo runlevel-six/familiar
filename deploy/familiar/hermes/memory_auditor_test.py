@@ -37,6 +37,8 @@ EXPECTED_QUIET = [
     ".gateway_state_1ykdjdzs.tmp", ".gateway_state__r3_zwgc.tmp", "..restart_pending_9k7hxstu.tmp",
     ".restart_pending.json", ".clean_shutdown", ".auto_prune_estimate.json", ".auto_prune_prompt.json",
     "cron/dispatch_held.json", "cron/.jobs_ab12cd34.tmp",
+    # A memory write staged for approval (JETHRO, 2026-12-05): recorded in memories/
+    "pending/memory/93a8e81d.json",
 ]
 
 # Files the agent could plant; every one must be inventoried.
@@ -45,6 +47,7 @@ PLANTED = [
     "channel_directory.json.d/x", "home/x.db", "home/x.lock", "home/x.pid", "notes.db", "state.dbx",
     "config.yaml.bak", ".env.example", "install_id2", "memories/sub/hidden.md", "cron/evil.sh",
     "cron/output.sh", "cron/.hb_x.sh", "cron/.hb_dir/x.tmp", "logsx/a.log", "platforms/other/keys.json", "SOUL.md", "scripts/alert-gate.py",
+    "pending/skill/x.json", "pending/memory/x.sh", "pending/memory/sub/x.json",
     # Near misses of the temp-file patterns: other lengths, extensions or places
     ".gateway_state_payload.tmp", ".gateway_state_12345678.sh", ".gateway_state_123456789.tmp",
     "home/.gateway_state_12345678.tmp", ".restart_pending.json.sh", "cron/.jobs_payload.tmp", "cron/x/dispatch_held.json",
@@ -95,6 +98,15 @@ class InventoryTest(unittest.TestCase):
         self.assertIn("sessions-link\tsymlink -> /etc/passwd", inv.values())
         self.assertIn("sessions/root\tsymlink -> /", inv.values())
         self.assertIn("dirlink\tsymlink -> /tmp", inv.values())
+
+    def test_pending_memory_is_recorded_as_memory(self):
+        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+            touch(src, "pending/memory/93a8e81d.json")
+            ma.SRC, ma.BASELINE = src, os.path.join(src, "config.yaml")
+            ma.snapshot(out)
+            self.assertTrue(os.path.isfile(os.path.join(out, "memories", "pending", "93a8e81d.json")))
+            with open(os.path.join(out, "files", "inventory.tsv")) as f:
+                self.assertNotIn("pending/memory", f.read())
 
     def test_secret_dirs_are_never_read(self):
         def setup(src):
