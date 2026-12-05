@@ -23,7 +23,10 @@ metadata: {name: quota, namespace: familiar-build}
 spec:
   # One step's pod at a time: 1 CPU / 2 Gi requested, 2 CPU / 4 Gi limit, plus
   # the Kata pod overhead (250m / 320Mi, counted by the RuntimeClass).
-  hard: {requests.cpu: "1500m", requests.memory: 2560Mi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "1", requests.storage: 50Gi}
+  # One workspace PVC of 50Gi; the limits sit just above it, since at exactly
+  # the limit KubeQuotaFullyUsed fires forever (it did from 2026-12-04 to 12-05).
+  # Nothing here can create a PVC (the dispatcher's Role: Jobs and Secrets).
+  hard: {requests.cpu: "1500m", requests.memory: 2560Mi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "2", requests.storage: 51Gi}
 ---
 apiVersion: v1
 kind: LimitRange
