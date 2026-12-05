@@ -47,6 +47,7 @@ feeds are read by a stateless runner whose model may only answer in fixed
 fields; GIDEON sees those fields, never the feeds' text, and the owner gets the
 prose in a separate encrypted room. A containment drill of eight hostile feed
 items got two words to GIDEON, which called them bait; that path is now closed.
+
 **Phase 4, a builder that implements design docs in sandboxed jobs, met its
 exit criteria on 2026-12-04 ([retro](docs/explanation/phase-4-retro.md)).**
 - **The pipeline:** an issue the owner approves becomes three Kata Jobs: prefetch, build (Claude Code with no internet, through model-gate) and verify. The result is a pull request from a fork.
@@ -63,6 +64,7 @@ design doc the builder implements.
 
 Its exit criterion, one design taken from conversation to a merged build, is
 open. After that comes a research assistant ([design document](docs/DESIGN.md)).
+
 familiar grows by adding separate agents with their own narrow access, never by
 widening one.
 
