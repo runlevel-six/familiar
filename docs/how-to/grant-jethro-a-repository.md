@@ -56,11 +56,14 @@ unset T
 kubectl -n familiar-tools rollout restart deploy/repo-read
 ```
 
-To change one key and keep the others, patch instead:
+To change one key and keep the others, patch instead. Use `stringData`, so the
+API server does the encoding: GNU `base64` wraps at 76 characters, which puts a
+newline inside the JSON and fails as "invalid JSON patch". Tokens contain only
+letters, digits and `_`, so they're safe inside a JSON string as they are.
 
 ```zsh
 kubectl -n familiar-tools patch secret repo-read-github --type merge \
-  --patch-file <(printf '{"data":{"<owner>":"%s"}}' "$(printf %s "$T" | base64)")
+  --patch-file <(printf '{"stringData":{"<owner>":"%s"}}' "$T")
 ```
 
 Revoke the old token on GitHub once the new one syncs.
