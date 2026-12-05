@@ -10,7 +10,7 @@ COPY internal ./internal
 COPY cmd ./cmd
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN go vet ./... && go test ./... && \
-    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher; do \
+    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher repo-read; do \
       CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/$c ./cmd/$c || exit 1; \
     done
 
@@ -19,6 +19,6 @@ COPY --from=build /out/ /
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/runlevel-six/familiar" \
       org.opencontainers.image.title="familiar-tools" \
-      org.opencontainers.image.description="MCP tool servers for familiar: cluster-read, metrics-query, ceph-health, cert-probe, host-read, vuln-read (read-only); propose-change (PRs to the app repo); vuln-intel (KEV/EPSS fetch); forge-broker (git proxy for Phase 4 builds); and dispatcher (runs Phase 4 builds)" \
+      org.opencontainers.image.description="MCP tool servers for familiar: cluster-read, metrics-query, ceph-health, cert-probe, host-read, vuln-read (read-only); propose-change (PRs to the app repo); vuln-intel (KEV/EPSS fetch); forge-broker (git proxy for Phase 4 builds); dispatcher (runs Phase 4 builds); and repo-read (the designer's read-only view of the owner's repositories)" \
       org.opencontainers.image.version="${VERSION}"
 USER 65532:65532
