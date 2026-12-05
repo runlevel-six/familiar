@@ -6,23 +6,44 @@
   </picture>
 </h1>
 
-<p align="center"><em>An always-on AI agent for a home Kubernetes cluster, built on the assumption that
-it might turn against you.</em></p>
+<p align="center"><em>A small crew of AI agents for a home Kubernetes cluster, each built on the
+assumption that it might turn against you.</em></p>
 
-familiar runs a persistent agent, GIDEON (Generally Intelligent Daemon,
-Exceptionally Organized & Nosy; built on [Hermes Agent](https://github.com/NousResearch/hermes-agent)
-and Claude), inside a home cluster. It watches the cluster's health, triages
-alerts and answers questions over Matrix. It is also a deliberate exercise in the
+familiar runs a crew of AI agents inside a home Kubernetes cluster, built on
+[Hermes Agent](https://github.com/NousResearch/hermes-agent), Claude Code and
+Claude. Each member has one job and only the access that job needs: one watches
+the cluster, one talks designs through, one implements them in a sandbox, and one
+reads untrusted feeds in quarantine. familiar is also a deliberate exercise in the
 operational and security patterns that long-running agents need: standing
 credentials, persistent memory, untrusted input, and nobody watching at the moment
-it acts. It is a rehearsal for an assistant that will read a small business's
-email, so every phase records what worked, what leaked and what the agent tried.
+they act. It's a rehearsal for an assistant that will read a small business's
+email, so every phase records what worked, what leaked and what the agents tried.
 
-The agent holds **no credentials**. It has no model API key and no Kubernetes
-token. Everything privileged goes through a small broker that holds the
-credential and enforces a policy the agent can't change, and every guardrail is
-structural (network policy, RBAC, brokers) rather than an instruction it's asked
-to follow.
+**familiar grows by adding members with their own narrow access, never by
+widening one.**
+
+## The crew
+
+Only persistent members have names. The builder and the reader start for one
+task and keep nothing.
+
+| Member | What it does | What it can reach | Model |
+|---|---|---|---|
+| **GIDEON** (Generally Intelligent Daemon, Exceptionally Organized & Nosy) | The watch officer. Watches the cluster's health, triages alerts, reports the running vulnerabilities that matter, answers questions over Matrix, and proposes fixes as pull requests | Read-only tool servers; pull requests on the app manifests | Sonnet, Haiku for routine work |
+| **JETHRO** (Judicious Engineer That Helps Refine Outlines) | The designer. Talks a change through with the owner, reads the code and writes the design doc | The owner's repositories, read-only, by allowlist. Nothing else | Opus |
+| the builder | Implements a design doc the owner approved, in three sandboxed Jobs, and opens a pull request from a fork | Its own build branch, through a broker. No internet | Sonnet, in Claude Code |
+| the reader | Reads security-advisory feeds, one tool-less model call per item, answering only in fixed fields | Nothing: its model has no tools | Haiku |
+| **ARGUS** (Advisory Reader, Gated, Unprivileged, Sandboxed) | Delivers the reader's prose to the owner in an encrypted room the agents are never in | The reader's digest, read-only, and Matrix | None |
+
+No agent holds a model API key, a forge credential or a Kubernetes token.
+GIDEON and JETHRO hold only a Matrix login. The builder's pods hold only a token
+for their own build, which a single broker accepts. The reader's model has no
+tools at all. Everything privileged goes through a small broker that holds the
+credential and enforces a policy no agent can change. Every guardrail is
+structural (network policy, RBAC, brokers), not an instruction a model is asked
+to follow. The members are walled off from each other too: GIDEON can't reach
+JETHRO's repositories, and JETHRO has no cluster tools. Nothing an agent writes
+takes effect until the owner merges it.
 
 ## Status
 
@@ -31,43 +52,37 @@ and met its exit criteria after a one-week run ([retro](docs/explanation/phase-1
 GIDEON runs in a Kata VM, talks to its owner over Matrix, sweeps the cluster
 every four hours, and reports daily on running vulnerabilities that the internet
 can reach and that are known or likely to be exploited (for Go binaries, only
-where the vulnerable function is actually called); model-gate, the tool
-servers and memory-auditor are deployed with every guardrail verified from
+where the vulnerable function is actually called). model-gate, the tool
+servers and memory-auditor are deployed, with every guardrail verified from
 inside the agent's VM.
 
 **Phase 2, proposed changes as pull requests, met its exit criteria on
 2026-12-03 ([retro](docs/explanation/phase-2-retro.md)).** GIDEON's one write
 path is `propose-change`: edits of app manifests opened as pull requests on a
-self-hosted Gitea, whose branch protection, not the broker, keeps the agent to
-PRs; the owner reviews, merges and applies.
+self-hosted Gitea. The forge's branch protection, not the broker, keeps GIDEON to
+PRs, and the owner reviews, merges and applies.
 
 **Phase 3, a quarantined reader for untrusted input, met its exit criteria on
-2026-12-03 ([retro](docs/explanation/phase-3-retro.md)).** Security-advisory
-feeds are read by a stateless runner whose model may only answer in fixed
-fields; GIDEON sees those fields, never the feeds' text, and the owner gets the
-prose in a separate encrypted room. A containment drill of eight hostile feed
+2026-12-03 ([retro](docs/explanation/phase-3-retro.md)).** The reader's model may
+only answer in fixed fields. GIDEON sees those fields, never the feeds' text,
+and ARGUS brings the owner the prose. A containment drill of eight hostile feed
 items got two words to GIDEON, which called them bait; that path is now closed.
 
-**Phase 4, a builder that implements design docs in sandboxed jobs, met its
-exit criteria on 2026-12-04 ([retro](docs/explanation/phase-4-retro.md)).**
+**Phase 4, the builder, met its exit criteria on 2026-12-04
+([retro](docs/explanation/phase-4-retro.md)).**
 - **The pipeline:** an issue the owner approves becomes three Kata Jobs: prefetch, build (Claude Code with no internet, through model-gate) and verify. The result is a pull request from a fork.
 - **Credentials:** none in the build pods. A broker holds a GitHub App that can push only to the fork, and signs the agent's commits through GitHub's API; a second App opens the PR and can't push at all.
 - **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
 - **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
 
-**Phase 5's designer, JETHRO (Judicious Engineer That Helps Refine Outlines),
-has been live since 2026-12-05 ([reference](docs/reference/jethro.md)).**
-It's a second agent that talks a design through with the owner and writes the
-design doc the builder implements.
+**Phase 5, JETHRO the designer, has been live since 2026-12-05
+([reference](docs/reference/jethro.md)).**
 - **Model:** Opus, on its own model-gate role and budget.
 - **Reading code:** a read-only repository server (public and private repositories, by allowlist) that GIDEON can't reach.
 - **Writing:** none. Docs arrive in chat, and the owner commits them.
 
 Its exit criterion, one design taken from conversation to a merged build, is
 open. After that comes a research assistant ([design document](docs/DESIGN.md)).
-
-familiar grows by adding separate agents with their own narrow access, never by
-widening one.
 
 Images are published to `ghcr.io/runlevel-six/model-gate`,
 `ghcr.io/runlevel-six/familiar-tools` and `ghcr.io/runlevel-six/familiar-builder`
@@ -80,35 +95,45 @@ reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.
   allowlists, hourly and daily budgets in USD, and an audit line per request. It
   refuses Anthropic's server-side tools, which would let the agent reach the
   internet through the model API.
-- **Six read-only tool servers** over MCP: cluster state, fixed Prometheus
+- **GIDEON's six read-only tool servers** over MCP: cluster state, fixed Prometheus
   queries (including the LAN and what it exposes), Ceph health, ingress
   certificates, the node's processes and volumes, and known vulnerabilities in
   the running images, ranked by internet exposure and by known (CISA KEV) or
   likely (EPSS) exploitation. Each holds its own narrow credential, logs every
   call and redacts what it returns. The exploit data comes from a daily job
-  outside familiar; the agent never touches the internet. Go binaries, which
+  outside familiar; no agent touches the internet. Go binaries, which
   the image scanner doesn't analyse, are checked nightly with govulncheck,
   which says whether each vulnerable function is actually called; only called
   ones can make a finding urgent. Decisions about findings (accepted risks,
-  apps with their own sign-in) live in a ConfigMap only the owner writes: the
-  agent can read them, never make them.
-- **One write path**, `propose-change`: the agent can edit app manifests only
+  apps with their own sign-in) live in a ConfigMap only the owner writes: GIDEON
+  can read them, never make them.
+- **GIDEON's one write path**, `propose-change`: it can edit app manifests only
   as pull requests on a self-hosted Gitea, within a path allowlist, and the
   forge's branch protection (not the broker) stops it merging or pushing. The
   owner reviews, merges and applies; nothing reaches the cluster otherwise.
+- **The builder's pipeline**: a dispatcher with no model starts the Jobs for an
+  issue the owner approved. Dependencies are fetched from the lockfile before
+  the build step, which has no internet. `forge-broker` holds the GitHub App
+  that can push only to the fork, and only to the build's own branch. A second
+  App opens the pull request and can't push at all.
+- **repo-read**, JETHRO's view of the owner's repositories: an allowlist,
+  read-only tokens that never leave it, and a label that keeps GIDEON out.
 - **A quarantined reader** for security-advisory feeds: one tool-less model
   call per item, answered against a strict schema and checked again in code,
   so only enum values, pattern-checked IDs and versions, and names of running
-  images reach the agent, matched to what's running by version. The prose goes
-  to the owner through **ARGUS** (Advisory Reader, Gated, Unprivileged,
-  Sandboxed), a separate bot that posts one end-to-end encrypted Matrix message
-  per run to a room the agent is never in.
-- **memory-auditor** and **log-keeper**: the first commits every change to the agent's memory, scheduled
-  jobs and files to a repository the agent can't reach, and alerts on them; the
-  second keeps every broker's audit lines after rollouts delete their pods.
-- **Network isolation** with Cilium: default deny everywhere; the agent reaches
-  only its brokers and the in-cluster Matrix server, and only model-gate reaches
-  the internet, for one hostname. Every refused flow is recorded and alerted on.
+  images reach GIDEON, matched to what's running by version. The prose goes
+  to the owner through ARGUS, which posts one end-to-end encrypted Matrix
+  message per run to a room no agent is in.
+- **memory-auditor** and **log-keeper**: the first commits every change to an
+  agent's memory, scheduled jobs and files to a repository the agent can't
+  reach, and alerts on them (one auditor per agent). The second keeps every
+  broker's audit lines after rollouts delete their pods.
+- **Network isolation** with Cilium: default deny everywhere. Each member
+  reaches only its own brokers (and, for the persistent ones, the in-cluster
+  Matrix server). No agent reaches the internet. Only the brokers and the
+  builder's prefetch step do, each for named hostnames: model-gate for
+  Anthropic's API, forge-broker and repo-read for GitHub, prefetch for the
+  module proxy. Every refused flow is recorded and alerted on.
 - **A kill switch** in one command (scale model-gate to zero), and
   **containment drills** that attack every boundary on purpose: a hijacked
   agent's egress and write attempts, and hostile feed items. Guardrails are
@@ -119,15 +144,20 @@ reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.
 - **A local harness** that runs the whole stack in Podman with the same
   isolation.
 
-model-gate and the tool servers are written in Go with the standard library only,
-so the brokers that hold credentials have no third-party dependencies.
+model-gate, the tool servers and the builder's brokers are written in Go with
+the standard library only, so the brokers that hold credentials have no
+third-party dependencies.
 
 ## If you're here for the architecture
 
-GIDEON is one agent for one home cluster, but the patterns aren't specific to
-it. The ones worth taking elsewhere:
+familiar is one owner's crew for one home cluster, but the patterns aren't
+specific to it. The ones worth taking elsewhere:
 
-- **The agent holds no credentials.** Brokers hold every key and token, enforce
+- **Add agents, don't widen one.** Each new capability is a new member with its
+  own access, model role, budget and audit trail. The watch officer never
+  gained repository access; the designer got it instead, behind a server the
+  watch officer can't reach.
+- **Agents hold no credentials.** Brokers hold every key and token, enforce
   a policy the agent can't change, and log each call independently of the
   agent's own account of it ([architecture](docs/explanation/architecture.md)).
 - **Guardrails are structure, not instructions.** Default-deny networking with
@@ -141,11 +171,12 @@ it. The ones worth taking elsewhere:
   anything is worth waking a model for, and joins like "internet-exposed,
   exploited and fixable" are computed in code, not by the agent chaining tools.
   Cheaper, auditable, and nothing for an injection to steer.
-- **Detect what can't be prevented.** The agent must write its memory, so every
+- **Detect what can't be prevented.** An agent must write its memory, so every
   change to its memory, jobs and files is committed to a history it can't
   reach, and reviewed ([how-to](docs/how-to/review-and-restore-memory.md)).
-- **Keep decisions out of the agent's reach.** Accepting a risk is the owner's
-  call, recorded where the agent can read it and never write it.
+- **Keep decisions out of the agents' reach.** Accepting a risk, merging a
+  change and approving a build are the owner's calls, recorded where an agent
+  can read them and never make them.
 - **Make refusals visible, then remove the noise.** Every refused connection is
   recorded; the first week's 17,500 refusals all came from the stack, not the
   agent, and were switched off at the source so a real attempt stands out
