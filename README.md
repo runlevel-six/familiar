@@ -55,7 +55,8 @@ exit criteria on 2026-12-04 ([retro](docs/explanation/phase-4-retro.md)).**
 - **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
 - **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
 
-**Phase 5's designer, JETHRO, has been live since 2026-12-05 ([reference](docs/reference/jethro.md)).**
+**Phase 5's designer, JETHRO (Judicious Engineer That Helps Refine Outlines),
+has been live since 2026-12-05 ([reference](docs/reference/jethro.md)).**
 It's a second agent that talks a design through with the owner and writes the
 design doc the builder implements.
 - **Model:** Opus, on its own model-gate role and budget.
