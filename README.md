@@ -54,7 +54,7 @@ every four hours, and reports daily on running vulnerabilities that the internet
 can reach and that are known or likely to be exploited (for Go binaries, only
 where the vulnerable function is actually called). model-gate, the tool
 servers and memory-auditor are deployed, with every guardrail verified from
-inside the agent's VM.
+inside GIDEON's VM.
 
 **Phase 2, proposed changes as pull requests, met its exit criteria on
 2026-12-03 ([retro](docs/explanation/phase-2-retro.md)).** GIDEON's one write
@@ -71,7 +71,7 @@ items got two words to GIDEON, which called them bait; that path is now closed.
 **Phase 4, the builder, met its exit criteria on 2026-12-04
 ([retro](docs/explanation/phase-4-retro.md)).**
 - **The pipeline:** an issue the owner approves becomes three Kata Jobs: prefetch, build (Claude Code with no internet, through model-gate) and verify. The result is a pull request from a fork.
-- **Credentials:** none in the build pods. A broker holds a GitHub App that can push only to the fork, and signs the agent's commits through GitHub's API; a second App opens the PR and can't push at all.
+- **Credentials:** no forge credential in the build pods, only a token for their own build. A broker holds a GitHub App that can push only to the fork, and signs the agent's commits through GitHub's API; a second App opens the PR and can't push at all.
 - **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
 - **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
 
@@ -93,7 +93,7 @@ reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.
 
 - **model-gate**, the only holder of the API keys: per-role model, tool and beta
   allowlists, hourly and daily budgets in USD, and an audit line per request. It
-  refuses Anthropic's server-side tools, which would let the agent reach the
+  refuses Anthropic's server-side tools, which would let an agent reach the
   internet through the model API.
 - **GIDEON's six read-only tool servers** over MCP: cluster state, fixed Prometheus
   queries (including the LAN and what it exposes), Ceph health, ingress
