@@ -598,7 +598,7 @@ M2 and M4 are met, so this is the next phase. The designer is a separate agent (
 
 What bring-up found:
 - **The watch officer's label would have leaked private code.** `familiar/kind: tool-server` is how GIDEON reaches tool servers, so repo-read uses `designer-tool` and admits only `familiar/role: designer`.
-- **Guardrail alerts named for the new pieces were visible to GIDEON.** `RepoReadDown` comes from `absent()`, so it has no namespace label. metrics-query now hides `Jethro.*` and `RepoRead.*` by name. `ForgeBrokerDown` and `DispatcherDown` have the same gap and are still visible to GIDEON.
+- **Guardrail alerts named for the new pieces were visible to GIDEON.** `RepoReadDown` comes from `absent()`, so it has no namespace label. The same gap had left `ForgeBrokerDown`, `DispatcherDown`, `LogKeeperStale` and `ArgusStale` visible since their phases. metrics-query now hides every familiar alert family by name, and a test fails if a new alert in `deploy/familiar` is neither hidden nor listed as operational.
 - **The tools image has no `git`,** so repo-read fetches commit tarballs through the API. Egress is `api.github.com` and `codeload.github.com`, not `github.com`.
 - **A MAS race:** a compatibility token issued in the same second as `register-user` created its session while MAS's device sync was already running. The device never reached Synapse, and the bot got "Token is not active". The fix was to end the session and issue a new token.
 - **Approved memory writes looked like unexpected files.** They pass through `pending/memory/`, which the auditor inventoried in `files/`, so each one also fired the warning-level `ControlStateChanged`. That included GIDEON's, three times on 2026-12-03. They're now recorded under `memories/`.

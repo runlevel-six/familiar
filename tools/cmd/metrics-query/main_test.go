@@ -5,6 +5,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -405,5 +408,42 @@ func TestContainerUsagePeak(t *testing.T) {
 		if !strings.Contains(q, want) {
 			t.Errorf("p95 not over the merged series, missing %q:\n%s", want, q)
 		}
+	}
+}
+
+// Every alert familiar's manifests define must be hidden from the agent by
+// name, or be one of the operational alerts it may see. absent()-based rules
+// carry no namespace label, so the name is the only thing that hides them
+// (ForgeBrokerDown and DispatcherDown were visible until 2026-12-05). Skipped
+// where the manifests aren't present (the image build copies tools/ only).
+func TestEveryFamiliarAlertIsHidden(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "deploy", "familiar")
+	if _, err := os.Stat(root); err != nil {
+		t.Skip("deploy/familiar not present")
+	}
+	hidden := regexp.MustCompile(`^(` + familiarAlerts + `)$`)
+	alertLine := regexp.MustCompile(`(?m)^\s*- alert:\s*(\S+)`)
+	n := 0
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(p) != ".yaml" {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, m := range alertLine.FindAllStringSubmatch(string(b), -1) {
+			n++
+			if name := m[1]; !hidden.MatchString(name) && !operationalAlert.MatchString(name) {
+				t.Errorf("%s: alert %s is neither hidden (familiarAlerts) nor operational", p, name)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 30 {
+		t.Fatalf("found only %d alerts under %s; is the pattern still right?", n, root)
 	}
 }
