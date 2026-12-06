@@ -89,8 +89,11 @@ spec:
             - {name: run, mountPath: /run}
             - {name: tmp, mountPath: /tmp}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          # The limit is the VM's memory. The request is only a reservation:
+          # 384Mi, not GIDEON's 512Mi, so a build pod still fits on a node
+          # whose memory is mostly reserved (2026-12-06). It used ~480Mi idle.
           resources:
-            requests: {cpu: 100m, memory: 512Mi}
+            requests: {cpu: 100m, memory: 384Mi}
             limits: {memory: 1Gi}
           startupProbe:
             exec: {command: ["sh", "-c", "hermes gateway status >/dev/null 2>&1"]}
