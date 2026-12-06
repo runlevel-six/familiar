@@ -26,8 +26,13 @@ Manifest: [`deploy/familiar/52-drafts.yaml`](../../deploy/familiar/52-drafts.yam
 | Web | 8081 | The ingress controller only. Authelia is in front, at a site host: two-factor, the owner only | Pages, raw download, Open PR |
 
 Every web request must carry `Remote-User` equal to `OWNER_USER`, or it gets
-403 and counts toward `DraftsWebDenied`. The paths Authelia bypasses on every
-host (icons, manifests) return 404 without being counted.
+403 and counts toward `DraftsWebDenied`. Two exceptions are answered before that
+check and not counted:
+- **`GET /healthz`** returns `ok`, for a dashboard's health probe. The author's
+  site lets only Scryglass's pod reach the web port, with a Cilium HTTP rule for
+  `GET /healthz` alone. Cilium's proxy drops anything else from it before
+  drafts sees it.
+- **The paths Authelia bypasses on every host** (icons, manifests) return 404.
 
 ## Tools
 
@@ -93,7 +98,7 @@ renderer's own appears.
 
 | Direction | Allowed |
 |---|---|
-| In | The designer on 8080; Traefik on 8081; Prometheus on 8080 |
+| In | The designer on 8080; Traefik on 8081; Prometheus on 8080; a site's dashboard probe on 8081, `GET /healthz` only (overlay) |
 | Out | forge-broker on 8090, repo-read on 8080, and `api.github.com` on 443, and DNS for those names only |
 
 ## Metrics and alerts
