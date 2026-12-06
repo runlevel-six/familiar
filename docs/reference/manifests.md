@@ -47,7 +47,7 @@ The base holds placeholders for these; set them in your overlay
 | The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |
 | ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
 | JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
-| The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org` |
+| The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host and its Authelia forwardAuth middleware | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress (host, `router.middlewares`) | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org`, `example_authelia@kubernetescrd` |
 | What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in

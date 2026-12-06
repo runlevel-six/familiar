@@ -23,7 +23,7 @@ Manifest: [`deploy/familiar/52-drafts.yaml`](../../deploy/familiar/52-drafts.yam
 | Side | Port | Who can reach it | What it does |
 |---|---|---|---|
 | MCP | 8080 | `familiar/role: designer` (and Prometheus, for `/metrics`) | `save_draft`, `list_drafts`, `read_draft` |
-| Web | 8081 | The ingress controller only. Authelia is in front, at a site host: two-factor, the owner only | Pages, raw download, Open PR |
+| Web | 8081 | The ingress controller only (Traefik's own provider, class `traefik`). Authelia is in front through a forwardAuth Middleware, at a site host: two-factor, the owner only | Pages, raw download, Open PR |
 
 Every web request must carry `Remote-User` equal to `OWNER_USER`, or it gets
 403 and counts toward `DraftsWebDenied`. Two exceptions are answered before that
