@@ -6,7 +6,39 @@
 // the two tools always agree. No other annotation is decoded.
 package ingressauth
 
-import "strings"
+import (
+	"os"
+	"strings"
+)
+
+// The site names the Traefik middlewares that require a login or limit client
+// addresses (comma-separated, as Ingresses reference them, for example
+// "traefik-authelia@kubernetescrd"). A middleware named in neither list
+// leaves the route's auth "unknown": a name alone proves nothing.
+var (
+	forwardAuthMiddlewares = names(os.Getenv("FORWARD_AUTH_MIDDLEWARES"))
+	allowlistMiddlewares   = names(os.Getenv("ALLOWLIST_MIDDLEWARES"))
+)
+
+func names(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+// anyIn reports whether a middlewares annotation names one of set.
+func anyIn(annotation string, set map[string]bool) bool {
+	for _, n := range strings.Split(annotation, ",") {
+		if set[strings.TrimSpace(n)] {
+			return true
+		}
+	}
+	return false
+}
 
 // Access holds the only annotations decoded: the ingress-nginx ones (which
 // Traefik's ingress-nginx provider reads) and Traefik's own. Decode an
@@ -37,6 +69,8 @@ func (a Access) Auth() string {
 		return ForwardAuth
 	case strings.EqualFold(strings.TrimSpace(a.NginxAuthType), "basic"):
 		return Basic
+	case anyIn(a.TraefikMiddlewares, forwardAuthMiddlewares):
+		return ForwardAuth
 	case a.TraefikMiddlewares != "":
 		return Unknown
 	}
@@ -45,5 +79,5 @@ func (a Access) Auth() string {
 
 // SourceAllowlist is true when the route limits client addresses.
 func (a Access) SourceAllowlist() bool {
-	return a.NginxAllowlist != "" || a.NginxWhitelist != ""
+	return a.NginxAllowlist != "" || a.NginxWhitelist != "" || anyIn(a.TraefikMiddlewares, allowlistMiddlewares)
 }
