@@ -652,6 +652,89 @@ Jase wants familiar to research for him as well as watch the cluster and write c
 
 **Prerequisites:** M3 (the quarantined reader's lessons on untrusted input and schema hand-offs).
 
+### 9.5a Research assistant: proposed shape (draft 2026-12-06, for Jase's decisions)
+
+M5 is met, so this is the next phase. A separate agent (D33) that researches a
+question for Jase: it searches the web, reads the pages that matter, and reports
+with sources. **Search alone isn't research** (Jase, 2026-12-06): for "what do
+Cilium 1.21's routing changes mean for my setup", the answer is in the project's
+own documentation and release notes, not in search snippets. So the assistant
+searches by default, and **reads the sites Jase approves**.
+
+**The flow:**
+1. Jase asks a question in a Matrix DM.
+2. The assistant searches through a search broker (the site's SearXNG) and
+   gets titles, links and snippets.
+3. To read a page, it asks for it through a fetch broker. A page on an approved
+   site is fetched; anything else is refused, and the assistant asks Jase for the
+   site in chat, saying why (*"docs.cilium.io: the routing reference and the 1.21
+   upgrade notes"*).
+4. Jase approves or declines the site on an approvals page behind Authelia,
+   like the drafts page, choosing how long it holds: for this research, for N
+   days, or permanently.
+5. The assistant reads, then reports in chat, citing each claim's page. A long
+   report goes to the drafts page as a document, not into the chat (D49's lesson).
+
+| Part | Proposed |
+|---|---|
+| Agent | Hermes, its own Deployment in `familiar-agents` under Kata, `familiar/role: researcher`, its own `config.yaml`, SOUL, memory and memory-auditor. Every plugin off except Matrix; **no** tool servers of GIDEON's, no repo-read |
+| Identity | Its own Matrix account and name (decision 1), DM with Jase only |
+| Model | model-gate role `researcher` on its own port and key (decision 2) |
+| Search | A **search broker** (`web-search`, `familiar-tools`): takes a query, asks the site's SearXNG for results in JSON, returns titles, links and snippets, marked as untrusted. It reaches only SearXNG, inside the cluster; SearXNG's engines are what leave the cluster. Rate-limited |
+| Reading | A **fetch broker** (`web-read`, `familiar-tools`): `fetch(url)` for approved sites only. GET over HTTPS, no cookies or credentials, a fixed user agent, redirects only within approved sites, size and time limits, HTML reduced to text (standard library only, like every broker). Results marked untrusted. `request_site(site, reason)` files a request for Jase. How its egress is enforced is decision 3 |
+| Approvals | Kept by the fetch broker. A page behind Authelia (two-factor, the owner only) lists pending requests with the assistant's reason, and the approved sites with their expiry; Jase approves for this research, N days or permanently, and can revoke. A standing list in the site overlay holds sites approved for good (decision 4) |
+| Output | Matrix to Jase. Long reports as documents on the drafts page, which never publishes them anywhere (no Open PR route for reports) |
+| Network | The researcher's pod: its model-gate port, the two brokers, the Matrix homeserver. Nothing else, and no route to the other agents, their brokers or their data |
+
+**Trifecta:**
+- **Untrusted input:** everything it searches and reads. Anyone can write a page
+  or game a search result, so injection is expected, not exceptional.
+- **Private data:** none from the cluster or the projects: no cluster tools, no
+  repositories, no other agent's memory. What remains is the conversation itself,
+  which Jase writes.
+- **Ways out:** its search queries (through SearXNG's engines) and the URLs it
+  fetches. Both carry text the model chose, so **anything in the conversation can
+  leave in a query**. That is acceptable only because the assistant holds nothing
+  private but what Jase tells it: the SOUL says never to put private details in a
+  query, and the doc says plainly that what Jase types may end up in a search.
+  The fetch allowlist bounds *where* a URL can go; injected text can steer it only
+  among sites Jase approved.
+
+**Hand-offs to the other agents:** none at first. If JETHRO should use a
+finding, Jase passes it on: JETHRO holds private code, and research text is
+untrusted input, so a direct path would complete JETHRO's trifecta. A later,
+structured hand-off (the reader's pattern: fixed fields, validated in code) is
+possible if this proves worth it.
+
+**Prerequisites in the site:** SearXNG's `json` output format enabled (it is off
+by default) and its network policy opened to the search broker; a Matrix account.
+
+**Decisions for Jase:**
+1. **A name**, if it gets its own identity (proposed: yes, like JETHRO; the
+   Biblical theme).
+2. **Model and budget.** Proposed: Sonnet with Haiku for side tasks, $2 an hour
+   and $6 a day. Research reads a lot of text, and Sonnet's price per token makes
+   that affordable; Opus stays the designer's. Also: the workspace's $42 monthly
+   cap is now below the roles' combined daily budgets (see
+   [budgets](explanation/budgets-and-model-routing.md)) and should be raised or
+   split before a fifth role is added.
+3. **How fetch egress is enforced.**
+   - **(A) The broker enforces the allowlist,** and its network policy allows
+     HTTPS to the internet. Approvals take effect at once. The broker is the only
+     check, so a bug in it is a bug in containment. It would be the first familiar
+     component with general outbound HTTPS.
+   - **(B) Cilium enforces it too:** each approved site is also added to the
+     broker's DNS-limited network policy, which Jase applies (familiar can't
+     change its own policies, by design). Two independent checks, but every
+     approval needs an apply.
+   - Proposed: **(B) for standing approvals, (A) for "this research" ones**,
+     with the broker still checking everything, so day-to-day approvals are a
+     click and permanent ones get the second lock.
+4. **Default approval scope.** Proposed: "for this research" (24 hours), with
+   N days and permanent as choices on the page.
+5. **Reports:** in chat only, or long ones as documents on the drafts page.
+   Proposed: the drafts page, read-only for reports.
+
 ## 10. Spikes (time-boxed, separate from the phases)
 
 ### S1 — Agent Substrate evaluation (time box: 2 evenings)
