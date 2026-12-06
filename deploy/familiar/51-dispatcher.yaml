@@ -82,7 +82,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: dispatcher
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:e53c612da71d1a3f23fd5cd8c64a5fab8e4f37a2478bb6f3613f3f478cf1bfd0 # 0.26.0-2c4efa0
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:46407c64f0a3e3b8d70d630a49d86f88a656dc43da99e57d2c68db47763b64de # 0.31.0-52f8224
           command: ["/dispatcher"]
           env:
             - {name: GITHUB_PR_APP_ID, value: "0"} # site overlay
