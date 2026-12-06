@@ -125,3 +125,10 @@ mcp_servers:
       include: [list_repositories, list_files, read_file, search, git_log]
     sampling: {enabled: false}
     elicitation: {enabled: false}
+  # Design drafts the owner reviews and publishes (D49). No publish tool.
+  drafts:
+    url: http://drafts.familiar-system.svc.cluster.local:8080/mcp
+    tools:
+      include: [save_draft, list_drafts, read_draft]
+    sampling: {enabled: false}
+    elicitation: {enabled: false}

@@ -195,7 +195,7 @@ script's `claude` flags change, recording with exactly those flags.
 `familiar/role: designer` in `familiar-agents` may reach it. It allows:
 
 - **Models:** Opus 5.5 for the conversation, and Haiku 5.5 for Hermes' side tasks.
-- **`max_tokens`:** 32,000, with clamping.
+- **`max_tokens`:** 64,000, with clamping. Raised from 32,000 on 2026-12-05: a long design document in one reply hit the limit and was split.
 - **Betas:** the watch officer's two, since both run Hermes v0.23.3.
 - **Budget:** $5 an hour and $15 a day, separate from GIDEON's, so a long design
   session can never use up the watch officer's.

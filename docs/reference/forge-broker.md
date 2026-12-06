@@ -47,6 +47,37 @@ After a build-step push with a `base` succeeds, the broker:
 It replies to the build pod only after that. Anything but a straight line of
 commits from the base is left as pushed, and logged.
 
+## Design documents
+
+`POST /design` (D49) is the drafts service's only operation here: it publishes
+one design document when the owner clicks Open PR on the drafts page. The body
+is JSON, `{"token": …, "content_base64": …}`. The token
+([`internal/designtoken`](../../tools/internal/designtoken)) is signed with
+`design-token-key`, a different key from the build tokens'. It names:
+- the upstream repo, and the fork, which must be a GitHub fork of it;
+- one path, `docs/designs/<slug>.md`;
+- its branch, `familiar/design-<slug>`;
+- the SHA-256 of the content;
+- an expiry 5 minutes ahead.
+
+**The broker refuses:**
+- a bad token (403);
+- content that doesn't match the digest (403);
+- content that is empty or over 512 KiB (400);
+- a fork whose parent isn't the upstream (502).
+
+**What it does, as the push App, through the Git Data API:**
+1. Reads the fork's default branch head.
+2. Creates a blob, and a tree that changes only that one path.
+3. Creates a commit with no author, which GitHub signs.
+4. Moves the branch to the commit, creating it if needed.
+
+**Why the fork's default branch:**
+- the commit carries no upstream workflow changes, which the App may not push (D43);
+- the PR still shows the one file, as long as the fork's default branch is behind upstream's.
+
+The route returns 404 when `DESIGN_TOKEN_KEY_FILE` isn't set.
+
 ## Configuration
 
 | Variable | Default | |
@@ -56,12 +87,14 @@ commits from the base is left as pushed, and logged.
 | `GITHUB_PUSH_APP_KEY_FILE` | `/secrets/github-push-app/key.pem` | Secret `forge-broker-github` |
 | `BUILD_TOKEN_KEY_FILE` | `/secrets/build-token-key/key` | Secret `build-token-key`, shared with the dispatcher |
 | `MAX_PUSH_BYTES` | 100 MiB | A push is buffered whole |
+| `DESIGN_TOKEN_KEY_FILE` | | Secret `design-token-key`, shared with drafts. Unset turns `/design` off |
 | `GITHUB_URL`, `GITHUB_API` | github.com, api.github.com | Tests point these at fakes |
 
 ## Access
 
 Ingress:
 - the `familiar-build` pods labelled `prefetch`, `builder` or `verify`;
+- drafts, for `/design`;
 - Prometheus.
 
 Egress: `github.com` and `api.github.com` only.
@@ -77,6 +110,7 @@ decision, reason, status, bytes and ms. log-keeper keeps the lines under
 | `forge_broker_requests_total{step,service,decision}` | Every request |
 | `forge_broker_refused_total` | Refusals, not counting 401 credential challenges. Starts at 0 |
 | `forge_broker_signed_commits_total`, `forge_broker_sign_errors_total` | Signing |
+| `forge_broker_designs_total{outcome}` | Design documents for drafts: `committed`, `refused`, `failed` |
 
 Alerts: `ForgeBrokerDown`, `ForgeBrokerRefused` (a build pod asked for
 something its token doesn't allow), `ForgeBrokerSigningFailed`

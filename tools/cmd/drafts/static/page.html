@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.D.Slug}} · {{.D.Repo}} · drafts</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <p class="crumbs"><a href="/">Drafts</a> / {{.D.Repo}}</p>
+  <h1><code>{{.D.Path}}</code></h1>
+  <p class="meta">Version {{.V.N}} of {{len .D.Versions}} · saved {{.V.SavedAt.Format "2006-01-02 15:04 UTC"}} · {{.V.Bytes}} bytes{{if .V.Note}} · “{{.V.Note}}”{{end}}{{if not .Latest}} · <strong>not the latest</strong> (<a href="{{.Page}}">latest</a>){{end}}</p>
+  <p class="meta">Versions:{{range .D.Versions}} <a href="{{$.Page}}?v={{.N}}&amp;view={{$.View}}"{{if eq .N $.V.N}} aria-current="page"{{end}}>v{{.N}}</a>{{end}}</p>
+  {{if .D.PR}}<p class="meta">Pull request: <a href="{{.D.PR}}" rel="noopener noreferrer">{{.D.PR}}</a></p>{{end}}
+</header>
+
+<section class="reads {{if or (not .Reads.OK) .Reads.Reads}}warn{{end}}" aria-label="Private repositories">
+{{if not .Reads.OK}}
+  <p>⚠ Couldn't check which private repositories JETHRO read recently. Treat this document as if it might contain private material.</p>
+{{else if .Reads.Reads}}
+  <p>⚠ In the last 24 hours JETHRO read these private repositories, so this document may contain material from them:</p>
+  <ul>{{range .Reads.Reads}}<li>{{.}}</li>{{end}}</ul>
+{{else}}
+  <p>JETHRO read no private repositories in the last 24 hours (record complete since {{.Reads.CompleteSince}}).</p>
+{{end}}
+</section>
+
+<nav class="views">
+  <a href="{{.Page}}?v={{.V.N}}&amp;view=rendered"{{if eq .View "rendered"}} aria-current="page"{{end}}>Rendered</a>
+  <a href="{{.Page}}?v={{.V.N}}&amp;view=source"{{if eq .View "source"}} aria-current="page"{{end}}>Source</a>
+  <a href="{{.Page}}?v={{.V.N}}&amp;view=diff"{{if eq .View "diff"}} aria-current="page"{{end}}>Diff</a>
+  <span class="actions">
+    <button type="button" id="copy" data-target="source">Copy</button>
+    <a class="button" href="{{.Raw}}">Download .md</a>
+  </span>
+</nav>
+
+<textarea id="source" class="hidden" readonly aria-hidden="true">{{.Source}}</textarea>
+
+<main>
+{{if eq .View "rendered"}}<article class="doc">{{.HTML}}</article>{{end}}
+{{if eq .View "source"}}<pre class="source">{{.Source}}</pre>{{end}}
+{{if eq .View "diff"}}
+  {{if .NoDiff}}<p>{{.NoDiff}}</p>{{else}}
+  <p class="meta">Changes from v{{.From}} to v{{.V.N}}.</p>
+  <pre class="diff">{{range .Diff}}<span class="d{{if eq (op .Op) "+"}} add{{else if eq (op .Op) "-"}} del{{end}}">{{op .Op}} {{.Text}}
+</span>{{end}}</pre>
+  {{end}}
+{{end}}
+</main>
+
+<footer>
+{{if not .CanPR}}
+  <p>Open PR isn't available for {{.D.Repo}}: it works for the builder's repositories. Copy or download the document instead.</p>
+{{else if not .Latest}}
+  <p>Open PR publishes the latest version only.</p>
+{{else}}
+  <form method="post" action="{{.Page}}/pr" id="pr-form">
+    <input type="hidden" name="v" value="{{.V.N}}">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if or (not .Reads.OK) .Reads.Reads}}
+    <p><label><input type="checkbox" name="confirm_private" value="yes" required> I've read this version and it contains nothing from those private repositories.</label></p>
+    {{end}}
+    <p>Open PR commits version {{.V.N}} as <code>{{.D.Path}}</code> on a <code>familiar/design-{{.D.Slug}}</code> branch and opens a pull request. <strong>On a public repository the PR is public as soon as it opens.</strong></p>
+    <button type="submit" class="primary">{{if .D.PR}}Update the PR{{else}}Open PR on {{.D.Repo}}{{end}}</button>
+  </form>
+{{end}}
+</footer>
+</body>
+</html>

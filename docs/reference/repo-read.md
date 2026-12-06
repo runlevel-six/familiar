@@ -79,6 +79,15 @@ read-only access. **Why not a classic token:** `repo` scope can write to everyth
 
 To add, renew or replace a token, see [Grant JETHRO a repository](../how-to/grant-jethro-a-repository.md).
 
+## Private reads
+
+repo-read records when each private repository's content was last returned to
+the designer: `list_files`, `read_file`, `git_log` or a search on that
+repository, or matches from it in a search of all of them.
+`GET /private-reads` lists those from the last 7 days, with `complete_since`
+(the record is kept in memory and starts again at each restart). The drafts
+page uses it to warn before a public PR (D49). It holds names and times only.
+
 ## Configuration
 
 | Variable | Default | |
@@ -95,7 +104,7 @@ To add, renew or replace a token, see [Grant JETHRO a repository](../how-to/gran
 
 | Direction | Allowed |
 |---|---|
-| In | Pods labelled `familiar/role: designer` in `familiar-agents`, on 8080; Prometheus |
+| In | Pods labelled `familiar/role: designer` in `familiar-agents`, on 8080; drafts, for `/private-reads`; Prometheus |
 | Out | `api.github.com` and `codeload.github.com` on 443, and DNS for those two names only |
 
 **It isn't labelled `familiar/kind: tool-server`.** That label is how the watch

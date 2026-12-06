@@ -94,6 +94,9 @@ The designer's ([design §9.4a](../DESIGN.md)). Defined in `22-repo-read.yaml` a
 | `RepoReadStale` | warning | No full refresh has finished in an hour |
 | `JethroDown` | warning | JETHRO has had no available replica for 10 minutes, or its Deployment is gone |
 | `JethroRestarting` | warning | More than 2 restarts in an hour |
+| `DraftsDown` | warning | The drafts service hasn't been scraped for 15 minutes: JETHRO can't save drafts and the page is down |
+| `DraftsOpenPRFailed` | info | An Open PR from the drafts page failed; its log says why |
+| `DraftsWebDenied` | warning | The drafts page refused requests without the owner's Authelia user: someone got past the ingress, or Authelia stopped sending it |
 
 ## Beside the scanner (applied by the site)
 

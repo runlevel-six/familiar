@@ -91,6 +91,7 @@ worth taking; these pages explain each one.
 | [feed-reader](reference/feed-reader.md) | Reference | Phase 3's reader: a run, the answer schema and its checks, outputs, settings, access |
 | [ARGUS](reference/argus.md) | Reference | The digest bot: the message, encryption, settings, access, metrics |
 | [JETHRO](reference/jethro.md) | Reference | The designer: model, tools, config, SOUL, network, operating it |
+| [drafts](reference/drafts.md) | Reference | Design drafts: the two sides, tools, Open PR, page safety, settings, access |
 | [repo-read](reference/repo-read.md) | Reference | The designer's read-only view of repositories: allowlist, fetching, tools, tokens, access, metrics |
 | [Grant JETHRO a repository](how-to/grant-jethro-a-repository.md) | How-to | The allowlist, private repositories, making and replacing read tokens |
 | [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |

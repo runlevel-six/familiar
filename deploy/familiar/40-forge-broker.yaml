@@ -10,6 +10,8 @@
 #   - forge-broker-github: the push App's private key (installed only on the
 #     forks org; never on the owner's account).
 #       kubectl -n familiar-system create secret generic forge-broker-github --from-file=key.pem=/path/to/push-app.pem
+#   - design-token-key: drafts' key for design tokens (D49), shared with drafts
+#     (see 52-drafts.yaml). forge-broker only checks these tokens.
 # The site overlay sets GITHUB_PUSH_APP_ID.
 apiVersion: v1
 kind: ServiceAccount
@@ -44,6 +46,7 @@ spec:
             - {name: BUILD_TOKEN_KEY_FILE, value: /secrets/build-token-key/key}
             - {name: GITHUB_PUSH_APP_KEY_FILE, value: /secrets/github-push-app/key.pem}
             - {name: MAX_PUSH_BYTES, value: "104857600"}
+            - {name: DESIGN_TOKEN_KEY_FILE, value: /secrets/design-token-key/key}
           ports: [{name: git, containerPort: 8090}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           # A push is buffered whole (up to MAX_PUSH_BYTES) so its ref updates
@@ -53,11 +56,14 @@ spec:
           volumeMounts:
             - {name: build-token-key, mountPath: /secrets/build-token-key, readOnly: true}
             - {name: github-push-app, mountPath: /secrets/github-push-app, readOnly: true}
+            - {name: design-token-key, mountPath: /secrets/design-token-key, readOnly: true}
       volumes:
         - name: build-token-key
           secret: {secretName: build-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
         - name: github-push-app
           secret: {secretName: forge-broker-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+        - name: design-token-key
+          secret: {secretName: design-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
 ---
 apiVersion: v1
 kind: Service
@@ -65,7 +71,7 @@ metadata: {name: forge-broker, namespace: familiar-system, labels: {app.kubernet
 spec: {selector: {app.kubernetes.io/name: forge-broker}, ports: [{name: git, port: 8090, targetPort: git}]}
 ---
 # Who may reach it: the Phase 4 Jobs in familiar-build (every step; the token
-# decides what each may do), and Prometheus for /metrics.
+# decides what each may do), drafts (design commits, D49), and Prometheus for /metrics.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: forge-broker-ingress, namespace: familiar-system}
@@ -76,6 +82,11 @@ spec:
         - matchExpressions:
             - {key: k8s:io.kubernetes.pod.namespace, operator: In, values: [familiar-build]}
             - {key: familiar/role, operator: In, values: [prefetch, builder, verify]}
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: drafts
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:

@@ -16,6 +16,7 @@ under the restricted Pod Security Standard.
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
 | `30-feed-reader.yaml` | Phase 3's reader ([reference](feed-reader.md)): ServiceAccount, the empty `reader-advisories` and `reader-digest` ConfigMaps, its Role (get and patch on those two, by name), vuln-read's Role (get on `reader-advisories` only), the hourly CronJob in a Kata VM, its egress policy and alert rules |
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
+| `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `log-keeper/` | log-keeper in `familiar-system`: ServiceAccount, read-only Roles in the namespaces it keeps, archive PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `log-keeper.py` |
@@ -46,12 +47,13 @@ The base holds placeholders for these; set them in your overlay
 | The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |
 | ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
 | JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
+| The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org` |
 | What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 `familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`), `hermes-matrix` and `jethro-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) and `repo-read-github` in `familiar-tools` (one read-only token per owner); see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) and `design-token-key` in `familiar-system` (shared by drafts and forge-broker); see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
@@ -95,6 +97,9 @@ Everything not listed is denied.
 | ARGUS | the Matrix homeserver's HAProxy pods, and kube-dns for `ess-synapse.matrix` only | 8008, 53 |
 | JETHRO | model-gate | 8084 |
 | JETHRO | repo-read | 8080 |
+| JETHRO | drafts' MCP port | 8080 |
+| Traefik (the ingress) | drafts' web port | 8081 |
+| drafts | forge-broker, repo-read, and `api.github.com` by DNS name | 8090, 8080, 443 |
 | JETHRO | the Matrix homeserver's HAProxy pods, and kube-dns for model-gate, repo-read and `ess-synapse.matrix` only | 8008, 53 |
 | repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |

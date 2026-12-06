@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: Apache-2.0
+# drafts (D49, §9.4a): design documents the designer saves and the owner
+# publishes. Code in tools/cmd/drafts. Two sides on two ports, never mixed:
+#   - mcp :8080  JETHRO only (familiar/role: designer): save, list, read.
+#   - web :8081  the ingress controller only, behind Authelia: review, copy,
+#                download, and Open PR, the only way a draft leaves.
+#
+# Secrets, made out of band (never in git):
+#   - design-token-key: the HMAC key for design tokens, shared with
+#     forge-broker, at least 32 bytes. Not the build-token key.
+#       head -c 48 /dev/urandom | base64 | tr -d '\n' \
+#         | kubectl -n familiar-system create secret generic design-token-key --from-file=key=/dev/stdin
+#   - dispatcher-github: the PR App's key, already made for the dispatcher.
+# Site values (overlay): PUBLIC_URL, OWNER_USER (the owner's Authelia user),
+# GITHUB_PR_APP_ID, and the Ingress host.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: drafts, namespace: familiar-system}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: drafts-data, namespace: familiar-system}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drafts
+  namespace: familiar-system
+  labels: &drlabels {app.kubernetes.io/name: drafts, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # one writer for the data volume
+  selector: {matchLabels: {app.kubernetes.io/name: drafts}}
+  template:
+    metadata: {labels: *drlabels}
+    spec:
+      serviceAccountName: drafts
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: drafts
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000 # set at build
+          command: ["/drafts"]
+          env:
+            - {name: PUBLIC_URL, value: "https://drafts.example.org"} # site overlay
+            - {name: OWNER_USER, value: "owner"} # site overlay: the owner's Authelia user
+            - {name: GITHUB_PR_APP_ID, value: "0"} # site overlay
+            - {name: GITHUB_PR_APP_KEY_FILE, value: /secrets/github-pr-app/key.pem}
+            - {name: DESIGN_TOKEN_KEY_FILE, value: /secrets/design-token-key/key}
+            - {name: ROUTES_FILE, value: /config/dispatcher/config.json}
+            - {name: DATA_DIR, value: /data}
+          ports:
+            - {name: mcp, containerPort: 8080}
+            - {name: web, containerPort: 8081}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: mcp}, periodSeconds: 15}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: design-token-key, mountPath: /secrets/design-token-key, readOnly: true}
+            - {name: github-pr-app, mountPath: /secrets/github-pr-app, readOnly: true}
+            # The builder's repositories and their forks: Open PR uses the same.
+            - {name: dispatcher-config, mountPath: /config/dispatcher, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: drafts-data}}
+        - name: design-token-key
+          secret: {secretName: design-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: github-pr-app
+          secret: {secretName: dispatcher-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+        - name: dispatcher-config
+          configMap: {name: dispatcher-config}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: drafts, namespace: familiar-system, labels: {app.kubernetes.io/name: drafts}}
+spec:
+  selector: {app.kubernetes.io/name: drafts}
+  ports:
+    - {name: mcp, port: 8080, targetPort: mcp}
+    - {name: web, port: 8081, targetPort: web}
+---
+# The owner's way in. Authelia's forward-auth sets Remote-User, which drafts
+# checks against OWNER_USER; Authelia's own rule for this host must be
+# two_factor for the owner alone. The host is a placeholder: the overlay sets it.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: drafts
+  namespace: familiar-system
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: http://authelia.authelia.svc.cluster.local:9091/api/authz/forward-auth
+    nginx.ingress.kubernetes.io/auth-response-headers: Remote-User,Remote-Name,Remote-Groups,Remote-Email
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: drafts.example.org
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: drafts, port: {name: web}}}}
+---
+# Who may reach it: the designer on the MCP port; the ingress controller on
+# the web port; Prometheus for /metrics (on the MCP port).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: drafts-ingress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: drafts}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-agents
+            familiar/role: designer
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts: [{ports: [{port: "8081", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# Where it may go: forge-broker (to commit a released design), repo-read (the
+# private-reads list), and GitHub's API (the PR App opens the PR).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: drafts-egress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: drafts}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-broker.familiar-system.svc.cluster.local
+              - matchName: repo-read.familiar-tools.svc.cluster.local
+              - matchName: api.github.com
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: forge-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: repo-read
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: drafts, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [familiar-system]}
+  selector: {matchLabels: {app.kubernetes.io/name: drafts}}
+  endpoints: [{port: mcp, path: /metrics, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: drafts, namespace: monitoring}
+spec:
+  groups:
+    - name: familiar.drafts
+      rules:
+        - alert: DraftsDown
+          expr: absent(up{job="drafts"} == 1)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "drafts isn't being scraped: JETHRO can't save drafts and the drafts page is down"
+        - alert: DraftsOpenPRFailed
+          expr: increase(drafts_prs_total{outcome="failed"}[30m]) > 0
+          labels: {severity: info}
+          annotations:
+            summary: "An Open PR from the drafts page failed: kubectl -n familiar-system logs deploy/drafts | grep open_pr"
+        # Someone other than the owner got past the ingress to the web side,
+        # or Authelia stopped sending Remote-User.
+        - alert: DraftsWebDenied
+          expr: increase(drafts_web_denied_total[15m]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "The drafts page refused requests without the owner's Authelia user"

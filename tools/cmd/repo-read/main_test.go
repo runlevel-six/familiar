@@ -351,6 +351,25 @@ func TestEmptyRepositoryIsNotAFailure(t *testing.T) {
 	}
 }
 
+func TestPrivateReadsAreRecorded(t *testing.T) {
+	_, st, _ := setup(t)
+	call(t, st, "list_repositories", map[string]any{})
+	call(t, st, "read_file", map[string]any{"repository": "runlevel-six/stormkeep", "path": "README.md"})
+	call(t, st, "search", map[string]any{"query": "ranges"})
+	if got := st.recentPrivateReads(time.Time{}); len(got) != 0 {
+		t.Fatalf("public reads recorded as private: %v", got)
+	}
+	call(t, st, "search", map[string]any{"query": "plan"})
+	call(t, st, "list_files", map[string]any{"repository": "samaritanark/narthex"})
+	got := st.recentPrivateReads(time.Time{})
+	if len(got) != 1 || got[0].Repository != "samaritanark/narthex" {
+		t.Fatalf("got %v", got)
+	}
+	if len(st.recentPrivateReads(time.Now().Add(time.Hour))) != 0 {
+		t.Error("since filter ignored")
+	}
+}
+
 func TestRedirectsOnlyToCodeload(t *testing.T) {
 	c := newHTTPClient()
 	for host, ok := range map[string]bool{"codeload.github.com": true, "evil.example": false} {
