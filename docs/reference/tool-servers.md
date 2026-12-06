@@ -458,6 +458,7 @@ reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories
 | `DENY_NAMESPACES` | propose-change | | Namespaces a proposal may not name or add (`familiar*` always) |
 | `MAX_OPEN_PROPOSALS` | propose-change | `5` | Open PRs the bot may have at once |
 | `KUBE_DEV_PROXY_URL` | cluster-read, host-read, vuln-read | | Local testing only: use a `kubectl proxy` instead of the pod's ServiceAccount |
+| `FORWARD_AUTH_MIDDLEWARES`, `ALLOWLIST_MIDDLEWARES` | cluster-read, vuln-read | | Comma-separated Traefik middleware references (as Ingresses name them, e.g. `traefik_authelia@kubernetescrd`) that require a login, or limit client addresses. Others leave a route's auth `unknown` |
 
 ## Guardrails in every server
 
