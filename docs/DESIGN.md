@@ -710,6 +710,30 @@ possible if this proves worth it.
 its network policy opened to the search broker, and a Matrix account. The
 workspace's monthly cap is raised to about $75 (done).
 
+**Build plan** (approved 2026-12-06; nothing built yet). In order, each step
+tested and deployed before the next:
+1. **`web-search`** (`tools/cmd/web-search`): MCP `search(query, limit)` → the
+   site's SearXNG JSON API; titles, links, snippets marked untrusted; rate limit;
+   audit lines. Manifest with its own label (not `tool-server`), ingress from
+   `familiar/role: researcher` only. Site: open SearXNG's network policy to it.
+2. **`web-read`** (`tools/cmd/web-read`): MCP `fetch(url)` and
+   `request_site(site, reason)`; the allowlist and approvals (24 h default, N days,
+   permanent, revoke; standing list in the overlay); the URL checks D50 lists,
+   with a test suite of the classic bypasses first; HTML to text, standard library
+   only; a refusal metric and alert. Web side for approvals behind Authelia, as
+   drafts does (its own host, Authelia two-factor rule, `traefik` class Ingress).
+   Egress: HTTPS to the internet (D50, option A); DNS any name.
+3. **model-gate role `researcher`** (:8085, Sonnet and Haiku, $2 an hour and $6
+   a day, its own key in `model-gate-keys`: add it with a `stringData` patch
+   before applying, since a missing key stops model-gate).
+4. **CALEB**: Matrix account (register, wait, then issue the token: the MAS race),
+   SOUL (research with sources; never put private details in a query; ask for
+   sites with a reason; long reports with `save_draft`), Hermes config from
+   JETHRO's with the two brokers and drafts, Deployment and its memory-auditor
+   in `familiar-agents`, quota headroom checked (memory *requests*, not use).
+   drafts: allow reports from the researcher, never publishable.
+5. **First research:** the Cilium 1.21 routing question, end to end.
+
 **Decisions for Jase** (all taken 2026-12-06, D50; see the decision log for what was chosen):
 1. **A name**, if it gets its own identity (proposed: yes, like JETHRO; the
    Biblical theme).
