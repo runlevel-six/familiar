@@ -10,6 +10,21 @@ preemptionPolicy: Never
 globalDefault: false
 description: "familiar workloads: lowest priority on the node, never preempt."
 ---
+# The builder's Jobs (familiar-build). Like familiar-low they never preempt
+# anything, but at the ordinary priority (0) an ordinary pod can't preempt
+# them either: on 2026-12-06 a Trivy scan evicted a build 30 s in, because
+# familiar-low (-100) is below everything. A pod that needs the room waits a
+# few minutes for the build to end instead. System-critical pods can still
+# preempt a build.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: familiar-build
+value: 0
+preemptionPolicy: Never
+globalDefault: false
+description: "familiar's build Jobs: never preempt, and not preempted by ordinary pods."
+---
 apiVersion: v1
 kind: ResourceQuota
 metadata: {name: quota, namespace: familiar-system}

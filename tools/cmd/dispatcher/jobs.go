@@ -299,7 +299,7 @@ func (d *dispatcher) jobSpec(b build, step, tokenSecret string, deadline int, fi
 	podSpec := map[string]any{
 		"restartPolicy":                "Never",
 		"runtimeClassName":             "kata",
-		"priorityClassName":            "familiar-low",
+		"priorityClassName":            "familiar-build", // never preempts; ordinary pods can't preempt it (01-priority-and-quotas.yaml)
 		"automountServiceAccountToken": false,
 		"enableServiceLinks":           false,
 		"dnsConfig":                    map[string]any{"options": []map[string]string{{"name": "ndots", "value": "1"}}},
