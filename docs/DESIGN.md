@@ -595,7 +595,7 @@ M2 and M4 are met, so this is the next phase. The designer is a separate agent (
 **Status, 2026-12-05: built and live.** JETHRO runs beside GIDEON, with [repo-read](reference/repo-read.md) and model-gate's `designer` role ([JETHRO reference](reference/jethro.md)).
 - **First conversation:** it listed its 20 repositories and explained how stormkeep's History page gets its data, end to end. It made 9 repo-read calls and gave file and line references; every claim spot-checked was correct, and it marked the one function it hadn't read as unconfirmed. Cost: 8 model calls, $0.34. No refused traffic.
 - **First real design (stormkeep's almanac), 2026-12-05:** good design work (it read the code, caught a horizon-height flaw and its own privacy slip, found the builder's dependency rule in familiar's code) but two process gaps. It didn't consider a library, because the SOUL said only "no internet" about the builder; fixed in the SOUL. And a 38 KB doc arrived split across replies and Matrix messages, which led to D49 and the [drafts](reference/drafts.md) service.
-- **Exit criterion still open:** one real design taken from conversation to a committed doc, built and merged.
+- **Exit criterion met 2026-12-06 (M5):** the almanac went from conversation to a draft, a design PR, a build from the doc alone (stormkeep PR #9) and release v0.4.0 ([retro](explanation/phase-5-retro.md)).
 
 What bring-up found:
 - **The watch officer's label would have leaked private code.** `familiar/kind: tool-server` is how GIDEON reaches tool servers, so repo-read uses `designer-tool` and admits only `familiar/role: designer`.
@@ -751,7 +751,7 @@ Switch one role to a non-Anthropic provider through model-gate. Purpose: separat
 - [x] M3 — Phase 3 exit criteria met + notes for the email assistant (2026-12-03; [retro](explanation/phase-3-retro.md))
 - [x] S1 — Agent Substrate spike report (2026-12-04, desk review; [report](spikes/agent-substrate.md), D41)
 - [x] M4 — Phase 4 exit criteria met (2026-12-04; [retro](explanation/phase-4-retro.md))
-- [ ] M5 — a design assistant on Opus (D29, §9.4); the designer is JETHRO, a separate agent (D33, D48, §9.4a). **Built and live 2026-12-05;** exit when one design talked through with JETHRO is committed, built by the builder from that document alone, and merged
+- [x] M5 — a design assistant on Opus (D29, §9.4): JETHRO, a separate agent (D33, D48, D49, §9.4a). **Met 2026-12-06** ([retro](explanation/phase-5-retro.md)): stormkeep's almanac, from conversation to drafts, design PR, a build from the doc alone (PR #9), and v0.4.0
 
 ## 14. References
 
