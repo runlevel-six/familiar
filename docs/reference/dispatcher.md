@@ -35,12 +35,14 @@ prefetch. Labels on the issue: `build-running`, then `build-pr-open` or
 `build-failed`. To retry, add `build-approved` again.
 
 **Pod sizes.** Each step reserves only what it needs: prefetch 512 Mi, build
-1.5 Gi, verify 1 Gi (its secret-scan init container 512 Mi), with 1 CPU. Every
+and verify 1 Gi (verify's secret-scan init container 512 Mi), with 1 CPU. Every
 step keeps a 4 Gi and 2 CPU limit, which under Kata is the VM's size. **A step
 whose pod finds no node for 2 minutes** (`PodScheduled` False, `Unschedulable`)
 is stopped, and the build fails with the scheduler's message, rather than
 waiting out the step's deadline. That happened on 2026-12-06: the node's memory
-was 94% *reserved* (though 61% used), and a 2 Gi prefetch didn't fit.
+was 94% *reserved* (though 61% used), and a 2 Gi prefetch didn't fit. Build
+was first lowered to 1.5 Gi, then 1 Gi: transient jobs (scans, the hourly
+reader) swing the free reservation by a few hundred Mi.
 
 ## Starting a revision (`build-fix`, D46)
 

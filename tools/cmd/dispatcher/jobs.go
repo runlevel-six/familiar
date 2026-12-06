@@ -286,7 +286,7 @@ func (d *dispatcher) jobSpec(b build, step, tokenSecret string, deadline int, fi
 		} else {
 			e = append(e, map[string]any{"name": "PROMPT", "value": prompt(b.Doc, rc.Verify)})
 		}
-		main = append(main, container("build", buildScript, "1536Mi", e, work))
+		main = append(main, container("build", buildScript, "1Gi", e, work))
 	case buildtoken.StepVerify:
 		volumes = append(volumes, map[string]any{"name": "scratch", "emptyDir": map[string]any{"sizeLimit": "8Gi"}})
 		scratch := []map[string]any{{"name": "scratch", "mountPath": "/scratch"}}
