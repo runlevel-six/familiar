@@ -199,7 +199,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: metrics-query
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:40a2204e80ca42ef1cf2bb47d5f4de30a0400b43f78ad87f56c736e600417463 # 0.29.0-387e079
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d8e394bd8d26655e1e4e0b99fb7bc5ee08ade60bbfe46b1fcd23e1fd01f7ed00 # 0.30.0-bc7e4bc
           command: ["/metrics-query"]
           env: [{name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}]
           ports: [{name: mcp, containerPort: 8080}]

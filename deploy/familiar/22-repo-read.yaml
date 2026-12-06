@@ -42,7 +42,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: repo-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:3ac6e7d693f659eadb23c81ea284f6ac477215eb633ff7078973d0daa703be00 # 0.27.1-14dc9f6
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:d8e394bd8d26655e1e4e0b99fb7bc5ee08ade60bbfe46b1fcd23e1fd01f7ed00 # 0.30.0-bc7e4bc
           command: ["/repo-read"]
           env:
             - {name: ALLOWLIST, value: /config/allowlist}
