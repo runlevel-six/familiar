@@ -444,7 +444,7 @@ func testConfig() *config {
 		WorkspacePVC: "build-work", PollSeconds: 120, Blackout: [2]string{"02:45", "04:45"},
 		PrefetchDeadline: 900, BuildDeadline: 3600, VerifyDeadline: 1800,
 		MaxChangedFiles: 40, MaxChangedLines: 2000,
-		DenyPaths: []string{".github/", ".gitea/", ".familiar/", "go.mod", "go.sum"},
+		DenyPaths: []string{".github/", ".gitea/", ".familiar/", "go.mod", "go.sum", "docs/designs/"},
 		Repos:     []repoConfig{{Upstream: upstream, ForkOwner: "runlevel-six-builds", Verify: "make check"}},
 	}
 }
@@ -1015,5 +1015,19 @@ func TestUnschedulableStepFailsWithTheReason(t *testing.T) {
 	last := w.gh.comments[12][len(w.gh.comments[12])-1]
 	if !strings.Contains(last, "couldn't start") || !strings.Contains(last, "Insufficient memory") {
 		t.Errorf("comment: %s", last)
+	}
+}
+
+func TestDesignDocsAreReadOnlyToTheBuilder(t *testing.T) {
+	w := newWorld(t)
+	var c *comparison
+	if err := json.Unmarshal([]byte(`{"status":"ahead","ahead_by":1,"files":[{"filename":"docs/designs/almanac.md","additions":4,"deletions":4}]}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if why := w.d.checkDiff(c); !strings.Contains(why, "docs/designs/almanac.md") {
+		t.Errorf("a spec edit was allowed: %q", why)
+	}
+	if p := prompt("docs/designs/x.md", "make check"); !strings.Contains(p, "docs/designs/") {
+		t.Error("the prompt doesn't say the specs are read-only")
 	}
 }

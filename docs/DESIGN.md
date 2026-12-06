@@ -440,7 +440,7 @@ Then the branch is checked without running it:
   - Both use only betterleaks' built-in rules. A repository's config file is never loaded, its ignore file is pointed at an empty directory, and inline `betterleaks:allow` comments are ignored. In a rehearsal (2026-12-04), an agent committing a key alongside all three evasions was caught before the push.
 - **The dispatcher's diff check**, through GitHub's compare API:
   - size limits;
-  - a path denylist: CI config (`.github/`, `.gitea/`), `.familiar/`, `go.mod` and `go.sum` (always, for now: the build step can't fetch new modules anyway);
+  - a path denylist: CI config (`.github/`, `.gitea/`), `.familiar/`, `go.mod` and `go.sum` (always, for now: the build step can't fetch new modules anyway), and `docs/designs/` (the spec is the owner's; since 2026-12-06, after the almanac build edited its spec to pass a spell checker);
   - the branch must only be ahead of the pinned commit.
 
 If the checks pass, the dispatcher opens the PR, linked to the issue (`Closes #N`) and labelled `verify-passed` or `verify-failed`. Once GitHub CI has run on it (after the owner's `ci-approved`), the dispatcher labels it `ci-passed` or `ci-failed`, and on a failure comments which checks failed. The PR App can read a public repository's check runs as it is; a private one would need `Checks: read`. Tests that fail still get a PR, so the work can be looked at. If the checks fail, it comments on the issue why. The branch stays on the fork: the dispatcher holds only the PR App, which can't delete it, and nothing opens a PR from it.

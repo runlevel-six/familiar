@@ -57,7 +57,7 @@ data:
       "verify_deadline_seconds": 1800,
       "max_changed_files": 40,
       "max_changed_lines": 2000,
-      "deny_paths": [".github/", ".gitea/", ".familiar/", "go.mod", "go.sum"],
+      "deny_paths": [".github/", ".gitea/", ".familiar/", "go.mod", "go.sum", "docs/designs/"],
       "repos": [{"upstream": "example-owner/example-repo", "fork_owner": "example-forks", "verify": "make check"}]
     }
 ---
