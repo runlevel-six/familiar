@@ -706,8 +706,9 @@ untrusted input, so a direct path would complete JETHRO's trifecta. A later,
 structured hand-off (the reader's pattern: fixed fields, validated in code) is
 possible if this proves worth it.
 
-**Prerequisites in the site:** SearXNG's `json` output format enabled (it is off
-by default) and its network policy opened to the search broker; a Matrix account.
+**Prerequisites in the site:** SearXNG's `json` output format (done 2026-12-06),
+its network policy opened to the search broker, and a Matrix account. The
+workspace's monthly cap is raised to about $75 (done).
 
 **Decisions for Jase** (all taken 2026-12-06, D50; see the decision log for what was chosen):
 1. **A name**, if it gets its own identity (proposed: yes, like JETHRO; the
