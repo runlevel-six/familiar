@@ -19,6 +19,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -142,6 +143,13 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", s.Handler())
 	mux.Handle("/metrics", m.Handler())
+	// For the drafts page (D49): which private repositories' content the
+	// designer received in the last 7 days. Names and times only.
+	mux.HandleFunc("/private-reads", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"complete_since": st.started.UTC(), "reads": st.recentPrivateReads(time.Now().Add(-7 * 24 * time.Hour))})
+	})
 	srv := &http.Server{Addr: mcp.Env("LISTEN", ":8080"), Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute}
 

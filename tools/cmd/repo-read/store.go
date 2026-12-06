@@ -100,11 +100,46 @@ type store struct {
 	// fromOwner remembers each owner's last good listing, so a failed lookup
 	// doesn't drop its repositories.
 	fromOwner map[string][]string
+
+	// privateReads records when content from each private repository was
+	// last returned to the designer (D49). The drafts page shows it so the
+	// owner knows what a conversation may have drawn on before publishing.
+	// Kept in memory: started says from when it is complete.
+	readsMu      sync.Mutex
+	privateReads map[string]time.Time
+	started      time.Time
+}
+
+// notePrivate records a read of a private repository's content.
+func (s *store) notePrivate(name string) {
+	s.readsMu.Lock()
+	s.privateReads[name] = s.now()
+	s.readsMu.Unlock()
+}
+
+type privateRead struct {
+	Repository string    `json:"repository"`
+	LastRead   time.Time `json:"last_read"`
+}
+
+// recentPrivateReads lists private repositories read since since, newest first.
+func (s *store) recentPrivateReads(since time.Time) []privateRead {
+	s.readsMu.Lock()
+	defer s.readsMu.Unlock()
+	out := []privateRead{}
+	for name, t := range s.privateReads {
+		if !t.Before(since) {
+			out = append(out, privateRead{name, t})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LastRead.After(out[j].LastRead) })
+	return out
 }
 
 func newStore(gh *github, allow allowlist, dataDir string, log *slog.Logger, m *promtext.Registry) *store {
 	return &store{gh: gh, allow: allow, dataDir: dataDir, log: log, metrics: m, now: time.Now,
-		repos: map[string]*repoState{}, fromOwner: map[string][]string{}}
+		repos: map[string]*repoState{}, fromOwner: map[string][]string{},
+		privateReads: map[string]time.Time{}, started: time.Now()}
 }
 
 func (s *store) get(name string) (*repoState, bool) {

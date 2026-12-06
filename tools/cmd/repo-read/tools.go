@@ -45,6 +45,9 @@ func (s *store) ready(name string) (*repoState, error) {
 	if r.SHA == "" {
 		return nil, mcp.Errorf("%s hasn't synced yet: %s", r.Name, r.Err)
 	}
+	if r.Private {
+		s.notePrivate(r.Name)
+	}
 	return r, nil
 }
 
@@ -359,7 +362,10 @@ outer:
 					line = line[:maxLineChars] + "…"
 				}
 				out = append(out, match{Repository: r.Name, Path: f.Path, Line: n, Text: line})
-				private = private || r.Private
+				if r.Private {
+					private = true
+					s.notePrivate(r.Name)
+				}
 				if len(out) >= limit {
 					truncated, why = true, "limit"
 					break outer

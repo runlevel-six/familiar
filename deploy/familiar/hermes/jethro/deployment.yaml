@@ -110,8 +110,8 @@ spec:
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: tmp, emptyDir: {sizeLimit: 256Mi}}
 ---
-# JETHRO's side: model-gate's designer port, repo-read and the Matrix
-# homeserver, and only their names resolve. No cluster tools, no internet.
+# JETHRO's side: model-gate's designer port, repo-read, drafts (D49) and the
+# Matrix homeserver, and only their names resolve. No cluster tools, no internet.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: designer-egress, namespace: familiar-agents}
@@ -128,6 +128,7 @@ spec:
             dns:
               - matchName: model-gate.familiar-system.svc.cluster.local
               - matchName: repo-read.familiar-tools.svc.cluster.local
+              - matchName: drafts.familiar-system.svc.cluster.local
               - matchName: ess-synapse.matrix.svc.cluster.local
     - toEndpoints:
         - matchLabels:
@@ -138,6 +139,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-tools
             app.kubernetes.io/name: repo-read
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: drafts
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     - toEndpoints:
         - matchLabels:

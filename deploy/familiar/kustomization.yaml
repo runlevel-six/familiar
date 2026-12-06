@@ -16,6 +16,7 @@ resources:
   - 40-forge-broker.yaml
   - 50-familiar-build.yaml
   - 51-dispatcher.yaml
+  - 52-drafts.yaml
   - log-keeper
   - hermes
   - argus

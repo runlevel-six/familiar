@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Drafts</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header><h1>Drafts</h1><p class="meta">Design documents JETHRO has saved. Nothing here is published until you open a PR.</p></header>
+<main>
+{{if .Rows}}
+<table>
+  <thead><tr><th>Repository</th><th>Document</th><th>Versions</th><th>Last saved</th><th>PR</th></tr></thead>
+  <tbody>
+  {{range .Rows}}<tr><td>{{.Repo}}</td><td><a href="{{.URL}}">{{.Name}}</a></td><td>{{.Versions}}</td><td>{{.Saved}}</td><td>{{if .PR}}<a href="{{.PR}}" rel="noopener noreferrer">open</a>{{end}}</td></tr>
+  {{end}}</tbody>
+</table>
+{{else}}<p>No drafts yet.</p>{{end}}
+</main>
+</body>
+</html>

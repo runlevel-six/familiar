@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/buildtoken"
+	"github.com/runlevel-six/familiar/tools/internal/designtoken"
 	"github.com/runlevel-six/familiar/tools/internal/githubapp"
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 	"github.com/runlevel-six/familiar/tools/internal/promtext"
@@ -58,6 +59,9 @@ type broker struct {
 	log       *slog.Logger
 	now       func() time.Time
 	maxPush   int64
+	// designKey verifies the drafts service's design tokens (D49); empty
+	// disables /design.
+	designKey []byte
 	metrics   *promtext.Registry
 }
 
@@ -70,6 +74,8 @@ func newMetrics() *promtext.Registry {
 	m.Zero("forge_broker_refused_total")
 	m.Zero("forge_broker_signed_commits_total")
 	m.Zero("forge_broker_sign_errors_total")
+	m.Counter("forge_broker_designs_total", "Design documents committed for the drafts service, by outcome (D49).")
+	m.Zero("forge_broker_designs_total", "outcome", "refused")
 	return m
 }
 
@@ -376,6 +382,17 @@ func main() {
 	if err != nil || maxPush <= 0 {
 		fail("MAX_PUSH_BYTES", err)
 	}
+	var designKey []byte
+	if f := os.Getenv("DESIGN_TOKEN_KEY_FILE"); f != "" {
+		designKey, err = os.ReadFile(f)
+		if err != nil {
+			fail("reading the design-token key", err)
+		}
+		designKey = bytes.TrimSpace(designKey)
+		if len(designKey) < designtoken.MinKeyBytes {
+			fail("design-token key too short", nil)
+		}
+	}
 	client := &http.Client{Timeout: 10 * time.Minute}
 	b := &broker{
 		key:       key,
@@ -386,14 +403,16 @@ func main() {
 		log:       log,
 		now:       time.Now,
 		maxPush:   maxPush,
+		designKey: designKey,
 		metrics:   newMetrics(),
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/git/", b)
+	mux.HandleFunc("/design", b.serveDesign)
 	mux.Handle("/metrics", b.metrics.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
 	addr := mcp.Env("LISTEN", ":8090")
-	log.Info("listening", "addr", addr, "version", version, "push_app", appID)
+	log.Info("listening", "addr", addr, "version", version, "push_app", appID, "designs", len(designKey) > 0)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fail("serve", err)

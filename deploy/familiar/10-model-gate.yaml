@@ -70,7 +70,7 @@ data:
           "listen": ":8084",
           "key_file": "/etc/model-gate/keys/designer",
           "models": ["claude-opus-5-5", "claude-haiku-5-5"],
-          "max_tokens_per_request": 32000,
+          "max_tokens_per_request": 64000,
           "clamp_max_tokens": true,
           "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14"],
           "hourly_usd": 5.0,

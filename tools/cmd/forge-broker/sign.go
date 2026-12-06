@@ -33,39 +33,7 @@ func (b *broker) signBranch(ctx context.Context, c buildtoken.Claims) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	api := func(method, path string, in, out any) error {
-		var body io.Reader
-		if in != nil {
-			j, err := json.Marshal(in)
-			if err != nil {
-				return err
-			}
-			body = bytes.NewReader(j)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(b.githubAPI, "/")+path, body)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-		resp, err := b.http.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode/100 != 2 {
-			return fmt.Errorf("%s %s: HTTP %d: %.200s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, raw)
-		}
-		if out != nil {
-			return json.Unmarshal(raw, out)
-		}
-		return nil
-	}
+	api := b.apiAs(ctx, tok)
 
 	var cmp struct {
 		Status  string `json:"status"`
@@ -129,4 +97,42 @@ func (b *broker) signBranch(ctx context.Context, c buildtoken.Claims) (int, erro
 		return 0, err
 	}
 	return len(cmp.Commits), nil
+}
+
+// apiAs returns a GitHub API caller authenticated with tok (an installation
+// token of the push App).
+func (b *broker) apiAs(ctx context.Context, tok string) func(method, path string, in, out any) error {
+	return func(method, path string, in, out any) error {
+		var body io.Reader
+		if in != nil {
+			j, err := json.Marshal(in)
+			if err != nil {
+				return err
+			}
+			body = bytes.NewReader(j)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(b.githubAPI, "/")+path, body)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		resp, err := b.http.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("%s %s: HTTP %d: %.200s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, raw)
+		}
+		if out != nil {
+			return json.Unmarshal(raw, out)
+		}
+		return nil
+	}
 }

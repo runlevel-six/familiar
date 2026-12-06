@@ -71,8 +71,8 @@ kind: Service
 metadata: {name: repo-read, namespace: familiar-tools, labels: {app.kubernetes.io/name: repo-read}}
 spec: {selector: {app.kubernetes.io/name: repo-read}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
 ---
-# Who may call it: the designer only (familiar/role: designer, D48), and
-# Prometheus for /metrics.
+# Who may call it: the designer only (familiar/role: designer, D48), drafts
+# for /private-reads (D49), and Prometheus for /metrics.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: repo-read-ingress, namespace: familiar-tools}
@@ -83,6 +83,11 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-agents
             familiar/role: designer
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: drafts
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
