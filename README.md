@@ -84,7 +84,13 @@ items got two words to GIDEON, which called them bait; that path is now closed.
 It met its exit criterion on 2026-12-06 ([retro](docs/explanation/phase-5-retro.md)):
 stormkeep's almanac went from a conversation with a mockup to a draft, a design
 PR, a build from the doc alone and a release, with every sun event within two
-seconds of NOAA's. Next is a research assistant ([design document](docs/DESIGN.md)).
+seconds of NOAA's.
+
+**Now: Phase 6, a research assistant. In design, nothing built yet.** A
+separate agent that searches the web and reads the sites the owner approves,
+holding no private data at all, because its queries leave the cluster. The
+proposed shape and the decisions it needs are in
+[design §9.5a](docs/DESIGN.md).
 
 Images are published to `ghcr.io/runlevel-six/model-gate`,
 `ghcr.io/runlevel-six/familiar-tools` and `ghcr.io/runlevel-six/familiar-builder`
