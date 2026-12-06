@@ -67,7 +67,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: cluster-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:759c8aed356e9ea77e842c09599b1b070880f8729eeeb478c56b4498da8da18c # 0.21.0-47aa65f
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:dc8222f4cc939a46715c4a0fe2d37e2616725293d8ea0c7706bda8bec4d4f4db # 0.33.0-cda2122
           command: ["/cluster-read"]
           ports: [{name: mcp, containerPort: 8080}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -143,7 +143,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: vuln-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:759c8aed356e9ea77e842c09599b1b070880f8729eeeb478c56b4498da8da18c # 0.21.0-47aa65f
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:dc8222f4cc939a46715c4a0fe2d37e2616725293d8ea0c7706bda8bec4d4f4db # 0.33.0-cda2122
           command: ["/vuln-read"]
           env:
             - {name: PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090"}
