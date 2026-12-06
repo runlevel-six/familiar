@@ -67,10 +67,14 @@ is JSON, `{"token": …, "content_base64": …}`. The token
 - a fork whose parent isn't the upstream (502).
 
 **What it does, as the push App, through the Git Data API:**
-1. Reads the fork's default branch head.
-2. Creates a blob, and a tree that changes only that one path.
-3. Creates a commit with no author, which GitHub signs.
-4. Moves the branch to the commit, creating it if needed.
+1. Syncs the fork's default branch with upstream (`merge-upstream`), so the PR is
+   one file against current upstream. GitHub refuses this for the App when
+   upstream's workflows changed (D43); the broker then answers 409 with the
+   fork's link, and the owner syncs it by hand.
+2. Reads the fork's default branch head.
+3. Creates a blob, and a tree that changes only that one path.
+4. Creates a commit with no author, which GitHub signs.
+5. Moves the branch to the commit, creating it if needed.
 
 **Why the fork's default branch:**
 - the commit carries no upstream workflow changes, which the App may not push (D43);

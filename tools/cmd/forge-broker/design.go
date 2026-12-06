@@ -14,6 +14,9 @@ import (
 	"github.com/runlevel-six/familiar/tools/internal/designtoken"
 )
 
+// errForkSync means the fork couldn't be brought up to upstream (D43).
+var errForkSync = errors.New("fork not synced")
+
 // maxDesignBytes caps one design document.
 const maxDesignBytes = 512 << 10
 
@@ -85,7 +88,11 @@ func (b *broker) serveDesign(w http.ResponseWriter, r *http.Request) {
 		if b.metrics != nil {
 			b.metrics.Inc("forge_broker_designs_total", "outcome", "failed")
 		}
-		http.Error(w, "committing the design failed: "+err.Error(), http.StatusBadGateway)
+		status := http.StatusBadGateway
+		if errors.Is(err, errForkSync) {
+			status = http.StatusConflict
+		}
+		http.Error(w, "committing the design failed: "+err.Error(), status)
 		return
 	}
 	b.log.Info("design", "decision", "committed", "draft", c.Draft, "fork", c.Fork, "branch", c.Branch,
@@ -118,6 +125,14 @@ func (b *broker) commitDesign(r *http.Request, c designtoken.Claims, content []b
 	// The fork must really be a fork of the PR's upstream.
 	if !repo.Fork || !strings.EqualFold(repo.Parent.FullName, c.Upstream) {
 		return designResult{}, fmt.Errorf("%s is not a fork of %s", c.Fork, c.Upstream)
+	}
+	// Bring the fork's default branch up to upstream's first, so the design
+	// PR is one file against current upstream, not a whole-file conflict
+	// against a stale base. GitHub refuses this for the App when upstream's
+	// workflows changed (D43): then the owner syncs the fork by hand.
+	if err := api(http.MethodPost, "/repos/"+c.Fork+"/merge-upstream", map[string]any{"branch": repo.DefaultBranch}, nil); err != nil {
+		return designResult{}, fmt.Errorf("%w: syncing %s with %s failed (%v); sync the fork at https://github.com/%s and try again",
+			errForkSync, c.Fork, c.Upstream, err, c.Fork)
 	}
 	var ref struct {
 		Object struct {

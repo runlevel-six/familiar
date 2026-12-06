@@ -179,6 +179,11 @@ func (wb *web) page(w http.ResponseWriter, r *http.Request) {
 		"CSRF": wb.csrf(r.Header.Get("Remote-User"), d, v.N),
 	}
 	_, data["CanPR"] = wb.pub.routeFor(d.Repo)
+	{
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		data["St"] = wb.pub.status(ctx, d, content)
+		cancel()
+	}
 	switch view {
 	case "rendered":
 		data["HTML"] = template.HTML(render(string(content))) //nolint:gosec // render escapes all agent text

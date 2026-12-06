@@ -20,14 +20,16 @@ import (
 
 // fakeGit stands in for GitHub's Git Data API on one fork.
 type fakeGit struct {
-	mu       sync.Mutex
-	parent   string // the fork's parent
-	refs     map[string]string
-	calls    []string
-	commits  []map[string]any
-	trees    []map[string]any
-	blobs    []string
-	authSeen string
+	mu          sync.Mutex
+	parent      string // the fork's parent
+	refs        map[string]string
+	calls       []string
+	commits     []map[string]any
+	trees       []map[string]any
+	blobs       []string
+	authSeen    string
+	synced      int
+	syncRefused bool
 }
 
 func (f *fakeGit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +44,13 @@ func (f *fakeGit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && p == "":
 		out(map[string]any{"default_branch": "master", "fork": true, "parent": map[string]any{"full_name": f.parent}})
+	case r.Method == "POST" && p == "/merge-upstream":
+		if f.syncRefused {
+			http.Error(w, `{"message":"refusing to allow a GitHub App to create or update workflow"}`, 422)
+			return
+		}
+		f.synced++
+		out(map[string]any{"merge_type": "fast-forward"})
 	case r.Method == "GET" && p == "/git/ref/heads/master":
 		out(map[string]any{"object": map[string]any{"sha": f.refs["master"]}})
 	case r.Method == "GET" && strings.HasPrefix(p, "/git/commits/"):
@@ -129,6 +138,9 @@ func TestDesignCommitsOneFileOnItsBranch(t *testing.T) {
 	if _, ok := f.commits[0]["author"]; ok || f.blobs[0] != doc {
 		t.Errorf("commit %v blob %q", f.commits[0], f.blobs[0])
 	}
+	if f.synced != 1 {
+		t.Errorf("fork synced %d times before committing", f.synced)
+	}
 	if f.authSeen != "Bearer ghs_fork" {
 		t.Errorf("auth %q", f.authSeen)
 	}
@@ -154,6 +166,11 @@ func TestDesignRefusals(t *testing.T) {
 	if code, _ := designPost(t, srv.URL, dkey, c, doc); code != 403 {
 		t.Errorf("expired: %d", code)
 	}
+	f.syncRefused = true
+	if code, body := designPost(t, srv.URL, dkey, claimsFor(doc), doc); code != 409 || !strings.Contains(body, "sync the fork") {
+		t.Errorf("sync refused: %d %s", code, body)
+	}
+	f.syncRefused = false
 	f.parent = "someone-else/stormkeep"
 	if code, _ := designPost(t, srv.URL, dkey, claimsFor(doc), doc); code != 502 {
 		t.Errorf("not a fork of upstream: %d", code)

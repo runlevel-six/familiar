@@ -14,7 +14,10 @@
   <h1><code>{{.D.Path}}</code></h1>
   <p class="meta">Version {{.V.N}} of {{len .D.Versions}} · saved {{.V.SavedAt.Format "2006-01-02 15:04 UTC"}} · {{.V.Bytes}} bytes{{if .V.Note}} · “{{.V.Note}}”{{end}}{{if not .Latest}} · <strong>not the latest</strong> (<a href="{{.Page}}">latest</a>){{end}}</p>
   <p class="meta">Versions:{{range .D.Versions}} <a href="{{$.Page}}?v={{.N}}&amp;view={{$.View}}"{{if eq .N $.V.N}} aria-current="page"{{end}}>v{{.N}}</a>{{end}}</p>
-  {{if .D.PR}}<p class="meta">Pull request: <a href="{{.D.PR}}" rel="noopener noreferrer">{{.D.PR}}</a></p>{{end}}
+  {{if .D.PR}}<p class="meta">Last pull request: <a href="{{.D.PR}}" rel="noopener noreferrer">{{.D.PR}}</a>{{if .St.PRState}} ({{.St.PRState}}){{end}}</p>{{end}}
+  {{if eq .St.Upstream "same"}}<p class="meta"><strong>This version is identical to <code>{{.D.Path}}</code> on the default branch:</strong> there's nothing to publish.</p>
+  {{else if eq .St.Upstream "different"}}<p class="meta">This version differs from <code>{{.D.Path}}</code> on the default branch.</p>
+  {{else if eq .St.Upstream "absent"}}<p class="meta"><code>{{.D.Path}}</code> isn't on the default branch yet.</p>{{end}}
 </header>
 
 <section class="reads {{if or (not .Reads.OK) .Reads.Reads}}warn{{end}}" aria-label="Private repositories">
@@ -65,7 +68,7 @@
     <p><label><input type="checkbox" name="confirm_private" value="yes" required> I've read this version and it contains nothing from those private repositories.</label></p>
     {{end}}
     <p>Open PR commits version {{.V.N}} as <code>{{.D.Path}}</code> on a <code>familiar/design-{{.D.Slug}}</code> branch and opens a pull request. <strong>On a public repository the PR is public as soon as it opens.</strong></p>
-    <button type="submit" class="primary">{{if .D.PR}}Update the PR{{else}}Open PR on {{.D.Repo}}{{end}}</button>
+    <button type="submit" class="primary">{{if eq .St.PRState "open"}}Update the open PR{{else if .D.PR}}Open a new PR on {{.D.Repo}}{{else}}Open PR on {{.D.Repo}}{{end}}</button>
   </form>
 {{end}}
 </footer>

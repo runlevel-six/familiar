@@ -57,6 +57,12 @@ and 300 drafts.
 `/private-reads`), or when that can't be checked, the page lists them and
 requires a confirmation box before it will publish.
 
+**What the page shows first:** the last PR opened from the draft and its state
+on GitHub (open, merged or closed), and whether this version is identical to
+the document on the default branch, differs from it, or isn't there yet. The
+button reads *Update the open PR* while one is open, and *Open a new PR* once
+the last one is merged or closed.
+
 **What happens:**
 1. drafts signs a design token ([`internal/designtoken`](../../tools/internal/designtoken)) naming the fork, the path, the branch and the content's SHA-256, valid for 5 minutes.
 2. forge-broker's `/design` commits the file on top of the fork's default branch as the push App, which GitHub signs (see [forge-broker](forge-broker.md#design-documents)).
