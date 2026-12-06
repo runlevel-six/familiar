@@ -44,6 +44,12 @@ was 94% *reserved* (though 61% used), and a 2 Gi prefetch didn't fit. Build
 was first lowered to 1.5 Gi, then 1 Gi: transient jobs (scans, the hourly
 reader) swing the free reservation by a few hundred Mi.
 
+**Priority.** Build Jobs use the `familiar-build` PriorityClass: value 0 with
+`preemptionPolicy: Never`. They never evict anything, and since preemption only
+evicts lower-priority pods, an ordinary pod (a scan, a CronJob) can't evict them
+either; it waits for the build. They used `familiar-low` (-100) until a Trivy scan
+evicted a build 30 seconds in, on 2026-12-06.
+
 ## Starting a revision (`build-fix`, D46)
 
 A builder PR (from the forks org, on a `familiar/build-*` branch) labelled

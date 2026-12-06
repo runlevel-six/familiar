@@ -490,7 +490,7 @@ func TestHappyPath(t *testing.T) {
 	}
 	pj := w.kube.job("prefetch")
 	spec, _ := json.Marshal(pj)
-	for _, want := range []string{`"runtimeClassName":"kata"`, `"familiar/role":"prefetch"`, image126, `"priorityClassName":"familiar-low"`, `"automountServiceAccountToken":false`, `"readOnlyRootFilesystem":true`} {
+	for _, want := range []string{`"runtimeClassName":"kata"`, `"familiar/role":"prefetch"`, image126, `"priorityClassName":"familiar-build"`, `"automountServiceAccountToken":false`, `"readOnlyRootFilesystem":true`} {
 		if !strings.Contains(string(spec), want) {
 			t.Errorf("prefetch job lacks %s", want)
 		}

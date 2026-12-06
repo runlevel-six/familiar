@@ -10,7 +10,7 @@ under the restricted Pod Security Standard.
 |---|---|
 | `kustomization.yaml` | The base: every file below plus `log-keeper/`, `hermes/` and `argus/` |
 | `00-namespaces.yaml` | `familiar-system`, `familiar-agents`, `familiar-tools`, each enforcing the restricted Pod Security Standard; `familiar-host` (privileged, warns at restricted), for host-read alone |
-| `01-priority-and-quotas.yaml` | The `familiar-low` PriorityClass (-100, never preempts); a ResourceQuota and LimitRange per namespace |
+| `01-priority-and-quotas.yaml` | The `familiar-low` PriorityClass (-100, never preempts) for familiar's services, and `familiar-build` (0, never preempts, so ordinary pods can't preempt a build either) for the builder's Jobs; a ResourceQuota and LimitRange per namespace |
 | `02-default-deny.yaml` | Default-deny ingress and egress in each namespace |
 | `10-model-gate.yaml` | model-gate: Deployment, config (ConfigMap), state PVC, Service, network policies, ServiceMonitor and alert rules |
 | `20-tool-servers.yaml` | The five tool servers in `familiar-tools`, the ClusterRoles of cluster-read and vuln-read, their network policies, and the watch officer's egress policy |
