@@ -149,6 +149,44 @@ func (k *kubeAPI) deleteSecret(ctx context.Context, name string) error {
 	return err
 }
 
+// unschedulable reports whether a Job's pod is waiting because no node can
+// take it (PodScheduled False, reason Unschedulable), with the scheduler's
+// message.
+func (k *kubeAPI) unschedulable(ctx context.Context, jobName string) (bool, string, error) {
+	var l struct {
+		Items []struct {
+			Status struct {
+				Conditions []struct {
+					Type    string `json:"type"`
+					Status  string `json:"status"`
+					Reason  string `json:"reason"`
+					Message string `json:"message"`
+				} `json:"conditions"`
+			} `json:"status"`
+		} `json:"items"`
+	}
+	if err := k.do(ctx, http.MethodGet, "/api/v1/namespaces/"+k.ns+"/pods?labelSelector="+url.QueryEscape("job-name="+jobName), "", nil, &l); err != nil {
+		return false, "", err
+	}
+	for _, p := range l.Items {
+		for _, c := range p.Status.Conditions {
+			if c.Type == "PodScheduled" && c.Status == "False" && c.Reason == "Unschedulable" {
+				return true, c.Message, nil
+			}
+		}
+	}
+	return false, "", nil
+}
+
+// stopJob labels and annotates a Job and ends it at once by shortening its
+// deadline, which a running Job allows. The Job then fails with
+// DeadlineExceeded.
+func (k *kubeAPI) stopJob(ctx context.Context, name string, labels, annotations map[string]string) error {
+	return k.do(ctx, http.MethodPatch, "/apis/batch/v1/namespaces/"+k.ns+"/jobs/"+name, "application/merge-patch+json",
+		map[string]any{"metadata": map[string]any{"labels": labels, "annotations": annotations},
+			"spec": map[string]any{"activeDeadlineSeconds": 1}}, nil)
+}
+
 // failedContainer names the first container of a Job's pod that exited
 // non-zero, init containers first: verify tells a failed secret scan (init)
 // from failed tests this way.

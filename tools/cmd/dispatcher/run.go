@@ -220,6 +220,7 @@ func (d *dispatcher) advance(ctx context.Context, jobs []job) error {
 		step := steps[curIdx]
 		switch cur.state() {
 		case "running":
+			d.checkSchedulable(ctx, b, step, cur)
 			continue
 		case "failed":
 			if err := d.stepFailed(ctx, b, step, cur); err != nil {
@@ -272,10 +273,45 @@ func (d *dispatcher) stepFailed(ctx context.Context, b build, step string, j job
 		return d.fail(ctx, b, "The agent stopped with an error before committing anything (the model API refused or failed, for example). The last line of its output is in "+logs+".")
 	case step == buildtoken.StepBuild && code == 4:
 		return d.fail(ctx, b, "The builder made no commits. See "+logs+".")
+	case j.Metadata.Labels[lblUnschedulable] == "true":
+		return d.fail(ctx, b, fmt.Sprintf("The %s step couldn't start: no node had enough unreserved memory or CPU for its pod for %s. "+
+			"Free some up (or lower other workloads' requests), then add build-approved again. The scheduler said: %s", step, unschedulableAfter, j.Metadata.Annotations[annUnschedulable]))
 	case reason == "DeadlineExceeded":
 		return d.fail(ctx, b, "The "+step+" step ran out of time. See "+logs+".")
 	}
 	return d.fail(ctx, b, fmt.Sprintf("The %s step failed (exit %d). See %s.", step, code, logs))
+}
+
+// unschedulableAfter is how long a step's pod may wait for a node before the
+// build is failed, instead of waiting out the step's whole deadline.
+const unschedulableAfter = 2 * time.Minute
+
+const (
+	lblUnschedulable = "familiar/unschedulable"
+	annUnschedulable = "familiar/scheduler-message"
+)
+
+// checkSchedulable fails a step whose pod has found no node for
+// unschedulableAfter: it marks the Job and ends it, and the next tick
+// reports why (stepFailed).
+func (d *dispatcher) checkSchedulable(ctx context.Context, b build, step string, j job) {
+	created, err := time.Parse(time.RFC3339, j.Metadata.CreationTimestamp)
+	if err != nil || d.now().Sub(created) < unschedulableAfter {
+		return
+	}
+	stuck, msg, err := d.kube.unschedulable(ctx, j.Metadata.Name)
+	if err != nil || !stuck {
+		return
+	}
+	d.log.Warn("step unschedulable", "build", b.ID, "step", step, "job", j.Metadata.Name, "message", msg)
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	// The message rides on an annotation so stepFailed can quote it.
+	if err := d.kube.stopJob(ctx, j.Metadata.Name, map[string]string{lblUnschedulable: "true"},
+		map[string]string{annUnschedulable: msg}); err != nil {
+		d.log.Warn("stopping an unschedulable step", "build", b.ID, "err", err.Error())
+	}
 }
 
 var designLineRe = regexp.MustCompile(`(?m)^Design:\s*(docs/designs/[A-Za-z0-9][A-Za-z0-9._/-]*\.md)\s*$`)

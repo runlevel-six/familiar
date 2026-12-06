@@ -251,13 +251,17 @@ func (d *dispatcher) jobSpec(b build, step, tokenSecret string, deadline int, fi
 		{"name": "home", "emptyDir": map[string]any{"sizeLimit": "1Gi"}},
 		{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "4Gi"}},
 	}
-	container := func(name, script string, extraEnv, extraMounts []map[string]any) map[string]any {
+	// Each step reserves what it needs; the limit, which under Kata is the
+	// VM's memory, stays 4Gi for all. Prefetch only downloads modules. A
+	// reservation that's too large keeps a step from being scheduled at all
+	// on a node whose memory is mostly reserved (2026-12-06).
+	container := func(name, script, memory string, extraEnv, extraMounts []map[string]any) map[string]any {
 		return map[string]any{
 			"name": name, "image": b.Image,
 			"command": []string{"bash", "-euo", "pipefail", "-c", script},
 			"env":     append(append([]map[string]any{}, env...), extraEnv...),
 			"resources": map[string]any{
-				"requests": map[string]string{"cpu": "1", "memory": "2Gi"},
+				"requests": map[string]string{"cpu": "1", "memory": memory},
 				"limits":   map[string]string{"cpu": "2", "memory": "4Gi"},
 			},
 			"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
@@ -269,7 +273,7 @@ func (d *dispatcher) jobSpec(b build, step, tokenSecret string, deadline int, fi
 	var init, main []map[string]any
 	switch step {
 	case buildtoken.StepPrefetch:
-		main = append(main, container("prefetch", prefetchScript, cache("/work"), work))
+		main = append(main, container("prefetch", prefetchScript, "512Mi", cache("/work"), work))
 	case buildtoken.StepBuild:
 		e := append(cache("/work"), offline...)
 		e = append(e,
@@ -282,15 +286,15 @@ func (d *dispatcher) jobSpec(b build, step, tokenSecret string, deadline int, fi
 		} else {
 			e = append(e, map[string]any{"name": "PROMPT", "value": prompt(b.Doc, rc.Verify)})
 		}
-		main = append(main, container("build", buildScript, e, work))
+		main = append(main, container("build", buildScript, "1536Mi", e, work))
 	case buildtoken.StepVerify:
 		volumes = append(volumes, map[string]any{"name": "scratch", "emptyDir": map[string]any{"sizeLimit": "8Gi"}})
 		scratch := []map[string]any{{"name": "scratch", "mountPath": "/scratch"}}
 		ro := []map[string]any{{"name": "work", "mountPath": "/work", "readOnly": true}, scratch[0]}
-		init = append(init, container("scan", scanScript, nil, scratch))
+		init = append(init, container("scan", scanScript, "512Mi", nil, scratch))
 		e := append(cache("/scratch"), offline...)
 		e = append(e, map[string]any{"name": "VERIFY", "value": rc.Verify})
-		main = append(main, container("test", testScript, e, ro))
+		main = append(main, container("test", testScript, "1Gi", e, ro))
 	}
 	podSpec := map[string]any{
 		"restartPolicy":                "Never",

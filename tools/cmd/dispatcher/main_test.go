@@ -243,10 +243,11 @@ type fakeKube struct {
 	order   []string
 	secrets map[string]map[string]any
 	failed  map[string][2]any // job -> {container, exit code}
+	pending map[string]string // job -> scheduler message: its pod can't be scheduled
 }
 
 func newFakeKube() *fakeKube {
-	return &fakeKube{jobs: map[string]map[string]any{}, secrets: map[string]map[string]any{}, failed: map[string][2]any{}}
+	return &fakeKube{jobs: map[string]map[string]any{}, secrets: map[string]map[string]any{}, failed: map[string][2]any{}, pending: map[string]string{}}
 }
 
 func labelsOf(obj map[string]any) map[string]string {
@@ -325,10 +326,28 @@ func (k *fakeKube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		patch := decode()
 		md := j["metadata"].(map[string]any)
 		l := labelsOf(j)
-		for kk, v := range patch["metadata"].(map[string]any)["labels"].(map[string]any) {
-			l[kk] = v.(string)
+		pm := patch["metadata"].(map[string]any)
+		if pl, ok := pm["labels"].(map[string]any); ok {
+			for kk, v := range pl {
+				l[kk] = v.(string)
+			}
 		}
 		md["labels"] = l
+		if pa, ok := pm["annotations"].(map[string]any); ok {
+			ann, _ := md["annotations"].(map[string]any)
+			if ann == nil {
+				ann = map[string]any{}
+			}
+			for kk, v := range pa {
+				ann[kk] = v
+			}
+			md["annotations"] = ann
+		}
+		if spec, ok := patch["spec"].(map[string]any); ok {
+			if _, ok := spec["activeDeadlineSeconds"]; ok {
+				j["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": "DeadlineExceeded"}}}
+			}
+		}
 		w.WriteHeader(200)
 		w.Write([]byte("{}"))
 	case r.Method == "POST" && r.URL.Path == secrets:
@@ -347,6 +366,10 @@ func (k *fakeKube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jn := strings.TrimPrefix(r.URL.Query().Get("labelSelector"), "job-name=")
 		f, ok := k.failed[jn]
 		var items []map[string]any
+		if msg, stuck := k.pending[jn]; stuck {
+			items = append(items, map[string]any{"status": map[string]any{"conditions": []any{
+				map[string]any{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": msg}}}})
+		}
 		if ok {
 			cs := []map[string]any{{"name": f[0], "state": map[string]any{"terminated": map[string]any{"exitCode": f[1]}}}}
 			key := "containerStatuses"
@@ -959,5 +982,38 @@ func TestFixNotStarted(t *testing.T) {
 	}
 	if w.gh.has(101, labelFix) {
 		t.Error("build-fix left on after refusing")
+	}
+}
+
+func TestUnschedulableStepFailsWithTheReason(t *testing.T) {
+	w := newWorld(t)
+	w.gh.addIssue(12, owner, goodBody, owner)
+	w.tick(t)
+	pj := w.kube.job("prefetch")
+	// Requests: prefetch reserves 512Mi, not the old 2Gi.
+	spec, _ := json.Marshal(pj)
+	if !strings.Contains(string(spec), `"memory":"512Mi"`) {
+		t.Errorf("prefetch request: %s", spec)
+	}
+	name := pj["metadata"].(map[string]any)["name"].(string)
+	w.kube.mu.Lock()
+	pj["metadata"].(map[string]any)["creationTimestamp"] = w.now.Format(time.RFC3339)
+	w.kube.pending[name] = "0/1 nodes are available: 1 Insufficient memory."
+	w.kube.mu.Unlock()
+
+	w.now = w.now.Add(time.Minute) // within the grace period: nothing happens
+	w.tick(t)
+	if w.gh.has(12, labelFailed) {
+		t.Fatal("failed too early")
+	}
+	w.now = w.now.Add(2 * time.Minute) // past it: the Job is stopped...
+	w.tick(t)
+	w.tick(t) // ...and the next tick reports why
+	if !w.gh.has(12, labelFailed) {
+		t.Fatalf("labels %v", w.gh.labels[12])
+	}
+	last := w.gh.comments[12][len(w.gh.comments[12])-1]
+	if !strings.Contains(last, "couldn't start") || !strings.Contains(last, "Insufficient memory") {
+		t.Errorf("comment: %s", last)
 	}
 }
