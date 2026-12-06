@@ -1,104 +1,134 @@
 # How familiar is built
 
-familiar runs an always-on AI agent inside a home Kubernetes cluster without
-trusting it. The agent, a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
-instance called GIDEON (Generally Intelligent Daemon, Exceptionally Organized &
-Nosy), can read the cluster's state and talk to its owner over
-Matrix. It holds no credentials of its own: not the model API key, not a
-Kubernetes token. Everything privileged goes through a broker that holds the
-credential and enforces a policy the agent can't change.
+familiar runs a small crew of AI agents inside a home Kubernetes cluster
+without trusting any of them. Each member has one job and only the access that
+job needs. None holds a model API key, a forge credential or a Kubernetes
+token: everything privileged goes through a broker that holds the credential
+and enforces a policy the agent can't change. And the members are walled off
+from each other, so widening what one can do never widens another
+([D33](../DESIGN.md)).
 
-This page describes Phase 1, the watch officer: read-only and notify-only. The
-later phases (proposing changes as pull requests, a quarantined reader for
-untrusted input, a builder) are planned in the [design document](../DESIGN.md).
+This page covers all five phases as they run today. Each phase's retro says
+what it found along the way.
 
-## The pieces
+## The crew
 
-```
-                       ┌──────────── outside the cluster ─────────────┐
-                       │  api.anthropic.com         owner's laptop     │
-                       └────────▲─────────────────────────▲───────────┘
-                                │ only destination         │ polls Alertmanager
-┌──────── familiar-system ──────┴──┐                       │ (dead-man's switch)
-│  model-gate: API keys, model and │              ┌────────┴─────────┐
-│  tool policy, budgets, audit log │              │  monitoring      │
-└────────▲─────────────────────────┘              │  Prometheus,     │
-         │ role port                              │  Alertmanager    │
-┌────────┴──────── familiar-agents ────────┐      └────────▲─────────┘
-│  hermes (GIDEON): no token, no secrets   │               │ metrics only
-│  memory-auditor: snapshots its state     │──────────┐    │
-└────────┬──────────────────────┬──────────┘          │    │
-         │ MCP over HTTP        │ Matrix (E2EE)       │    │
-┌────────┴── familiar-tools ──┐ ┌┴── matrix ─────────┐ │    │
-│  cluster-read  (k8s API)    │ │  Synapse (in the   │ │    │
-│  metrics-query (Prometheus)─┼─┼─ cluster, no       │ │    │
-│  ceph-health   (Prometheus)─┼─┼─ federation)       │ │    │
-│  cert-probe    (ingress TLS)│ └────────────────────┘ │    │
-│  vuln-read (k8s API, Prom.) │◄── reads one ConfigMap │    │
-├──── familiar-host ──────────┤    written daily by    │    │
-│  host-read (node /proc)     │    vuln-intel (KEV,    │    │
-└─────────────────────────────┘    EPSS), outside      └────┘
-                                   familiar
-```
+| Member | Phase | Job | Model (model-gate role) | Reaches | Writes |
+|---|---|---|---|---|---|
+| **GIDEON**, the watch officer | 1–2 | Watches the cluster, triages alerts, reports the vulnerabilities that matter, answers questions | Sonnet, Haiku for routine work (`watch-officer`, :8081) | Read-only tool servers; Matrix | PRs on the app manifests in Gitea (`propose-change`), never merged by it |
+| **the reader** | 3 | Reads security-advisory feeds in quarantine, one tool-less model call per item, answering only in fixed fields | Haiku (`reader`, :8082) | Nothing: its model has no tools | Two ConfigMaps: the validated fields (for GIDEON) and a digest (for ARGUS) |
+| **ARGUS** | 3 | Delivers the reader's digest to the owner, encrypted | None | The digest ConfigMap; Matrix | One Matrix room GIDEON is never in |
+| **the builder** | 4 | Implements a design doc the owner approved, in three sandboxed Jobs | Sonnet, in Claude Code (`builder`, :8083) | Its own build branch, through forge-broker; no internet | A PR from a fork, opened by the dispatcher |
+| **JETHRO**, the designer | 5 | Talks a change through with the owner and writes the design doc | Opus, Haiku for side tasks (`designer`, :8084) | The owner's repositories, read-only, by allowlist; Matrix | Drafts, which the owner reviews and publishes |
+
+GIDEON and JETHRO are [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+instances, each with its own `config.yaml`, SOUL, memory and memory-auditor,
+in a Kata VM. The reader and the builder start for one task and keep nothing.
+
+## The brokers and guards
 
 | Component | Holds | Does |
 |---|---|---|
-| **Hermes** (`familiar-agents`) | Nothing privileged. Its Matrix access token is the only Secret it sees | Runs scheduled health sweeps and answers questions over Matrix. Its persona and rules are in [`SOUL.md`](../../deploy/familiar/hermes/SOUL.md) |
-| **model-gate** (`familiar-system`) | The Anthropic API key for each role | Checks every request (models, tools, betas, size), injects the key, meters cost in USD, enforces hourly and daily budgets, writes an audit line per request. See the [reference](../reference/model-gate.md) |
-| **Tool servers** (`familiar-tools`, and `familiar-host` for host-read) | Their own narrow credentials (read-only ClusterRoles for cluster-read, host-read and vuln-read; none for the others) | Answer fixed questions over MCP and return redacted summaries, never raw data. See the [reference](../reference/tool-servers.md) |
-| **memory-auditor** (`familiar-agents`) | Read-only access to Hermes' volume; its own git repo | Records every change to Hermes' memory, scheduled jobs and config, and alerts on them. See [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md) |
-| **log-keeper** (`familiar-system`) | Read-only access to pod logs in the namespaces it keeps; its own volume | Keeps the tool servers' and model-gate's audit lines after their pods are replaced. See the [reference](../reference/log-keeper.md) |
-| **vuln-intel** (outside familiar, beside the scanner) | Internet egress to two hostnames only | A daily CronJob that fetches CISA's known-exploited list and EPSS scores and writes validated IDs and scores to one ConfigMap for vuln-read. The agent never talks to it (design §6.1) |
-| **vuln-policy** (outside familiar, beside vuln-intel) | Nothing; a ConfigMap only the owner writes | The owner's decisions about findings: accepted risks (each with a reason and an expiry) and apps that have their own sign-in. vuln-read applies them and says so; the agent can read but never change them |
-| **Prometheus and Alertmanager** | | The primary way problems are found. The agent adds triage; it never replaces alerting |
+| **model-gate** (`familiar-system`) | One Anthropic key per role | Checks every request (models, tools, betas, size) against its role, injects the key, meters cost in USD, enforces hourly and daily budgets, writes an audit line. A role's port is its identity. [Reference](../reference/model-gate.md) |
+| **GIDEON's tool servers** (`familiar-tools`, `familiar-host`) | Their own narrow, read-only credentials | Fixed questions over MCP, redacted answers. [Reference](../reference/tool-servers.md) |
+| **propose-change** (`familiar-tools`) | A Gitea bot token, Write on the app repository only | GIDEON's one write path: app-manifest PRs. Gitea's branch protection, not the broker, keeps it to PRs |
+| **feed-reader runner** (`familiar-agents`, Kata CronJob) | The feed archiver's key; patch on two named ConfigMaps | Runs the reader's model calls and validates every answer in code before writing it. [Reference](../reference/feed-reader.md) |
+| **dispatcher** (`familiar-system`) | The PR App's key; RBAC for Jobs and Secrets in `familiar-build` only | Starts builds for approved issues, opens their PRs, reports CI. No model. [Reference](../reference/dispatcher.md) |
+| **forge-broker** (`familiar-system`) | The push App's key (forks org only) | The build Jobs' only path to the forges, one token per build step; also commits released design docs for drafts. [Reference](../reference/forge-broker.md) |
+| **repo-read** (`familiar-tools`) | Read-only fine-grained tokens | JETHRO's view of the owner's repositories, public and private, by allowlist. GIDEON can't reach it. [Reference](../reference/repo-read.md) |
+| **drafts** (`familiar-system`) | The PR App's key; the design-token key | JETHRO saves drafts on one port; the owner reviews them on the other, behind Authelia, and only the owner's Open PR click publishes. [Reference](../reference/drafts.md) |
+| **memory-auditor** ×2 (`familiar-agents`) | Read-only access to one agent's volume | Commits every change to that agent's memory, jobs and config to a repository the agent can't reach, and alerts. [Reference](../reference/memory-auditor.md) |
+| **log-keeper** (`familiar-system`) | Read-only pod logs | Keeps the brokers' audit lines and the build logs after their pods are gone. [Reference](../reference/log-keeper.md) |
+| **vuln-intel**, **govuln**, **vuln-policy** (outside familiar) | Two internet hostnames; registries; nothing | The daily exploit intelligence, nightly Go reachability, and the owner's decisions about findings, each read by vuln-read and never written by an agent |
+| **Prometheus and Alertmanager** | | The primary way problems are found; agents add triage, never replace alerting |
 
-## How a request flows
+```
+                       outside: api.anthropic.com · GitHub · Go module proxy
+                                     ▲            ▲               ▲
+  familiar-system   model-gate ──────┘  forge-broker, drafts,    │
+                    (one port per role)  repo-read, dispatcher ───┘ prefetch Job
+                       ▲    ▲    ▲    ▲
+                       │    │    │    │
+  familiar-agents  GIDEON  reader JETHRO   familiar-build: prefetch → build → verify
+                     │       │      │      (Kata Jobs; build has no internet)
+                     │       │      ├── repo-read (read)
+                     │       │      └── drafts (save) ── owner's click ──► PR
+                     │       ├── the site's feed archiver (in the cluster)
+                     │       └── ConfigMaps ──► vuln-read (fields), ARGUS (digest)
+                     ├── tool servers (read-only), propose-change (Gitea PRs)
+                     └── Matrix (E2EE) ◄── JETHRO, ARGUS
+```
 
-1. A cron job in Hermes fires. For alert checks, a small script first asks
-   metrics-query whether anything new is firing and stops without calling a
-   model if not, so the 15-minute check costs nothing on a quiet day. The
-   daily vulnerability report works the same way: its script asks vuln-read
-   for priority findings and wakes the model only if there are any.
-2. Hermes sends a Messages API request, without a key, to its role port on
-   model-gate. The network policy lets only Hermes reach that port, so the
-   port is the role.
-3. model-gate checks the request and forwards it with the role's key, or
-   rejects it in the API's own error format.
-4. The model asks for tools. Hermes calls the tool servers over MCP. Each
-   server checks its arguments, calls its backend, redacts the result and logs
-   the call independently of Hermes.
-5. Hermes posts its finding to the owner's Matrix room, or, for a sweep
-   where nothing is wrong, says exactly `[SILENT]` and nothing is posted.
+## How work flows
+
+**Watch.** A cron job in GIDEON fires. A small script first asks whether
+anything new is firing (or, for the daily report, whether there are priority
+findings) and wakes the model only if so. GIDEON sends its request, keyless,
+to its model-gate port; calls tool servers, each of which checks, redacts and
+logs independently; and posts a finding to Matrix, or `[SILENT]`.
+
+**Read untrusted feeds.** Hourly, the reader's runner fetches new items and
+asks Haiku, with no tools, to classify each into fixed fields. Code validates
+the answer against a schema and the running images; only enum values,
+checked IDs and versions reach GIDEON. The prose goes to the owner through
+ARGUS, never to GIDEON.
+
+**Design, then build.** The owner talks a change through with JETHRO, which
+reads the code through repo-read and saves the design doc as a draft. The
+owner reviews it on the drafts page and clicks Open PR; forge-broker commits it
+to the fork and drafts opens the PR. After merging it, the owner opens an issue
+naming the doc and adds `build-approved`. The dispatcher starts three Kata
+Jobs: prefetch downloads exactly the modules in `go.sum`; build runs Claude
+Code with no internet, pushes one branch through forge-broker (which recreates
+the commits so GitHub signs them); verify re-runs the repository's checks on a
+fresh clone and scans for secrets. The dispatcher opens the PR. CI runs once
+the owner adds `ci-approved`; revisions come from the owner's own comments and
+`build-fix`.
 
 ## Where the guardrails live
 
-Every boundary that matters is outside the agent's process and outside its
+Every boundary that matters is outside the agents' processes and their
 control:
 
-- **Network:** default-deny Cilium policies in every familiar namespace. Hermes
-  can reach model-gate, the six tool servers and the Matrix homeserver, and
-  resolve only those names. Only model-gate reaches the internet, and only
-  `api.anthropic.com`. See [Network isolation](network-isolation.md).
-- **Credentials:** the agent pod mounts no ServiceAccount token. Keys live in
-  model-gate; Kubernetes access lives in cluster-read's role.
-- **Policy:** model-gate's allowlists and budgets, and each tool server's
-  fixed queries, are configuration in this repository, applied by the owner.
-  Nothing familiar runs can modify the `familiar-*` namespaces, RBAC or
-  network policies.
-- **Detection:** every model call and every tool call is logged by the broker,
-  not by the agent, and kept across rollouts by log-keeper; memory changes are committed to a repository the agent
-  can't reach; every refused network flow from familiar is recorded; Prometheus
-  alerts on budgets, policy rejections, memory changes, refused egress and
-  Hermes being down.
+- **Network:** default-deny Cilium policies in every familiar namespace, with
+  DNS limited to named hosts. No agent reaches the internet. The brokers do,
+  each for named hosts: model-gate for Anthropic's API, forge-broker,
+  repo-read, the dispatcher and drafts for GitHub, the prefetch step for the Go
+  module proxy. The reader's runner reaches only the site's feed archiver,
+  inside the cluster, which does the fetching itself. See
+  [Network isolation](network-isolation.md).
+- **Credentials:** no agent pod mounts a ServiceAccount token or holds an API
+  key. Each broker holds only its own, and a build pod holds only a token for
+  its own step.
+- **Separation between agents:** each agent's model-gate port, tool servers
+  and data are reachable by that agent alone (for example, repo-read admits
+  only the designer, and holds private code GIDEON must never see).
+- **Policy:** model-gate's allowlists and budgets, each broker's rules, and
+  every allowlist are configuration in this repository and the owner's site
+  overlay, applied by the owner. Nothing familiar runs can modify the
+  `familiar-*` namespaces, RBAC or network policies.
+- **The owner decides:** merging a GIDEON PR, approving a build
+  (`build-approved`), running CI on a builder PR (`ci-approved`), publishing a
+  design (Open PR), accepting a vulnerability risk. No agent can do any of
+  these.
+- **Detection:** every model call and tool call is logged by its broker, not
+  by the agent, and kept by log-keeper; memory changes are committed out of the
+  agent's reach; every refused network flow is recorded; Prometheus alerts on
+  budgets, policy rejections, memory and config changes, refused egress, and
+  each component being down. Alerts about familiar's own guardrails are hidden
+  from GIDEON.
 
 [Security model](security-model.md) goes through the threats these answer.
 
 ## Runtime
 
-Everything runs under the restricted Pod Security Standard: non-root, read-only
-root filesystems, all capabilities dropped. Hermes runs under Kata
-Containers, so a container escape lands in a VM rather than on the node. Every
-familiar workload has a priority below every app on the node, so the kubelet
-evicts familiar first under pressure.
+Everything runs under the restricted Pod Security Standard (host-read, in
+`familiar-host`, shares only the node's process namespace): non-root,
+read-only root filesystems, all capabilities dropped. Both Hermes agents, the
+reader and every build step run under Kata Containers, so an escape lands in a
+VM, not on the node. familiar's services run at a priority below every app
+(`familiar-low`) and never preempt anything. Build Jobs use `familiar-build`:
+they still never preempt, but an ordinary pod can't evict a running build
+either.
 
 The kill switch is one command; see [Stop everything](../how-to/stop-everything.md).

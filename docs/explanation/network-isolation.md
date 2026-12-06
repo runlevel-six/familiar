@@ -1,6 +1,6 @@
 # Network isolation
 
-The network is familiar's main containment. If the agent can't reach a
+The network is familiar's main containment. If an agent can't reach a
 destination, no amount of prompt injection gets data there. Every familiar
 namespace starts from default-deny for both ingress and egress, and each
 component then gets exactly the connections it needs. The table of what's
@@ -8,23 +8,37 @@ allowed is in [Manifests and policies](../reference/manifests.md#what-each-polic
 
 In short:
 
-- **Hermes** reaches model-gate's role port, the six tool servers and the
-  Matrix homeserver, and can resolve only those eight names.
-- **model-gate** is the only thing that reaches the internet, and only
-  `api.anthropic.com` on port 443.
-- **cluster-read** and **vuln-read** reach the Kubernetes API;
-  **metrics-query**, **ceph-health** and **vuln-read** (for port forwards)
-  reach Prometheus; **cert-probe**
-  reaches the ingress controller; **host-read** reads the node's `/proc` and
-  reaches the Kubernetes API for pod names.
-- **memory-auditor** has no egress at all.
+- **No agent reaches the internet.** Each reaches its own model-gate role port
+  and its own brokers, and can resolve only those names:
+  - **GIDEON:** port 8081, its tool servers and propose-change, and the Matrix
+    homeserver;
+  - **JETHRO:** port 8084, repo-read, drafts' MCP port, and the Matrix homeserver;
+  - **the reader's Job:** port 8082 and the site's feed archiver, inside the
+    cluster;
+  - **build steps:** forge-broker, and for the build step only, model-gate's
+    port 8083. The build step has no other route at all.
+- **Brokers reach the internet, each for named hosts only:**
+  - model-gate: `api.anthropic.com`;
+  - forge-broker: `github.com` and `api.github.com`;
+  - the dispatcher: GitHub's API and its job-log host;
+  - repo-read: `api.github.com` and `codeload.github.com`;
+  - drafts: `api.github.com`;
+  - the prefetch step: the Go module proxy and checksum database.
+- **Servers admit only their own agent.** repo-read and drafts' MCP port admit
+  `familiar/role: designer` only. GIDEON's tool servers admit
+  `familiar/role: watch-officer` only, and repo-read isn't labelled as one of
+  them, so GIDEON can never reach the designer's private code.
+- **cluster-read**, **vuln-read**, **host-read**, **log-keeper**, the reader's
+  runner and **ARGUS** reach the Kubernetes API for their narrow roles;
+  **metrics-query**, **ceph-health** and **vuln-read** reach Prometheus;
+  **cert-probe** reaches the ingress controller.
+- **The memory-auditors** have no egress at all.
 - **Nothing** in familiar reaches Alertmanager, whose unauthenticated API can
   create silences.
-- **The exploit intelligence** vuln-read uses (CISA KEV and EPSS) is fetched by
-  a daily CronJob outside familiar, next to the vulnerability scanner, allowed
-  only those two hostnames; it writes one ConfigMap of validated IDs and
-  scores, which vuln-read may read. Nothing in familiar gained internet egress
-  for it.
+- **The exploit intelligence** (CISA KEV and EPSS) and **Go reachability** are
+  fetched by jobs outside familiar, beside the vulnerability scanner, each
+  allowed only its own hosts; vuln-read reads their ConfigMaps. Nothing in
+  familiar gained internet egress for them.
 
 ## Allowing one hostname
 
@@ -84,6 +98,17 @@ every pod, VM or not. Two things worth knowing:
   leaking, so the failure shows up as a broken agent, not a quiet leak. The FQDN
   egress test passes under Kata exactly as under runc.
 
+## Rules that look at HTTP
+
+Every familiar policy above works on addresses, ports and DNS names. The one
+exception: the site lets its dashboard (Scryglass) probe drafts' web port for
+`GET /healthz` and nothing else, with a Cilium HTTP rule. Cilium's proxy
+answers anything else from that pod itself, before drafts sees it, so the
+probe can't reach a page or count as a refused login. A side effect to know
+about: once any rule on a port is HTTP-level, all traffic to that port goes
+through the proxy, so the other allowed callers (the ingress controller here)
+must be tested through it too.
+
 ## Beyond the cluster network
 
 Two paths leave the cluster without crossing a network policy, and both are
@@ -92,8 +117,10 @@ closed elsewhere:
 - **Anthropic's server-side tools** (web fetch, web search, code execution, the
   MCP connector) would make the API itself fetch URLs for the agent.
   model-gate refuses them, along with any tool type it doesn't know.
+- **GitHub CI** runs code from a builder PR on GitHub's machines, so it runs
+  only after the owner adds `ci-approved`.
 - **The messaging channel.** Matrix runs inside the cluster with federation
-  off, so the agent's only external audience is the owner's own devices.
+  off, so the agents' only external audience is the owner's own devices.
   Server-side settings make every room encrypted; Hermes' own "E2EE required"
   setting only means it refuses to start without crypto.
 

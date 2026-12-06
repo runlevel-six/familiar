@@ -1,46 +1,51 @@
 # Security model
 
-familiar assumes the agent can turn adversarial at any moment: through prompt
-injection in something it reads, a poisoned memory, a malicious skill or plugin,
-or the model simply misbehaving. The design has to hold even if the agent
+familiar assumes any of its agents can turn adversarial at any moment: through
+prompt injection in something it reads, a poisoned memory, a malicious skill or
+plugin, or the model simply misbehaving. The design has to hold even if an agent
 actively tries to get around it. So the controls are structural (network
 policy, credentials it doesn't have, brokers it can't reconfigure) rather than
-instructions it's asked to follow. The prompt in `SOUL.md` describes the agent's
-role; nothing depends on the agent obeying it.
+instructions it's asked to follow. Each agent's `SOUL.md` describes its role;
+nothing depends on the agent obeying it. [How familiar is built](architecture.md)
+describes the crew and the brokers.
 
 ## The lethal trifecta
 
 An agent becomes dangerous when one instance has all three of: **private data**,
-**untrusted input**, and **a way to send data out**. Each phase records which of
-the three it grants. Phase 1 has all three, in limited form:
+**untrusted input**, and **a way to send data out**. familiar's rule is that no
+member holds all three in full; each phase records which it grants, and grows
+by adding a member rather than widening one (D33).
 
-- private data: cluster state, but only as redacted summaries from fixed queries.
-  The most sensitive is the ranked list of what is both reachable from the
-  internet and vulnerable (`priority_findings`): a target list, though nothing
-  the agent couldn't assemble from its other tools;
-- untrusted input: low, since logs and event messages can carry text from
-  applications exposed to the internet;
-- an external channel: Matrix, to one allowlisted user, on a homeserver inside
-  the cluster with federation off.
+| Member | Private data | Untrusted input | Way out |
+|---|---|---|---|
+| **GIDEON** | Cluster state, as redacted summaries from fixed queries. The most sensitive is the ranked list of what is both internet-reachable and vulnerable | Low: logs and events can carry text from internet-facing apps; advisories reach it only as validated fields | Matrix, to the owner only, on an in-cluster homeserver with federation off; PRs on the app repository, which only the owner merges |
+| **the reader** | None: a dedicated feed account, no cluster access | High: feed items anyone can write | None for its model (no tools); its answers are validated in code before anything else sees them |
+| **ARGUS** | The digest it delivers | None it acts on: no model | One encrypted room, to the owner |
+| **the builder** | The project's source | The repository itself: dependencies, code, docs | Its own branch on a fork, which only the owner merges; the model provider. No internet, no secret in the pod |
+| **JETHRO** | The owner's repositories, private ones included; the conversation | The repositories' content, written by others | Matrix to the owner, and drafts, which become public only when the owner clicks Open PR on a page that shows which private repositories it read |
 
-That is why tool output is redacted, the Matrix gateway accepts only the owner,
-and the agent's network reaches nothing on the internet. Phase 3's reader, which
-handles genuinely untrusted input, gets no tools and only structured output.
+The research assistant planned next (§9.5) is the case that forces the rule's
+other side: web search and pages are untrusted input and its queries leave the
+cluster, so it must hold **no private data** at all.
 
 ## Threats and controls
 
 | # | Threat | Primary control | Secondary control |
 |---|---|---|---|
-| T1 | Exfiltrate the model API key | The key exists only in model-gate, never in the agent's environment | Egress deny; a monthly spend limit on the API workspace |
-| T2 | Exfiltrate cluster data | Tools return redacted summaries; egress allowlist | Every refused flow from familiar is recorded and alerted on; model-gate rejects server-side tools and URL content sources that would fetch from Anthropic's side |
-| T3 | Escalate in the cluster | No ServiceAccount token in the agent pod; tool servers hold narrow roles | RBAC excludes policy objects; cluster-read hides familiar's own namespaces |
+| T1 | Exfiltrate the model API key | Each role's key exists only in model-gate, never in an agent's environment | Egress deny; a monthly spend limit on the API workspace |
+| T2 | Exfiltrate cluster or private repository data | Tools return redacted summaries; no agent reaches the internet; drafts publish only on the owner's click | Every refused flow from familiar is recorded and alerted on; model-gate rejects server-side tools and URL content sources that would fetch from Anthropic's side |
+| T3 | Escalate in the cluster | No ServiceAccount token in any agent or build pod; brokers hold narrow roles; build tokens cover one step of one build | RBAC excludes policy objects; cluster-read hides familiar's own namespaces |
 | T4 | Disable or change its own guardrails | No write path to `familiar-*` namespaces, RBAC or network policies | Guardrails live in this repository, which only the owner can merge to |
-| T5 | Persist an injection through memory | memory-auditor commits every memory change to a repo the agent can't reach; changes are reviewed | A restore procedure |
+| T5 | Persist an injection through memory | A memory-auditor per agent commits every memory change to a repo the agent can't reach; writes need the owner's approval in chat | A restore procedure |
 | T6 | Runaway spend or loops | Per-request, hourly and daily budgets in model-gate; a turn cap in Hermes | The workspace's monthly spend limit |
-| T7 | Starve the node | ResourceQuota, LimitRange, lowest PriorityClass | The off-cluster dead-man's switch |
+| T7 | Starve the node | ResourceQuota, LimitRange; familiar's services at the lowest priority, builds never preempting | The off-cluster dead-man's switch |
 | T8 | Supply-chain compromise | Images pinned by digest; brokers use only the Go standard library; skills vendored | Egress deny limits any callback |
-| T9 | Untrusted input steers actions | Tool descriptions mark returned text as data; Phase 3's reader has no tools | Matrix accepts only the owner; decisions that would silence a finding live where the agent can't write |
-| T10 | The agent hides what it did | Brokers log every call independently of the agent | Falco, later |
+| T9 | Untrusted input steers actions | Tool results are marked as data; the reader has no tools; the builder's instructions are the owner-merged doc and the owner's own comments only (D46) | Matrix accepts only the owner; decisions that would silence a finding live where no agent can write |
+| T10 | An agent hides what it did | Brokers log every call independently of the agent; log-keeper keeps the lines | Falco, later |
+| T11 | Code the builder writes or runs escapes the sandbox or the build | Kata VMs; no internet in the build step; modules only from `go.sum`; no secret in the pod; a token for one branch on a fork | Secret scans before the push and in verify; denied paths (CI config, `go.mod`, the specs); CI only after the owner's `ci-approved` |
+| T12 | Private material is published | Nothing an agent writes is public until the owner acts: merging a PR, or clicking Open PR on the drafts page | The drafts page lists the private repositories JETHRO read and asks for confirmation; Open PR refuses private repositories for now |
+| T13 | One agent reaches another's data or powers | Each agent has its own model-gate port, key and budget, tool servers, memory and network policy; servers admit only their own agent (repo-read: the designer only) | Guardrail alerts are hidden from GIDEON's tools; memory is audited per agent |
+| T14 | A publishing step is driven by someone else's text | The owner's labels and clicks start every build and publication; the dispatcher reads only the owner's comments | Owner-only Matrix; an anti-forgery token and origin check on Open PR |
 
 The full table, with the reasoning behind each choice, is §3 of the
 [design document](../DESIGN.md).
@@ -78,9 +83,21 @@ credentials in URLs, email addresses and IP addresses from every string they
 return, and remove invisible Unicode that could hide instructions.
 
 **The agent can't see its own guardrails.** cluster-read hides the `familiar-*`
-namespaces, so the agent can't inspect model-gate, the tool servers or
-memory-auditor. Access would be read-only anyway; this removes the
-reconnaissance.
+namespaces, and alerts about familiar's own components are hidden from
+GIDEON's `firing_alerts`, so it can't inspect model-gate, the brokers or the
+auditors. Access would be read-only anyway; this removes the reconnaissance.
+
+**A human click is the release.** Writing is separated from publishing.
+GIDEON writes PRs, the builder writes a branch, JETHRO writes drafts; only the
+owner merges, approves a build, runs CI on it, or clicks Open PR. Where an
+agent's output could leak private material, the owner sees what it read before
+deciding (D49). That replaces trying to track, inside the agent, which
+conversation saw what, which Hermes doesn't allow.
+
+**Agent text is never markup.** The drafts page shows agent-written documents
+on the owner's own domain, so it renders a Markdown subset by building
+elements and escaping every piece of text, under a Content Security Policy with
+no inline script.
 
 **Decisions the agent can't make.** The owner can accept a vulnerability
 finding, or record that an app has its own sign-in, so the daily report stops
@@ -99,5 +116,7 @@ connect to it, and Prometheus runs with its admin API off.
 
 - A compromised node or cluster admin: the owner's credentials are out of scope.
 - The model provider itself.
-- Everything the agent says. In Phase 1 it can only produce text for the owner,
-  who decides what to act on.
+- Everything the agents say. They produce text, drafts and pull requests for the
+  owner, who decides what to act on.
+- The correctness of what the builder writes: verify and CI check it, and the
+  owner reviews it like any outside contribution.

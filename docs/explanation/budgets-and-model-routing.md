@@ -1,24 +1,45 @@
 # Budgets and model routing
 
 An agent that runs on a schedule, unattended, can spend money in a loop. familiar
-limits that in three layers and keeps the normal cost low by sending each kind of
-work to the cheapest model that does it well.
+limits that in three layers, gives every role its own budget so one can never
+use up another's, and keeps the normal cost low by sending each kind of work to
+the cheapest model that does it well.
+
+## One budget per role
+
+Each member has its own model-gate role: its own port, API key, model allowlist
+and budget ([model-gate reference](../reference/model-gate.md)).
+
+| Role | Models | Per request | Per hour / day | What it has cost |
+|---|---|---|---|---|
+| `watch-officer` (GIDEON) | Sonnet, Haiku | 32,000 tokens | $1 / $3 | $5.47 over its first week; quiet days $0.02–0.16 |
+| `reader` (the reader) | Haiku, no tools | 4,000 tokens | $0.25 / $1 | about $0.02 for a run of 40 items |
+| `builder` | Sonnet, Haiku | 64,000 tokens | $5 / $10 | $0.61 (stormkeep History) and $1.02 (the almanac) per build |
+| `designer` (JETHRO) | Opus, Haiku | 64,000 tokens | $5 / $15 | $0.34 for a first conversation; about $9.30 for the almanac's design, most of it reading a library's source |
+
+Opus is reserved for the designer, where design quality matters most and the
+work is interactive and occasional. Routine and unattended work stays on Haiku
+and Sonnet.
 
 ## Three layers of spend limits
 
-1. **Per request:** model-gate caps `max_tokens` (32,000 for the watch officer),
-   so one request can't overshoot a budget by more than that. Hermes v0.23
+1. **Per request:** model-gate caps `max_tokens` per role (above), so one
+   request can't overshoot a budget by more than that. Hermes v0.23
    always asks for the model's maximum and can't be configured otherwise, so the
    role uses `clamp_max_tokens`: the gate lowers the value instead of rejecting
    the request. Billing is per token actually produced, so this changes nothing
    for normal replies.
 2. **Per hour and per day:** model-gate meters every response in USD and refuses
    further requests (with a 429, like a rate limit) once a window is spent. The
-   watch officer gets **$1 an hour and $3 a day**: a normal day is well under $1,
-   and a runaway loop is stopped within the hour. An alert fires at 80% of the
-   daily budget.
+   watch officer, for example, gets **$1 an hour and $3 a day**: a normal day is
+   well under $1, and a runaway loop is stopped within the hour. An alert fires at
+   80% of any role's daily budget.
 3. **Per month:** the API workspace has its own spend limit in the Anthropic
-   Console, $42, as the outer cap that holds even if model-gate is wrong.
+   Console, as the outer cap that holds even if model-gate is wrong. It was set
+   at $42 for the watch officer alone. With four roles the daily budgets add up
+   to $29, so a busy design or build week can now reach it, and then every role
+   stops at once, the watch officer included. **Revisit it** (or give the
+   design and build roles their own workspace).
 
 Budgets are in dollars, not tokens, because tokens aren't equal: a cache read
 costs a twentieth of fresh input on Sonnet 5.5, and Haiku 5.5 charges five times
@@ -26,7 +47,7 @@ more for a prompt over 100,000 tokens. model-gate prices each response from a
 table of per-model rates, including both of those details; see
 [model-gate reference](../reference/model-gate.md#metering).
 
-## Routing work to models
+## Routing the watch officer's work to models
 
 | Work | How often | Model | Why |
 |---|---|---|---|
