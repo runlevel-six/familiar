@@ -137,12 +137,13 @@ func (fakeTokens) InstallationToken(_ context.Context, account string) (string, 
 }
 
 type fakeGitHub struct {
-	mu        sync.Mutex
-	private   bool
-	openPRs   int
-	created   []map[string]any
-	brokerReq []map[string]string
-	readsJSON string
+	mu          sync.Mutex
+	private     bool
+	openPRs     int
+	created     []map[string]any
+	brokerReq   []map[string]string
+	readsJSON   string
+	upstreamDoc string
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +160,14 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out(map[string]any{"commit": strings.Repeat("c", 40), "branch": "familiar/design-almanac"})
 	case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/stormkeep":
 		out(map[string]any{"private": f.private, "default_branch": "master"})
+	case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/stormkeep/pulls/10":
+		out(map[string]any{"state": "closed", "merged": true})
+	case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/stormkeep/contents/docs/designs/almanac.md":
+		if f.upstreamDoc == "" {
+			http.NotFound(w, r)
+			return
+		}
+		out(map[string]any{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(f.upstreamDoc))})
 	case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/stormkeep/pulls":
 		if f.openPRs > 0 {
 			out([]map[string]any{{"number": 7, "html_url": "https://github.com/runlevel-six/stormkeep/pull/7"}})
@@ -410,5 +419,25 @@ func TestToolsSaveInPartsAndNoPublish(t *testing.T) {
 	out, _ = ts[2].Handler(context.Background(), json.RawMessage(`{"repository":"runlevel-six/stormkeep","name":"almanac"}`))
 	if out.(map[string]any)["markdown"] != "part 1\npart 2\n" {
 		t.Errorf("read %v", out)
+	}
+}
+
+func TestPageShowsPRStateAndDefaultBranch(t *testing.T) {
+	srv, wb, f := setupWeb(t)
+	d, _, _ := wb.st.Save("runlevel-six/stormkeep", "almanac", "# Almanac\n", "", true)
+	_, body, _ := get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
+	if !strings.Contains(body, "isn't on the default branch yet") || !strings.Contains(body, "Open PR on runlevel-six/stormkeep") {
+		t.Errorf("new draft: %s", body)
+	}
+	_ = wb.st.SetPR(d, "https://github.com/runlevel-six/stormkeep/pull/10")
+	f.upstreamDoc = "# Almanac\n"
+	_, body, _ = get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
+	if !strings.Contains(body, "(merged)") || !strings.Contains(body, "nothing to publish") || !strings.Contains(body, "Open a new PR") {
+		t.Errorf("merged, same: %s", body)
+	}
+	f.upstreamDoc = "# Almanac, changed on master\n"
+	_, body, _ = get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
+	if !strings.Contains(body, "differs from") {
+		t.Errorf("merged, different: %s", body)
 	}
 }

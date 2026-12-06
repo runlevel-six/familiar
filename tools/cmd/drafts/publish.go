@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -171,4 +172,59 @@ func (p *publisher) publish(ctx context.Context, d *Draft, v Version, content []
 		return published{}, err
 	}
 	return published{URL: pr.HTMLURL, Number: pr.Number, Commit: res.Commit}, nil
+}
+
+// status is what the drafts page shows about a draft against GitHub: the
+// recorded PR's state, and whether this version is already what the
+// repository's default branch has. Fields are empty when unknown.
+type status struct {
+	PRState  string // "open", "merged", "closed" or ""
+	Upstream string // "same", "different", "absent" or ""
+}
+
+var prNumberRe = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/([0-9]+)$`)
+
+func (p *publisher) status(ctx context.Context, d *Draft, content []byte) status {
+	var st status
+	r, ok := p.routeFor(d.Repo)
+	if !ok {
+		return st
+	}
+	owner, _, _ := strings.Cut(r.Upstream, "/")
+	tok, err := p.pr.InstallationToken(ctx, owner)
+	if err != nil {
+		return st
+	}
+	if m := prNumberRe.FindStringSubmatch(d.PR); m != nil {
+		var pr struct {
+			State  string `json:"state"`
+			Merged bool   `json:"merged"`
+		}
+		if p.gh(ctx, tok, http.MethodGet, "/repos/"+r.Upstream+"/pulls/"+m[1], nil, &pr) == nil {
+			switch {
+			case pr.Merged:
+				st.PRState = "merged"
+			case pr.State == "open" || pr.State == "closed":
+				st.PRState = pr.State
+			}
+		}
+	}
+	var file struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	err = p.gh(ctx, tok, http.MethodGet, "/repos/"+r.Upstream+"/contents/"+d.Path(), nil, &file)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "HTTP 404"):
+		st.Upstream = "absent"
+	case err == nil && file.Encoding == "base64":
+		b, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+		if derr == nil {
+			st.Upstream = "different"
+			if bytes.Equal(b, content) {
+				st.Upstream = "same"
+			}
+		}
+	}
+	return st
 }
