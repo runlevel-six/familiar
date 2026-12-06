@@ -113,7 +113,7 @@ The specification is the file %[1]s. Read it first: it is the whole spec. Implem
 
 Rules:
 - You have no network access except to the model. Go modules come only from the local module cache (GOPROXY=off): use only modules already in go.sum. If the design can't be done without a new dependency, or is unclear in a way you can't resolve from the repository, stop and write the reason to FAMILIAR-BLOCKED.md at the repository root instead of working around it.
-- Don't edit .github/, .gitea/, .familiar/, go.mod or go.sum.
+- Don't edit .github/, .gitea/, .familiar/, go.mod, go.sum or anything in docs/designs/: the design documents are the spec, and only the owner changes them. If a design document itself fails the repository's checks (a spell checker, say), don't fix it: stop and write that to FAMILIAR-BLOCKED.md.
 - Run the repository's checks and fix every failure before you finish:
     %[2]s
 - Commit your work on the current branch, as several focused commits if that reads better, with clear messages: they become the pull request's description. Don't push; the harness does.
@@ -132,7 +132,7 @@ The owner's feedback since the last revision, and any CI failures, are in /tmp/f
 
 Rules:
 - You have no network access except to the model. Go modules come only from the local module cache (GOPROXY=off): use only modules already in go.sum. If the feedback can't be done without a new dependency, or is unclear in a way you can't resolve from the repository, stop and write the reason to FAMILIAR-BLOCKED.md at the repository root instead of working around it.
-- Don't edit .github/, .gitea/, .familiar/, go.mod or go.sum.
+- Don't edit .github/, .gitea/, .familiar/, go.mod, go.sum or anything in docs/designs/: the design documents are the spec, and only the owner changes them. If a design document itself fails the repository's checks (a spell checker, say), don't fix it: stop and write that to FAMILIAR-BLOCKED.md.
 - Run the repository's checks and fix every failure before you finish:
     %[2]s
 - Commit your changes on the current branch, on top of the existing commits, with clear messages that say what feedback each addresses. Don't rewrite or squash earlier commits. Don't push; the harness does.

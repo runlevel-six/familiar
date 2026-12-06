@@ -160,7 +160,9 @@ func (p *publisher) publish(ctx context.Context, d *Draft, v Version, content []
 		HTMLURL string `json:"html_url"`
 	}
 	text := fmt.Sprintf("Design document `%s`, drafted with JETHRO (familiar's designer) and released by %s from the drafts page (version %d).\n\n"+
-		"Review it here. Once it's merged, open an issue with the line\n\n    Design: %s\n\nand add `build-approved` for the builder to implement it.",
+		"Review it here, and add `ci-approved` before merging so CI (including the spell checker and other linters) checks the document: "+
+		"the builder may not edit a design document, so one that fails the repository's checks stops its build. "+
+		"Once it's merged, open an issue with the line\n\n    Design: %s\n\nand add `build-approved` for the builder to implement it.",
 		d.Path(), who, v.N, d.Path())
 	// maintainer_can_modify must be false for a cross-fork PR by an App (D42).
 	if err := p.gh(ctx, tok, http.MethodPost, "/repos/"+r.Upstream+"/pulls", map[string]any{
