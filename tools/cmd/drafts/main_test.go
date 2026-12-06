@@ -238,6 +238,9 @@ func TestWebOnlyForTheOwner(t *testing.T) {
 			t.Errorf("user %q: %d", user, code)
 		}
 	}
+	if code, body, _ := get(t, srv, "/healthz", ""); code != 200 || body != "ok\n" {
+		t.Errorf("healthz: %d %q", code, body)
+	}
 	// Icons come without Remote-User (Authelia bypasses them): 404, not counted.
 	if code, _, _ := get(t, srv, "/favicon.ico", ""); code != 404 {
 		t.Errorf("favicon: %d", code)

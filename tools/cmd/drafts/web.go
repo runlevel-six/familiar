@@ -63,6 +63,12 @@ func (wb *web) handler() http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Frame-Options", "DENY")
+		// Scryglass's health probe (network policy: GET /healthz only, from
+		// its pod). Answered before the owner check, reveals nothing.
+		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
 		// Authelia bypasses icon and manifest paths on every host, so
 		// browsers fetch them with no Remote-User. There are none here:
 		// answer 404 without counting it as a denied request.
