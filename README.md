@@ -86,8 +86,8 @@ stormkeep's almanac went from a conversation with a mockup to a draft, a design
 PR, a build from the doc alone and a release, with every sun event within two
 seconds of NOAA's.
 
-**Now: Phase 6, a research assistant. In design, nothing built yet.** A
-separate agent that searches the web and reads the sites the owner approves,
+**Now: Phase 6, CALEB the research assistant. Designed, nothing built yet.**
+A separate agent that searches the web and reads the sites the owner approves,
 holding no private data at all, because its queries leave the cluster. The
 proposed shape and the decisions it needs are in
 [design §9.5a](docs/DESIGN.md).

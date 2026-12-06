@@ -35,11 +35,13 @@ and Sonnet.
    well under $1, and a runaway loop is stopped within the hour. An alert fires at
    80% of any role's daily budget.
 3. **Per month:** the API workspace has its own spend limit in the Anthropic
-   Console, as the outer cap that holds even if model-gate is wrong. It was set
-   at $42 for the watch officer alone. With four roles the daily budgets add up
-   to $29, so a busy design or build week can now reach it, and then every role
-   stops at once, the watch officer included. **Revisit it** (or give the
-   design and build roles their own workspace).
+   Console, as the outer cap that holds even if model-gate is wrong. It was $42
+   when the watch officer was alone, and is about **$75** since 2026-12-06 (D50):
+   much more and familiar would cost more than a standard Claude or ChatGPT
+   subscription. The roles' daily budgets add up to more than that over a month,
+   but they are runaway guards, not expected spend. If a heavy month ever nears
+   the cap, the fix is a separate workspace for the design and build roles, so
+   the watch officer can't be stopped by them.
 
 Budgets are in dollars, not tokens, because tokens aren't equal: a cache read
 costs a twentieth of fresh input on Sonnet 5.5, and Haiku 5.5 charges five times
