@@ -1,7 +1,7 @@
 # Proposal: one front door, sessions per phase
 
-> **Status:** proposed 2026-12-06, from a brainstorm between Jase and Claude Code. The decisions in it are Jase's (P1–P14 below). They get decision-log numbers when this is folded into [DESIGN.md](../DESIGN.md), after spike S4 (D52) and the GitOps work (D53) have committed theirs.
-> **Depends on:** S4, the hands-on engine spike ([DESIGN §10](../DESIGN.md)), and the move to GitOps with ArgoCD.
+> **Status:** adopted 2026-12-07 as [DESIGN §9.6](../DESIGN.md) and decisions D54–D67 (P1 = D54 … P14 = D67). Brainstormed 2026-12-06 by Jase and Claude Code; updated on adoption with spike S4's results (D52, [report](../spikes/engine-hands-on.md)) and the GitOps decision (D53).
+> **Milestone 0 is done:** the engine is Goose, and Argo CD runs every app.
 
 ## 1. Why
 
@@ -82,7 +82,13 @@ The agent loop is a replaceable part. The session service speaks the Agent Clien
 - reloads the session after a pod restart;
 - turns the engine's permission requests into our approval gates, denying on timeout.
 
-S4 picks the engine. The candidates are Goose and OpenCode 2 ([desk research](../spikes/engine-desk-research.md)).
+The engine is **Goose**, with OpenCode 2 as the fallback (D52, [hands-on report](../spikes/engine-hands-on.md)). Both ran behind the same supervisor with no engine-specific code, which is what ACP was meant to prove. S4 also showed what the supervisor must own:
+- **Crash recovery.** After a restart, Goose resumes an interrupted turn on its own, and the model re-ran a non-idempotent command. The supervisor loads a session only when its own log shows the last turn ended; otherwise it starts a new turn that says what was cut off.
+- **Approvals.** Neither engine times out a pending approval, so the supervisor denies on timeout. It strips `allow_always` from every request, because Goose's grants the whole tool for every session; standing grants live only in our config.
+- **Hygiene.** Goose writes full model request logs to the volume; the supervisor prunes them or switches them off.
+- **Reachability.** `kubectl port-forward` can't reach a Kata pod, so the session service talks to session pods over the pod network, through a Cilium ingress rule, with health on a separate port.
+
+A session pod costs about 121 MiB idle for Goose and the supervisor, plus Kata's ~320 MiB: roughly half a resident Hermes.
 
 All model traffic still goes through model-gate. Subscriptions don't change this ([findings](../spikes/subscriptions.md)): the Claude Max plan's API credit lands in the Console org model-gate's keys draw on, so no subscription token ever sits in a pod.
 
@@ -109,7 +115,7 @@ A profile is everything a session may be, fixed at the start:
 | **design** | item, brief, promoted, decisions, handoffs, site profile | repo-read for the project's repos; doc pages by per-URL approval | design/: the public doc and a private deploy note | denylist check on the public half, Jase merges, public PR to the project repo |
 | **design-public** (public projects) | as design, minus the private deploy note | as design, plus web-search and web-read | design/ (public half) | as design |
 | **build** | the public design doc at a pinned commit, plus feedback on revisions | today's builder (§9.1a), unchanged | a branch | verify, secret scan, diff check, Jase reviews |
-| **deploy** | the deploy note, the deploy repo, live state | deploy-repo broker (PRs only), cluster-read, Argo status. No internet | PR to the deploy repo | Jase merges, or auto-merge where the repo allows it (P9); Argo syncs |
+| **deploy** | the deploy note, the app's deploy repo, live state | deploy-repo broker (PRs only; refuses SealedSecrets, as D53's forge broker does), cluster-read, Argo status. No internet, no Argo token, no prune | PR to the deploy repo | Jase merges (P9); Argo syncs |
 | **evaluate** | eval/, the deploy note, failing results | cluster-read, metrics-query, cert-probe, Argo status, HTTP probe of the app's own ingress | eval/results; reopen a phase; open an item | the checks pass, or a reopen |
 | **watch** (scheduled) | its findings history | today's GIDEON tools | findings; new items in the app's upkeep project | none: it opens items, it doesn't act |
 
@@ -155,14 +161,19 @@ A **project** is a unit of work, not a repository. A migration of every ingress 
 - **Gitea issues are a view only.** The broker controls files by path; issues it can't.
 - **Design docs stay public** in the project repos, where the builder reads them at a pinned commit. Anything private goes in the deploy note, so the public-doc gate runs the denylist check (`scripts/check-private.sh`) before Jase reviews.
 
-### 3.5 Deploy through GitOps (P9)
+### 3.5 Deploy through GitOps (P9, D53)
 
-- ArgoCD watches the private deploy repos. A merge is a deploy.
-- Sync: automatic for apps, manual for `platform`.
-- The export becomes a backup and drift check. The sync script and D36's apply-as-patches retire for apps.
-- **Auto-merge is per repo (P9).** Where it's allowed, the broker merges once the gates pass, and Argo syncs with no click.
-- ArgoCD's namespace joins the guardrail list. familiar's own manifests stay out of any repo an agent can reach (T4).
-- The GitOps work decides the details: one central `apps` repo or per-project deploy repos, how image updates reach the private repo, and how to size ArgoCD.
+D53 decided the GitOps side, and it's live:
+- **One private `<app>-deploy` repository per app** on the site's Gitea, beside the code repository. A project's registry entry lists them.
+- **Two organizations set trust.** In `apps` the bot may open PRs but never merge, and Argo syncs automatically with self-heal. `platform` has no bot access, and Argo syncs only when Jase presses sync.
+- **Nothing is pruned by automation.** An object removed from git shows as OutOfSync until Jase syncs with prune.
+- **Sealed Secrets.** A sealed value can't be reviewed, so bot PRs that touch a SealedSecret are refused. Secrets in a deploy repo stay Jase's job.
+- **Outside Argo:** Argo itself, Rook, Cilium, Kata, Gitea, monitoring and familiar (T4). `argocd` and `sealed-secrets` join the namespaces no familiar component may change.
+- **Image bumps** are bot PRs to the app's deploy repository, merged by Jase.
+
+What this proposal adds:
+- **Every merge is Jase's for now (P9, as adopted).** Auto-merge after the gates stays a per-repository setting, all off. If manual merging becomes friction, the option is a third organization, `apps-auto`, where a separate merge identity, held by a deterministic gate service and never by an agent's broker, merges once required checks pass. The PR bot still never merges, and pruning stays Jase's. It's a two-way door.
+- **The project registry never feeds Argo.** Registering an app is Jase's edit to an ApplicationSet (D53's fences); the registry only points at Argo applications.
 
 ### 3.6 Evaluate (P10–P12)
 
@@ -210,19 +221,19 @@ Every milestone is a usable slice with its own gate. Nothing live is switched of
 
 | # | Milestone | Builds | Gate |
 |---|---|---|---|
-| 0 | Foundations *(running)* | S4: engine decision. GitOps: ArgoCD installed, apps as the source of truth | Engine chosen (D52). One app syncing from git (D53) |
-| 1 | Thinnest slice | Project template and registry, work-repo broker, supervisor, a minimal session service, the **web client first**, the **plan** profile | A plan session started on the laptop, continued on the phone, handoff written, gate merged |
+| 0 | Foundations *(done 2026-12-07)* | S4: engine decision. GitOps: ArgoCD installed, apps as the source of truth | Engine chosen (D52). One app syncing from git (D53) |
+| 1 | Thinnest slice | First: test Goose with our HTTP MCP servers and per-MCP-tool approval rules (S4 didn't). Then project template and registry, work-repo broker, supervisor, a minimal session service, the **web client first**, the **plan** profile | A plan session started on the laptop, continued on the phone, handoff written, gate merged |
 | 2 | Design | design and design-public profiles, per-URL doc approval, the denylist gate, documents in the front door | A design goes plan → design → public doc PR → today's builder builds it. JETHRO retired |
 | 3 | Research | web-search and web-read (CALEB's plan, §9.5a), the research profile, Promote, web added to design-public | The Cilium routing question: research → promote → design |
-| 4 | The loop closes | deploy profile and broker, per-repo auto-merge, eval-runner, evaluate profile | One app through the whole loop, including a deliberately failing check that reopens a phase |
+| 4 | The loop closes | deploy profile and broker (D53's rules), eval-runner, evaluate profile | One app through the whole loop, including a deliberately failing check that reopens a phase |
 | 5 | The watch moves | scheduled watch sessions, ARGUS's digest as a panel, push notifications, Matrix retired or a doorbell | A week of watch with nothing missed compared with today's GIDEON |
 | 6 | Model-agnostic proven | model-gate's OpenAI-compatible adapter, per-provider server-tool blocking, one profile on a second provider (the old S2), builder engine swap if S4 favours it | One profile runs a week on a second provider |
 
-Milestone 6 can move earlier: nothing before it needs another provider, since both engine candidates speak Anthropic's format to model-gate.
+Milestone 6 can move earlier: nothing before it needs another provider, since Goose speaks Anthropic's format to model-gate. Claude Code stays the builder until the supervisor exists; a Goose builder costs about 25% more per build (about $0.30 on the almanac job) in exchange for being provider-neutral.
 
 ## 5. Decisions (Jase, 2026-12-06)
 
-| # | Decision |
+| # | Decision (P1–P14 became D54–D67) |
 |---|---|
 | P1 | Our own front door (F3): web and terminal clients on the same sessions. Not Matrix, and not Claude Code's remote features, which tie the engine to one provider |
 | P2 | Notifications through a self-hosted push service; Matrix only if it proves the better doorbell |
@@ -232,7 +243,7 @@ Milestone 6 can move earlier: nothing before it needs another provider, since bo
 | P6 | design-public: research and design in one session, for public projects |
 | P7 | Budgets per profile, each through its own model-gate role |
 | P8 | One private repo per project (a project may span many repos), a project registry, automated creation, archive when done, a standing upkeep project per app |
-| P9 | GitOps with ArgoCD; auto-merge after the gates is a per-repo setting |
+| P9 | GitOps with Argo CD (D53); auto-merge after the gates is a per-repo setting, all off for now (2026-12-07); `apps-auto` is the later option |
 | P10 | Acceptance checks are code, run by a deterministic eval-runner; the model only interprets |
 | P11 | Design drafts the checks and Jase approves them; deploy may tighten, never loosen without Jase |
 | P12 | On auto-merge repos, reverts start as proposals, never automatic |
@@ -249,9 +260,9 @@ Milestone 6 can move earlier: nothing before it needs another provider, since bo
 
 ## 6. Open
 
-- The engine (S4) and the GitOps details (central or per-project deploy repos, image updates, ArgoCD's size).
+- Goose with our HTTP MCP servers and per-MCP-tool approval rules (milestone 1's first task).
 - The session service's transcript store: where, how long it's kept, and how it's audited (T3, T10).
 - The terminal client's sign-in through Authelia.
 - The site profile: what cluster facts a design session may see, and how Jase approves a version as publishable.
 - How the per-profile pod templates and network policies are kept out of reach of the session service, as the dispatcher's Job templates are today.
-- Resources: per-session Kata pods on a node with little memory headroom; how many sessions can run at once.
+- Resources: the node is at 93% of memory requests with JETHRO parked. At ~440 MiB a session pod, how many sessions can run at once, and whether builds still fit.

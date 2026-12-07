@@ -86,11 +86,15 @@ stormkeep's almanac went from a conversation with a mockup to a draft, a design
 PR, a build from the doc alone and a release, with every sun event within two
 seconds of NOAA's.
 
-**Now: Phase 6, CALEB the research assistant. Designed, nothing built yet.**
-A separate agent that searches the web and reads the sites the owner approves,
-holding no private data at all, because its queries leave the cluster. The
-proposed shape and the decisions it needs are in
-[design §9.5a](docs/DESIGN.md).
+**Now: one front door, sessions per phase.** Instead of a separate agent per
+stage, one front door of our own (web and terminal on the same sessions) starts
+a session for each phase of the work (plan, research, design, build, deploy,
+evaluate), each with fixed tools, egress and budget, running a replaceable
+engine (Goose) behind the Agent Client Protocol. Work items live in git and a
+gate is a merge; deploys go through Argo CD. The research assistant CALEB is
+paused in favour of this. Design: [§9.6](docs/DESIGN.md) and
+[the proposal](docs/proposals/one-front-door.md); first milestone: the
+thinnest slice, a plan session that moves from laptop to phone.
 
 Images are published to `ghcr.io/runlevel-six/model-gate`,
 `ghcr.io/runlevel-six/familiar-tools` and `ghcr.io/runlevel-six/familiar-builder`
