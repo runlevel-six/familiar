@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+# S4 question 7: one engine at a time implements stormkeep's almanac design,
+# offline, like familiar-build's build step. The pod idles; the run is started
+# with kubectl exec (spikes/s4/README.md). Temporary: delete the namespace after.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-spike
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: quota, namespace: familiar-spike}
+spec:
+  hard: {requests.cpu: "2", requests.memory: 2Gi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "2", requests.storage: 12Gi}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-spike}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+# As the build step: model-gate only. DNS answers any name so Hubble shows
+# lookups; nothing else connects.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: spike-egress, namespace: familiar-spike}
+spec:
+  endpointSelector: {matchLabels: {familiar/role: spike}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns: [{matchPattern: "*"}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8085", protocol: TCP}]}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: spike, namespace: familiar-spike}
+automountServiceAccountToken: false
+---
+# Managed OpenCode config. Web tools denied by policy; everything else is
+# approved by `opencode run --auto`, as Claude Code's bypassPermissions.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: opencode-config, namespace: familiar-spike}
+data:
+  opencode.jsonc: |
+    {
+      "$schema": "https://opencode.ai/config.json",
+      "update": "disable",
+      "model": "anthropic/claude-sonnet-5-5",
+      "providers": {
+        "anthropic": {
+          "settings": {
+            "baseURL": "http://model-gate.familiar-system.svc.cluster.local:8085/v1",
+            "apiKey": "{env:ANTHROPIC_API_KEY}"
+          },
+          "models": {"claude-sonnet-5-5": {"limit": {"context": 200000}}}
+        }
+      },
+      "policies": [
+        {"action": "provider.use", "resource": "*", "effect": "deny"},
+        {"action": "provider.use", "resource": "anthropic", "effect": "allow"},
+        {"action": "tool.use", "resource": "webfetch:*", "effect": "deny"},
+        {"action": "websearch.use", "resource": "*", "effect": "deny"}
+      ]
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: work, namespace: familiar-spike}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: builder
+  namespace: familiar-spike
+  labels: {familiar/role: spike}
+  annotations:
+    io.katacontainers.config.hypervisor.kernel_params: "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"
+spec:
+  serviceAccountName: spike
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  priorityClassName: familiar-low
+  runtimeClassName: kata
+  restartPolicy: Never
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: engine
+      image: IMAGE
+      env:
+        - {name: HOME, value: /work/home}
+        - {name: TMPDIR, value: /work/tmp}
+        - {name: XDG_CONFIG_HOME, value: /work/xdg/config}
+        - {name: XDG_DATA_HOME, value: /work/xdg/data}
+        - {name: XDG_CACHE_HOME, value: /work/xdg/cache}
+        - {name: XDG_STATE_HOME, value: /work/xdg/state}
+        - {name: GOOSE_PATH_ROOT, value: /work/goose}
+        - {name: GOTOOLCHAIN, value: local}
+        - {name: GOMODCACHE, value: /work/gomod}
+        - {name: GOCACHE, value: /work/gocache}
+        - {name: GOLANGCI_LINT_CACHE, value: /work/lintcache}
+        - {name: GOPROXY, value: "off"}
+        - {name: GOFLAGS, value: -mod=readonly}
+        - {name: GIT_TERMINAL_PROMPT, value: "0"}
+        - {name: ANTHROPIC_API_KEY, value: spike-placeholder} # model-gate adds the real key
+        # Goose
+        - {name: GOOSE_PROVIDER, value: anthropic}
+        - {name: GOOSE_MODEL, value: claude-sonnet-5-5}
+        - {name: ANTHROPIC_HOST, value: "http://model-gate.familiar-system.svc.cluster.local:8085"}
+        - {name: GOOSE_MODE, value: auto}
+        - {name: GOOSE_CONTEXT_LIMIT, value: "200000"}
+        - {name: GOOSE_DISABLE_KEYRING, value: "1"}
+        - {name: GOOSE_TELEMETRY_ENABLED, value: "false"}
+        - {name: GOOSE_TELEMETRY_OFF, value: "1"}
+        # OpenCode
+        - {name: OPENCODE_DISABLE_MODELS_FETCH, value: "1"}
+        - {name: OPENCODE_DISABLE_AUTOUPDATE, value: "1"}
+        - {name: OPENCODE_DISABLE_FREE_MODELS, value: "1"}
+        - {name: OPENCODE_DISABLE_CLAUDE_CODE, value: "1"}
+        - {name: OPENCODE_DISABLE_FILEWATCHER, value: "1"}
+      volumeMounts:
+        - {name: work, mountPath: /work}
+        - {name: tmp, mountPath: /tmp}
+        - {name: config, mountPath: /etc/opencode, readOnly: true}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      # As familiar-build's build step.
+      resources:
+        requests: {cpu: "1", memory: 1Gi}
+        limits: {cpu: "2", memory: 4Gi}
+  volumes:
+    - name: work
+      persistentVolumeClaim: {claimName: work}
+    - name: tmp
+      emptyDir: {sizeLimit: 1Gi}
+    - name: config
+      configMap: {name: opencode-config}

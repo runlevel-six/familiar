@@ -17,6 +17,15 @@ Temporary code for spike S4 (`docs/DESIGN.md` §10). The report is
   default-deny, egress to model-gate's spike port only, DNS open for the
   census), one Deployment per engine under Kata.
 
+- `Dockerfile.builder`, `deploy-builder.yaml`: question 7. The engine on top
+  of the exact `familiar-builder` image of stormkeep build 8, in one idle Kata
+  pod with egress to model-gate only. The workspace (stormkeep at the base
+  commit plus a `go mod download` module cache) is prepared on the laptop and
+  copied in; the run is `goose run` or `opencode run --standalone --auto` with
+  the dispatcher's prompt, started detached with `kubectl exec`, then the
+  repository's verify command. Keep `TMPDIR` off the Ceph volume: stormkeep's
+  web tests time out there.
+
 ## Running
 
 `kubectl port-forward` doesn't work into a Kata pod (it dials the sandbox's

@@ -3,10 +3,10 @@
 > Hands-on test of Goose and OpenCode 2 behind ACP on the cluster, as planned
 > in DESIGN §10 S4. Follows [engine-desk-research.md](engine-desk-research.md).
 > Harness: `spikes/s4/` (supervisor, test client, images, manifests). Evening 1
-> covered questions 1–6 and 8; question 7 (the builder run) is still to do.
-> **Torn down 2026-12-06 23:27 UTC:** namespace `familiar-spike` deleted and
-> model-gate reverted to its pre-spike config (checked identical). Evening 2
-> recreates both from `spikes/s4/`. Spend: about $0.14.
+> (22:31–23:27 UTC) covered questions 1–6 and 8; evening 2 (23:30–00:40 UTC)
+> the builder run, question 7. **Torn down** after each: namespace
+> `familiar-spike` deleted, model-gate reverted to its pre-spike config
+> (checked identical). Spend: about $2.95 in all.
 
 ## Setup
 
@@ -28,7 +28,8 @@
   DNS for any name, so Hubble records every lookup and every refused
   connection.
 - **Model:** model-gate role `spike`: Sonnet and Haiku, the builder key (no new
-  key), `max_tokens` clamped at 32000, $1.50/h and $3/day.
+  key, Jase's choice), `max_tokens` clamped at 32000, $1.50/h and $3/day. For
+  the builder run: clamped at 64000, $5/h and $10/day, as the builder role.
 
 ## Results
 
@@ -64,16 +65,91 @@ a cost figure in USD.
   doesn't say what will be saved. The supervisor should drop `allow_always`
   options before a client sees them; standing grants belong in our config.
 
-## Not tested yet
+## Question 7: the builder run
 
-- Question 7, the builder run (evening 2).
+The same job familiar-build gave Claude Code in build 8: implement
+stormkeep's `docs/designs/almanac.md` (~680 lines: an astronomy package with
+cross-checks against meeus, an API endpoint, config, a page tile and section,
+docs) from commit `5943540`, with the dispatcher's exact prompt, Sonnet,
+`GOPROXY=off` and a prefetched module cache, a 400-turn cap, all tools allowed
+except web access. Each engine ran one-shot (`goose run`, `opencode run
+--standalone --auto`) in a Kata pod built on the exact `familiar-builder` image
+of build 8, with egress to model-gate only. The repository's verify command
+then ran in the same pod. Hubble saw no connection to anything but model-gate.
+
+| | Claude Code (build 8, production) | Goose 1.61.1 | OpenCode 2.4.5 |
+|---|---|---|---|
+| Exit / blocked | 0 / no | 0 / no | 0 / no |
+| Commits, diff | 2; 16 files, +1563 −8 | 4; 18 files, +1818 −11 | 4; 16 files, +1712 −9 |
+| Verify (make check, golangci-lint, node --check, misspell) | pass | pass¹ | pass |
+| Cost (model-gate) | $1.12 | $1.42 (47 calls, all Sonnet) | $1.38 (39 Sonnet + 1 Haiku title) |
+| Wall time | 8 min 49 s | 22 min 35 s² | 14 min 52 s |
+| Peak pod memory | — | 2.45 GB | 2.32 GB (mostly the Go toolchain in both) |
+| Blind review rank | 2nd= | **1st** | 2nd= |
+
+¹ The first verify run failed on an existing web test that timed out after
+10 minutes, because the spike put `TMPDIR` on the Ceph volume and the tests
+build a SQLite file with hundreds of single-row commits. With `TMPDIR=/tmp`
+(local, as in the real verify pod) it passed, with the same 88 s for
+`internal/web` as build 8's verify. ² The same slow `TMPDIR` cost Goose two
+5-minute shell-tool timeouts (`go test ./...`); Goose diagnosed it and moved
+its own tests to `/dev/shm`. OpenCode ran with `TMPDIR=/tmp`.
+
+**Blind review** (a separate agent given the spec and the three diffs as A, B
+and C): all three are mergeable with minor comments, with no functional gaps
+and no correctness bugs found; the astronomy code is functionally the same.
+Goose's tests followed the spec's procedures most closely (the direct meeus
+input, the merge rule, a minimum comparison count, exact boundary equalities,
+DST day length) and its docs were the fullest; one documented deviation
+(`dayLength` null when set comes before rise). Claude Code's cross-check was
+slightly weaker. OpenCode left a stray duplicate `fetchNow()` call in existing
+page code and a cross-check that could pass without comparing anything. All
+three "fixed" `aria-labelledby` to `aria-labeledby` in the spec's text to
+satisfy misspell, which a reviewer would revert.
+
+So on the builder job, quality is a tie with Goose slightly ahead, and both
+engines cost about 25% more than Claude Code. Neither blocked, hung, or asked
+for anything in non-interactive mode.
+
+## Not tested
+
 - Client-supplied HTTP MCP servers and per-MCP-tool approval rules (needs a
   tool server reachable from the spike namespace).
 - Goose's native `goose serve` (ACP over HTTP/WebSocket).
 
-## Where it stands after evening 1
+## Verdict
 
-No verdict until the builder run (question 7). So far:
+**Recommendation: Goose**, behind our supervisor, for both session pods and
+the builder, with the supervisor doing three things the spike showed it must:
+
+1. **Crash recovery:** don't let Goose resume a turn that was in flight. After
+   a restart, load the session only once our own log shows the last turn
+   ended, or start a new turn that tells the model what was cut off. Until
+   then, builder Jobs keep their current shape (one run per pod, no resume).
+2. **Approvals:** a timeout that denies, and `allow_always` stripped from
+   every request; standing grants live in our config only.
+3. **Hygiene:** Goose's request logs on the volume are pruned or switched off.
+
+Why Goose over OpenCode, when OpenCode's crash recovery is safer:
+
+- The builder test is a tie on quality (Goose slightly ahead), so the choice
+  comes down to running it, where Goose leads: a quarter of the memory (which
+  matters on a node that is 88% reserved), one static binary with
+  attestations tied to its release tag, no outbound calls at all, and nothing
+  executable unpacked onto the volume.
+- OpenCode needs four undocumented switches to stay quiet, unpacks and runs
+  binaries from its cache, and is two months into a rewrite releasing several
+  times a week. Its attestation is signed from the `dev` branch, not the tag.
+- Goose's weaknesses are both things the supervisor owns anyway (recovery,
+  approvals). OpenCode's are in its runtime.
+
+OpenCode remains the fallback, and the supervisor contract means switching is
+a config change, not a rewrite. Claude Code stays the builder until the
+supervisor exists; after that, the Goose builder costs about 25% more per
+build than Claude Code (about $0.30 here) in exchange for being
+provider-neutral.
+
+### Evening 1 notes, kept for the detail
 
 - **Goose** is lighter (a quarter of OpenCode's memory, one static binary, no
   outbound calls at all in this build). Its crash recovery is the main worry:
