@@ -109,8 +109,14 @@ func TestModernDiscoverListCall(t *testing.T) {
 	if res["_meta"].(map[string]any)["io.modelcontextprotocol/serverInfo"].(map[string]any)["name"] != "test-server" {
 		t.Fatalf("serverInfo missing: %v", res)
 	}
+	if res["ttlMs"] != float64(300000) || res["cacheScope"] != "private" {
+		t.Fatalf("discover lacks caching hints: %v", res)
+	}
 
 	_, m = do(t, s, call{body: modernBody(2, "tools/list", ""), headers: modernHeaders("tools/list", "")})
+	if lr := m["result"].(map[string]any); lr["ttlMs"] != float64(300000) || lr["cacheScope"] != "private" {
+		t.Fatalf("tools/list lacks caching hints: %v", lr)
+	}
 	tools := m["result"].(map[string]any)["tools"].([]any)
 	if len(tools) != 2 || tools[0].(map[string]any)["name"] != "aaa_first" {
 		t.Fatalf("tools not listed in sorted order: %v", tools)

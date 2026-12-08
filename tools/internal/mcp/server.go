@@ -7,7 +7,8 @@
 //     _meta["io.modelcontextprotocol/protocolVersion"], mirrored into the
 //     MCP-Protocol-Version, Mcp-Method and Mcp-Name headers, which are
 //     validated against the body (-32020 HeaderMismatch). server/discover is
-//     implemented; results carry resultType "complete".
+//     implemented; results carry resultType "complete", and discover and
+//     tools/list carry the ttlMs and cacheScope caching hints.
 //   - Legacy (2025-03-26 .. 2025-11-25): an initialize handshake; served
 //     statelessly (no Mcp-Session-Id is minted, which those revisions allow).
 //
@@ -45,6 +46,9 @@ const (
 	// can cite exactly which call its evidence came from (Phase 2 PRs, §4.1).
 	metaAuditID = "familiar/audit-id"
 	metaServer  = "io.modelcontextprotocol/serverInfo"
+	// How long a client may treat server/discover and tools/list as fresh.
+	// Tool sets only change with a new image, so five minutes is safe.
+	cacheTTLMs = 300000
 
 	codeParse          = -32700
 	codeInvalidRequest = -32600
@@ -278,6 +282,13 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 	if modern {
 		if m, ok := result.(map[string]any); ok {
 			m["resultType"] = "complete"
+			// The caching utility says complete results of these MUST carry
+			// caching hints; rmcp (Goose) rejects a discover result without
+			// them. "private": never shared across authorization contexts.
+			if req.Method == "server/discover" || req.Method == "tools/list" {
+				m["ttlMs"] = cacheTTLMs
+				m["cacheScope"] = "private"
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
