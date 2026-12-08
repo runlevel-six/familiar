@@ -16,7 +16,8 @@
 //
 // -perm decides how session/request_permission is answered: allow, deny,
 // cancel, or ignore (never answer). -detach N closes the connection N seconds
-// into a prompt, mid-turn.
+// into a prompt, mid-turn. -mcp '[...]' sends client-supplied MCP servers
+// (M1 step 1), e.g. [{"type":"http","name":"work","url":"...","headers":[...]}].
 package main
 
 import (
@@ -39,6 +40,7 @@ var (
 	wait    = flag.Duration("wait", 30*time.Second, "how long attach listens")
 	verbose = flag.Bool("v", false, "print raw JSON")
 	timeout = flag.Duration("timeout", 10*time.Minute, "give up on a request after this long")
+	mcpJSON = flag.String("mcp", "", "JSON array sent as mcpServers in session/new and session/load (default [])")
 )
 
 type msg struct {
@@ -84,7 +86,14 @@ func main() {
 			return
 		}
 	}
-	mcp := []any{}
+	mcp := json.RawMessage("[]")
+	if *mcpJSON != "" {
+		mcp = json.RawMessage(*mcpJSON)
+		var check []any
+		if err := json.Unmarshal(mcp, &check); err != nil {
+			fatal(fmt.Errorf("-mcp: %w", err))
+		}
+	}
 	switch args[0] {
 	case "new":
 		res := cl.call("session/new", map[string]any{"cwd": *cwd, "mcpServers": mcp})
