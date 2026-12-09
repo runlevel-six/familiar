@@ -24,10 +24,11 @@ spec:
   # One step's pod at a time: 1 CPU and up to 1 Gi requested (prefetch 512Mi,
   # build and verify 1Gi), 2 CPU / 4 Gi limit, plus
   # the Kata pod overhead (250m / 320Mi, counted by the RuntimeClass).
-  # One workspace PVC of 50Gi; the limits sit just above it, since at exactly
-  # the limit KubeQuotaFullyUsed fires forever (it did from 2026-12-04 to 12-05).
+  # One workspace PVC of 50Gi. Storage sits above it with room to spare: at
+  # exactly the limit KubeQuotaFullyUsed fires forever (2026-12-04 to 12-05), and
+  # above 90% KubeQuotaAlmostFull does (51Gi, 2026-12-07 to 12-09). 56Gi is 89%.
   # Nothing here can create a PVC (the dispatcher's Role: Jobs and Secrets).
-  hard: {requests.cpu: "1500m", requests.memory: 2560Mi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "2", requests.storage: 51Gi}
+  hard: {requests.cpu: "1500m", requests.memory: 2560Mi, limits.memory: 5Gi, pods: "2", persistentvolumeclaims: "2", requests.storage: 56Gi}
 ---
 apiVersion: v1
 kind: LimitRange
