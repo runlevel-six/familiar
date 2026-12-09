@@ -41,9 +41,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: work-repo
-          # The first familiar-tools image with /work-repo replaces this digest
-          # at deploy (this one predates it).
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:759c8aed356e9ea77e842c09599b1b070880f8729eeeb478c56b4498da8da18c # 0.21.0-47aa65f
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:4e0a62f6559766bb1c733511586773deb81201653ae0d2130c9f83f3c7f2a226 # 0.22.0-117f135
           command: ["/work-repo"]
           env:
             - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
