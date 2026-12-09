@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,10 @@ var assets embed.FS
 var (
 	itemRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,59}$`)
 	slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,59}$`)
+
+	icons = map[string]string{"/favicon.ico": "icon-32.png", "/apple-touch-icon.png": "icon-180.png", "/apple-touch-icon-precomposed.png": "icon-180.png"}
+
+	leadingDateRe = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2}-?)+`)
 )
 
 // web is sanctum, the owner's side: behind Traefik with Authelia's
@@ -43,6 +48,13 @@ type web struct {
 	log      *slog.Logger
 	tmpl     *template.Template
 	keep     time.Duration
+
+	// A second submit of the same form (a double tap, a resend) must not act
+	// twice: starts are keyed by a one-time token in the form, merges run
+	// one at a time per session.
+	mu      sync.Mutex
+	started map[string]string // start form token -> the session it made
+	merging map[string]*sync.Mutex
 }
 
 func (wb *web) handler() http.Handler {
@@ -70,6 +82,18 @@ func (wb *web) handler() http.Handler {
 		if r.URL.Path == "/healthz" { // the kubelet's; answered before the owner check, reveals nothing
 			_, _ = w.Write([]byte("ok\n"))
 			return
+		}
+		// Icons: Authelia lets icon paths through without a sign-in (its global
+		// icon rule), so browsers and home screens fetch them with no
+		// Remote-User. Static images; nothing else is served that way.
+		if f, ok := icons[r.URL.Path]; ok && r.Method == http.MethodGet {
+			b, err := assets.ReadFile("static/" + f)
+			if err == nil {
+				h.Set("Content-Type", "image/png")
+				h.Set("Cache-Control", "public, max-age=86400")
+				_, _ = w.Write(b)
+				return
+			}
 		}
 		if user := r.Header.Get("Remote-User"); wb.owner == "" || user != wb.owner {
 			wb.log.Warn("refused", "path", r.URL.Path, "user", user, "remote", r.RemoteAddr)
@@ -155,7 +179,7 @@ func (wb *web) home(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	wb.render(w, "home.html", map[string]any{"Open": open, "Ended": ended, "Projects": wb.projects,
-		"CSRF": wb.csrf(wb.owner, "start"), "Today": time.Now().UTC().Format("2006-01-02"), "KeepDays": int(wb.keep.Hours() / 24)})
+		"CSRF": wb.csrf(wb.owner, "start"), "Token": newSecret()[:24], "Today": time.Now().UTC().Format("2006-01-02"), "KeepDays": int(wb.keep.Hours() / 24)})
 }
 
 func (wb *web) items(w http.ResponseWriter, r *http.Request) {
@@ -175,10 +199,22 @@ func (wb *web) items(w http.ResponseWriter, r *http.Request) {
 
 func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
+	token := f.Get("token")
+	if token != "" {
+		wb.mu.Lock()
+		if id, ok := wb.started[token]; ok {
+			wb.mu.Unlock()
+			http.Redirect(w, r, "/s/"+id, http.StatusSeeOther) // the same form again
+			return
+		}
+		wb.mu.Unlock()
+	}
 	project, phase := f.Get("project"), f.Get("phase")
 	item := f.Get("item")
 	if item == "" || item == "new" {
-		slug := strings.Trim(strings.ToLower(f.Get("slug")), "-")
+		slug := strings.Trim(strings.ToLower(strings.TrimSpace(f.Get("slug"))), "-")
+		// The date is added here: a name typed with one gets it only once.
+		slug = strings.Trim(leadingDateRe.ReplaceAllString(slug, ""), "-")
 		if !slugRe.MatchString(slug) {
 			wb.fail(w, r, 400, "a new item needs a short name: lower-case letters, digits and hyphens")
 			return
@@ -198,6 +234,19 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	md := &meta{ID: newID(now), Project: project, Item: item, Phase: phase, Created: now, Activity: now, ClientToken: newSecret()}
+	if token != "" {
+		wb.mu.Lock()
+		if id, ok := wb.started[token]; ok { // lost a race with the same form
+			wb.mu.Unlock()
+			http.Redirect(w, r, "/s/"+id, http.StatusSeeOther)
+			return
+		}
+		if wb.started == nil || len(wb.started) > 1000 {
+			wb.started = map[string]string{}
+		}
+		wb.started[token] = md.ID
+		wb.mu.Unlock()
+	}
 	if err := wb.m.st.create(md); err != nil {
 		wb.fail(w, r, 500, err.Error())
 		return
@@ -360,6 +409,10 @@ func (wb *web) end(w http.ResponseWriter, r *http.Request) {
 	if md == nil {
 		return
 	}
+	if md.Ended { // a second submit
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
 	if err := wb.m.end(r.Context(), md.ID, r.Header.Get("Remote-User")); err != nil {
 		wb.fail(w, r, 500, err.Error())
 		return
@@ -417,7 +470,23 @@ func (wb *web) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	n, _ := strconv.Atoi(r.PostForm.Get("number"))
 	head := r.PostForm.Get("head")
+	wb.mu.Lock()
+	if wb.merging == nil {
+		wb.merging = map[string]*sync.Mutex{}
+	}
+	lock := wb.merging[md.ID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		wb.merging[md.ID] = lock
+	}
+	wb.mu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
 	pr, err := wb.g.gate(r.Context(), md.Project, "session/"+md.ID)
+	if err == nil && pr != nil && pr.Number == n && pr.Merged && pr.Head.SHA == head {
+		http.Redirect(w, r, "/s/"+md.ID+"/gate", http.StatusSeeOther) // already merged, as reviewed: a second submit
+		return
+	}
 	switch {
 	case err != nil:
 		wb.fail(w, r, 502, err.Error())
@@ -431,6 +500,11 @@ func (wb *web) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	user := r.Header.Get("Remote-User")
 	if err := wb.g.merge(r.Context(), md.Project, n, head, user, md.ID); err != nil {
+		// Gitea answers 500 "already merged" if another request won: check.
+		if pr2, err2 := wb.g.gate(r.Context(), md.Project, "session/"+md.ID); err2 == nil && pr2 != nil && pr2.Merged && pr2.Head.SHA == head {
+			http.Redirect(w, r, "/s/"+md.ID+"/gate", http.StatusSeeOther)
+			return
+		}
 		wb.fail(w, r, 502, "merge refused: "+err.Error())
 		return
 	}

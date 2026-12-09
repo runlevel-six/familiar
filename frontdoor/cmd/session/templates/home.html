@@ -6,6 +6,7 @@
 <h2>Start a session</h2>
 <form method="post" action="/start" class="stack" id="start">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="token" value="{{.Token}}">
 <label>Project
 <select name="project" id="project" required>
 <option value="">choose…</option>

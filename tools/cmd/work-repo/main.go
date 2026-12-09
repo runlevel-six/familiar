@@ -34,6 +34,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
@@ -48,6 +49,11 @@ var stdout io.Writer = os.Stdout // mint's output (tests swap it)
 const mainBranch = "main"
 
 type broker struct {
+	// writes holds one lock per session branch: a write checks whether the
+	// branch exists, reads the file's blob, then commits, and two writes at
+	// once on a new branch would both try to make it (Goose sends the
+	// handoff and a file together). One replica, so a lock here is enough.
+	writes   sync.Map // repo + "\x00" + branch -> *sync.Mutex
 	g        *gitea
 	org      string   // the Gitea organization of work repositories (D68)
 	projects []string // registered projects (from the registry, at deploy)
@@ -189,6 +195,9 @@ func (b *broker) write(ctx context.Context, s *session, p, message string, conte
 	if err := checkContent(p, content); err != nil {
 		return nil, err
 	}
+	mu, _ := b.writes.LoadOrStore(s.repo+"\x00"+s.branch, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
 	msg := oneLine(message)
 	if len(msg) < 5 {
 		return nil, mcp.Errorf("message: say in a few words what this change is")
