@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -180,8 +181,8 @@ func start(t *testing.T, mod func(*config), seed string) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config{clientToken: []byte(clientSecret), brokerURL: broker.URL + "/mcp", mcpName: "work",
-		brokerTools: []string{"read_file", "write_file"}, workdir: "/data/work",
+	cfg := config{clientToken: []byte(clientSecret),
+		servers: []mcpServer{{Name: "work", URL: broker.URL + "/mcp", WorkToken: true, Tools: []string{"read_file", "write_file"}}}, workdir: "/data/work",
 		permTimeout: time.Minute, turnIdle: time.Hour, cancelGrace: 30 * time.Millisecond, helloWait: 2 * time.Second, version: "test"}
 	if mod != nil {
 		mod(&cfg)
@@ -367,7 +368,7 @@ func TestNoBrokerNoSession(t *testing.T) {
 	h.brokerUp = false
 	c := hello(t, h)
 	c.call("initialize", map[string]any{})
-	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "work repo") {
+	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "not starting without work") {
 		t.Fatalf("session/new without the broker: %+v", res)
 	}
 	if len(h.eng.sawMethod("session/new")) != 0 {
@@ -655,4 +656,76 @@ func has(ms []msg, method, text string) bool {
 func isTimeout(err error) bool {
 	ne, ok := err.(net.Error)
 	return ok && ne.Timeout()
+}
+
+// A profile with more than the broker (design: work, repo-read, drafts): every
+// server is probed, every one is given to the engine, and only the broker
+// gets the work token.
+func TestProfileServers(t *testing.T) {
+	var repoUp atomic.Bool
+	repoUp.Store(true)
+	var sawAuth atomic.Value
+	sawAuth.Store("")
+	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth.Store(r.Header.Get("Authorization"))
+		if !repoUp.Load() {
+			http.Error(w, "down", 503)
+			return
+		}
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read_file"},{"name":"search"}]}}`)
+	}))
+	defer repo.Close()
+	h := start(t, func(c *config) {
+		c.servers = append(c.servers, mcpServer{Name: "repo", URL: repo.URL + "/mcp", Tools: []string{"read_file", "search"}})
+	}, "")
+	c := hello(t, h)
+	c.call("initialize", map[string]any{})
+	if res, _ := c.call("session/new", map[string]any{}); res.Error != nil {
+		t.Fatalf("session/new: %s", res.Error)
+	}
+	if a := sawAuth.Load().(string); a != "" {
+		t.Fatalf("the work token went to repo-read: %q", a)
+	}
+	var p struct {
+		MCPServers []struct {
+			Name    string
+			URL     string
+			Headers []struct{ Name, Value string }
+		} `json:"mcpServers"`
+	}
+	_ = json.Unmarshal(h.eng.sawMethod("session/new")[0], &p)
+	if len(p.MCPServers) != 2 || p.MCPServers[0].Name != "work" || len(p.MCPServers[0].Headers) != 1 ||
+		p.MCPServers[1].Name != "repo" || len(p.MCPServers[1].Headers) != 0 {
+		t.Fatalf("servers given to the engine: %+v", p.MCPServers)
+	}
+	// One of them down: no session.
+	repoUp.Store(false)
+	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "without repo") {
+		t.Fatalf("session/new with repo-read down: %+v", res)
+	}
+}
+
+func TestLoadServers(t *testing.T) {
+	dir := t.TempDir()
+	write := func(s string) string {
+		f := filepath.Join(dir, "mcp.json")
+		_ = os.WriteFile(f, []byte(s), 0o600)
+		return f
+	}
+	got, err := loadServers(write(`[{"name":"work","url":"${BROKER_URL}","workToken":true,"tools":["read_file"]},{"name":"repo","url":"http://repo-read:8080/mcp","tools":["search"]}]`), "http://broker:8080/mcp")
+	if err != nil || len(got) != 2 || got[0].URL != "http://broker:8080/mcp" || !got[0].WorkToken || got[1].WorkToken {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"empty":     `[]`,
+		"bad name":  `[{"name":"repo-read","url":"http://x","tools":["a"]}]`,
+		"duplicate": `[{"name":"a","url":"http://x","tools":["a"]},{"name":"a","url":"http://y","tools":["b"]}]`,
+		"https":     `[{"name":"a","url":"https://x","tools":["a"]}]`,
+		"no tools":  `[{"name":"a","url":"http://x"}]`,
+		"not json":  `{`,
+	} {
+		if _, err := loadServers(write(bad), "http://b"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }

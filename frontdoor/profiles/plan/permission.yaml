@@ -10,3 +10,4 @@ user:
     - work__open_gate
   never_allow:
     - load_skill
+    - work__read_site_profile # design sessions only

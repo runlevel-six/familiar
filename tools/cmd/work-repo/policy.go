@@ -22,10 +22,12 @@ import (
 // registered work repos only) and main's protection are the guardrail; this
 // table is what makes a plan session a plan session (D57).
 type profile struct {
-	readFiles  []string // files in the item directory
-	readDirs   []string // directories whose files (one level) may be read
-	writeFiles []string // files write_file may replace or create
-	handoff    bool     // may write handoffs/<own session>.md
+	readFiles   []string // files in the item directory (a few one level down, e.g. eval/checks.yaml)
+	readDirs    []string // directories whose files (one level) may be read
+	writeFiles  []string // files write_file may replace or create
+	writeDirs   []string // directories where write_file may write .md files (one level)
+	handoff     bool     // may write handoffs/<own session>.md
+	siteProfile bool     // may read the site profile (read_site_profile)
 }
 
 var profiles = map[string]profile{
@@ -34,6 +36,18 @@ var profiles = map[string]profile{
 		readDirs:   []string{"handoffs", "promoted"},
 		writeFiles: []string{"item.md", "brief.md", "decisions.md"},
 		handoff:    true,
+	},
+	// design (milestone 2): the public design doc and the private deploy note
+	// in design/, the item's decisions, and the acceptance checks it drafts for
+	// the owner to approve at its gate (D64). The public doc reaches the code
+	// repo only through drafts' Open PR, by the owner.
+	worktoken.ProfileDesign: {
+		readFiles:   []string{"item.md", "brief.md", "decisions.md", "eval/checks.yaml"},
+		readDirs:    []string{"handoffs", "promoted", "design"},
+		writeFiles:  []string{"item.md", "decisions.md", "eval/checks.yaml"},
+		writeDirs:   []string{"design"},
+		handoff:     true,
+		siteProfile: true,
 	},
 }
 
@@ -61,7 +75,7 @@ func (pr profile) canRead(p string) error {
 		return err
 	}
 	switch {
-	case len(parts) == 1 && slices.Contains(pr.readFiles, p):
+	case slices.Contains(pr.readFiles, p):
 		return nil
 	case len(parts) == 2 && slices.Contains(pr.readDirs, parts[0]):
 		return nil
@@ -71,16 +85,38 @@ func (pr profile) canRead(p string) error {
 }
 
 func (pr profile) canWrite(p string) error {
-	if _, err := cleanRel(p); err != nil {
+	parts, err := cleanRel(p)
+	if err != nil {
 		return err
 	}
 	if strings.HasPrefix(p, "handoffs/") && pr.handoff {
 		return mcp.Errorf("path %q: write your handoff with write_handoff", p)
 	}
-	if !slices.Contains(pr.writeFiles, p) {
-		return mcp.OutOfScopef("path %q is outside what this session may write (%s)", p, strings.Join(pr.writeFiles, ", "))
+	if slices.Contains(pr.writeFiles, p) {
+		return nil
 	}
-	return nil
+	if len(parts) == 2 && slices.Contains(pr.writeDirs, parts[0]) && path.Ext(parts[1]) == ".md" {
+		return nil
+	}
+	where := strings.Join(pr.writeFiles, ", ")
+	for _, d := range pr.writeDirs {
+		where += ", " + d + "/*.md"
+	}
+	return mcp.OutOfScopef("path %q is outside what this session may write (%s)", p, where)
+}
+
+// lists reports whether a directory of the item holds anything this
+// profile may read (for list_files).
+func (pr profile) lists(dir string) bool {
+	if slices.Contains(pr.readDirs, dir) {
+		return true
+	}
+	for _, f := range pr.readFiles {
+		if strings.HasPrefix(f, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkContent: text only, within the size cap. Deleting isn't possible.

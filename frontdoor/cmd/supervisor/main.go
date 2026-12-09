@@ -12,9 +12,10 @@
 //   - Approvals: "always" options are removed before a client sees them, an
 //     answer naming one is a denial, and an unanswered request is denied
 //     after -perm-timeout. Requests wait for a client while none is attached.
-//   - session/new and session/load get the work-repo broker as their only MCP
-//     server (after a probe that it answers) and a fixed cwd; set_mode and
-//     anything else not on the list are refused.
+//   - session/new and session/load get the profile's MCP servers (its mcp.json:
+//     the work-repo broker with the session's token, and per profile others)
+//     after a probe that each answers with its tools, and a fixed cwd;
+//     set_mode and anything else not on the list are refused.
 //   - Crash recovery: a session whose last turn the log shows as cut off is
 //     loaded, whatever Goose resumes is cancelled and its approvals denied,
 //     then the supervisor's own turn tells the model what was cut off.
@@ -113,10 +114,13 @@ func main() {
 	if err != nil {
 		fail("engine stdout", err)
 	}
+	servers, err := loadServers(filepath.Join(*profileDir, "mcp.json"), *broker)
+	if err != nil {
+		fail("the profile's MCP servers", err)
+	}
 	s := newSup(config{
-		clientToken: tok, brokerURL: *broker, mcpName: "work",
-		brokerTools: []string{"read_file", "write_file", "write_handoff", "open_gate"},
-		workdir:     filepath.Join(*dataDir, "work"), permTimeout: *permTimeout, turnIdle: *turnIdle,
+		clientToken: tok, servers: servers,
+		workdir: filepath.Join(*dataDir, "work"), permTimeout: *permTimeout, turnIdle: *turnIdle,
 		cancelGrace: 2 * time.Second, helloWait: 10 * time.Second, version: version,
 	}, ev, st, in, log)
 	s.prof = prof

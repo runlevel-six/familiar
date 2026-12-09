@@ -1,0 +1,4 @@
+[
+  {"name": "work", "url": "${BROKER_URL}", "workToken": true,
+   "tools": ["list_files", "read_file", "write_file", "write_handoff", "open_gate"]}
+]

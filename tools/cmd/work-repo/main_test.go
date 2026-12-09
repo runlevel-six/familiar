@@ -54,6 +54,7 @@ func newFake() *fakeGitea {
 		repos: map[string]map[string]map[string]string{
 			"work/stormkeep-upkeep": {"main": main},
 			"work/scryglass":        {"main": {"README.md": "x"}},
+			"work/site-profile":     {"main": {"site-profile.md": "# Site profile\n\nOne node.\n"}},
 		},
 		pulls: map[string][]map[string]any{},
 	}
@@ -218,7 +219,8 @@ func newBroker(t *testing.T) (*broker, *fakeGitea) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return &broker{g: &gitea{base: srv.URL, token: "bot-token", http: newHTTPClient()},
-		org: "work", projects: []string{"scryglass", "stormkeep-upkeep"}, key: testKey, now: time.Now}, f
+		org: "work", projects: []string{"scryglass", "stormkeep-upkeep", "site-profile"}, key: testKey, now: time.Now,
+		siteRepo: "work/site-profile"}, f
 }
 
 func claims(session, item string) worktoken.Claims {
@@ -529,5 +531,71 @@ func TestConcurrentWritesOnANewBranch(t *testing.T) {
 	}
 	if made != 1 {
 		t.Fatalf("the branch was made %d times", made)
+	}
+}
+
+func designCtx(session string) context.Context {
+	c := claims(session, "2026-12-09-first")
+	c.Profile = worktoken.ProfileDesign
+	return ctxFor(c)
+}
+
+func TestDesignProfile(t *testing.T) {
+	b, f := newBroker(t)
+	ctx := designCtx("s-design-one")
+	for _, p := range []string{"design/sun-marker.md", "design/deploy-note.md", "eval/checks.yaml", "decisions.md", "item.md"} {
+		must(t)(b.writeFile(ctx, p, "# "+p+"\n", "Write "+p))
+	}
+	for p, oos := range map[string]bool{
+		"brief.md":        true, // the plan's; design reads it
+		"design/a/b.md":   true,
+		"design/x.yaml":   true,
+		"eval/other.yaml": true,
+		"promoted/x.md":   true,
+		"research/r.md":   true,
+		"../design/x.md":  false,
+	} {
+		_, err := b.writeFile(ctx, p, "x", "Write it")
+		te, ok := errors.AsType[*mcp.ToolError](err)
+		if !ok || (te.Outcome == mcp.OutcomeOutOfScope) != oos {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	m := must(t)(b.listFiles(ctx))
+	got := strings.Join(m["files"].([]string), ",")
+	for _, want := range []string{"design/deploy-note.md", "design/sun-marker.md", "eval/checks.yaml", "brief.md", "handoffs/s-older-session.md", "promoted/excerpt.md"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("list lacks %s: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "research/") {
+		t.Errorf("research listed: %s", got)
+	}
+	// The site profile: design reads it, plan doesn't, and it's on main of its own repo.
+	m = must(t)(b.readSiteProfile(ctx))
+	if !strings.Contains(m["content"].(string), "One node") || m["repository"] != "work/site-profile" {
+		t.Fatalf("site profile: %v", m)
+	}
+	_, err := b.readSiteProfile(ctxFor(claims("s-plan-one", "2026-12-09-first")))
+	wantToolErr(t, err, "doesn't read the site profile", true)
+	f.mu.Lock()
+	for _, c := range f.commits {
+		if c["repo"] == "work/site-profile" {
+			t.Fatal("a write reached the site profile")
+		}
+	}
+	f.mu.Unlock()
+}
+
+// A token can never make the site profile a session's own repository.
+func TestSiteProfileNotAProject(t *testing.T) {
+	b, _ := newBroker(t)
+	c := claims("s-sneaky-session", "2026-12-09-first")
+	c.Project = "site-profile"
+	tok, _ := worktoken.Sign(testKey, c)
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	if _, err := b.authenticate(r); err == nil || !strings.Contains(err.Error(), "site profile") {
+		t.Fatalf("authenticate: %v", err)
 	}
 }
