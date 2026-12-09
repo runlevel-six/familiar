@@ -41,7 +41,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: work-repo
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:4e0a62f6559766bb1c733511586773deb81201653ae0d2130c9f83f3c7f2a226 # 0.22.0-117f135
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:24effa39fdefe86d06724625d645a1b08ab4d041c27933584c9fa1ebf3f03eaa # 0.23.0-63e416f
           command: ["/work-repo"]
           env:
             - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
