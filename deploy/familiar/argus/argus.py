@@ -27,9 +27,11 @@ import json
 import logging
 import os
 import re
+import signal
 import ssl
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -45,9 +47,13 @@ DATA = os.environ.get("DATA_DIR", "/data")
 INTERVAL = int(os.environ.get("INTERVAL", "300"))
 METRICS_PORT = int(os.environ.get("METRICS_PORT", "9100"))
 MAX_MESSAGE = 30000  # characters of body; Matrix events are capped at 64 KiB
+POST_TIMEOUT = 120  # seconds; a post that hangs counts as a failed check
+HEARTBEAT = 30  # seconds between event-loop heartbeats (/livez)
 
 log = logging.getLogger("argus")
-stats = {"last_check": 0.0, "last_post": 0.0, "posts": 0, "items": 0, "errors": 0, "connected": 0}
+stats = {"last_check": 0.0, "last_post": 0.0, "posts": 0, "items": 0, "errors": 0, "connected": 0,
+         "alive": 0.0}
+_exit = os._exit  # replaced in tests
 
 
 # ---------- formatting (no Matrix) ----------
@@ -209,13 +215,28 @@ def metrics():
     return "\n".join(lines) + "\n"
 
 
+def ready(now):
+    """Readiness: connected to Matrix and checking the digest on schedule."""
+    return bool(stats["connected"]) and now - stats["last_check"] < 3 * INTERVAL + 60
+
+
+def alive(now):
+    """Liveness: the event loop is still running (its heartbeat is recent).
+
+    Not connected is not dead: while the homeserver is down or the token is
+    rejected, ARGUS keeps retrying and stays alive, and ArgusStale reports it.
+    """
+    return now - stats["alive"] < 4 * HEARTBEAT
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/metrics":
             body, code = metrics().encode(), 200
         elif self.path == "/healthz":
-            ok = stats["connected"] and time.time() - stats["last_check"] < 3 * INTERVAL + 60
-            body, code = (b"ok\n", 200) if ok else (b"stale\n", 503)
+            body, code = (b"ok\n", 200) if ready(time.time()) else (b"stale\n", 503)
+        elif self.path == "/livez":
+            body, code = (b"ok\n", 200) if alive(time.time()) else (b"stuck\n", 503)
         else:
             body, code = b"not found\n", 404
         self.send_response(code)
@@ -229,6 +250,69 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ---------- Matrix ----------
+
+class TokenCheckFailed(Exception):
+    pass
+
+
+def whoami():
+    """The token's user and device, asked of the homeserver with the standard
+    library, before any crypto state is opened (so a failed try leaves nothing
+    behind). Raises TokenCheckFailed with the homeserver's errcode on an HTTP
+    error; network errors propagate as they are."""
+    with open(TOKEN_FILE) as f:
+        token = f.read().strip()
+    req = urllib.request.Request(f"{HOMESERVER}/_matrix/client/v3/account/whoami",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.load(e)
+        except ValueError:
+            err = {}
+        raise TokenCheckFailed(f"HTTP {e.code} {err.get('errcode', '')}: {err.get('error', '')}".strip()) from None
+
+
+def backoff(attempt, base=5, cap=300):
+    return min(cap, base * 2 ** min(attempt, 10))
+
+
+async def wait_for_homeserver(check=whoami, sleep=asyncio.sleep):
+    """Retry the token check until the homeserver accepts it.
+
+    At a node restart ARGUS can start before MAS (2026-12-07: five seconds
+    early), and a revoked or expired token fails the same way until it is
+    reissued. Either way ARGUS keeps retrying, with backoff up to 5 minutes,
+    counts each failure in argus_errors_total, and stays unconnected, so
+    ArgusStale fires if it lasts. A token for the wrong account is a
+    configuration error: that raises.
+    """
+    attempt = 0
+    while True:
+        try:
+            who = await asyncio.to_thread(check)
+        except Exception as exc:
+            stats["errors"] += 1
+            delay = backoff(attempt)
+            hint = " (if this persists, the token may need reissuing)" if isinstance(exc, TokenCheckFailed) else ""
+            log.warning("homeserver check failed, try %d; retrying in %ds: %s%s", attempt + 1, delay, exc, hint)
+            attempt += 1
+            await sleep(delay)
+            continue
+        if who.get("user_id") != USER_ID or (who.get("device_id") and who["device_id"] != DEVICE_ID):
+            raise RuntimeError(f"token is for {who.get('user_id')}/{who.get('device_id')}, expected {USER_ID}/{DEVICE_ID}")
+        if attempt:
+            log.info("homeserver accepted the token after %d failed tries", attempt)
+        return who
+
+
+async def heartbeat():
+    while True:
+        stats["alive"] = time.time()
+        await asyncio.sleep(HEARTBEAT)
+
 
 async def connect():
     from mautrix.api import HTTPAPI
@@ -315,6 +399,8 @@ async def post(client, body, formatted):
 async def run():
     if not ROOM_ID:
         raise SystemExit("MATRIX_ROOM_ID is not set")
+    beat = asyncio.create_task(heartbeat())  # noqa: F841 (kept referenced for the loop's lifetime)
+    await wait_for_homeserver()
     client = await connect()
     stats["connected"] = 1
     log.info("connected as %s/%s; room %s", USER_ID, DEVICE_ID, ROOM_ID)
@@ -332,7 +418,7 @@ async def run():
             fresh = new_entries(digest, st["last_item_id"])
             if fresh:
                 body, formatted = compose(fresh, datetime.datetime.now(datetime.timezone.utc))
-                await post(client, body, formatted)
+                await asyncio.wait_for(post(client, body, formatted), POST_TIMEOUT)
                 st["last_item_id"] = max(e["item_id"] for e in fresh)
                 save_state(st)
                 stats["posts"] += 1
@@ -349,12 +435,31 @@ async def run():
         await asyncio.sleep(INTERVAL)
 
 
-def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    logging.getLogger("mau").setLevel(logging.WARNING)
+def serve_metrics():
     srv = ThreadingHTTPServer(("", METRICS_PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    asyncio.run(run())
+
+
+def main():
+    """Run until something fatal, then exit at once.
+
+    The process must never outlive run(): on 2026-12-07 a failed start left a
+    thread (the SQLite pool) holding the interpreter open, so ARGUS sat
+    unready, unrestarted and silent for 41 hours. os._exit skips waiting for
+    threads; the kubelet then restarts the container. SIGTERM exits too: as
+    PID 1, Python would otherwise ignore it until the grace period ran out.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("mau").setLevel(logging.WARNING)
+    signal.signal(signal.SIGTERM, lambda *_: _exit(0))
+    serve_metrics()
+    try:
+        asyncio.run(run())  # returns only by raising
+    except BaseException:
+        log.exception("ARGUS stopped")
+    finally:
+        logging.shutdown()
+        _exit(1)
 
 
 if __name__ == "__main__":

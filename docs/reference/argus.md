@@ -80,7 +80,7 @@ warning and its new device stays unsigned (messages still decrypt).
 | `DIGEST_NAMESPACE`, `DIGEST_CONFIGMAP` | `familiar-agents`, `reader-digest` | |
 | `DATA_DIR` | `/data` | Crypto store and position |
 | `INTERVAL` | `300` | Seconds between checks |
-| `METRICS_PORT` | `9100` | `/metrics` and `/healthz` |
+| `METRICS_PORT` | `9100` | `/metrics`, `/healthz` and `/livez` |
 
 ## Access
 
@@ -101,8 +101,22 @@ warning and its new device stays unsigned (messages still decrypt).
 | `argus_errors_total` | Failed reads or posts |
 | `argus_matrix_connected` | 1 once the client and crypto are set up |
 
-`/healthz` is ready while connected and checking. `ArgusStale` and
-`ArgusErrors`: see [Alerts](alerts.md#feed-reader-and-argus).
+`/healthz` (readiness) is ready while connected and checking. `/livez`
+(liveness) only says the event loop is running: an unconnected ARGUS is alive.
+`ArgusStale` and `ArgusErrors`: see [Alerts](alerts.md#feed-reader-and-argus).
+
+**Start-up and failure.** Before opening any crypto state, ARGUS checks its
+token with `whoami` and retries until the homeserver accepts it, backing off
+from 5 s to 5 minutes. Each failure counts in `argus_errors_total`, and
+`argus_matrix_connected` stays 0, so a token that stays rejected raises
+`ArgusStale`; reissue it as in [Set up Phase 3](../how-to/set-up-phase-3.md#3-arguss-matrix-account-and-room).
+A token for the wrong account is fatal. Anything else that ends the main loop
+exits the process at once, without waiting for threads, so the kubelet
+restarts it. SIGTERM exits too (as PID 1, Python would otherwise ignore it).
+A post that takes longer than 120 s counts as a failed check.
+This came from 2026-12-07: after the matrix pods restarted, ARGUS checked its
+token five seconds before MAS was up. The check failed, and a leftover SQLite
+thread kept the crashed process alive, unready and unrestarted for 41 hours.
 
 ## Tests
 
@@ -111,5 +125,6 @@ python3 -I deploy/familiar/argus/argus_test.py
 ```
 
 Formatting, escaping of hostile titles and summaries, the size cap, suppressed
-mentions and the position file. Not shipped: the kustomization's
+mentions, the position file, the token-check retry and backoff, the probes, and
+exiting when the main loop fails. Not shipped: the kustomization's
 configMapGenerator lists only `argus.py`.
