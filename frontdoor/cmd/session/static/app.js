@@ -180,5 +180,15 @@ function session() {
   }
 }
 
+// Plain forms (start, merge, end): once sent, their buttons wait for the
+// answer, so a second tap doesn't send them again. The server also ignores
+// a repeat; this just makes it visible.
+for (const f of document.querySelectorAll("form")) {
+  if (f.id === "prompt") continue; // sent by fetch, above
+  f.addEventListener("submit", () => {
+    setTimeout(() => { for (const b of f.querySelectorAll("button")) { b.disabled = true; } }, 0);
+  });
+}
+
 home();
 session();

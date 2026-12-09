@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,12 +29,13 @@ import (
 // broker uses. Like Gitea, it refuses an update whose sha isn't current and a
 // create over an existing file.
 type fakeGitea struct {
-	mu      sync.Mutex
-	repos   map[string]map[string]map[string]string
-	commits []map[string]any
-	pulls   map[string][]map[string]any
-	auth    []string
-	paths   []string
+	slowBranch atomic.Bool // delay branch lookups, outside the lock, so concurrent writes interleave
+	mu         sync.Mutex
+	repos      map[string]map[string]map[string]string
+	commits    []map[string]any
+	pulls      map[string][]map[string]any
+	auth       []string
+	paths      []string
 }
 
 func blobSHA(s string) string { h := sha1.Sum([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -58,6 +60,9 @@ func newFake() *fakeGitea {
 }
 
 func (f *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.slowBranch.Load() && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/branches/") {
+		time.Sleep(100 * time.Millisecond)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.auth = append(f.auth, r.Header.Get("Authorization"))
@@ -481,5 +486,48 @@ func TestMint(t *testing.T) {
 	}
 	if err := mint(append(args, "-ttl", "48h")); err == nil {
 		t.Fatal("minted a token longer than MaxLifetime")
+	}
+}
+
+// Two writes at once on a session whose branch doesn't exist yet (Goose
+// writes the handoff and a file together at the end of a session): both
+// must land, one making the branch and the other committing on it. Seen
+// 2026-12-09 as a Gitea 500 (PushOutOfDate) before writes were serialised.
+func TestConcurrentWritesOnANewBranch(t *testing.T) {
+	b, f := newBroker(t)
+	f.slowBranch.Store(true)
+	ctx := ctxFor(claims("s-new-session", "2026-12-09-first"))
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, w := range []func() error{
+		func() error { _, err := b.writeHandoff(ctx, "## Done\nboth\n"); return err },
+		func() error {
+			_, err := b.writeFile(ctx, "brief.md", "# Brief\n\nNew.\n", "Rewrite the brief")
+			return err
+		},
+	} {
+		wg.Add(1)
+		go func() { defer wg.Done(); errs <- w() }()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("a concurrent write failed: %v", err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commits) != 2 {
+		t.Fatalf("commits: %v", f.commits)
+	}
+	made := 0
+	for _, c := range f.commits {
+		if c["new_branch"] != "" {
+			made++
+		}
+	}
+	if made != 1 {
+		t.Fatalf("the branch was made %d times", made)
 	}
 }

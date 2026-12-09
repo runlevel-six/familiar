@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -317,6 +318,17 @@ func TestAccess(t *testing.T) {
 	if r := h.req("GET", "/healthz", "", nil, nil); r.StatusCode != 200 {
 		t.Fatalf("healthz: %d", r.StatusCode)
 	}
+	// Icons without a user (Authelia passes icon paths); nothing else.
+	for _, p := range []string{"/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"} {
+		if r := h.req("GET", p, "", nil, nil); r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %s", p, r.StatusCode, r.Header.Get("Content-Type"))
+		}
+	}
+	for _, p := range []string{"/static/app.js", "/static/icon-180.png", "/favicon.ico/../"} {
+		if r := h.req("GET", p, "", nil, nil); r.StatusCode != 403 {
+			t.Errorf("%s without a user: %d", p, r.StatusCode)
+		}
+	}
 	for name, user := range map[string]string{"nobody": "", "someone else": "mallory"} {
 		if r := h.req("GET", "/", user, nil, nil); r.StatusCode != 403 {
 			t.Errorf("%s: %d", name, r.StatusCode)
@@ -575,5 +587,61 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 	}
 	if len(p.Spec.Volumes) != 3 {
 		t.Errorf("volumes: %v", p.Spec.Volumes)
+	}
+}
+
+// A second submit (double tap, resend) never acts twice.
+func TestRepeatSubmits(t *testing.T) {
+	h := start(t)
+	// Start: the same form twice makes one session.
+	form := url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"2026-12-09-sun-dot"}, "phase": {"plan"}, "token": {"tok-1"}}
+	r1 := h.post("/start", form)
+	r2 := h.post("/start", form)
+	if r1.Header.Get("Location") == "" || r1.Header.Get("Location") != r2.Header.Get("Location") {
+		t.Fatalf("two sessions: %q %q", r1.Header.Get("Location"), r2.Header.Get("Location"))
+	}
+	all, _ := h.m.st.list()
+	if len(all) != 1 {
+		t.Fatalf("%d sessions", len(all))
+	}
+	// A date typed into the short name isn't doubled.
+	if !regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-sun-dot$`).MatchString(all[0].Item) {
+		t.Fatalf("item %q", all[0].Item)
+	}
+	id := all[0].ID
+	waitFor(t, "the session to start", func() bool { return h.m.state(id).Running })
+
+	// Merge: two at once, one merge; both answers are success.
+	h.git.branch = id
+	var wg sync.WaitGroup
+	codes := make(chan int, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes <- h.post("/s/"+id+"/merge", url.Values{"number": {"7"}, "head": {"abc123"}}).StatusCode
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	for c := range codes {
+		if c != http.StatusSeeOther {
+			t.Fatalf("merge answer %d", c)
+		}
+	}
+	h.git.mu.Lock()
+	merges := len(h.git.merged)
+	h.git.mu.Unlock()
+	if merges != 1 {
+		t.Fatalf("merged %d times", merges)
+	}
+	// End twice: the second is a no-op.
+	for range 2 {
+		if r := h.post("/s/"+id+"/end", url.Values{}); r.StatusCode != http.StatusSeeOther {
+			t.Fatalf("end: %d", r.StatusCode)
+		}
+	}
+	if n := strings.Count(h.transcript(id), `"kind":"ended"`); n != 1 {
+		t.Fatalf("ended %d times", n)
 	}
 }
