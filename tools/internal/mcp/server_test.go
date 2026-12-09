@@ -349,3 +349,49 @@ func TestAuditIDReachesHandlerAndWriteAnnotations(t *testing.T) {
 		t.Fatalf("handler saw audit id %q, result carries %v", seen, id)
 	}
 }
+
+func TestAuthenticate(t *testing.T) {
+	var logs bytes.Buffer
+	s := testServer(&logs)
+	s.Authenticate = func(r *http.Request) (Principal, error) {
+		if r.Header.Get("Authorization") != "Bearer good" {
+			return Principal{}, Errorf("bad token")
+		}
+		return Principal{ID: "session-1", Value: 42}, nil
+	}
+	var seen Principal
+	s.Tools = append(s.Tools, Tool{Name: "who", InputSchema: Object(map[string]any{}),
+		Handler: func(ctx context.Context, _ json.RawMessage) (any, error) { seen = PrincipalFrom(ctx); return "ok", nil }})
+
+	// No token, a wrong one: 401 before anything is read, nothing dispatched.
+	for _, h := range []string{"", "Bearer bad", "good"} {
+		hdr := modernHeaders("tools/call", "who")
+		if h != "" {
+			hdr["Authorization"] = h
+		}
+		rr, _ := do(t, s, call{body: modernBody(1, "tools/call", `{"name":"who","arguments":{}}`), headers: hdr})
+		if rr.Code != http.StatusUnauthorized || !strings.HasPrefix(rr.Header().Get("WWW-Authenticate"), "Bearer") {
+			t.Fatalf("%q: %d %v", h, rr.Code, rr.Header())
+		}
+	}
+	if seen.ID != "" {
+		t.Fatal("handler ran without a principal")
+	}
+	// Even discovery needs the token.
+	if rr, _ := do(t, s, call{body: modernBody(2, "server/discover", ""), headers: modernHeaders("server/discover", "")}); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("discover without token: %d", rr.Code)
+	}
+
+	hdr := modernHeaders("tools/call", "who")
+	hdr["Authorization"] = "Bearer good"
+	rr, m := do(t, s, call{body: modernBody(3, "tools/call", `{"name":"who","arguments":{}}`), headers: hdr})
+	if rr.Code != 200 || m["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("with token: %d %v", rr.Code, m)
+	}
+	if seen.ID != "session-1" || seen.Value != 42 {
+		t.Fatalf("principal not passed: %+v", seen)
+	}
+	if !strings.Contains(logs.String(), `"principal":"session-1"`) || strings.Contains(logs.String(), "good") {
+		t.Fatalf("audit line: want the principal, never the token: %s", logs.String())
+	}
+}
