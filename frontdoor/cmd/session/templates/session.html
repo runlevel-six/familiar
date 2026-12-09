@@ -6,9 +6,11 @@
 <main class="session">
 <div id="log" aria-live="polite"><noscript><p class="hint">The transcript needs JavaScript; the forms below work without it.</p></noscript></div>
 {{if not .S.Ended}}
-<form method="post" action="/s/{{.S.ID}}/prompt" class="prompt" id="prompt">
+<form method="post" action="/s/{{.S.ID}}/prompt" class="prompt" id="prompt" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<textarea name="text" rows="3" placeholder="Message…" required></textarea>
+<textarea name="text" rows="3" placeholder="Message…"></textarea>
+<label class="attach">Attach images <span class="hint">(PNG, JPEG or GIF; up to 4; cleaned of metadata, kept with the transcript)</span>
+<input type="file" name="images" accept="image/png,image/jpeg,image/gif" multiple></label>
 <div class="row">
 <button type="submit">Send</button>
 <button type="submit" formaction="/s/{{.S.ID}}/cancel" formnovalidate class="secondary" id="cancel">Stop turn</button>

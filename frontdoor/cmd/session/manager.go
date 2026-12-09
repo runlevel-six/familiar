@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -400,7 +401,7 @@ func (m *manager) incoming(l *live, line []byte) {
 
 // ---------- what the owner does ----------
 
-func (m *manager) prompt(ctx context.Context, id, user, text string) error {
+func (m *manager) prompt(ctx context.Context, id, user, text string, images []upload) error {
 	if err := m.attach(ctx, id); err != nil {
 		return err
 	}
@@ -424,10 +425,20 @@ func (m *manager) prompt(ctx context.Context, id, user, text string) error {
 	rid := l.nextID
 	ch := make(chan msg, 1)
 	l.replies[rid] = ch
+	blocks := []map[string]string{}
+	if text != "" {
+		blocks = append(blocks, map[string]string{"type": "text", "text": text})
+	}
+	names := []string{}
+	for _, im := range images { // ACP image blocks: inline base64, never a URL (model-gate refuses those)
+		blocks = append(blocks, map[string]string{"type": "image", "mimeType": im.MIME, "data": base64.StdEncoding.EncodeToString(im.Data)})
+		names = append(names, im.Name)
+	}
 	m.sendLocked(l, msg{JSONRPC: "2.0", ID: json.RawMessage(strconv.Itoa(rid)), Method: "session/prompt",
-		Params: mustJSON(map[string]any{"sessionId": md.ACPSession, "prompt": []map[string]string{{"type": "text", "text": text}}})})
+		Params: mustJSON(map[string]any{"sessionId": md.ACPSession, "prompt": blocks})})
 	m.mu.Unlock()
-	m.record(id, msg{JSONRPC: "2.0", Method: "_sanctum/prompt", Params: mustJSON(map[string]string{"user": user, "text": text})})
+	// The transcript names the images; their bytes are files beside it.
+	m.record(id, msg{JSONRPC: "2.0", Method: "_sanctum/prompt", Params: mustJSON(map[string]any{"user": user, "text": text, "images": names})})
 	md.Activity = m.now()
 	_ = m.st.save(md)
 	go func() { // the answer comes when the turn ends
