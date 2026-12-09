@@ -29,6 +29,8 @@ spec:
   validations:
     - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && object.metadata.labels['familiar/profile'] == 'plan' && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
       message: "labels and name must be a plan session's"
+    - expression: "object.metadata.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of', 'familiar/profile', 'familiar/kind', 'familiar/session'])"
+      message: "no other labels: a session pod never wears an agent's (familiar/role)"
     - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata'"
       message: "session pods run under Kata"
     - expression: "object.spec.serviceAccountName == 'session-plan' && has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
@@ -37,7 +39,7 @@ spec:
       message: "no host namespaces, no chosen node"
     - expression: "size(object.spec.containers) == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)"
       message: "one container, nothing else"
-    - expression: "variables.c.image == 'ghcr.io/runlevel-six/familiar-session@sha256:SET-AT-DEPLOY' && !has(variables.c.command) && variables.c.args == ['--', '/usr/local/bin/goose', 'acp']"
+    - expression: "variables.c.image == 'ghcr.io/runlevel-six/familiar-session@sha256:28b14e3f52e1c91abcd1f0337a089b71d10a9199c10dddc9b90c2414408eccce' && !has(variables.c.command) && variables.c.args == ['--', '/usr/local/bin/goose', 'acp']"
       message: "the pinned session image, with its fixed arguments"
     - expression: "!has(variables.c.envFrom) && variables.env.all(e, !has(e.valueFrom))"
       message: "environment values only, from nothing else"
@@ -75,7 +77,7 @@ spec:
   matchResources:
     namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: familiar-sessions}}
 ---
-# A session's volume: Ceph, at most 1Gi.
+# A session's volume: Ceph, new and empty (its size: the LimitRange).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: familiar-session-volumes}
@@ -88,8 +90,10 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [persistentvolumeclaims]
   validations:
-    - expression: "object.metadata.name.startsWith('session-') && has(object.spec.storageClassName) && object.spec.storageClassName == 'ceph-block' && !has(object.spec.volumeName) && !has(object.spec.dataSource) && !has(object.spec.dataSourceRef) && quantity(object.spec.resources.requests['storage']).compareTo(quantity('1Gi')) <= 0"
-      message: "a session volume: session-<id>, ceph-block, new and empty, at most 1Gi"
+    # The size (at most 1Gi) is the LimitRange's in 01-priority-and-quotas.yaml:
+    # CEL's type checker doesn't know spec.resources.requests here (1.37).
+    - expression: "object.metadata.name.startsWith('session-') && has(object.spec.storageClassName) && object.spec.storageClassName == 'ceph-block' && !has(object.spec.volumeName) && !has(object.spec.dataSource) && !has(object.spec.dataSourceRef)"
+      message: "a session volume: session-<id>, ceph-block, new and empty"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
