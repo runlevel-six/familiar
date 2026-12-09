@@ -782,3 +782,48 @@ func TestImageUploads(t *testing.T) {
 		}
 	}
 }
+
+// Attaching to a session whose objects exist creates nothing: a create that
+// fails with AlreadyExists still counts against the namespace's quota.
+func TestEnsureLooksBeforeCreating(t *testing.T) {
+	var mu sync.Mutex
+	exists := map[string]bool{}
+	var posts []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			if !exists[r.URL.Path] {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, `{"metadata":{"name":"x"},"status":{"phase":"Running","podIP":"10.0.0.9","conditions":[{"type":"Ready","status":"True"}]}}`)
+		case http.MethodPost:
+			posts = append(posts, r.URL.Path)
+			var obj struct {
+				Metadata struct{ Name string } `json:"metadata"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&obj)
+			exists[r.URL.Path+"/"+obj.Metadata.Name] = true
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer api.Close()
+	p := &pods{k: &kube{base: api.URL, http: api.Client()}, cfg: podConfig{namespace: "familiar-sessions", image: "img@sha256:x", storage: "1Gi", storageClass: "ceph-block"}}
+	ctx := context.Background()
+	if ip, err := p.ensure(ctx, "s20261209-120000-abcd", "tok"); err != nil || ip != "10.0.0.9" {
+		t.Fatalf("first ensure: %q %v", ip, err)
+	}
+	if len(posts) != 3 {
+		t.Fatalf("a new session should create 3 objects: %v", posts)
+	}
+	posts = nil
+	if _, err := p.ensure(ctx, "s20261209-120000-abcd", "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if len(posts) != 0 {
+		t.Fatalf("reattaching created %v", posts)
+	}
+}

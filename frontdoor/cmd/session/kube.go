@@ -111,6 +111,15 @@ func (k *kube) create(ctx context.Context, ns, resource string, obj any) error {
 	return k.do(ctx, http.MethodPost, fmt.Sprintf("/api/v1/namespaces/%s/%s", ns, resource), obj, nil)
 }
 
+// exists reports whether a named object is there.
+func (k *kube) exists(ctx context.Context, ns, resource, name string) (bool, error) {
+	err := k.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/namespaces/%s/%s/%s", ns, resource, name), nil, nil)
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (k *kube) delete(ctx context.Context, ns, resource, name string) error {
 	err := k.do(ctx, http.MethodDelete, fmt.Sprintf("/api/v1/namespaces/%s/%s/%s", ns, resource, name), nil, nil)
 	if errors.Is(err, errNotFound) {

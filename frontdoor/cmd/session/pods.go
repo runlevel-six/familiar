@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -116,23 +117,42 @@ type pods struct {
 
 // ensure makes the Secret, volume and pod a session needs, as far as they
 // don't exist yet, and waits until the pod is ready. It returns its IP.
+// It looks before it creates: quota admission counts a create before the
+// API server finds the object exists, so "create, ignore AlreadyExists"
+// would fill the namespace's quota on every reattach (seen 2026-12-09).
 func (p *pods) ensure(ctx context.Context, id, clientToken string) (string, error) {
 	ns := p.cfg.namespace
 	for _, step := range []struct {
 		res string
 		obj map[string]any
 	}{{"secrets", p.cfg.secret(id, clientToken)}, {"persistentvolumeclaims", p.cfg.pvc(id)}} {
+		ok, err := p.k.exists(ctx, ns, step.res, "session-"+id)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", step.res, err)
+		}
+		if ok {
+			continue
+		}
 		if err := p.k.create(ctx, ns, step.res, step.obj); err != nil && !isConflict(err) {
 			return "", fmt.Errorf("%s: %w", step.res, err)
 		}
 	}
-	if pod, err := p.k.getPod(ctx, ns, podName(id)); err == nil && pod.Metadata.DeletionTimestamp != "" {
+	pod, err := p.k.getPod(ctx, ns, podName(id))
+	switch {
+	case err == nil && pod.Metadata.DeletionTimestamp != "":
 		if err := p.waitGone(ctx, id); err != nil {
 			return "", err
 		}
-	}
-	if err := p.k.create(ctx, ns, "pods", p.cfg.pod(id)); err != nil && !isConflict(err) {
+		pod = nil
+	case errors.Is(err, errNotFound):
+		pod = nil
+	case err != nil:
 		return "", fmt.Errorf("pod: %w", err)
+	}
+	if pod == nil {
+		if err := p.k.create(ctx, ns, "pods", p.cfg.pod(id)); err != nil && !isConflict(err) {
+			return "", fmt.Errorf("pod: %w", err)
+		}
 	}
 	for {
 		pod, err := p.k.getPod(ctx, ns, podName(id))
@@ -158,7 +178,7 @@ func (p *pods) stop(ctx context.Context, id string) error {
 func (p *pods) waitGone(ctx context.Context, id string) error {
 	for {
 		if _, err := p.k.getPod(ctx, p.cfg.namespace, podName(id)); err != nil {
-			if err == errNotFound {
+			if errors.Is(err, errNotFound) {
 				return nil
 			}
 			return err
