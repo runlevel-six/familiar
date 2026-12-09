@@ -17,7 +17,9 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [CREATE, UPDATE]
+        # CREATE only: binding a claim (spec.volumeName) and scheduling a pod
+        # (spec.nodeName) are updates that must not be refused (2026-12-09).
+        operations: [CREATE]
         resources: [pods]
   variables:
     - name: c
@@ -87,7 +89,9 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
-        operations: [CREATE, UPDATE]
+        # CREATE only: binding a claim (spec.volumeName) and scheduling a pod
+        # (spec.nodeName) are updates that must not be refused (2026-12-09).
+        operations: [CREATE]
         resources: [persistentvolumeclaims]
   validations:
     # The size (at most 1Gi) is the LimitRange's in 01-priority-and-quotas.yaml:
