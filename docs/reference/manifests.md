@@ -17,7 +17,9 @@ under the restricted Pod Security Standard.
 | `30-feed-reader.yaml` | Phase 3's reader ([reference](feed-reader.md)): ServiceAccount, the empty `reader-advisories` and `reader-digest` ConfigMaps, its Role (get and patch on those two, by name), vuln-read's Role (get on `reader-advisories` only), the hourly CronJob in a Kata VM, its egress policy and alert rules |
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
 | `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
-| `60-session-plan.yaml` | The standing pieces of front-door plan sessions (§9.6) in `familiar-agents`: their ServiceAccount and two policies (out to model-gate's `plan` port and work-repo only; in from the session service on the ACP port). The pods are made per session |
+| `60-session-plan.yaml` | The standing pieces of front-door plan sessions (§9.6) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `plan` port and work-repo only; in from the session service on the ACP port). The pods are made per session |
+| `61-session-service.yaml` | The session service and sanctum, its web client, in `familiar-system`: ServiceAccount with a Role in `familiar-sessions` (pods, PVCs and Secrets only), data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), and its policies (in from the ingress controller; out to the API server, session pods' ACP port and Gitea) |
+| `62-sessions-admission.yaml` | Two ValidatingAdmissionPolicies, bound to `familiar-sessions`: what a session pod may be (pinned image and arguments, Kata, `session-plan` without a token, approve mode, model-gate's plan port and the broker, no host access, non-root, only its own volume and Secret) and what its volume may be (Ceph, at most 1Gi). They mirror `frontdoor/cmd/session/pods.go` |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
 | `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan sessions only, out to Gitea only) |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
@@ -52,12 +54,13 @@ The base holds placeholders for these; set them in your overlay
 | JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
 | The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host and its Authelia forwardAuth middleware | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress (host, `router.middlewares`) | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org`, `example_authelia@kubernetescrd` |
 | The registered projects work-repo serves | `work-repo` Deployment, `PROJECTS` (the active projects of the registry) | `example-project` |
+| sanctum: the owner's Authelia user, its public URL and projects; the Ingress host and middleware | `session` Deployment (`OWNER_USER`, `PUBLIC_URL`, `PROJECTS`) and Ingress `sanctum` | `owner`, `https://sanctum.example.org`, `example-project`, `sanctum.example.org`, `example_authelia@kubernetescrd` |
 | What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 `familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`, `plan`), `hermes-matrix` and `jethro-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), and `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`; see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
@@ -84,7 +87,8 @@ The author's are in the private overlay.
 | `familiar/kind: tool-server` | Tool server pods the watch officer may reach |
 | `familiar/kind: designer-tool` | repo-read. Deliberately not `tool-server`, so the watch officer can't reach it |
 | `familiar/kind: work-broker` | work-repo. Deliberately not `tool-server`: only plan sessions reach it |
-| `familiar/profile: plan` | A plan session's pod (§9.6); the only pods work-repo admits |
+| `familiar/profile: plan` | A plan session's pod (§9.6) in `familiar-sessions`; the only pods work-repo and model-gate's plan port admit |
+| `familiar/kind: session`, `familiar/session: <id>` | Every session pod, and which session it is; the session service's egress selects the first |
 | `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health, vuln-read) |
 
 ## What each policy allows
@@ -112,6 +116,8 @@ Everything not listed is denied.
 | plan sessions | model-gate | 8086 |
 | plan sessions | kube-dns, for model-gate and work-repo only | 53 |
 | the session service | plan sessions' ACP port (health, 8091, is the kubelet's) | 8090 |
+| the session service | the Kubernetes API (its Role: `familiar-sessions` only), Gitea, and kube-dns for Gitea's name | 6443, 3000, 53 |
+| Traefik (the ingress) | the session service's web port (sanctum) | 8080 |
 | work-repo | Gitea, and kube-dns for Gitea's name only | 3000, 53 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
 | cluster-read, vuln-read, host-read, log-keeper, feed-reader, ARGUS | the Kubernetes API | 6443 |

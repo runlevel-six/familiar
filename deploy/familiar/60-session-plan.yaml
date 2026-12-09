@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ---------- plan sessions: the front door's session pods (§9.6, D56, D57) ----------
 # The standing pieces only. Session pods themselves are made per session by
-# the session service (milestone 1, step 5) in familiar-agents, under Kata,
+# the session service (milestone 1, step 5) in familiar-sessions, under Kata,
 # labelled familiar/profile: plan. Image: ghcr.io/runlevel-six/familiar-session
 # (frontdoor/), the supervisor and Goose; the profile is baked into the image.
 #
@@ -12,12 +12,12 @@
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: session-plan, namespace: familiar-agents}
+metadata: {name: session-plan, namespace: familiar-sessions}
 automountServiceAccountToken: false
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
-metadata: {name: session-plan-egress, namespace: familiar-agents}
+metadata: {name: session-plan-egress, namespace: familiar-sessions}
 spec:
   endpointSelector: {matchLabels: {familiar/profile: plan}}
   egress:
@@ -44,7 +44,7 @@ spec:
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
-metadata: {name: session-plan-ingress, namespace: familiar-agents}
+metadata: {name: session-plan-ingress, namespace: familiar-sessions}
 spec:
   endpointSelector: {matchLabels: {familiar/profile: plan}}
   ingress:

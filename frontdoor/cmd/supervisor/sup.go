@@ -319,7 +319,8 @@ func (s *sup) denyLocked(key, why string) {
 	res, _ := json.Marshal(map[string]any{"outcome": outcome})
 	s.ev.event("permission-denied", map[string]any{"id": json.RawMessage(key), "session": pm.session, "why": why})
 	s.toEngineLocked(msg{ID: json.RawMessage(key), Result: res}, true)
-	s.noticeLocked("permission-denied", fmt.Sprintf("approval %s denied: %s", key, why))
+	s.notifyLocked("_supervisor/notice", map[string]any{"kind": "permission-denied", "id": json.RawMessage(key),
+		"message": fmt.Sprintf("approval %s denied: %s", key, why)})
 }
 
 // answerLocked passes the client's answer on, unless it names an option the

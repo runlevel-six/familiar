@@ -81,3 +81,19 @@ kind: LimitRange
 metadata: {name: defaults, namespace: familiar-host}
 spec:
   limits: [{type: Container, default: {memory: 64Mi}, defaultRequest: {cpu: 10m, memory: 32Mi}, max: {memory: 128Mi}}]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: quota, namespace: familiar-sessions}
+spec:
+  # One session pod runs at a time (the service enforces it): 160Mi plus
+  # Kata's 320Mi overhead. Room for two, so a running session doesn't sit at
+  # the limit (KubeQuotaFullyUsed) and a restart can overlap. One 1Gi volume
+  # per open session.
+  hard: {requests.cpu: 800m, requests.memory: 1Gi, limits.memory: 2Gi, pods: "2", persistentvolumeclaims: "30", requests.storage: 32Gi}
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: defaults, namespace: familiar-sessions}
+spec:
+  limits: [{type: Container, default: {memory: 512Mi}, defaultRequest: {cpu: 50m, memory: 160Mi}, max: {memory: 512Mi}}]

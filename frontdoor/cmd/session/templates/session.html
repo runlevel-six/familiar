@@ -1,0 +1,26 @@
+{{template "head" .S.Item}}
+<body data-session="{{.S.ID}}" data-csrf="{{.CSRF}}" data-ended="{{.S.Ended}}">
+<header><a class="brand" href="/">sanctum</a>
+<span class="title"><b>{{.S.Project}}</b> · {{.S.Item}} <span class="tag">{{.S.Phase}}</span></span>
+<span id="state" class="tag dim">…</span></header>
+<main class="session">
+<div id="log" aria-live="polite"><noscript><p class="hint">The transcript needs JavaScript; the forms below work without it.</p></noscript></div>
+{{if not .S.Ended}}
+<form method="post" action="/s/{{.S.ID}}/prompt" class="prompt" id="prompt">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<textarea name="text" rows="3" placeholder="Message…" required></textarea>
+<div class="row">
+<button type="submit">Send</button>
+<button type="submit" formaction="/s/{{.S.ID}}/cancel" formnovalidate class="secondary" id="cancel">Stop turn</button>
+<a class="button secondary" href="/s/{{.S.ID}}/gate">Gate</a>
+</div>
+</form>
+<details class="danger"><summary>End this session</summary>
+<form method="post" action="/s/{{.S.ID}}/end"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p class="hint">Removes its pod and volume. The transcript stays until it expires; the work repo keeps what was merged.</p>
+<button type="submit" class="danger">End session</button></form>
+</details>
+{{else}}<p class="hint">This session has ended. <a href="/s/{{.S.ID}}/gate">Gate</a></p>{{end}}
+</main>
+</body>
+</html>

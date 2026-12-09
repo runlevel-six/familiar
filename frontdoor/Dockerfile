@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # A session pod's image (DESIGN §9.6, D52, D56): the supervisor plus Goose
-# (and sessionctl, a client for tests and debugging through kubectl exec),
+# (and sessionctl, a client for tests and debugging through kubectl exec), and
+# the session service (the same image runs it, as /usr/local/bin/session),
 # static, on distroless, non-root. The plan profile has no developer
 # extension, so no git, ripgrep or shell.
 #
@@ -18,7 +19,7 @@ COPY go.mod ./
 COPY cmd ./cmd
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN go vet ./... && go test ./... && \
-    for c in supervisor sessionctl; do \
+    for c in supervisor sessionctl session; do \
       CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/$c ./cmd/$c || exit 1; \
     done
 
