@@ -142,7 +142,7 @@ A **project** is a unit of work, not a repository. A migration of every ingress 
 - **Small fixes go into a standing upkeep project per app,** like a yearly maintenance epic, not a new repo each.
 
 ```
-<project>-work/
+work/<project>/   (D68: Gitea org `work`; was <project>-work)
   items/<date>-<slug>/
     item.md        status, phase, links; owner-written
     brief.md       the question, written to be shareable: all research ever sees
