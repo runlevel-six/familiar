@@ -81,6 +81,27 @@ type Tool struct {
 
 type auditIDKey struct{}
 
+// Principal is who a request acts for, as Server.Authenticate decided: ID
+// is logged (keep it free of secrets), Value is for the handlers.
+type Principal struct {
+	ID    string
+	Value any
+}
+
+type principalKey struct{}
+
+// PrincipalFrom returns the request's Principal (zero outside Authenticate).
+func PrincipalFrom(ctx context.Context) Principal {
+	p, _ := ctx.Value(principalKey{}).(Principal)
+	return p
+}
+
+// WithPrincipal returns ctx carrying p, as the server does for each request
+// (handler tests use it directly).
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
 // AuditID returns the audit ID of the tool call ctx belongs to ("" outside one).
 func AuditID(ctx context.Context) string {
 	id, _ := ctx.Value(auditIDKey{}).(string)
@@ -134,6 +155,12 @@ type Server struct {
 	MaxResultBytes int
 	// CallTimeout bounds one tool call (0 = 30s).
 	CallTimeout time.Duration
+	// Authenticate, when set, runs on every MCP request before anything else
+	// is read. An error answers 401 and nothing is dispatched. The Principal
+	// reaches tool handlers through PrincipalFrom(ctx), and its ID goes on
+	// every audit line. Servers without it behave as before (network policy
+	// is their only gate).
+	Authenticate func(r *http.Request) (Principal, error)
 
 	once   sync.Once
 	byName map[string]*Tool
@@ -213,6 +240,18 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	ctx := r.Context()
+	if s.Authenticate != nil {
+		p, err := s.Authenticate(r)
+		if err != nil {
+			s.Log.Warn("auth", "remote", r.RemoteAddr, "outcome", "unauthorized", "error", err.Error())
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+s.Name+`"`)
+			writeJSON(w, http.StatusUnauthorized, rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("null"),
+				Error: &rpcError{Code: codeInvalidRequest, Message: "unauthorized"}})
+			return
+		}
+		ctx = WithPrincipal(ctx, p)
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, errResp(nil, codeInvalidRequest, "request too large"))
@@ -268,7 +307,7 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, rerr := s.dispatch(r.Context(), r, req, p, modern, version)
+	result, rerr := s.dispatch(ctx, r, req, p, modern, version)
 	if rerr != nil {
 		status := http.StatusOK
 		if modern && rerr.Code == codeMethodNotFound {
@@ -418,6 +457,9 @@ func (s *Server) callTool(ctx context.Context, r *http.Request, p commonParams, 
 	}
 	audit := []any{"id", id, "tool", t.Name, "args", redact.String(string(args), redact.Options{MaxString: 500}),
 		"client", redact.String(client, redact.Options{MaxString: 200}), "remote", r.RemoteAddr, "protocol", version}
+	if pr := PrincipalFrom(ctx); pr.ID != "" {
+		audit = append(audit, "principal", pr.ID)
+	}
 
 	if !s.bucket.take() {
 		s.Log.Warn("tool_call", append(audit, "outcome", "rate_limited")...)
