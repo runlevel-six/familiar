@@ -222,6 +222,53 @@ the namespace read from each directory's kustomization. Exported manifests
 carry no namespace of their own, so a plain `apply -f` would create them in
 `default`.
 
+### work-repo
+
+The front door's work-repo broker (design §9.6, D61, D68): the only way a
+session reads or writes its project's work repository on Gitea, as the
+`work-broker` bot. **Not a tool server for the watch officer**: it is
+labelled `familiar/kind: work-broker` and admits only plan session pods.
+
+Every request needs `Authorization: Bearer <work token>`; without a valid
+one the server answers 401 before reading the request. The token
+(`tools/internal/worktoken`, signed by the session service with the key in
+`work-token-key`, valid for at most 24 hours) names the session, project,
+item and profile, and decides everything the model could otherwise steer:
+
+| From the token | Becomes |
+|---|---|
+| project | the repository `work/<project>`; a project missing from `PROJECTS` gets 401 |
+| item | the directory `items/<item>/`, the only one it reads or writes |
+| session | the branch `session/<session>`, made from `main` at the first write; the handoff `handoffs/<session>.md` |
+| profile | the path table below |
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `list_files` | none | The item's readable files, from the session branch once it exists, else `main` |
+| `read_file` | `path` (relative to the item) | The file's content and the branch it came from (the session branch first, then `main`) |
+| `write_file` | `path`, `content` (whole file), `message` | One commit on the session branch; `created`, or `unchanged` with no commit |
+| `write_handoff` | `content` | The same, for `handoffs/<session>.md` |
+| `open_gate` | `title`, `summary` | The PR from the session branch to `main` (number, URL); the existing one if it is already open |
+
+The plan profile reads `item.md`, `brief.md`, `decisions.md` and the files
+in `handoffs/` and `promoted/`, and writes `item.md`, `brief.md` and
+`decisions.md` (plus its own handoff). Anything else is refused as
+`out_of_scope`: `research/` (untrusted until promoted), other items, the
+repository's own files, other sessions' handoffs. Content must be UTF-8 text
+up to 64 KiB; nothing can be deleted. Every commit carries
+`Familiar-Session`, `Familiar-Profile` and `Familiar-Audit-Id` trailers, and
+every audit line names the session (never the token). In the PR body the
+model's summary sits in a fence it can't close.
+
+What keeps the bot to session branches and PRs is Gitea: `work-broker` is a
+restricted bot that can't create repositories, in one team with write on code
+and pull requests only, granted repository by repository; only the owner may
+push to or merge `main`. The site's `verify-broker-access.sh` probes this with
+the bot's own token.
+
+`work-repo mint -key-file <key> -session <id> -project <p> -item <date-slug>
+[-ttl 1h]` prints a token, for tests before the session service exists.
+
 ### host-read
 
 | Tool | Parameters | Returns |
@@ -457,6 +504,11 @@ reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories
 | `APP_DIRS` | propose-change | | Top-level directories proposals may change (required) |
 | `DENY_NAMESPACES` | propose-change | | Namespaces a proposal may not name or add (`familiar*` always) |
 | `MAX_OPEN_PROPOSALS` | propose-change | `5` | Open PRs the bot may have at once |
+| `GITEA_URL` | work-repo | `http://gitea.gitea.svc.cluster.local:3000` | Gitea base URL (in-cluster) |
+| `GITEA_TOKEN_FILE` | work-repo | `/secrets/gitea/token` | The `work-broker` bot's token |
+| `WORK_TOKEN_KEY_FILE` | work-repo | `/secrets/work-token-key/key` | HMAC key for work tokens (at least 32 bytes) |
+| `WORK_ORG` | work-repo | `work` | The Gitea organization of work repositories |
+| `PROJECTS` | work-repo | | Registered projects, comma-separated (required); the repository is `<WORK_ORG>/<project>` |
 | `KUBE_DEV_PROXY_URL` | cluster-read, host-read, vuln-read | | Local testing only: use a `kubectl proxy` instead of the pod's ServiceAccount |
 | `FORWARD_AUTH_MIDDLEWARES`, `ALLOWLIST_MIDDLEWARES` | cluster-read, vuln-read | | Comma-separated Traefik middleware references (as Ingresses name them, e.g. `traefik_authelia@kubernetescrd`) that require a login, or limit client addresses. Others leave a route's auth `unknown` |
 

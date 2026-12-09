@@ -18,6 +18,7 @@ under the restricted Pod Security Standard.
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
 | `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
+| `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan sessions only, out to Gitea only) |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `log-keeper/` | log-keeper in `familiar-system`: ServiceAccount, read-only Roles in the namespaces it keeps, archive PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `log-keeper.py` |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/`, `plugins/` and `memory-auditor.py`, so a change rolls the pods |
@@ -49,12 +50,13 @@ The base holds placeholders for these; set them in your overlay
 | ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
 | JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
 | The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host and its Authelia forwardAuth middleware | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress (host, `router.middlewares`) | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org`, `example_authelia@kubernetescrd` |
+| The registered projects work-repo serves | `work-repo` Deployment, `PROJECTS` (the active projects of the registry) | `example-project` |
 | What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 `familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`), `hermes-matrix` and `jethro-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) and `design-token-key` in `familiar-system` (shared by drafts and forge-broker); see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), and `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
@@ -80,6 +82,8 @@ The author's are in the private overlay.
 | `familiar/role: designer` | JETHRO's pod; selects `designer-egress`, model-gate's `designer` port and repo-read's ingress |
 | `familiar/kind: tool-server` | Tool server pods the watch officer may reach |
 | `familiar/kind: designer-tool` | repo-read. Deliberately not `tool-server`, so the watch officer can't reach it |
+| `familiar/kind: work-broker` | work-repo. Deliberately not `tool-server`: only plan sessions reach it |
+| `familiar/profile: plan` | A plan session's pod (§9.6); the only pods work-repo admits |
 | `familiar/needs: prometheus` | Pods allowed to reach Prometheus (metrics-query, ceph-health, vuln-read) |
 
 ## What each policy allows
@@ -103,6 +107,8 @@ Everything not listed is denied.
 | drafts | forge-broker, repo-read, and `api.github.com` by DNS name | 8090, 8080, 443 |
 | JETHRO | the Matrix homeserver's HAProxy pods, and kube-dns for model-gate, repo-read and `ess-synapse.matrix` only | 8008, 53 |
 | repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
+| plan sessions (`familiar/profile: plan`) | work-repo | 8080 |
+| work-repo | Gitea, and kube-dns for Gitea's name only | 3000, 53 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
 | cluster-read, vuln-read, host-read, log-keeper, feed-reader, ARGUS | the Kubernetes API | 6443 |
 | metrics-query, ceph-health, vuln-read | Prometheus (never Alertmanager) | 9090 |
