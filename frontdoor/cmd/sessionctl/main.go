@@ -4,7 +4,8 @@
 // the session image for tests and debugging with `kubectl exec` (port-forward
 // can't reach a Kata pod). It grew from the S4 spike's acpc. Every
 // connection starts with _supervisor/hello: the pod's secret from
-// -token-file and, when set, the session's work token from $WORK_TOKEN.
+// -token-file and, when set, the session's work token (-work-token or
+// $WORK_TOKEN).
 //
 //	sessionctl [flags] init
 //	sessionctl [flags] status             what the supervisor says about itself
@@ -42,6 +43,7 @@ var (
 	verbose   = flag.Bool("v", false, "print raw JSON")
 	timeout   = flag.Duration("timeout", 10*time.Minute, "give up on a request after this long")
 	tokenFile = flag.String("token-file", "/secrets/client/token", "the pod's client secret")
+	workToken = flag.String("work-token", os.Getenv("WORK_TOKEN"), "the session's work token (default $WORK_TOKEN; the image has no env binary for kubectl exec)")
 )
 
 type msg struct {
@@ -85,7 +87,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	hello := cl.call("_supervisor/hello", map[string]string{"token": strings.TrimSpace(string(tok)), "workToken": os.Getenv("WORK_TOKEN")})
+	hello := cl.call("_supervisor/hello", map[string]string{"token": strings.TrimSpace(string(tok)), "workToken": *workToken})
 	if args[0] == "status" {
 		fmt.Println(pretty(hello))
 		fmt.Println(pretty(cl.call("_supervisor/status", map[string]any{})))

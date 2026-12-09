@@ -25,7 +25,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
   containers:
     - name: session
-      image: ghcr.io/runlevel-six/familiar-session@sha256:7139c0a7e223f62b7e43ee3541991fbf3d14da12f05769b81820b0ced0e62141 # 0.1.0-117f135
+      image: ghcr.io/runlevel-six/familiar-session@sha256:5ce8c42926957ae80f93c62308340b48404f05e258c964f2a4eaaef69a7e057d # 0.1.1-d767d7f
       args: ["--", "/usr/local/bin/goose", "acp"]
       env:
         - {name: PROFILE_DIR, value: /profiles/plan}
