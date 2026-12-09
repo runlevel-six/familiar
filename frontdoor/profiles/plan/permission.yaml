@@ -1,0 +1,12 @@
+user:
+  # Reads run freely. Every tool that changes something asks: crash recovery
+  # depends on it (the supervisor refuses approvals of a turn Goose resumes).
+  always_allow:
+    - work__list_files
+    - work__read_file
+  ask_before:
+    - work__write_file
+    - work__write_handoff
+    - work__open_gate
+  never_allow:
+    - load_skill

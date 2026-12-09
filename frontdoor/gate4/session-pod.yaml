@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: Apache-2.0
+# M1 Gate 4: one plan session pod by hand, before the session service exists.
+# Applied and deleted by hand (README.md). Labels, service account and Kata
+# as a real plan session; the standing policies are deploy/familiar's
+# 60-session-plan.yaml. Data is an emptyDir, which survives the container
+# restarts the crash test makes (familiar-agents has one PVC left in quota).
+#
+# Secret session-gate4-client (key token, 32+ bytes) is made by hand.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: session-gate4
+  namespace: familiar-agents
+  labels: {app.kubernetes.io/name: session, app.kubernetes.io/part-of: familiar, familiar/profile: plan, familiar/kind: session}
+  annotations:
+    io.katacontainers.config.hypervisor.kernel_params: "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"
+spec:
+  serviceAccountName: session-plan
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  priorityClassName: familiar-low
+  runtimeClassName: kata
+  restartPolicy: Always
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: session
+      image: ghcr.io/runlevel-six/familiar-session:SET-AT-BUILD # pinned by digest at Gate 4
+      args: ["--", "/usr/local/bin/goose", "acp"]
+      env:
+        - {name: PROFILE_DIR, value: /profiles/plan}
+        - {name: DATA_DIR, value: /data}
+        - {name: CLIENT_TOKEN_FILE, value: /secrets/client/token}
+        - {name: BROKER_URL, value: "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp"}
+        - {name: HOME, value: /data/home}
+        - {name: TMPDIR, value: /data/tmp}
+        - {name: GOOSE_PATH_ROOT, value: /data/goose}
+        - {name: GOOSE_PROVIDER, value: anthropic}
+        - {name: GOOSE_MODEL, value: claude-sonnet-5-5}
+        - {name: ANTHROPIC_HOST, value: "http://model-gate.familiar-system.svc.cluster.local:8086"}
+        - {name: ANTHROPIC_API_KEY, value: placeholder} # model-gate adds the real key
+        - {name: GOOSE_MODE, value: approve}
+        - {name: GOOSE_MAX_TURNS, value: "30"}
+        - {name: GOOSE_CONTEXT_LIMIT, value: "200000"}
+        - {name: GOOSE_DISABLE_KEYRING, value: "1"}
+        - {name: GOOSE_TELEMETRY_ENABLED, value: "false"}
+        - {name: GOOSE_TELEMETRY_OFF, value: "1"}
+        - {name: RUST_LOG, value: info}
+      ports:
+        - {name: acp, containerPort: 8090}
+        - {name: health, containerPort: 8091}
+      # Never a probe on the ACP port: it would count as a client (S4).
+      readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 10}
+      livenessProbe: {httpGet: {path: /healthz, port: health}, periodSeconds: 30, failureThreshold: 3}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      resources:
+        requests: {cpu: 100m, memory: 160Mi}
+        limits: {memory: 512Mi}
+      volumeMounts:
+        - {name: data, mountPath: /data}
+        - {name: client, mountPath: /secrets/client, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: data
+      emptyDir: {sizeLimit: 1Gi}
+    - name: tmp
+      emptyDir: {sizeLimit: 64Mi}
+    - name: client
+      secret: {secretName: session-gate4-client, defaultMode: 0440, items: [{key: token, path: token}]}

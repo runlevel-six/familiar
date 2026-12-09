@@ -7,7 +7,8 @@
 #   2. Create the key Secret out of band (never in git):
 #        kubectl -n familiar-system create secret generic model-gate-keys \
 #          --from-file=watch-officer=/path/to/key --from-file=reader=/path/to/key2 \
-#          --from-file=builder=/path/to/key3 --from-file=designer=/path/to/key4
+#          --from-file=builder=/path/to/key3 --from-file=designer=/path/to/key4 \
+#          --from-file=plan=/path/to/key5
 #      (one key per role, so each can be capped and revoked on its own)
 #   3. Confirm the budgets in the ConfigMap (Q9).
 apiVersion: v1
@@ -75,6 +76,17 @@ data:
           "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14"],
           "hourly_usd": 5.0,
           "daily_usd": 15.0
+        },
+        {
+          "name": "plan",
+          "listen": ":8086",
+          "key_file": "/etc/model-gate/keys/plan",
+          "models": ["claude-sonnet-5-5", "claude-haiku-5-5"],
+          "max_tokens_per_request": 32000,
+          "clamp_max_tokens": true,
+          "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14", "thinking-binding-controls-2026-08-01"],
+          "hourly_usd": 2.0,
+          "daily_usd": 6.0
         }
       ]
     }
@@ -121,6 +133,7 @@ spec:
             - {name: reader, containerPort: 8082}
             - {name: builder, containerPort: 8083}
             - {name: designer, containerPort: 8084}
+            - {name: plan, containerPort: 8086}
             - {name: metrics, containerPort: 9090}
           securityContext:
             allowPrivilegeEscalation: false
@@ -156,6 +169,7 @@ spec:
     - {name: reader, port: 8082, targetPort: reader}
     - {name: builder, port: 8083, targetPort: builder}
     - {name: designer, port: 8084, targetPort: designer}
+    - {name: plan, port: 8086, targetPort: plan}
     - {name: metrics, port: 9090, targetPort: metrics}
 ---
 # Who may reach model-gate: the watch officer, the Phase 3 reader (§8) and the
@@ -187,6 +201,12 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-agents
             familiar/role: designer
       toPorts: [{ports: [{port: "8084", protocol: TCP}]}]
+    # Front-door plan sessions (§9.6, D60): one role per profile, not per agent.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-agents
+            familiar/profile: plan
+      toPorts: [{ports: [{port: "8086", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
