@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- work-repo: the front door's work-repo broker (§9.6, D61, D68) ----------
+# The only path from a session to its project's work repository. A session's
+# token (Authorization header, signed by the session service) decides the
+# repository, item, branch and paths; the model names none of them. Gitea's
+# grants (the bot is in one team, code and pulls only, repo by repo) and main's
+# protection are what keep it to session branches and PRs, not this server.
+#
+# Secrets, created by hand, never in git:
+#   work-repo-gitea  key token: the work-broker bot's token (write:repository),
+#                    piped from `gitea admin user generate-access-token` straight in
+#   work-token-key   key key: the HMAC key for work tokens (at least 32 bytes);
+#                    the session service gets the same key (milestone 1, step 5)
+#
+# Labelled familiar/kind: work-broker, not tool-server, on purpose: the
+# tool-servers-ingress rule admits the watch officer to every tool server, and
+# CNP ingress rules add up. Only plan sessions may call this one.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: work-repo, namespace: familiar-tools}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: work-repo
+  namespace: familiar-tools
+  labels: &wrlabels {app.kubernetes.io/name: work-repo, app.kubernetes.io/part-of: familiar, familiar/kind: work-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: work-repo}}
+  template:
+    metadata: {labels: *wrlabels}
+    spec:
+      serviceAccountName: work-repo
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: work-repo
+          # The first familiar-tools image with /work-repo replaces this digest
+          # at deploy (this one predates it).
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:759c8aed356e9ea77e842c09599b1b070880f8729eeeb478c56b4498da8da18c # 0.21.0-47aa65f
+          command: ["/work-repo"]
+          env:
+            - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
+            - {name: WORK_ORG, value: "work"}
+            # Placeholder: the site overlay lists the registry's active
+            # projects. A token for any other project gets 401.
+            - {name: PROJECTS, value: "example-project"}
+            - {name: GITEA_TOKEN_FILE, value: /secrets/gitea/token}
+            - {name: WORK_TOKEN_KEY_FILE, value: /secrets/work-token-key/key}
+          ports: [{name: mcp, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: mcp}, periodSeconds: 15}
+          volumeMounts:
+            - {name: gitea, mountPath: /secrets/gitea, readOnly: true}
+            - {name: work-token-key, mountPath: /secrets/work-token-key, readOnly: true}
+      volumes:
+        - name: gitea
+          secret: {secretName: work-repo-gitea, defaultMode: 0440, items: [{key: token, path: token}]}
+        - name: work-token-key
+          secret: {secretName: work-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: work-repo, namespace: familiar-tools}
+spec: {selector: {app.kubernetes.io/name: work-repo}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
+---
+# In: plan session pods only (milestone 1 has no other profile). A session
+# pod's own egress CNP (step 4) must allow this too.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: work-repo-ingress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: work-repo}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-agents
+            familiar/profile: plan
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# Out: DNS for Gitea's name, and Gitea. Gitea's CNP must admit this pod.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: work-repo-egress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: work-repo}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: gitea.gitea.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: gitea
+            app.kubernetes.io/name: gitea
+      toPorts: [{ports: [{port: "3000", protocol: TCP}]}]
