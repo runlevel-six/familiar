@@ -18,6 +18,7 @@ resources:
   - 50-familiar-build.yaml
   - 51-dispatcher.yaml
   - 52-drafts.yaml
+  - 60-session-plan.yaml
   - log-keeper
   - hermes
   - argus

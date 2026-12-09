@@ -204,3 +204,17 @@ script's `claude` flags change, recording with exactly those flags.
 A missing key file stops model-gate at start, taking every role down with it, so
 add the key to the Secret before applying a new role. The first conversation
 (9 repo-read calls, a long answer with line references) cost $0.34, mostly cache reads.
+
+## The plan role
+
+Front-door plan sessions (DESIGN §9.6, D60: one role per profile, not per
+agent) on port 8086. Only pods labelled `familiar/profile: plan` in
+`familiar-agents` may reach it. Port 8085 is left for the research role.
+
+- **Models:** Sonnet 5.5, and Haiku 5.5 for side tasks.
+- **`max_tokens`:** 32,000, with clamping: Goose asks for 128,000 (S4).
+- **Betas:** the watch officer's two, plus `thinking-binding-controls-2026-08-01`,
+  which Goose sends and which S4 saw refused (Goose reported it as
+  "Authentication required").
+- **Budget:** $2 an hour and $6 a day.
+- **Key:** `plan` in `model-gate-keys`. Add it before applying the role.

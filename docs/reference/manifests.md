@@ -17,6 +17,7 @@ under the restricted Pod Security Standard.
 | `30-feed-reader.yaml` | Phase 3's reader ([reference](feed-reader.md)): ServiceAccount, the empty `reader-advisories` and `reader-digest` ConfigMaps, its Role (get and patch on those two, by name), vuln-read's Role (get on `reader-advisories` only), the hourly CronJob in a Kata VM, its egress policy and alert rules |
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
 | `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
+| `60-session-plan.yaml` | The standing pieces of front-door plan sessions (§9.6) in `familiar-agents`: their ServiceAccount and two policies (out to model-gate's `plan` port and work-repo only; in from the session service on the ACP port). The pods are made per session |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
 | `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan sessions only, out to Gitea only) |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
@@ -54,7 +55,7 @@ The base holds placeholders for these; set them in your overlay
 | What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
-`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`), `hermes-matrix` and `jethro-matrix` in
+`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`, `plan`), `hermes-matrix` and `jethro-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
 (key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), and `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
@@ -108,6 +109,9 @@ Everything not listed is denied.
 | JETHRO | the Matrix homeserver's HAProxy pods, and kube-dns for model-gate, repo-read and `ess-synapse.matrix` only | 8008, 53 |
 | repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
 | plan sessions (`familiar/profile: plan`) | work-repo | 8080 |
+| plan sessions | model-gate | 8086 |
+| plan sessions | kube-dns, for model-gate and work-repo only | 53 |
+| the session service | plan sessions' ACP port (health, 8091, is the kubelet's) | 8090 |
 | work-repo | Gitea, and kube-dns for Gitea's name only | 3000, 53 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |
 | cluster-read, vuln-read, host-read, log-keeper, feed-reader, ARGUS | the Kubernetes API | 6443 |

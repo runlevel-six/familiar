@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- plan sessions: the front door's session pods (§9.6, D56, D57) ----------
+# The standing pieces only. Session pods themselves are made per session by
+# the session service (milestone 1, step 5) in familiar-agents, under Kata,
+# labelled familiar/profile: plan. Image: ghcr.io/runlevel-six/familiar-session
+# (frontdoor/), the supervisor and Goose; the profile is baked into the image.
+#
+# What a plan session may reach is all here: model-gate's plan port, the
+# work-repo broker, and DNS for those two names. No internet, no other tool.
+# Who may reach it: the session service on the ACP port. Health is on its own
+# port (8091) for the kubelet; nothing else may connect.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: session-plan, namespace: familiar-agents}
+automountServiceAccountToken: false
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-plan-egress, namespace: familiar-agents}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: plan}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: model-gate.familiar-system.svc.cluster.local
+              - matchName: work-repo.familiar-tools.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8086", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: work-repo
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-plan-ingress, namespace: familiar-agents}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: plan}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: session
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
