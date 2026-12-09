@@ -771,7 +771,7 @@ The full design is [one-front-door.md](proposals/one-front-door.md); this is the
 - **Session profiles (D57–D60):** plan, research, design, design-public, build, deploy, evaluate and watch. A profile fixes what a session reads, writes, reaches and spends, and its exit gate; it never changes during a session.
 - **Work in git (D61, D68):** one private repository per project in the Gitea organization `work`, a project registry, a standing upkeep project per app. A gate is a merge; merging to main is Jase's endorsement, except research, which stays untrusted until he promotes excerpts.
 - **Deploy through D53 (D62)**, all repositories merged by Jase for now. **Evaluate with checks run by code (D63–D65).**
-- **Migration in seven milestones (D66),** each with a gate; nothing live is switched off before its replacement passes. Milestone 0 (S4 and GitOps) is done. The small-business assistant waits until this is validated (D67).
+- **Migration in seven milestones (D66),** each with a gate; nothing live is switched off before its replacement passes. Milestone 0 (S4 and GitOps) is done; milestone 1, the thinnest slice, passed on 2026-12-09. The small-business assistant waits until this is validated (D67).
 
 ## 10. Spikes (time-boxed, separate from the phases)
 
@@ -943,6 +943,7 @@ Build only if the test passes **and** the quota is the constraint. Otherwise rai
 - [x] S4 — agent engine, hands-on (2026-12-06; [report](spikes/engine-hands-on.md), D52: Goose)
 - [x] GitOps — Argo CD, a deploy repository per app, every app and the platform moved (2026-12-06/07, D53)
 - [ ] M6 — one front door (§9.6, D54–D67): milestones 1–6 of [the plan](proposals/one-front-door.md#4-migration-p13)
+  - [x] M6.1 — the thinnest slice, **passed 2026-12-09**: a plan session on stormkeep's upkeep project, started in sanctum on the laptop and continued on the phone, writes approved there, a handoff written; a second session read that handoff first; its gate reviewed whole in sanctum and merged by the session service's own Gitea bot, recording the owner. Built in five gated steps (Goose with our MCP servers, D68's work org and registry, the work-repo broker, the supervisor with crash recovery shown under Kata, the session service and sanctum). Known items after the gate: the broker's writes need serialising per session; sanctum's forms need guarding against a second submit; image uploads; an icon
 - [x] M5 — a design assistant on Opus (D29, §9.4): JETHRO, a separate agent (D33, D48, D49, §9.4a). **Met 2026-12-06** ([retro](explanation/phase-5-retro.md)): stormkeep's almanac, from conversation to drafts, design PR, a build from the doc alone (PR #9), and v0.4.0
 
 ## 14. References

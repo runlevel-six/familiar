@@ -222,7 +222,7 @@ Every milestone is a usable slice with its own gate. Nothing live is switched of
 | # | Milestone | Builds | Gate |
 |---|---|---|---|
 | 0 | Foundations *(done 2026-12-07)* | S4: engine decision. GitOps: ArgoCD installed, apps as the source of truth | Engine chosen (D52). One app syncing from git (D53) |
-| 1 | Thinnest slice | First: test Goose with our HTTP MCP servers and per-MCP-tool approval rules (S4 didn't). Then project template and registry, work-repo broker, supervisor, a minimal session service, the **web client first**, the **plan** profile | A plan session started on the laptop, continued on the phone, handoff written, gate merged |
+| 1 | Thinnest slice *(passed 2026-12-09)* | First: test Goose with our HTTP MCP servers and per-MCP-tool approval rules (S4 didn't). Then project template and registry, work-repo broker, supervisor, a minimal session service, the **web client first**, the **plan** profile | A plan session started on the laptop, continued on the phone, handoff written, gate merged |
 | 2 | Design | design and design-public profiles, per-URL doc approval, the denylist gate, documents in the front door | A design goes plan → design → public doc PR → today's builder builds it. JETHRO retired |
 | 3 | Research | web-search and web-read (CALEB's plan, §9.5a), the research profile, Promote, web added to design-public | The Cilium routing question: research → promote → design |
 | 4 | The loop closes | deploy profile and broker (D53's rules), eval-runner, evaluate profile | One app through the whole loop, including a deliberately failing check that reopens a phase |
