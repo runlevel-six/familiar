@@ -26,10 +26,13 @@ import (
 	"time"
 )
 
-// Profiles a token may name. Only plan exists in milestone 1.
-const ProfilePlan = "plan"
+// Profiles a token may name.
+const (
+	ProfilePlan   = "plan"
+	ProfileDesign = "design" // milestone 2
+)
 
-var profiles = []string{ProfilePlan}
+var profiles = []string{ProfilePlan, ProfileDesign}
 
 // MinKeyBytes is the shortest HMAC key accepted.
 const MinKeyBytes = 32

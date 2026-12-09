@@ -51,9 +51,7 @@ var clientMethods = []string{"initialize", "session/new", "session/load", "sessi
 
 type config struct {
 	clientToken []byte        // the per-pod secret the session service presents
-	brokerURL   string        // the work-repo broker's MCP endpoint
-	mcpName     string        // the extension name the profile's rules use (work__write_file)
-	brokerTools []string      // tools the broker must list before a session starts
+	servers     []mcpServer   // the profile's MCP servers (profile.go): the session's only tools
 	workdir     string        // the engine's cwd, whatever the client asks
 	permTimeout time.Duration // deny an unanswered approval after this
 	turnIdle    time.Duration // cancel a turn with no engine traffic for this long (approval waits excluded)
@@ -644,10 +642,16 @@ func (s *sup) clientRequestLocked(cc *clientConn, m msg, line []byte) {
 			reply(nil, rpcErr(-32002, "no work token: send one in _supervisor/hello"))
 			return
 		}
-		if err := probeBroker(context.Background(), s.http, s.cfg.brokerURL, s.workToken, s.cfg.brokerTools); err != nil {
-			s.ev.event("broker-probe-failed", map[string]any{"err": err.Error()})
-			reply(nil, rpcErr(-32002, "not starting without the work repo: "+err.Error()))
-			return
+		for _, sv := range s.cfg.servers {
+			tok := ""
+			if sv.WorkToken {
+				tok = s.workToken
+			}
+			if err := probeBroker(context.Background(), s.http, sv.URL, tok, sv.Tools); err != nil {
+				s.ev.event("mcp-probe-failed", map[string]any{"server": sv.Name, "err": err.Error()})
+				reply(nil, rpcErr(-32002, "not starting without "+sv.Name+": "+err.Error()))
+				return
+			}
 		}
 		params = s.rewriteSessionParams(params)
 		if m.Method == "session/load" && s.cut[sid] != nil {
@@ -688,17 +692,22 @@ func (s *sup) clientRequestLocked(cc *clientConn, m msg, line []byte) {
 }
 
 // rewriteSessionParams fixes the cwd and replaces the client's MCP servers
-// with the work-repo broker, carrying the session's token.
+// with the profile's, the work token only to those that take it.
 func (s *sup) rewriteSessionParams(params json.RawMessage) json.RawMessage {
 	var p map[string]json.RawMessage
 	if json.Unmarshal(params, &p) != nil {
 		p = map[string]json.RawMessage{}
 	}
 	p["cwd"] = mustJSON(s.cfg.workdir)
-	p["mcpServers"] = mustJSON([]map[string]any{{
-		"type": "http", "name": s.cfg.mcpName, "url": s.cfg.brokerURL,
-		"headers": []map[string]string{{"name": "Authorization", "value": "Bearer " + s.workToken}},
-	}})
+	servers := []map[string]any{}
+	for _, sv := range s.cfg.servers {
+		headers := []map[string]string{}
+		if sv.WorkToken {
+			headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer " + s.workToken})
+		}
+		servers = append(servers, map[string]any{"type": "http", "name": sv.Name, "url": sv.URL, "headers": headers})
+	}
+	p["mcpServers"] = mustJSON(servers)
 	return mustJSON(p)
 }
 

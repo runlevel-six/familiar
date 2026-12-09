@@ -1,0 +1,23 @@
+user:
+  # Reads run freely: the work item, the site profile, the owner's code
+  # (repo-read) and saved drafts. Every tool that changes something asks:
+  # crash recovery depends on it (the supervisor refuses approvals of a turn
+  # Goose resumes), and a saved draft is what the owner may publish.
+  always_allow:
+    - work__list_files
+    - work__read_file
+    - work__read_site_profile
+    - repo__list_repositories
+    - repo__list_files
+    - repo__read_file
+    - repo__search
+    - repo__git_log
+    - drafts__list_drafts
+    - drafts__read_draft
+  ask_before:
+    - work__write_file
+    - work__write_handoff
+    - work__open_gate
+    - drafts__save_draft
+  never_allow:
+    - load_skill

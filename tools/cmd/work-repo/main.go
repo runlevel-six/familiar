@@ -57,6 +57,7 @@ type broker struct {
 	g        *gitea
 	org      string   // the Gitea organization of work repositories (D68)
 	projects []string // registered projects (from the registry, at deploy)
+	siteRepo string   // owner/name of the site profile's repository
 	key      []byte
 	now      func() time.Time
 }
@@ -81,6 +82,9 @@ func (b *broker) authenticate(r *http.Request) (mcp.Principal, error) {
 	}
 	if !slices.Contains(b.projects, c.Project) {
 		return mcp.Principal{}, fmt.Errorf("project %s is not registered", c.Project)
+	}
+	if b.org+"/"+c.Project == b.siteRepo { // never a session's own repository
+		return mcp.Principal{}, fmt.Errorf("project %s is the site profile", c.Project)
 	}
 	return mcp.Principal{ID: c.Session + " " + c.Project + "/" + c.Item + " " + c.Profile, Value: c}, nil
 }
@@ -147,7 +151,7 @@ func (b *broker) listFiles(ctx context.Context) (any, error) {
 		switch {
 		case e.Type == "file" && s.prof.canRead(e.Name) == nil:
 			files = append(files, e.Name)
-		case e.Type == "dir" && slices.Contains(s.prof.readDirs, e.Name):
+		case e.Type == "dir" && s.prof.lists(e.Name):
 			sub, err := b.g.list(ctx, s.repo, s.dir+"/"+e.Name, ref)
 			if err != nil {
 				return nil, wrap(err, e.Name)
@@ -250,6 +254,24 @@ func (b *broker) writeHandoff(ctx context.Context, content string) (any, error) 
 	return b.write(ctx, s, "handoffs/"+s.c.Session+".md", "Handoff from session "+s.c.Session, []byte(content))
 }
 
+// readSiteProfile reads site-profile.md on main of the site-profile repo,
+// a repository of its own that Jase changes by merge (the broker's team may
+// only read it).
+func (b *broker) readSiteProfile(ctx context.Context) (any, error) {
+	s, err := b.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !s.prof.siteProfile {
+		return nil, mcp.OutOfScopef("this session's profile doesn't read the site profile")
+	}
+	f, err := b.g.file(ctx, b.siteRepo, "site-profile.md", mainBranch)
+	if err != nil {
+		return nil, wrap(err, "the site profile")
+	}
+	return map[string]any{"repository": b.siteRepo, "branch": mainBranch, "content": string(f.Content)}, nil
+}
+
 func (b *broker) openGate(ctx context.Context, title, summary string) (any, error) {
 	s, err := b.session(ctx)
 	if err != nil {
@@ -316,9 +338,9 @@ func (b *broker) tools() []mcp.Tool {
 		},
 		{
 			Name: "write_file", Title: "Write a file of your item", Write: true,
-			Description: "Replace (or create) one file of this session's work item with the content given, as one commit on your session branch. Never main: Jase accepts the work by merging the gate. You may write item.md (status, phase, links), brief.md (the question, written to be shareable: research sees it and nothing else, so keep anything private out) and decisions.md (proposed decisions; they count once merged). Markdown text, at most 64 KiB.",
+			Description: "Replace (or create) one file of this session's work item with the content given, as one commit on your session branch. Never main: Jase accepts the work by merging the gate. A plan session writes item.md (status, phase, links), brief.md (the question, written to be shareable: research sees it and nothing else, so keep anything private out) and decisions.md (proposed decisions; they count once merged). A design session writes item.md, decisions.md, eval/checks.yaml (the acceptance checks, which Jase approves at the gate) and design/<name>.md: the design doc (public once published, so nothing private) and design/deploy-note.md (private: how it deploys here). Text, at most 64 KiB.",
 			InputSchema: mcp.Object(map[string]any{
-				"path":    mcp.Enum("The file", profiles[worktoken.ProfilePlan].writeFiles...),
+				"path":    mcp.Str("Path relative to the item: item.md, brief.md or decisions.md in a plan session; item.md, decisions.md, eval/checks.yaml or design/<name>.md in a design session"),
 				"content": mcp.Str("The complete new content"),
 				"message": mcp.Str("One line: what this change is (the commit message)"),
 			}, "path", "content", "message"),
@@ -333,6 +355,12 @@ func (b *broker) tools() []mcp.Tool {
 				}
 				return b.writeFile(ctx, in.Path, in.Content, in.Message)
 			},
+		},
+		{
+			Name: "read_site_profile", Title: "Read the site profile",
+			Description: "Read the site profile: facts about the cluster this project runs on (one node, storage classes, ingress and sign-in, how apps are deployed, resource limits), as Jase approved them. Design sessions only. Facts for designing; the public design doc may describe needs (\"a persistent volume\") but not this site's names or hosts.",
+			InputSchema: mcp.Object(map[string]any{}),
+			Handler:     func(ctx context.Context, _ json.RawMessage) (any, error) { return b.readSiteProfile(ctx) },
 		},
 		{
 			Name: "write_handoff", Title: "Write this session's handoff", Write: true,
@@ -456,6 +484,7 @@ func main() {
 		g: &gitea{base: strings.TrimRight(mcp.Env("GITEA_URL", "http://gitea.gitea.svc.cluster.local:3000"), "/"),
 			token: string(bytes.TrimSpace(tok)), http: newHTTPClient()},
 		org: mcp.Env("WORK_ORG", "work"), projects: projects, key: key, now: time.Now,
+		siteRepo: mcp.Env("SITE_PROFILE_REPO", "work/site-profile"),
 	}
 	s := &mcp.Server{
 		Name: "work-repo", Version: version, Log: log, RatePerMinute: 60,

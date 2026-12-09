@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -83,8 +84,44 @@ func (p *profile) prune() (int, error) {
 	return n, nil
 }
 
-// probeBroker asks the work-repo broker for its tools with the session's
-// token. Goose starts a session even when an MCP server fails (step 1), so
+// mcpServer is one of a profile's MCP servers, from its mcp.json.
+type mcpServer struct {
+	Name      string   `json:"name"`      // the extension name its rules use (work__write_file)
+	URL       string   `json:"url"`       // ${BROKER_URL} stands for the broker's address
+	WorkToken bool     `json:"workToken"` // send the session's work token (the broker only)
+	Tools     []string `json:"tools"`     // tools it must list before a session starts
+}
+
+var serverNameRe = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
+
+// loadServers reads the profile's mcp.json. Names are short and plain, since
+// Goose's rules key tools as <name>__<tool>; URLs are cluster services.
+func loadServers(file, brokerURL string) ([]mcpServer, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var out []mcpServer
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	seen := map[string]bool{}
+	for i, sv := range out {
+		sv.URL = strings.ReplaceAll(sv.URL, "${BROKER_URL}", brokerURL)
+		if !serverNameRe.MatchString(sv.Name) || seen[sv.Name] || !strings.HasPrefix(sv.URL, "http://") || len(sv.Tools) == 0 {
+			return nil, fmt.Errorf("%s: server %d (%q) needs a plain unique name, an http:// URL and its tools", file, i, sv.Name)
+		}
+		seen[sv.Name] = true
+		out[i] = sv
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s: no servers", file)
+	}
+	return out, nil
+}
+
+// probeBroker asks one of the profile's MCP servers for its tools (with the
+// session's token, for the broker). Goose starts a session even when an MCP server fails (step 1), so
 // the supervisor checks first and refuses to start one without its tools.
 func probeBroker(ctx context.Context, client *http.Client, url, workToken string, need []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -96,15 +133,17 @@ func probeBroker(ctx context.Context, client *http.Client, url, workToken string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+workToken)
+	if workToken != "" {
+		req.Header.Set("Authorization", "Bearer "+workToken)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("work-repo broker unreachable: %w", err)
+		return fmt.Errorf("unreachable: %w", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("work-repo broker answered HTTP %d", resp.StatusCode)
+		return fmt.Errorf("answered HTTP %d", resp.StatusCode)
 	}
 	var out struct {
 		Result struct {
@@ -114,7 +153,7 @@ func probeBroker(ctx context.Context, client *http.Client, url, workToken string
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return fmt.Errorf("work-repo broker: %w", err)
+		return fmt.Errorf("bad tools/list: %w", err)
 	}
 	have := map[string]bool{}
 	for _, t := range out.Result.Tools {
@@ -122,7 +161,7 @@ func probeBroker(ctx context.Context, client *http.Client, url, workToken string
 	}
 	for _, n := range need {
 		if !have[n] {
-			return fmt.Errorf("work-repo broker lacks tool %s", n)
+			return fmt.Errorf("lacks tool %s", n)
 		}
 	}
 	return nil
