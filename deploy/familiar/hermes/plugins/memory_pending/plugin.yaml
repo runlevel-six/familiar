@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# familiar (D69): lets GIDEON read its own staged memory writes. Read-only.
+name: memory_pending
+version: 0.1.0
+description: "List the memory writes waiting for Jase's approval (read-only)."
+author: familiar
+kind: standalone
+provides_tools:
+  - memory_pending

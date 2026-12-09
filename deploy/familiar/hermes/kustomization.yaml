@@ -28,3 +28,9 @@ configMapGenerator:
   - name: memory-auditor
     namespace: familiar-agents
     files: [memory-auditor.py]
+  # GIDEON's plugins (D69), mounted read-only at /opt/data/plugins
+  - name: hermes-plugins
+    namespace: familiar-agents
+    files:
+      - memory_pending.plugin.yaml=plugins/memory_pending/plugin.yaml
+      - memory_pending.__init__.py=plugins/memory_pending/__init__.py
