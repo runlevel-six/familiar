@@ -69,10 +69,16 @@ spec:
       initContainers:
         - name: seed-config
           image: docker.io/nousresearch/hermes-agent@sha256:3e9fe4c6ef36490f43aa0d0d80f9df64e9c92a576eee3042f1a97c8813c05355 # v0.23.3
-          command: ["sh", "-c", "cp /config/config.yaml /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
+          # Plugins are copied out of their ConfigMap into a plain emptyDir, which
+          # hermes mounts read-only: Hermes' plugin discovery also loads the
+          # ConfigMap volume's hidden ..data and timestamp directories (seen
+          # 2026-12-09: memory_pending loaded three times). sh globs skip them.
+          command: ["sh", "-c", "cp /config/config.yaml /opt/data/config.yaml && chmod 640 /opt/data/config.yaml && cp -RL /plugin-src/* /plugins/ && chmod -R a-w /plugins/*"]
           volumeMounts:
             - {name: data, mountPath: /opt/data}
             - {name: config, mountPath: /config, readOnly: true}
+            - {name: plugin-src, mountPath: /plugin-src, readOnly: true}
+            - {name: plugins, mountPath: /plugins}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
       containers:
@@ -94,7 +100,9 @@ spec:
             - {name: soul, mountPath: /opt/data/SOUL.md, subPath: SOUL.md, readOnly: true}
             - {name: scripts, mountPath: /opt/data/scripts, readOnly: true}
             - {name: empty, mountPath: /opt/data/hooks, readOnly: true}
-            - {name: empty, mountPath: /opt/data/plugins, readOnly: true}
+            # Plugins from git only (D69): memory_pending, read-only, copied in by
+            # seed-config. Enabled by name in config.yaml's plugins.enabled.
+            - {name: plugins, mountPath: /opt/data/plugins, readOnly: true}
             - {name: empty, mountPath: /opt/data/skills, readOnly: true}
             - {name: run, mountPath: /run}
             - {name: tmp, mountPath: /tmp}
@@ -126,6 +134,14 @@ spec:
         - {name: config, configMap: {name: hermes-config, items: [{key: config.yaml, path: config.yaml}]}}
         - {name: soul, configMap: {name: hermes-config, items: [{key: SOUL.md, path: SOUL.md}]}}
         - {name: scripts, configMap: {name: hermes-scripts, defaultMode: 0444}}
+        - {name: plugins, emptyDir: {sizeLimit: 1Mi}}
+        - name: plugin-src
+          configMap:
+            name: hermes-plugins
+            defaultMode: 0444
+            items:
+              - {key: memory_pending.plugin.yaml, path: memory_pending/plugin.yaml}
+              - {key: memory_pending.__init__.py, path: memory_pending/__init__.py}
         - {name: empty, emptyDir: {sizeLimit: 1Mi}}
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: tmp, emptyDir: {sizeLimit: 256Mi}}

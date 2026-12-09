@@ -105,6 +105,9 @@ model_catalog:
 # what is still enabled (in v0.23.3: matrix-platform, the dashboard-auth
 # providers and the default delegation provider).
 plugins:
+  # Opt-in: only these plugins from the read-only plugins mount load (D69).
+  # memory_pending lists GIDEON's staged memory writes; it can't change them.
+  enabled: [memory_pending]
   disabled: [browser-browser-use, browser-browserbase, browser-firecrawl,
              deepinfra, fal, krea, meta-ai-image-gen, openai, openai-codex, openrouter, xai,
              web-brave-free, web-ddgs, web-exa, web-firecrawl, web-keenable, web-openai-native,
