@@ -6,8 +6,11 @@
 #
 # Goose 1.61.1, the version S4 and M1 step 1 tested: the static musl
 # release tarballs, pinned by the sha256 GitHub publishes for each asset.
-# Check the release's build attestation before changing a digest:
-#   gh attestation verify goose-<arch>-unknown-linux-musl.tar.gz -R block/goose
+# Check the release's build attestation before changing a digest. The project
+# moved from block/goose to aaif-goose/goose; its attestations name the new
+# repository, so -R block/goose fails (both verified 2026-12-09):
+#   gh attestation verify goose-<arch>-unknown-linux-musl.tar.gz -R aaif-goose/goose \
+#     --signer-workflow aaif-goose/goose/.github/workflows/release.yml
 # Base images pinned by index digest (as tools/Dockerfile, 2026-12-03).
 FROM --platform=$BUILDPLATFORM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 WORKDIR /src
@@ -27,7 +30,7 @@ RUN case "$TARGETARCH" in \
       arm64) a=aarch64; sum=$GOOSE_SHA256_ARM64 ;; \
       *) echo "no Goose for $TARGETARCH" >&2; exit 1 ;; \
     esac && \
-    curl -fsSL -o /tmp/goose.tgz "https://github.com/block/goose/releases/download/v${GOOSE_VERSION}/goose-${a}-unknown-linux-musl.tar.gz" && \
+    curl -fsSL -o /tmp/goose.tgz "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-${a}-unknown-linux-musl.tar.gz" && \
     echo "$sum  /tmp/goose.tgz" | sha256sum -c - && \
     mkdir -p /tmp/goose && tar -xzf /tmp/goose.tgz -C /tmp/goose && \
     install -m 0755 /tmp/goose/goose /out/goose

@@ -249,8 +249,12 @@ func (s *sup) engineResponseLocked(m msg) {
 	if o.conn != nil {
 		s.toConnLocked(o.conn, encode(msg{ID: o.clientID, Result: m.Result, Error: m.Error}))
 	}
-	if o.method == "session/load" && o.recover != nil && m.Error == nil {
-		s.startRecoveryLocked(o.recover)
+	if o.method == "session/load" && o.recover != nil {
+		if m.Error != nil {
+			delete(s.recovering, o.session) // not loaded: nothing resumed; the next load tries again
+		} else {
+			s.startRecoveryLocked(o.recover)
+		}
 	}
 }
 
@@ -645,8 +649,12 @@ func (s *sup) clientRequestLocked(cc *clientConn, m msg, line []byte) {
 			return
 		}
 		params = s.rewriteSessionParams(params)
-		if m.Method == "session/load" {
+		if m.Method == "session/load" && s.cut[sid] != nil {
+			// Goose resumes the cut-off turn, and asks to run its call
+			// again, before it answers session/load: refuse from now.
 			o.recover = s.cut[sid]
+			s.recovering[sid] = true
+			s.ev.event("recovery-armed", map[string]any{"session": sid})
 		}
 	case "session/prompt":
 		s.ev.record("client", line)

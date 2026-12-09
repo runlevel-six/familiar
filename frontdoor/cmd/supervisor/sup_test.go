@@ -100,12 +100,14 @@ func (f *fakeEngine) run() {
 			f.send(msg{ID: m.ID, Result: mustJSON(map[string]string{"sessionId": "sess-1"})})
 		case m.Method == "session/load":
 			f.update(sid, map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]string{"type": "text", "text": "replayed"}})
-			f.send(msg{ID: m.ID, Result: json.RawMessage(`{}`)})
 			if f.resume {
-				// Goose resumes the cut-off turn and asks to write again.
+				// Goose 1.61.1 resumes the cut-off turn and asks to write
+				// again before it even answers session/load (Podman run,
+				// 2026-12-09).
 				f.update(sid, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "again", "title": "work__write_file"})
 				f.askPermission("resumed", sid)
 			}
+			f.send(msg{ID: m.ID, Result: json.RawMessage(`{}`)})
 		case m.Method == "session/prompt":
 			f.mu.Lock()
 			f.pending[sid] = m
@@ -502,8 +504,11 @@ func TestRecovery(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("resumed request not answered")
 	}
-	if len(h.eng.sawMethod("session/cancel")) == 0 {
-		t.Fatal("resumed turn not cancelled")
+	for i := 0; len(h.eng.sawMethod("session/cancel")) == 0; i++ {
+		if i > 200 {
+			t.Fatal("resumed turn not cancelled")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	// Then the supervisor's own turn, naming the cut-off call.
 	c.until("_supervisor/turn_ended")

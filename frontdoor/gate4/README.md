@@ -5,6 +5,31 @@ The supervisor and Goose in one Kata pod in `familiar-agents`, driven with
 cluster step needs the owner's approval for the admin kubeconfig. Not during a
 build, not 02:45–04:45 UTC.
 
+## Already shown on the laptop (2026-12-09)
+
+The arm64 image under Podman with real Goose 1.61.1, the real work-repo
+broker (dummy Gitea) and a scripted stand-in for the Messages API, so no
+model spend:
+
+- Goose leaves `config.yaml` and `permission.yaml` byte-for-byte alone through
+  start, `session/new` and turns; the session's enabled extensions are `work`
+  only; mode `approve`; cwd `/data/work`; the work token is stored only as a
+  `${GOOSE_CLIENT_SECRET_…}` placeholder; neither secret is in any file.
+- Goose reached the broker over MCP 2026-07-28. The model's tools were the
+  five broker tools and `load_skill` (listed, refused by `never_allow`).
+- Approvals: clients see only allow-once and reject-once; an "always" answer
+  is a denial and the model carries on; allow-once reached the broker with
+  the session's identity.
+- **Crash mid-turn:** found that Goose asks to run the resumed call again
+  *before* it answers `session/load`; the supervisor now refuses from the
+  moment it forwards the load. Rerun: the resumed write was refused, nothing
+  reached the broker, and the supervisor's own turn ran.
+- No `llm_request.*.jsonl` written by this Linux build, and no model catalogue
+  fetch (the macOS build fetched one, step 1).
+
+Still for the cluster: Kata, the network policies, model-gate's `plan` role
+(betas, clamp), memory, and the turn timeout and watchdog with a real model.
+
 ## Before
 
 1. **Memory:** about 480 MiB of requests (160 MiB plus Kata's 320 MiB

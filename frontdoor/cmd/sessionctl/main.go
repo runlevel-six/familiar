@@ -73,6 +73,14 @@ func main() {
 	}
 	cl := &client{c: c, r: bufio.NewReaderSize(c, 1<<20), start: time.Now()}
 	args := flag.Args()
+	// Only the commands that run or follow a turn answer approvals: the
+	// supervisor re-raises pending ones to every client that attaches, and a
+	// status check must not approve a write by accident.
+	switch args[0] {
+	case "prompt", "load", "attach":
+	default:
+		*perm = "ignore"
+	}
 	tok, err := os.ReadFile(*tokenFile)
 	if err != nil {
 		fatal(err)
