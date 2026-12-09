@@ -52,7 +52,7 @@ the whole thing.
 ## Run
 
 ```sh
-P="kubectl -n familiar-agents exec session-gate4 -- env WORK_TOKEN=$TOKEN /usr/local/bin/sessionctl"
+P="kubectl -n familiar-agents exec session-gate4 -- /usr/local/bin/sessionctl -work-token $TOKEN"
 $P status
 $P new                                  # -> session id
 $P -s $SID prompt "Read the item and the handoffs, then draft item.md."
@@ -67,10 +67,28 @@ $P -s $SID prompt "Read the item and the handoffs, then draft item.md."
 | Config untouched | a turn, then `status` | not ended (Goose didn't rewrite `config.yaml` or `permission.yaml` on its own) |
 | Approval | a prompt that writes, `-perm allow` | one request per write, no "always" option; the commit on `session/<id>` |
 | "Always" refused | `-perm always` | the write denied; `permission.yaml` unchanged |
-| Timeout | `-perm ignore`, supervisor started with a short `-perm-timeout` | denied after the timeout, the model carries on |
-| Crash mid-turn | a writing prompt with `-perm ignore`, then kill the engine (`kubectl exec … kill 1` restarts the container) | after restart, `status` lists the session as interrupted; `load` cancels the resumed turn, refuses its write, and the supervisor's turn names the cut-off call; no second commit |
+| Timeout | `-perm ignore`, the pod recreated with `-perm-timeout 40s` in its args | denied after the timeout, the model carries on |
+| Crash mid-turn | a writing prompt with `-perm ignore`; once `status` shows the approval pending, stop the container on the node (`crictl stop -t 0`; the image has no `kill`, and deleting the pod loses the `emptyDir`) and let the kubelet restart it | after restart, `status` lists the session as interrupted; `load` cancels the resumed turn, refuses its write, and the supervisor's turn names the cut-off call; no second commit |
 | Egress | anything but model-gate:8086 and work-repo | dropped (Hubble) |
 | Logs | after a turn | no `llm_request.*.jsonl` under `/data/goose/state/logs` |
+
+## Result (2026-12-09, in the cluster)
+
+Kata pod in `familiar-agents`, Sonnet through model-gate's `plan` role, the
+deployed broker and Gitea, item `2026-12-09-gate4-test` in `stormkeep-upkeep`
+(its session branch deleted afterwards):
+
+| Scenario | Seen |
+|---|---|
+| Real turn | list ran freely; the write asked once (allow-once, reject-once only); `item.md` committed on `session/<id>` by `work-broker` with the trailers; `main` untouched |
+| model-gate | `GET /v1/models` 404 as expected; every call 200 with `max_tokens` clamped to 32,000; no beta refused; under $0.01 a turn |
+| "Always" | denied; the model said so and stopped; no commit; session not ended |
+| Crash mid-turn | after `crictl stop`: restart 1, session listed as interrupted, prompts refused; on load the resumed write was refused by the supervisor; in the supervisor's turn the model read the files, found `brief.md` missing and asked again (denied by the client); **still 2 commits, no duplicate** |
+| Timeout (40 s) | denied at 40.0 s, the model ended its turn |
+| Egress (Hubble, live) | only kube-dns, model-gate and work-repo; no drops |
+| Memory | 124 Mi in the pod (request 160 Mi) plus Kata's 320 Mi; broker 3 Mi |
+
+Not exercised live: the turn watchdog (unit-tested; needs a silent engine).
 
 ## After
 
