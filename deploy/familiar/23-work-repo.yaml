@@ -79,7 +79,7 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-agents
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
             familiar/profile: plan
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
 ---

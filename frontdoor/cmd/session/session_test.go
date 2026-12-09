@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The token made by tools/internal/worktoken (the broker's verifier) for
+// these claims and key: signing here must give exactly the same bytes.
+func TestWorkTokenMatchesBroker(t *testing.T) {
+	const want = "w1.eyJzZXNzaW9uIjoiczIwMjYxMjA5LXZlY3RvciIsInByb2plY3QiOiJzdG9ybWtlZXAtdXBrZWVwIiwiaXRlbSI6IjIwMjYtMTItMDktZmlyc3QiLCJwcm9maWxlIjoicGxhbiIsImV4cCI6MjAwMDAwMDAwMH0.edaq4On6oO7sCad-wqAEvyzQw1roOSxHhvsmjxbs5yY"
+	got, err := signWorkToken([]byte(strings.Repeat("k", 32)), workClaims{Session: "s20261209-vector", Project: "stormkeep-upkeep",
+		Item: "2026-12-09-first", Profile: "plan", Exp: 2000000000})
+	if err != nil || got != want {
+		t.Fatalf("token differs from the broker's:\n got %s\nwant %s", got, want)
+	}
+}
+
+// ---------- fakes ----------
+
+// fakeSup is a session pod's supervisor, as far as the service can tell.
+type fakeSup struct {
+	t        *testing.T
+	ln       net.Listener
+	mu       sync.Mutex
+	got      []msg
+	hellos   []map[string]string
+	conn     net.Conn
+	answers  chan msg // what the service answered, for the test
+	release  chan msg // ends the running turn
+	sessions int
+}
+
+func newFakeSup(t *testing.T) *fakeSup {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeSup{t: t, ln: ln, answers: make(chan msg, 8), release: make(chan msg, 8)}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			f.mu.Lock()
+			f.conn = c
+			f.mu.Unlock()
+			go f.serve(c)
+		}
+	}()
+	return f
+}
+
+func (f *fakeSup) send(m msg) {
+	m.JSONRPC = "2.0"
+	b, _ := json.Marshal(m)
+	f.mu.Lock()
+	c := f.conn
+	f.mu.Unlock()
+	_, _ = c.Write(append(b, '\n'))
+}
+
+func (f *fakeSup) update(sid, text string) {
+	f.send(msg{Method: "session/update", Params: mustJSON(map[string]any{"sessionId": sid,
+		"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}}})})
+}
+
+func (f *fakeSup) serve(c net.Conn) {
+	r := bufio.NewReader(c)
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var m msg
+		_ = json.Unmarshal(line, &m)
+		f.mu.Lock()
+		f.got = append(f.got, m)
+		f.mu.Unlock()
+		reply := func(res any) { f.send(msg{ID: m.ID, Result: mustJSON(res)}) }
+		switch m.Method {
+		case "_supervisor/hello":
+			var p map[string]string
+			_ = json.Unmarshal(m.Params, &p)
+			f.mu.Lock()
+			f.hellos = append(f.hellos, p)
+			f.mu.Unlock()
+			reply(map[string]any{"supervisor": "fake"})
+		case "initialize":
+			reply(map[string]any{"protocolVersion": 1})
+		case "session/new":
+			f.mu.Lock()
+			f.sessions++
+			n := f.sessions
+			f.mu.Unlock()
+			reply(map[string]string{"sessionId": fmt.Sprintf("acp-%d", n)})
+		case "session/load":
+			f.update("acp-1", "REPLAYED") // the conversation again: must not be stored twice
+			reply(map[string]any{})
+		case "session/prompt":
+			sid := sessionOf(m.Params)
+			f.update(sid, "Thinking. ")
+			f.send(msg{ID: json.RawMessage(`"perm-1"`), Method: "session/request_permission", Params: mustJSON(map[string]any{
+				"sessionId": sid, "toolCall": map[string]any{"title": "work: write file", "rawInput": map[string]string{"path": "item.md", "content": "# Item"}},
+				"options": []map[string]string{{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}}})})
+			go func(id json.RawMessage) { // the turn ends once the approval is answered
+				<-f.release
+				f.update(sid, "Done.")
+				f.send(msg{Method: "_supervisor/turn_ended", Params: mustJSON(map[string]string{"sessionId": sid, "stopReason": "end_turn"})})
+				f.send(msg{ID: id, Result: mustJSON(map[string]string{"stopReason": "end_turn"})})
+			}(m.ID)
+		case "":
+			f.answers <- m
+			f.release <- m
+		}
+	}
+}
+
+func sessionOf(params json.RawMessage) string {
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	return p.SessionID
+}
+
+type fakePods struct {
+	mu      sync.Mutex
+	addr    string
+	up      map[string]bool
+	started []string
+	stopped []string
+	removed []string
+}
+
+func (p *fakePods) ensure(_ context.Context, id, tok string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if tok == "" {
+		return "", fmt.Errorf("no client token")
+	}
+	p.up[id] = true
+	p.started = append(p.started, id)
+	host, _, _ := net.SplitHostPort(p.addr)
+	return host, nil
+}
+func (p *fakePods) stop(_ context.Context, id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.up, id)
+	p.stopped = append(p.stopped, id)
+	return nil
+}
+func (p *fakePods) remove(ctx context.Context, id string) error {
+	_ = p.stop(ctx, id)
+	p.mu.Lock()
+	p.removed = append(p.removed, id)
+	p.mu.Unlock()
+	return nil
+}
+func (p *fakePods) running(context.Context) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var ids []string
+	for id := range p.up {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+type fakeGitea struct {
+	mu     sync.Mutex
+	branch string
+	head   string
+	merged []map[string]any
+}
+
+func (g *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/contents/items"):
+		_, _ = io.WriteString(w, `[{"name":"2026-12-01-older","type":"dir"},{"name":"2026-12-09-newer","type":"dir"},{"name":"README.md","type":"file"}]`)
+	case strings.HasSuffix(r.URL.Path, "/pulls") && r.Method == http.MethodGet:
+		state := "open"
+		if len(g.merged) > 0 {
+			state = "closed"
+		}
+		fmt.Fprintf(w, `[{"number":7,"title":"item: plan","body":"Summary <script>x</script>","state":%q,"merged":%v,"html_url":"https://git.test/7","head":{"ref":"session/%s","sha":%q}}]`,
+			state, len(g.merged) > 0, g.branch, g.head)
+	case strings.HasSuffix(r.URL.Path, "/pulls/7.diff"):
+		_, _ = io.WriteString(w, "diff --git a/items/x/item.md b/items/x/item.md\n+++ b/items/x/item.md\n@@ -0,0 +1 @@\n+<b>hello</b>\n")
+	case strings.HasSuffix(r.URL.Path, "/pulls/7/merge"):
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.merged = append(g.merged, body)
+		w.WriteHeader(http.StatusOK)
+	default:
+		http.Error(w, "unexpected "+r.URL.Path, http.StatusTeapot)
+	}
+}
+
+// ---------- harness ----------
+
+type harness struct {
+	t   *testing.T
+	m   *manager
+	wb  *web
+	srv *httptest.Server
+	sup *fakeSup
+	pod *fakePods
+	git *fakeGitea
+}
+
+func start(t *testing.T) *harness {
+	t.Helper()
+	sup := newFakeSup(t)
+	st, err := newStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := &fakePods{addr: sup.ln.Addr().String(), up: map[string]bool{}}
+	m := newManager(st, pod, []byte(strings.Repeat("k", 32)), slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	_, port, _ := net.SplitHostPort(sup.ln.Addr().String())
+	m.acpPort = port
+	git := &fakeGitea{head: "abc123"}
+	gs := httptest.NewServer(git)
+	t.Cleanup(gs.Close)
+	tmpl := template.Must(template.ParseFS(assets, "templates/*.html"))
+	wb := &web{m: m, g: &gitea{base: gs.URL, org: "work", token: "t", http: gs.Client()}, owner: "jason",
+		origin: "https://sanctum.test", csrfKey: []byte("key"), projects: []string{"stormkeep-upkeep"},
+		log: m.log, tmpl: tmpl, keep: 90 * 24 * time.Hour}
+	srv := httptest.NewServer(wb.handler())
+	t.Cleanup(srv.Close)
+	return &harness{t: t, m: m, wb: wb, srv: srv, sup: sup, pod: pod, git: git}
+}
+
+func (h *harness) req(method, path, user string, form url.Values, hdr map[string]string) *http.Response {
+	h.t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	r, _ := http.NewRequest(method, h.srv.URL+path, body)
+	if form != nil {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if user != "" {
+		r.Header.Set("Remote-User", user)
+	}
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(r)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return resp
+}
+
+func (h *harness) post(path string, form url.Values) *http.Response {
+	scope := "start"
+	if strings.HasPrefix(path, "/s/") {
+		scope = strings.SplitN(strings.TrimPrefix(path, "/s/"), "/", 2)[0]
+	}
+	form.Set("csrf", h.wb.csrf("jason", scope))
+	return h.req(http.MethodPost, path, "jason", form, map[string]string{"Origin": "https://sanctum.test"})
+}
+
+func body(r *http.Response) string {
+	b, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	return string(b)
+}
+
+// waitFor polls until cond holds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func (h *harness) transcript(id string) string {
+	var b strings.Builder
+	_ = h.m.st.events(id, 0, func(_ int, l []byte) { b.Write(l); b.WriteByte('\n') })
+	return b.String()
+}
+
+// ---------- tests ----------
+
+func TestAccess(t *testing.T) {
+	h := start(t)
+	if r := h.req("GET", "/healthz", "", nil, nil); r.StatusCode != 200 {
+		t.Fatalf("healthz: %d", r.StatusCode)
+	}
+	for name, user := range map[string]string{"nobody": "", "someone else": "mallory"} {
+		if r := h.req("GET", "/", user, nil, nil); r.StatusCode != 403 {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	r := h.req("GET", "/", "jason", nil, nil)
+	if r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Fatalf("home: %d %v", r.StatusCode, r.Header)
+	}
+	if !strings.Contains(body(r), "stormkeep-upkeep") {
+		t.Fatal("projects not offered")
+	}
+	form := url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x-test"}, "phase": {"plan"}}
+	// No Origin, a foreign Origin, a bad token: refused, nothing created.
+	for name, hdr := range map[string]map[string]string{"no origin": {}, "foreign": {"Origin": "https://evil.test"}} {
+		f := url.Values{}
+		for k, v := range form {
+			f[k] = v
+		}
+		f.Set("csrf", h.wb.csrf("jason", "start"))
+		if r := h.req("POST", "/start", "jason", f, hdr); r.StatusCode != 403 {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	f := url.Values{"csrf": {"nope"}}
+	if r := h.req("POST", "/start", "jason", f, map[string]string{"Origin": "https://sanctum.test"}); r.StatusCode != 403 {
+		t.Errorf("bad csrf: %d", r.StatusCode)
+	}
+	if all, _ := h.m.st.list(); len(all) != 0 {
+		t.Fatal("a refused POST created a session")
+	}
+	// Bad inputs.
+	for name, f := range map[string]url.Values{
+		"unknown project": {"project": {"platform"}, "item": {"new"}, "slug": {"x"}, "phase": {"plan"}},
+		"no phase":        {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}},
+		"other phase":     {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}, "phase": {"deploy"}},
+		"bad slug":        {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"../x"}, "phase": {"plan"}},
+		"bad item":        {"project": {"stormkeep-upkeep"}, "item": {"../../etc"}, "phase": {"plan"}},
+	} {
+		if r := h.post("/start", f); r.StatusCode != 400 {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	// Items come from the work repo, newest first, directories only.
+	r = h.req("GET", "/items?project=stormkeep-upkeep", "jason", nil, map[string]string{"Accept": "application/json"})
+	if b := body(r); !strings.Contains(b, `["2026-12-09-newer","2026-12-01-older"]`) {
+		t.Fatalf("items: %s", b)
+	}
+}
+
+func TestSessionEndToEnd(t *testing.T) {
+	h := start(t)
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"first-try"}, "phase": {"plan"}, "message": {"Draft the item."}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("start: %d %s", r.StatusCode, body(r))
+	}
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	md, err := h.m.st.get(id)
+	if err != nil || !strings.HasSuffix(md.Item, "-first-try") || md.Phase != "plan" {
+		t.Fatalf("meta: %+v %v", md, err)
+	}
+	// The pod starts, the hello carries a work token for this session, and the prompt runs.
+	waitFor(t, "an approval", func() bool { return h.m.state(id).Approvals == 1 })
+	h.sup.mu.Lock()
+	hello := h.sup.hellos[0]
+	h.sup.mu.Unlock()
+	if hello["token"] != md.ClientToken || !strings.HasPrefix(hello["workToken"], "w1.") {
+		t.Fatalf("hello: %v", hello)
+	}
+	// The session page carries its CSRF token; the transcript streams.
+	if b := body(h.req("GET", "/s/"+id, "jason", nil, nil)); !strings.Contains(b, h.wb.csrf("jason", id)) {
+		t.Fatal("session page lacks its CSRF token")
+	}
+	// Answering: an option that wasn't offered is refused; allow_once goes through.
+	if r := h.post("/s/"+id+"/answer", url.Values{"req": {`"perm-1"`}, "option": {"allow_always"}}); r.StatusCode != 409 {
+		t.Fatalf("made-up option: %d", r.StatusCode)
+	}
+	if r := h.post("/s/"+id+"/answer", url.Values{"req": {`"perm-1"`}, "option": {"allow_once"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("answer: %d %s", r.StatusCode, body(r))
+	}
+	select {
+	case a := <-h.sup.answers:
+		if !strings.Contains(string(a.Result), "allow_once") {
+			t.Fatalf("answer sent: %s", a.Result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("answer not sent")
+	}
+	waitFor(t, "the turn to end", func() bool { return !h.m.state(id).Turn && strings.Contains(h.transcript(id), "Done.") })
+	tr := h.transcript(id)
+	for _, want := range []string{`"_sanctum/prompt"`, `Draft the item.`, `"session/request_permission"`, `"_sanctum/answer"`, `Thinking. `, `"_supervisor/turn_ended"`} {
+		if !strings.Contains(tr, want) {
+			t.Fatalf("transcript lacks %s:\n%s", want, tr)
+		}
+	}
+	// The transcript over SSE: every stored line, numbered.
+	resp := h.req("GET", "/s/"+id+"/events", "jason", nil, nil)
+	sc := bufio.NewScanner(resp.Body)
+	seen := 0
+	deadline := time.AfterFunc(2*time.Second, func() { resp.Body.Close() })
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "data: ") {
+			seen++
+		}
+		if strings.Contains(sc.Text(), "turn_ended") {
+			break
+		}
+	}
+	deadline.Stop()
+	resp.Body.Close()
+	if seen < 6 {
+		t.Fatalf("SSE gave %d events", seen)
+	}
+
+	// Disconnected (pod restart), then the next message reattaches with session/load,
+	// whose replay must not be stored again.
+	h.m.mu.Lock()
+	l := h.m.live[id]
+	h.m.mu.Unlock()
+	h.m.disconnect(l)
+	h.post("/s/"+id+"/prompt", url.Values{"text": {"And the brief."}})
+	waitFor(t, "a second approval", func() bool { return h.m.state(id).Approvals == 1 })
+	if strings.Contains(h.transcript(id), "REPLAYED") {
+		t.Fatal("the load's replay was stored")
+	}
+	h.sup.mu.Lock()
+	loads := 0
+	for _, m := range h.sup.got {
+		if m.Method == "session/load" && sessionOf(m.Params) == "acp-1" {
+			loads++
+		}
+	}
+	h.sup.mu.Unlock()
+	if loads != 1 {
+		t.Fatalf("session/load sent %d times", loads)
+	}
+	// Busy: another session can't take the one pod.
+	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"plan"}})
+	other := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the refusal", func() bool { return strings.Contains(h.transcript(other), "finish it first") })
+	// Once idle it can: the first is stopped to make room.
+	h.sup.release <- msg{}
+	waitFor(t, "the turn to end", func() bool { return !h.m.state(id).Turn })
+	h.m.mu.Lock()
+	for _, l := range h.m.live {
+		l.approvals = map[string]json.RawMessage{}
+	}
+	h.m.mu.Unlock()
+	if err := h.m.attach(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
+	h.pod.mu.Lock()
+	stopped := append([]string(nil), h.pod.stopped...)
+	h.pod.mu.Unlock()
+	if len(stopped) != 1 || stopped[0] != id || !strings.Contains(h.transcript(id), "make room") {
+		t.Fatalf("stopped %v", stopped)
+	}
+	// Idle sweep: nothing happening for longer than idle -> pod stopped.
+	h.m.idle = time.Millisecond
+	time.Sleep(5 * time.Millisecond)
+	h.m.sweep(context.Background(), 90*24*time.Hour)
+	if h.m.state(other).Running || !strings.Contains(h.transcript(other), "nothing happening") {
+		t.Fatal("idle session not stopped")
+	}
+	// End: everything in the cluster removed, the transcript kept.
+	h.post("/s/"+id+"/end", url.Values{})
+	if md, _ := h.m.st.get(id); !md.Ended {
+		t.Fatal("not ended")
+	}
+	if r := h.post("/s/"+id+"/prompt", url.Values{"text": {"more"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("prompt after end: %d", r.StatusCode)
+	}
+	waitFor(t, "the refusal after end", func() bool { return strings.Contains(h.transcript(id), "this session has ended") })
+}
+
+func TestGateAndMerge(t *testing.T) {
+	h := start(t)
+	md := &meta{ID: "s20261209-120000-abcd", Project: "stormkeep-upkeep", Item: "2026-12-09-x", Phase: "plan",
+		Created: time.Now(), Activity: time.Now(), ClientToken: "t"}
+	if err := h.m.st.create(md); err != nil {
+		t.Fatal(err)
+	}
+	h.git.branch = md.ID
+	b := body(h.req("GET", "/s/"+md.ID+"/gate", "jason", nil, nil))
+	// Everything escaped: the PR body and the diff are text, never HTML.
+	if strings.Contains(b, "<script>x</script>") || strings.Contains(b, "<b>hello</b>") || !strings.Contains(b, "&lt;b&gt;hello&lt;/b&gt;") {
+		t.Fatalf("gate page not escaped:\n%s", b)
+	}
+	if !strings.Contains(b, `name="head" value="abc123"`) {
+		t.Fatal("merge form lacks the reviewed head")
+	}
+	// The branch moved since the owner looked: refused.
+	if r := h.post("/s/"+md.ID+"/merge", url.Values{"number": {"7"}, "head": {"older"}}); r.StatusCode != 409 {
+		t.Fatalf("stale head: %d", r.StatusCode)
+	}
+	if r := h.post("/s/"+md.ID+"/merge", url.Values{"number": {"7"}, "head": {"abc123"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("merge: %d %s", r.StatusCode, body(r))
+	}
+	h.git.mu.Lock()
+	defer h.git.mu.Unlock()
+	if len(h.git.merged) != 1 || h.git.merged[0]["head_commit_id"] != "abc123" || !strings.Contains(fmt.Sprint(h.git.merged[0]["merge_message_field"]), "by jason") {
+		t.Fatalf("merge request: %v", h.git.merged)
+	}
+}
+
+// The pod the service makes must pass 62-sessions-admission.yaml: the values
+// that policy pins are checked here against the pod and the policy file.
+func TestPodMatchesAdmissionPolicy(t *testing.T) {
+	cfg := podConfig{namespace: "familiar-sessions", image: "ghcr.io/runlevel-six/familiar-session@sha256:abc",
+		brokerURL: "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp", modelGateURL: "http://model-gate.familiar-system.svc.cluster.local:8086",
+		storageClass: "ceph-block", storage: "1Gi"}
+	pod := cfg.pod("s20261209-120000-abcd")
+	b, _ := json.Marshal(pod)
+	var p struct {
+		Metadata struct {
+			Name   string            `json:"name"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+		Spec struct {
+			RuntimeClassName   string `json:"runtimeClassName"`
+			ServiceAccountName string `json:"serviceAccountName"`
+			Automount          bool   `json:"automountServiceAccountToken"`
+			Containers         []struct {
+				Args []string `json:"args"`
+				Env  []struct{ Name, Value string }
+			} `json:"containers"`
+			Volumes []map[string]json.RawMessage `json:"volumes"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{}
+	for _, e := range p.Spec.Containers[0].Env {
+		env[e.Name] = e.Value
+	}
+	policy, err := os.ReadFile("../../../deploy/familiar/62-sessions-admission.yaml")
+	if err != nil {
+		t.Skip("deploy/familiar not present")
+	}
+	pol := string(policy)
+	for _, want := range []string{env["ANTHROPIC_HOST"], env["BROKER_URL"], env["PROFILE_DIR"], "'approve'", "'kata'", "'session-plan'",
+		"['--', '/usr/local/bin/goose', 'acp']", "'ceph-block'"} {
+		if !strings.Contains(pol, want) {
+			t.Errorf("policy doesn't pin %q", want)
+		}
+	}
+	switch {
+	case p.Metadata.Name != "session-s20261209-120000-abcd" || p.Metadata.Labels["familiar/session"] != "s20261209-120000-abcd" ||
+		p.Metadata.Labels["familiar/profile"] != "plan" || p.Metadata.Labels["app.kubernetes.io/name"] != "session":
+		t.Errorf("name/labels: %s %v", p.Metadata.Name, p.Metadata.Labels)
+	case p.Spec.RuntimeClassName != "kata" || p.Spec.ServiceAccountName != "session-plan" || p.Spec.Automount:
+		t.Errorf("spec: %+v", p.Spec)
+	case strings.Join(p.Spec.Containers[0].Args, " ") != "-- /usr/local/bin/goose acp" || env["GOOSE_MODE"] != "approve":
+		t.Errorf("container: %v %v", p.Spec.Containers[0].Args, env)
+	}
+	if len(p.Spec.Volumes) != 3 {
+		t.Errorf("volumes: %v", p.Spec.Volumes)
+	}
+}

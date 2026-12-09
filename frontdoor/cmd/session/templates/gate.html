@@ -1,0 +1,26 @@
+{{template "head" "Gate"}}
+<body>
+<header><a class="brand" href="/">sanctum</a>
+<span class="title"><a href="/s/{{.S.ID}}"><b>{{.S.Project}}</b> · {{.S.Item}}</a> · gate</span></header>
+<main>
+{{if not .PR}}<p>No gate yet: the session hasn't opened one (it does with <code>open_gate</code>).</p>
+{{else}}
+<h2>#{{.PR.Number}} {{.PR.Title}}</h2>
+<p>{{if .PR.Merged}}<span class="tag ok">merged</span>{{else if eq .PR.State "open"}}<span class="tag warn">open</span>{{else}}<span class="tag dim">{{.PR.State}}</span>{{end}}
+<a href="{{.PR.HTMLURL}}" rel="noreferrer">in Gitea</a></p>
+<pre class="body">{{.PR.Body}}</pre>
+<h3>Everything that crosses this gate</h3>
+<pre class="diff">{{range .Diff}}<span class="{{.Class}}">{{.Text}}</span>
+{{end}}</pre>
+{{if and (eq .PR.State "open") (not .PR.Merged)}}
+<form method="post" action="/s/{{.S.ID}}/merge" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="number" value="{{.PR.Number}}">
+<input type="hidden" name="head" value="{{.PR.Head.SHA}}">
+<p class="hint">Merging accepts exactly the diff above (commit {{printf "%.8s" .PR.Head.SHA}}). If the session writes more first, the merge is refused and you review again.</p>
+<button type="submit">Merge</button>
+</form>{{end}}
+{{end}}
+</main>
+</body>
+</html>

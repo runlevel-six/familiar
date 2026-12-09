@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- the session service and sanctum, its web client (§9.6, step 5) ----------
+# frontdoor/cmd/session. Starts one Kata pod per session in familiar-sessions
+# (one running at a time), talks to each pod's supervisor, keeps transcripts
+# on its volume (90 days; not in git, not in backups), and serves sanctum
+# behind Authelia (two_factor for the owner alone).
+#
+# Secrets, created by hand, never in git:
+#   session-gitea    key token: the session-service bot's token (merges gates
+#                    on the work repos; on their merge allowlist, never push)
+#   work-token-key   key key: the same HMAC key as familiar-tools' copy (the
+#                    work-repo broker verifies what this signs)
+# Site values (overlay): OWNER_USER, PUBLIC_URL, PROJECTS, the Ingress host
+# and its Authelia middleware.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: session, namespace: familiar-system}
+automountServiceAccountToken: false
+---
+# Pods, volumes and Secrets in familiar-sessions, and nothing else anywhere.
+# No update or patch: a pod is made whole and deleted whole. No exec, attach,
+# port-forward or ephemeral containers. 62-sessions-admission.yaml fixes what
+# a pod may look like.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: session, namespace: familiar-sessions}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, delete, get, list]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, secrets]
+    verbs: [create, delete, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: session, namespace: familiar-sessions}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: session}
+subjects: [{kind: ServiceAccount, name: session, namespace: familiar-system}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: session-data, namespace: familiar-system}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: session
+  namespace: familiar-system
+  labels: &sslabels {app.kubernetes.io/name: session, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # one writer for the data volume
+  selector: {matchLabels: {app.kubernetes.io/name: session}}
+  template:
+    metadata: {labels: *sslabels}
+    spec:
+      serviceAccountName: session
+      automountServiceAccountToken: true # it talks to the API server (its Role above)
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: session
+          image: ghcr.io/runlevel-six/familiar-session@sha256:SET-AT-DEPLOY
+          command: ["/usr/local/bin/session"]
+          env:
+            - {name: OWNER_USER, value: "owner"} # site overlay: the owner's Authelia user
+            - {name: PUBLIC_URL, value: "https://sanctum.example.org"} # site overlay
+            - {name: PROJECTS, value: "example-project"} # site overlay: the registry's active projects
+            - {name: SESSION_IMAGE, value: "ghcr.io/runlevel-six/familiar-session@sha256:SET-AT-DEPLOY"}
+            - {name: SESSION_NAMESPACE, value: familiar-sessions}
+            - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
+            - {name: GITEA_TOKEN_FILE, value: /secrets/gitea/token}
+            - {name: WORK_TOKEN_KEY_FILE, value: /secrets/work-token-key/key}
+            - {name: TRANSCRIPT_DAYS, value: "90"}
+            - {name: IDLE, value: 30m}
+            - {name: DATA_DIR, value: /data}
+          ports:
+            - {name: web, containerPort: 8080}
+            - {name: health, containerPort: 8081}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 192Mi}}
+          readinessProbe: {httpGet: {path: /, port: health}, periodSeconds: 15}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: gitea, mountPath: /secrets/gitea, readOnly: true}
+            - {name: work-token-key, mountPath: /secrets/work-token-key, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: session-data}}
+        - name: gitea
+          secret: {secretName: session-gitea, defaultMode: 0440, items: [{key: token, path: token}]}
+        - name: work-token-key
+          secret: {secretName: work-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: session, namespace: familiar-system, labels: {app.kubernetes.io/name: session}}
+spec:
+  selector: {app.kubernetes.io/name: session}
+  ports: [{name: web, port: 8080, targetPort: web}]
+---
+# The owner's way in, on Traefik's own provider, behind a forwardAuth
+# Middleware to Authelia, whose rule for this host must be two_factor for the
+# owner alone. Host and middleware are placeholders: the overlay sets them.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sanctum
+  namespace: familiar-system
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: example_authelia@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: sanctum.example.org
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: session, port: {name: web}}}}
+---
+# In: the ingress controller on the web port. (Health is the kubelet's.)
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-ingress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: session}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# Out: the API server, session pods' ACP port, Gitea, and DNS for Gitea.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-egress, namespace: familiar-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: session}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
+            familiar/kind: session
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: gitea.gitea.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: gitea
+            app.kubernetes.io/name: gitea
+      toPorts: [{ports: [{port: "3000", protocol: TCP}]}]

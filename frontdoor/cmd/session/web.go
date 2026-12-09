@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed static templates
+var assets embed.FS
+
+var (
+	itemRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9][a-z0-9-]{0,59}$`)
+	slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,59}$`)
+)
+
+// web is sanctum, the owner's side: behind Traefik with Authelia's
+// two-factor rule, which sets Remote-User. Every request must carry the
+// owner's user; every POST must come from this site (Origin) and carry a
+// CSRF token bound to the user and the session.
+type web struct {
+	m        *manager
+	g        *gitea
+	owner    string
+	origin   string // scheme://host of the public URL
+	csrfKey  []byte
+	projects []string
+	log      *slog.Logger
+	tmpl     *template.Template
+	keep     time.Duration
+}
+
+func (wb *web) handler() http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(assets, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
+	mux.HandleFunc("GET /{$}", wb.home)
+	mux.HandleFunc("GET /items", wb.items)
+	mux.HandleFunc("POST /start", wb.start)
+	mux.HandleFunc("GET /s/{id}", wb.session)
+	mux.HandleFunc("GET /s/{id}/events", wb.events)
+	mux.HandleFunc("GET /s/{id}/state", wb.stateJSON)
+	mux.HandleFunc("POST /s/{id}/prompt", wb.prompt)
+	mux.HandleFunc("POST /s/{id}/answer", wb.answer)
+	mux.HandleFunc("POST /s/{id}/cancel", wb.cancel)
+	mux.HandleFunc("GET /s/{id}/gate", wb.gatePage)
+	mux.HandleFunc("POST /s/{id}/merge", wb.merge)
+	mux.HandleFunc("POST /s/{id}/end", wb.end)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		if r.URL.Path == "/healthz" { // the kubelet's; answered before the owner check, reveals nothing
+			_, _ = w.Write([]byte("ok\n"))
+			return
+		}
+		if user := r.Header.Get("Remote-User"); wb.owner == "" || user != wb.owner {
+			wb.log.Warn("refused", "path", r.URL.Path, "user", user, "remote", r.RemoteAddr)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if o := r.Header.Get("Origin"); o == "" || o != wb.origin {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+			scope := r.PathValue("id")
+			if scope == "" {
+				scope = strings.TrimPrefix(r.URL.Path, "/")
+			}
+			if strings.HasPrefix(r.URL.Path, "/s/") {
+				scope = strings.SplitN(strings.TrimPrefix(r.URL.Path, "/s/"), "/", 2)[0]
+			}
+			if !hmac.Equal([]byte(r.PostForm.Get("csrf")), []byte(wb.csrf(r.Header.Get("Remote-User"), scope))) {
+				http.Error(w, "stale form: reload the page", http.StatusForbidden)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (wb *web) csrf(user, scope string) string {
+	m := hmac.New(sha256.New, wb.csrfKey)
+	m.Write([]byte(user + "\x00" + scope))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (wb *web) render(w http.ResponseWriter, name string, data map[string]any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := wb.tmpl.ExecuteTemplate(w, name, data); err != nil {
+		wb.log.Error("template", "name", name, "err", err)
+	}
+}
+
+func (wb *web) fail(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	if r.Header.Get("Accept") == "application/json" || r.Header.Get("X-Requested-With") == "fetch" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		return
+	}
+	w.WriteHeader(code)
+	wb.render(w, "error.html", map[string]any{"Message": msg})
+}
+
+func (wb *web) done(w http.ResponseWriter, r *http.Request, to string) {
+	if r.Header.Get("X-Requested-With") == "fetch" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}` + "\n"))
+		return
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+type row struct {
+	*meta
+	State sessionState
+}
+
+func (wb *web) home(w http.ResponseWriter, r *http.Request) {
+	all, err := wb.m.st.list()
+	if err != nil {
+		wb.fail(w, r, 500, err.Error())
+		return
+	}
+	var open, ended []row
+	for _, m := range all {
+		if m.Ended {
+			ended = append(ended, row{m, sessionState{}})
+		} else {
+			open = append(open, row{m, wb.m.state(m.ID)})
+		}
+	}
+	wb.render(w, "home.html", map[string]any{"Open": open, "Ended": ended, "Projects": wb.projects,
+		"CSRF": wb.csrf(wb.owner, "start"), "Today": time.Now().UTC().Format("2006-01-02"), "KeepDays": int(wb.keep.Hours() / 24)})
+}
+
+func (wb *web) items(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query().Get("project")
+	if !slices.Contains(wb.projects, p) {
+		wb.fail(w, r, 404, "no such project")
+		return
+	}
+	items, err := wb.g.items(r.Context(), p)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+}
+
+func (wb *web) start(w http.ResponseWriter, r *http.Request) {
+	f := r.PostForm
+	project, phase := f.Get("project"), f.Get("phase")
+	item := f.Get("item")
+	if item == "" || item == "new" {
+		slug := strings.Trim(strings.ToLower(f.Get("slug")), "-")
+		if !slugRe.MatchString(slug) {
+			wb.fail(w, r, 400, "a new item needs a short name: lower-case letters, digits and hyphens")
+			return
+		}
+		item = time.Now().UTC().Format("2006-01-02") + "-" + slug
+	}
+	switch {
+	case !slices.Contains(wb.projects, project):
+		wb.fail(w, r, 400, "pick a project")
+		return
+	case !itemRe.MatchString(item):
+		wb.fail(w, r, 400, "bad item")
+		return
+	case phase != "plan": // the only profile in milestone 1; still chosen explicitly (D58)
+		wb.fail(w, r, 400, "pick a phase")
+		return
+	}
+	now := time.Now()
+	md := &meta{ID: newID(now), Project: project, Item: item, Phase: phase, Created: now, Activity: now, ClientToken: newSecret()}
+	if err := wb.m.st.create(md); err != nil {
+		wb.fail(w, r, 500, err.Error())
+		return
+	}
+	first := strings.TrimSpace(f.Get("message"))
+	user := r.Header.Get("Remote-User")
+	wb.m.note(md.ID, "created", fmt.Sprintf("%s session on %s, item %s, started by %s", phase, project, item, user))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		var err error
+		if first != "" {
+			err = wb.m.prompt(ctx, md.ID, user, first)
+		} else {
+			err = wb.m.attach(ctx, md.ID)
+		}
+		if err != nil {
+			wb.m.note(md.ID, "error", err.Error())
+		}
+	}()
+	http.Redirect(w, r, "/s/"+md.ID, http.StatusSeeOther)
+}
+
+func (wb *web) get(w http.ResponseWriter, r *http.Request) *meta {
+	md, err := wb.m.st.get(r.PathValue("id"))
+	if err != nil {
+		wb.fail(w, r, 404, "no such session")
+		return nil
+	}
+	return md
+}
+
+func (wb *web) session(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	wb.render(w, "session.html", map[string]any{"S": md, "State": wb.m.state(md.ID), "CSRF": wb.csrf(wb.owner, md.ID)})
+}
+
+func (wb *web) stateJSON(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"state": wb.m.state(md.ID), "ended": md.Ended})
+}
+
+// events streams the transcript (server-sent events): what's stored from
+// Last-Event-ID (or ?from=) on, then each new line as it comes.
+func (wb *web) events(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", 500)
+		return
+	}
+	from := 0
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		from, _ = strconv.Atoi(v)
+		from++
+	} else if v := r.URL.Query().Get("from"); v != "" {
+		from, _ = strconv.Atoi(v)
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	ch, unsub := wb.m.subscribe(md.ID)
+	defer unsub()
+	send := func() bool {
+		ok := true
+		_ = wb.m.st.events(md.ID, from, func(i int, line []byte) {
+			if !ok {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", i, line); err != nil {
+				ok = false
+			}
+			from = i + 1
+		})
+		fl.Flush()
+		return ok
+	}
+	if !send() {
+		return
+	}
+	tick := time.NewTicker(25 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ch:
+			if !send() {
+				return
+			}
+		case <-tick.C: // keep proxies from closing an idle stream
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func (wb *web) prompt(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	text := strings.TrimSpace(r.PostForm.Get("text"))
+	if text == "" {
+		wb.fail(w, r, 400, "write something first")
+		return
+	}
+	if st := wb.m.state(md.ID); st.Turn {
+		wb.fail(w, r, 409, "a turn is already running; wait for it, or cancel it")
+		return
+	}
+	user := r.Header.Get("Remote-User")
+	go func() { // starting a pod can take a while; the page follows the transcript
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := wb.m.prompt(ctx, md.ID, user, text); err != nil {
+			wb.m.note(md.ID, "error", err.Error())
+		}
+	}()
+	wb.done(w, r, "/s/"+md.ID)
+}
+
+func (wb *web) answer(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if err := wb.m.answer(md.ID, r.Header.Get("Remote-User"), r.PostForm.Get("req"), r.PostForm.Get("option")); err != nil {
+		wb.fail(w, r, 409, err.Error())
+		return
+	}
+	wb.done(w, r, "/s/"+md.ID)
+}
+
+func (wb *web) cancel(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if err := wb.m.cancel(md.ID); err != nil {
+		wb.fail(w, r, 409, err.Error())
+		return
+	}
+	wb.done(w, r, "/s/"+md.ID)
+}
+
+func (wb *web) end(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if err := wb.m.end(r.Context(), md.ID, r.Header.Get("Remote-User")); err != nil {
+		wb.fail(w, r, 500, err.Error())
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+type diffLine struct {
+	Class string
+	Text  string
+}
+
+// gatePage shows the session's gate whole: every line of the diff.
+func (wb *web) gatePage(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	pr, err := wb.g.gate(r.Context(), md.Project, "session/"+md.ID)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	data := map[string]any{"S": md, "PR": pr, "CSRF": wb.csrf(wb.owner, md.ID)}
+	if pr != nil {
+		d, err := wb.g.diff(r.Context(), md.Project, pr.Number)
+		if err != nil {
+			wb.fail(w, r, 502, err.Error())
+			return
+		}
+		var lines []diffLine
+		for _, l := range strings.Split(strings.TrimRight(d, "\n"), "\n") {
+			c := ""
+			switch {
+			case strings.HasPrefix(l, "diff --git"), strings.HasPrefix(l, "+++"), strings.HasPrefix(l, "---"):
+				c = "file"
+			case strings.HasPrefix(l, "@@"):
+				c = "hunk"
+			case strings.HasPrefix(l, "+"):
+				c = "add"
+			case strings.HasPrefix(l, "-"):
+				c = "del"
+			}
+			lines = append(lines, diffLine{c, l})
+		}
+		data["Diff"] = lines
+	}
+	wb.render(w, "gate.html", data)
+}
+
+func (wb *web) merge(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	n, _ := strconv.Atoi(r.PostForm.Get("number"))
+	head := r.PostForm.Get("head")
+	pr, err := wb.g.gate(r.Context(), md.Project, "session/"+md.ID)
+	switch {
+	case err != nil:
+		wb.fail(w, r, 502, err.Error())
+		return
+	case pr == nil || pr.Number != n || pr.State != "open":
+		wb.fail(w, r, 409, "that gate isn't open any more")
+		return
+	case pr.Head.SHA != head:
+		wb.fail(w, r, 409, "the session wrote more since you looked; review the gate again")
+		return
+	}
+	user := r.Header.Get("Remote-User")
+	if err := wb.g.merge(r.Context(), md.Project, n, head, user, md.ID); err != nil {
+		wb.fail(w, r, 502, "merge refused: "+err.Error())
+		return
+	}
+	wb.m.note(md.ID, "merged", fmt.Sprintf("gate #%d merged by %s", n, user))
+	http.Redirect(w, r, "/s/"+md.ID+"/gate", http.StatusSeeOther)
+}

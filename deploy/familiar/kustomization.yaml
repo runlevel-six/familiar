@@ -19,6 +19,8 @@ resources:
   - 51-dispatcher.yaml
   - 52-drafts.yaml
   - 60-session-plan.yaml
+  - 61-session-service.yaml
+  - 62-sessions-admission.yaml
   - log-keeper
   - hermes
   - argus

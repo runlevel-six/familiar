@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"time"
+)
+
+// podConfig is the one shape a plan session pod has. The admission policy in
+// 62-sessions.yaml checks the same fields; a change here that it doesn't
+// allow is refused by the API server.
+type podConfig struct {
+	namespace    string // familiar-sessions
+	image        string // familiar-session@sha256:…
+	brokerURL    string
+	modelGateURL string // model-gate's plan port
+	storageClass string
+	storage      string // per-session volume, e.g. 1Gi
+}
+
+func podName(id string) string    { return "session-" + id }
+func pvcName(id string) string    { return "session-" + id }
+func secretName(id string) string { return "session-" + id }
+
+func sessionLabels(id string) map[string]string {
+	return map[string]string{"app.kubernetes.io/name": "session", "app.kubernetes.io/part-of": "familiar",
+		"familiar/profile": "plan", "familiar/kind": "session", "familiar/session": id}
+}
+
+func (c podConfig) secret(id, clientToken string) map[string]any {
+	return map[string]any{"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": secretName(id), "labels": sessionLabels(id)},
+		"type":     "Opaque",
+		"data":     map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(clientToken))}}
+}
+
+func (c podConfig) pvc(id string) map[string]any {
+	return map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+		"metadata": map[string]any{"name": pvcName(id), "labels": sessionLabels(id)},
+		"spec": map[string]any{"accessModes": []string{"ReadWriteOnce"}, "storageClassName": c.storageClass,
+			"resources": map[string]any{"requests": map[string]string{"storage": c.storage}}}}
+}
+
+func (c podConfig) pod(id string) map[string]any {
+	env := []map[string]string{
+		{"name": "PROFILE_DIR", "value": "/profiles/plan"},
+		{"name": "DATA_DIR", "value": "/data"},
+		{"name": "CLIENT_TOKEN_FILE", "value": "/secrets/client/token"},
+		{"name": "BROKER_URL", "value": c.brokerURL},
+		{"name": "HOME", "value": "/data/home"},
+		{"name": "TMPDIR", "value": "/data/tmp"},
+		{"name": "GOOSE_PATH_ROOT", "value": "/data/goose"},
+		{"name": "GOOSE_PROVIDER", "value": "anthropic"},
+		{"name": "GOOSE_MODEL", "value": "claude-sonnet-5-5"},
+		{"name": "ANTHROPIC_HOST", "value": c.modelGateURL},
+		{"name": "ANTHROPIC_API_KEY", "value": "placeholder"}, // model-gate adds the real key
+		{"name": "GOOSE_MODE", "value": "approve"},
+		{"name": "GOOSE_MAX_TURNS", "value": "30"},
+		{"name": "GOOSE_CONTEXT_LIMIT", "value": "200000"},
+		{"name": "GOOSE_DISABLE_KEYRING", "value": "1"},
+		{"name": "GOOSE_TELEMETRY_ENABLED", "value": "false"},
+		{"name": "GOOSE_TELEMETRY_OFF", "value": "1"},
+		{"name": "RUST_LOG", "value": "info"},
+	}
+	return map[string]any{"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": podName(id), "labels": sessionLabels(id),
+			"annotations": map[string]string{
+				"io.katacontainers.config.hypervisor.kernel_params": "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"}},
+		"spec": map[string]any{
+			"serviceAccountName":           "session-plan",
+			"automountServiceAccountToken": false,
+			"enableServiceLinks":           false,
+			"priorityClassName":            "familiar-low",
+			"runtimeClassName":             "kata",
+			"restartPolicy":                "Always",
+			"dnsConfig":                    map[string]any{"options": []map[string]string{{"name": "ndots", "value": "1"}}},
+			"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
+				"fsGroupChangePolicy": "OnRootMismatch", "seccompProfile": map[string]string{"type": "RuntimeDefault"}},
+			"containers": []map[string]any{{
+				"name":  "session",
+				"image": c.image,
+				"args":  []string{"--", "/usr/local/bin/goose", "acp"},
+				"env":   env,
+				"ports": []map[string]any{{"name": "acp", "containerPort": 8090}, {"name": "health", "containerPort": 8091}},
+				// Never a probe on the ACP port: it would count as a client.
+				"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/readyz", "port": "health"}, "periodSeconds": 5},
+				"livenessProbe":  map[string]any{"httpGet": map[string]any{"path": "/healthz", "port": "health"}, "periodSeconds": 30, "failureThreshold": 3},
+				"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+					"runAsNonRoot": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+				"resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "160Mi"},
+					"limits": map[string]string{"memory": "512Mi"}},
+				"volumeMounts": []map[string]any{
+					{"name": "data", "mountPath": "/data"},
+					{"name": "client", "mountPath": "/secrets/client", "readOnly": true},
+					{"name": "tmp", "mountPath": "/tmp"},
+				},
+			}},
+			"volumes": []map[string]any{
+				{"name": "data", "persistentVolumeClaim": map[string]any{"claimName": pvcName(id)}},
+				{"name": "client", "secret": map[string]any{"secretName": secretName(id), "defaultMode": 0o440,
+					"items": []map[string]string{{"key": "token", "path": "token"}}}},
+				{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "64Mi"}},
+			},
+		},
+	}
+}
+
+// pods is how the service starts, finds and stops session pods.
+type pods struct {
+	k   *kube
+	cfg podConfig
+}
+
+// ensure makes the Secret, volume and pod a session needs, as far as they
+// don't exist yet, and waits until the pod is ready. It returns its IP.
+func (p *pods) ensure(ctx context.Context, id, clientToken string) (string, error) {
+	ns := p.cfg.namespace
+	for _, step := range []struct {
+		res string
+		obj map[string]any
+	}{{"secrets", p.cfg.secret(id, clientToken)}, {"persistentvolumeclaims", p.cfg.pvc(id)}} {
+		if err := p.k.create(ctx, ns, step.res, step.obj); err != nil && !isConflict(err) {
+			return "", fmt.Errorf("%s: %w", step.res, err)
+		}
+	}
+	if pod, err := p.k.getPod(ctx, ns, podName(id)); err == nil && pod.Metadata.DeletionTimestamp != "" {
+		if err := p.waitGone(ctx, id); err != nil {
+			return "", err
+		}
+	}
+	if err := p.k.create(ctx, ns, "pods", p.cfg.pod(id)); err != nil && !isConflict(err) {
+		return "", fmt.Errorf("pod: %w", err)
+	}
+	for {
+		pod, err := p.k.getPod(ctx, ns, podName(id))
+		if err == nil && pod.ready() && pod.Status.PodIP != "" {
+			return pod.Status.PodIP, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("session pod not ready: %w", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// stop deletes the pod and waits for it to go; the volume and Secret stay.
+func (p *pods) stop(ctx context.Context, id string) error {
+	if err := p.k.delete(ctx, p.cfg.namespace, "pods", podName(id)); err != nil {
+		return err
+	}
+	return p.waitGone(ctx, id)
+}
+
+func (p *pods) waitGone(ctx context.Context, id string) error {
+	for {
+		if _, err := p.k.getPod(ctx, p.cfg.namespace, podName(id)); err != nil {
+			if err == errNotFound {
+				return nil
+			}
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// remove deletes everything of a session in the cluster.
+func (p *pods) remove(ctx context.Context, id string) error {
+	if err := p.stop(ctx, id); err != nil {
+		return err
+	}
+	for _, res := range []string{"persistentvolumeclaims", "secrets"} {
+		if err := p.k.delete(ctx, p.cfg.namespace, res, "session-"+id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// running lists the ids of sessions that have a pod.
+func (p *pods) running(ctx context.Context) ([]string, error) {
+	items, err := p.k.listPods(ctx, p.cfg.namespace, "familiar%2Fkind%3Dsession")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, it := range items {
+		if id := it.Metadata.Labels["familiar/session"]; id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}

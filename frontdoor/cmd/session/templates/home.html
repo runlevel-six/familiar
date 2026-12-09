@@ -1,0 +1,45 @@
+{{template "head" "Sessions"}}
+<body>
+<header><a class="brand" href="/">sanctum</a></header>
+<main>
+<section>
+<h2>Start a session</h2>
+<form method="post" action="/start" class="stack" id="start">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Project
+<select name="project" id="project" required>
+<option value="">choose…</option>
+{{range .Projects}}<option>{{.}}</option>{{end}}
+</select></label>
+<label>Item
+<select name="item" id="item">
+<option value="new">a new item…</option>
+</select></label>
+<label id="slug-row">New item's short name <span class="hint">({{.Today}}-<i>name</i>)</span>
+<input name="slug" placeholder="e.g. gateway-api" pattern="[a-z0-9][a-z0-9-]*" autocapitalize="none" autocomplete="off"></label>
+<fieldset><legend>Phase</legend>
+<label class="inline"><input type="radio" name="phase" value="plan" required> plan</label>
+<span class="hint">The only phase so far. A session's phase never changes.</span>
+</fieldset>
+<label>First message <span class="hint">(optional)</span>
+<textarea name="message" rows="3"></textarea></label>
+<button type="submit">Start</button>
+</form>
+</section>
+<section>
+<h2>Sessions</h2>
+{{if not .Open}}<p class="hint">None yet.</p>{{end}}
+<ul class="sessions">
+{{range .Open}}<li><a href="/s/{{.ID}}"><b>{{.Project}}</b> · {{.Item}}</a>
+<span class="tag">{{.Phase}}</span>
+{{if .State.Approvals}}<span class="tag warn">{{.State.Approvals}} waiting</span>{{else if .State.Turn}}<span class="tag">working</span>{{else if .State.Running}}<span class="tag">running</span>{{else}}<span class="tag dim">stopped</span>{{end}}
+<span class="hint">{{.Activity.UTC.Format "Jan 2 15:04"}} UTC</span></li>
+{{end}}
+</ul>
+{{if .Ended}}<details><summary>Ended ({{len .Ended}}; transcripts kept {{.KeepDays}} days)</summary>
+<ul class="sessions">{{range .Ended}}<li><a href="/s/{{.ID}}">{{.Project}} · {{.Item}}</a> <span class="hint">{{.Activity.UTC.Format "Jan 2"}}</span></li>{{end}}</ul>
+</details>{{end}}
+</section>
+</main>
+</body>
+</html>

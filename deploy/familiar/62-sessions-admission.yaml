@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- what a session pod may look like (§9.6, step 5) ----------
+# The session service may create pods, PVCs and Secrets in familiar-sessions
+# (61-session-service.yaml). This policy, applied by hand and out of the
+# service's reach, is what limits that to session pods: the pinned image and
+# arguments, Kata, the session-plan ServiceAccount without a token, approve
+# mode, model-gate's plan port and the broker, no host access, non-root with a
+# read-only root, only the session's own volume and Secret and an emptyDir,
+# bounded memory. It mirrors frontdoor/cmd/session/pods.go; change both
+# together (an image bump changes SESSION_IMAGE and the image here).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: familiar-session-pods}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: c
+      expression: "object.spec.containers[0]"
+    - name: env
+      expression: "has(object.spec.containers[0].env) ? object.spec.containers[0].env : []"
+    - name: sessionID
+      expression: "has(object.metadata.labels) && 'familiar/session' in object.metadata.labels ? object.metadata.labels['familiar/session'] : ''"
+  validations:
+    - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && object.metadata.labels['familiar/profile'] == 'plan' && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
+      message: "labels and name must be a plan session's"
+    - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata'"
+      message: "session pods run under Kata"
+    - expression: "object.spec.serviceAccountName == 'session-plan' && has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "ServiceAccount session-plan, no token"
+    - expression: "!(has(object.spec.hostNetwork) && object.spec.hostNetwork) && !(has(object.spec.hostPID) && object.spec.hostPID) && !(has(object.spec.hostIPC) && object.spec.hostIPC) && !has(object.spec.nodeName)"
+      message: "no host namespaces, no chosen node"
+    - expression: "size(object.spec.containers) == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)"
+      message: "one container, nothing else"
+    - expression: "variables.c.image == 'ghcr.io/runlevel-six/familiar-session@sha256:SET-AT-DEPLOY' && !has(variables.c.command) && variables.c.args == ['--', '/usr/local/bin/goose', 'acp']"
+      message: "the pinned session image, with its fixed arguments"
+    - expression: "!has(variables.c.envFrom) && variables.env.all(e, !has(e.valueFrom))"
+      message: "environment values only, from nothing else"
+    - expression: >-
+        variables.env.exists(e, e.name == 'GOOSE_MODE' && e.value == 'approve') && variables.env.all(e, e.name != 'GOOSE_MODE' || e.value == 'approve') &&
+        variables.env.exists(e, e.name == 'PROFILE_DIR' && e.value == '/profiles/plan') && variables.env.all(e, e.name != 'PROFILE_DIR' || e.value == '/profiles/plan') &&
+        variables.env.exists(e, e.name == 'ANTHROPIC_HOST' && e.value == 'http://model-gate.familiar-system.svc.cluster.local:8086') && variables.env.all(e, e.name != 'ANTHROPIC_HOST' || e.value == 'http://model-gate.familiar-system.svc.cluster.local:8086') &&
+        variables.env.exists(e, e.name == 'BROKER_URL' && e.value == 'http://work-repo.familiar-tools.svc.cluster.local:8080/mcp') && variables.env.all(e, e.name != 'BROKER_URL' || e.value == 'http://work-repo.familiar-tools.svc.cluster.local:8080/mcp')
+      message: "approve mode, the plan profile, model-gate's plan port and the work-repo broker"
+    - expression: >-
+        has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
+        has(variables.c.securityContext) && has(variables.c.securityContext.allowPrivilegeEscalation) && !variables.c.securityContext.allowPrivilegeEscalation &&
+        has(variables.c.securityContext.readOnlyRootFilesystem) && variables.c.securityContext.readOnlyRootFilesystem &&
+        !(has(variables.c.securityContext.privileged) && variables.c.securityContext.privileged) &&
+        has(variables.c.securityContext.capabilities) && has(variables.c.securityContext.capabilities.drop) && 'ALL' in variables.c.securityContext.capabilities.drop &&
+        !has(variables.c.securityContext.capabilities.add)
+      message: "non-root, read-only root, no privilege, no capabilities"
+    - expression: "!has(variables.c.ports) || variables.c.ports.all(p, !has(p.hostPort) && (p.containerPort == 8090 || p.containerPort == 8091))"
+      message: "only the ACP and health ports, never on the host"
+    - expression: >-
+        has(object.spec.volumes) && object.spec.volumes.all(v,
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'session-' + variables.sessionID) ||
+          (has(v.secret) && v.secret.secretName == 'session-' + variables.sessionID) ||
+          has(v.emptyDir))
+      message: "only the session's own volume and Secret, and emptyDirs"
+    - expression: "has(variables.c.resources) && has(variables.c.resources.limits) && 'memory' in variables.c.resources.limits && quantity(variables.c.resources.limits['memory']).compareTo(quantity('512Mi')) <= 0"
+      message: "a memory limit of at most 512Mi"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: familiar-session-pods}
+spec:
+  policyName: familiar-session-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: familiar-sessions}}
+---
+# A session's volume: Ceph, at most 1Gi.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: familiar-session-volumes}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [persistentvolumeclaims]
+  validations:
+    - expression: "object.metadata.name.startsWith('session-') && has(object.spec.storageClassName) && object.spec.storageClassName == 'ceph-block' && !has(object.spec.volumeName) && !has(object.spec.dataSource) && !has(object.spec.dataSourceRef) && quantity(object.spec.resources.requests['storage']).compareTo(quantity('1Gi')) <= 0"
+      message: "a session volume: session-<id>, ceph-block, new and empty, at most 1Gi"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: familiar-session-volumes}
+spec:
+  policyName: familiar-session-volumes
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: familiar-sessions}}
