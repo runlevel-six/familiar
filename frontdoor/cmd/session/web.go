@@ -68,6 +68,7 @@ func (wb *web) handler() http.Handler {
 	mux.HandleFunc("GET /s/{id}/events", wb.events)
 	mux.HandleFunc("GET /s/{id}/state", wb.stateJSON)
 	mux.HandleFunc("POST /s/{id}/prompt", wb.prompt)
+	mux.HandleFunc("GET /s/{id}/img/{name}", wb.image)
 	mux.HandleFunc("POST /s/{id}/answer", wb.answer)
 	mux.HandleFunc("POST /s/{id}/cancel", wb.cancel)
 	mux.HandleFunc("GET /s/{id}/gate", wb.gatePage)
@@ -105,9 +106,22 @@ func (wb *web) handler() http.Handler {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, "bad form", http.StatusBadRequest)
+			limit := int64(64 << 10)
+			multi := strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+			if multi && strings.HasSuffix(r.URL.Path, "/prompt") { // a message with images (D70)
+				limit = maxPromptBody
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			var err error
+			if multi {
+				// All in memory: the root filesystem is read-only and has no
+				// /tmp; the body is already capped above.
+				err = r.ParseMultipartForm(limit + 1<<20)
+			} else {
+				err = r.ParseForm()
+			}
+			if err != nil {
+				http.Error(w, "bad form, or too large", http.StatusBadRequest)
 				return
 			}
 			scope := r.PathValue("id")
@@ -259,7 +273,7 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var err error
 		if first != "" {
-			err = wb.m.prompt(ctx, md.ID, user, first)
+			err = wb.m.prompt(ctx, md.ID, user, first, nil)
 		} else {
 			err = wb.m.attach(ctx, md.ID)
 		}
@@ -361,8 +375,20 @@ func (wb *web) prompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := strings.TrimSpace(r.PostForm.Get("text"))
-	if text == "" {
+	var images []upload
+	if r.MultipartForm != nil && len(r.MultipartForm.File["images"]) > 0 {
+		var err error
+		if images, err = processImages(r.MultipartForm.File["images"]); err != nil {
+			wb.fail(w, r, 400, err.Error())
+			return
+		}
+	}
+	if text == "" && len(images) == 0 {
 		wb.fail(w, r, 400, "write something first")
+		return
+	}
+	if err := wb.m.st.saveImages(md.ID, images); err != nil {
+		wb.fail(w, r, 500, err.Error())
 		return
 	}
 	if st := wb.m.state(md.ID); st.Turn {
@@ -373,7 +399,7 @@ func (wb *web) prompt(w http.ResponseWriter, r *http.Request) {
 	go func() { // starting a pod can take a while; the page follows the transcript
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if err := wb.m.prompt(ctx, md.ID, user, text); err != nil {
+		if err := wb.m.prompt(ctx, md.ID, user, text, images); err != nil {
 			wb.m.note(md.ID, "error", err.Error())
 		}
 	}()
@@ -510,4 +536,24 @@ func (wb *web) merge(w http.ResponseWriter, r *http.Request) {
 	}
 	wb.m.note(md.ID, "merged", fmt.Sprintf("gate #%d merged by %s", n, user))
 	http.Redirect(w, r, "/s/"+md.ID+"/gate", http.StatusSeeOther)
+}
+
+// image serves one of a session's attached images, to the owner only.
+func (wb *web) image(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	b, err := wb.m.st.image(md.ID, r.PathValue("name"))
+	if err != nil {
+		wb.fail(w, r, 404, "no such image")
+		return
+	}
+	ct := "image/png"
+	if strings.HasSuffix(r.PathValue("name"), ".jpg") {
+		ct = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(b)
 }

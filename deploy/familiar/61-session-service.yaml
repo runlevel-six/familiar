@@ -86,7 +86,9 @@ spec:
             - {name: web, containerPort: 8080}
             - {name: health, containerPort: 8081}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 192Mi}}
+          # The limit leaves room to clean one attached image at a time (D70: up
+          # to 12.5 MP, decoded at 4 bytes a pixel) on top of the request body.
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 256Mi}}
           readinessProbe: {httpGet: {path: /, port: health}, periodSeconds: 15}
           volumeMounts:
             - {name: data, mountPath: /data}

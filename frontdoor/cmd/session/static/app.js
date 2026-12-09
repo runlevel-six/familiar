@@ -137,7 +137,21 @@ function session() {
     switch (m.method) {
       case "session/update": update(p.update || {}); break;
       case "session/request_permission": approval(m); break;
-      case "_sanctum/prompt": agent = null; add(el("div", "msg you", p.text)); break;
+      case "_sanctum/prompt": {
+        agent = null;
+        const m = el("div", "msg you", p.text || "");
+        if (p.images && p.images.length) {
+          const row = el("div", "thumbs");
+          for (const name of p.images) {
+            const a = el("a"); a.href = "/s/" + id + "/img/" + encodeURIComponent(name); a.target = "_blank"; a.rel = "noopener";
+            const img = el("img"); img.src = a.href; img.alt = "attached image"; img.loading = "lazy";
+            a.appendChild(img); row.appendChild(a);
+          }
+          m.appendChild(row);
+        }
+        add(m);
+        break;
+      }
       case "_sanctum/answer": settle(p.id, (p.option || "").startsWith("allow") ? "allowed" : "denied"); break;
       case "_supervisor/notice":
         if (p.kind === "permission-denied") settle(JSON.stringify(p.id), "denied by the supervisor");
@@ -170,10 +184,20 @@ function session() {
       ev.preventDefault();
       const cancel = ev.submitter && ev.submitter.id === "cancel";
       const text = form.elements.text.value.trim();
-      if (!cancel && !text) return;
+      const files = form.elements.images ? form.elements.images.files : [];
+      if (!cancel && !text && files.length === 0) return;
       try {
         if (cancel) await post("/s/" + id + "/cancel", { csrf });
-        else { await post("/s/" + id + "/prompt", { csrf, text }); form.elements.text.value = ""; }
+        else {
+          const send = ev.submitter; if (send) send.disabled = true;
+          const fd = new FormData();
+          fd.append("csrf", csrf); fd.append("text", text);
+          for (const f of files) fd.append("images", f);
+          const r = await fetch("/s/" + id + "/prompt", { method: "POST", body: fd, headers: { "X-Requested-With": "fetch", "Accept": "application/json" } });
+          if (send) send.disabled = false;
+          if (!r.ok) { let msg = r.statusText; try { msg = (await r.json()).error || msg; } catch (_) {} throw new Error(msg); }
+          form.elements.text.value = ""; if (form.elements.images) form.elements.images.value = "";
+        }
         atBottom = true; poll();
       } catch (e) { note(e.message); }
     });

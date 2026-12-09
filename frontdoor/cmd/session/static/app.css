@@ -37,3 +37,6 @@ button:disabled { opacity:.5; cursor:default; }
 pre.diff .add { color:var(--ok); } pre.diff .del { color:var(--del); } pre.diff .hunk { color:var(--accent); } pre.diff .file { font-weight:700; }
 .error { color:var(--del); }
 details.danger { margin-top:1rem; }
+.attach { font-size:.875rem; margin-top:.4rem; }
+.thumbs { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.4rem; }
+.thumbs img { max-width:9rem; max-height:9rem; border-radius:.4rem; border:1px solid var(--line); }

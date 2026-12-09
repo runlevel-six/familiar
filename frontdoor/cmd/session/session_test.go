@@ -4,12 +4,19 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -643,5 +650,135 @@ func TestRepeatSubmits(t *testing.T) {
 	}
 	if n := strings.Count(h.transcript(id), `"kind":"ended"`); n != 1 {
 		t.Fatalf("ended %d times", n)
+	}
+}
+
+// ---------- images (D70) ----------
+
+func testPNG(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := 0; x < w; x++ {
+		img.Set(x, h/2, color.RGBA{255, 200, 0, 255})
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+// A JPEG with an EXIF segment holding a made-up GPS position.
+func testJPEGWithEXIF() []byte {
+	var b bytes.Buffer
+	_ = jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 20, 10)), nil)
+	raw := b.Bytes()
+	exif := append([]byte("Exif\x00\x00"), []byte("GPSLatitude 41.8781 GPSLongitude -87.6298")...)
+	seg := append([]byte{0xFF, 0xE1, byte((len(exif) + 2) >> 8), byte(len(exif) + 2)}, exif...)
+	return append(append(append([]byte{}, raw[:2]...), seg...), raw[2:]...)
+}
+
+func (h *harness) upload(id, text string, files map[string][]byte) *http.Response {
+	h.t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("csrf", h.wb.csrf("jason", id))
+	_ = mw.WriteField("text", text)
+	for name, data := range files {
+		fw, _ := mw.CreateFormFile("images", name)
+		_, _ = fw.Write(data)
+	}
+	_ = mw.Close()
+	r, _ := http.NewRequest("POST", h.srv.URL+"/s/"+id+"/prompt", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Header.Set("Remote-User", "jason")
+	r.Header.Set("Origin", "https://sanctum.test")
+	r.Header.Set("X-Requested-With", "fetch")
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return resp
+}
+
+func TestImageUploads(t *testing.T) {
+	h := start(t)
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"pictures"}, "phase": {"plan"}, "token": {"t-img"}})
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the session to start", func() bool { return h.m.state(id).Running })
+
+	// Refused before anything is sent.
+	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 64)...)
+	for name, files := range map[string]map[string][]byte{
+		"webp":       {"a.webp": webp},
+		"not image":  {"a.png": []byte("#!/bin/sh\necho hi\n")},
+		"five":       {"1.png": testPNG(4, 4), "2.png": testPNG(4, 4), "3.png": testPNG(4, 4), "4.png": testPNG(4, 4), "5.png": testPNG(4, 4)},
+		"too big":    {"big.png": testPNG(5000, 3000)},
+		"html named": {"x.png": []byte("<html><script>alert(1)</script></html>")},
+	} {
+		if r := h.upload(id, "look", files); r.StatusCode != 400 {
+			t.Errorf("%s: %d %s", name, r.StatusCode, body(r))
+		}
+	}
+	// A JPEG with EXIF (GPS) and a PNG: cleaned, sent as image blocks with the text.
+	if r := h.upload(id, "Here is the sun dot.", map[string][]byte{"photo.jpg": testJPEGWithEXIF(), "shot.png": testPNG(40, 20)}); r.StatusCode != 200 {
+		t.Fatalf("upload: %d %s", r.StatusCode, body(r))
+	}
+	var prompt json.RawMessage
+	waitFor(t, "the prompt at the supervisor", func() bool {
+		h.sup.mu.Lock()
+		defer h.sup.mu.Unlock()
+		for _, m := range h.sup.got {
+			if m.Method == "session/prompt" && strings.Contains(string(m.Params), `"image"`) {
+				prompt = m.Params
+				return true
+			}
+		}
+		return false
+	})
+	var p struct {
+		Prompt []struct{ Type, Text, MimeType, Data string } `json:"prompt"`
+	}
+	_ = json.Unmarshal(prompt, &p)
+	if len(p.Prompt) != 3 || p.Prompt[0].Type != "text" || p.Prompt[0].Text != "Here is the sun dot." {
+		t.Fatalf("blocks: %+v", p.Prompt)
+	}
+	for _, b := range p.Prompt[1:] {
+		raw, err := base64.StdEncoding.DecodeString(b.Data)
+		if b.Type != "image" || err != nil {
+			t.Fatalf("image block: %s %v", b.Type, err)
+		}
+		if _, format, err := image.Decode(bytes.NewReader(raw)); err != nil || "image/"+strings.Replace(format, "jpeg", "jpeg", 1) != b.MimeType {
+			t.Fatalf("not a %s: %v", b.MimeType, err)
+		}
+		if bytes.Contains(raw, []byte("Exif")) || bytes.Contains(raw, []byte("GPSLatitude")) {
+			t.Fatal("metadata survived")
+		}
+	}
+	// The transcript names the images (no bytes); they're served to the owner only.
+	tr := h.transcript(id)
+	if strings.Contains(tr, p.Prompt[1].Data[:40]) {
+		t.Fatal("image bytes in the transcript")
+	}
+	var names []string
+	_ = h.m.st.events(id, 0, func(_ int, l []byte) {
+		var m struct {
+			Method string
+			Params struct{ Images []string }
+		}
+		if json.Unmarshal(l, &m) == nil && m.Method == "_sanctum/prompt" && len(m.Params.Images) > 0 {
+			names = m.Params.Images
+		}
+	})
+	if len(names) != 2 {
+		t.Fatalf("names: %v\n%s", names, tr)
+	}
+	if r := h.req("GET", "/s/"+id+"/img/"+names[0], "jason", nil, nil); r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), "image/") {
+		t.Fatalf("owner image: %d %s", r.StatusCode, r.Header.Get("Content-Type"))
+	}
+	if r := h.req("GET", "/s/"+id+"/img/"+names[0], "", nil, nil); r.StatusCode != 403 {
+		t.Fatalf("image without a user: %d", r.StatusCode)
+	}
+	for _, bad := range []string{"..%2Fmeta.json", "meta.json", "0123456789abcdef.svg"} {
+		if r := h.req("GET", "/s/"+id+"/img/"+bad, "jason", nil, nil); r.StatusCode != 404 {
+			t.Errorf("%s: %d", bad, r.StatusCode)
+		}
 	}
 }
