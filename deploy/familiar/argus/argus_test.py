@@ -5,9 +5,11 @@ Run: python3 -I deploy/familiar/argus/argus_test.py
 Not shipped: the kustomization's configMapGenerator lists only argus.py.
 """
 
+import asyncio
 import datetime
 import importlib.util
 import os
+import signal
 import tempfile
 import unittest
 
@@ -78,6 +80,71 @@ class State(unittest.TestCase):
             self.assertIsNone(argus.load_state())
             argus.save_state({"last_item_id": 42})
             self.assertEqual(argus.load_state(), {"last_item_id": 42})
+
+
+class Resilience(unittest.TestCase):
+    """2026-12-07: ARGUS started before MAS, its token check failed, and the
+    process stayed alive but unconnected for 41 hours."""
+
+    def setUp(self):
+        argus.stats.update(errors=0, connected=0, alive=0.0, last_check=0.0)
+
+    def run_wait(self, results):
+        calls, delays = iter(results), []
+
+        def check():
+            r = next(calls)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        async def sleep(d):
+            delays.append(d)
+
+        who = asyncio.run(argus.wait_for_homeserver(check, sleep))
+        return who, delays
+
+    def test_backoff(self):
+        self.assertEqual([argus.backoff(i) for i in range(8)], [5, 10, 20, 40, 80, 160, 300, 300])
+        self.assertEqual(argus.backoff(10_000), 300)
+
+    def test_retries_until_accepted(self):
+        ok = {"user_id": argus.USER_ID, "device_id": argus.DEVICE_ID}
+        who, delays = self.run_wait([argus.TokenCheckFailed("HTTP 401 M_UNKNOWN_TOKEN"), OSError("refused"), ok])
+        self.assertEqual(who, ok)
+        self.assertEqual(delays, [5, 10])
+        self.assertEqual(argus.stats["errors"], 2)
+        self.assertEqual(argus.stats["connected"], 0)  # connect() sets it, not the check
+
+    def test_wrong_account_is_fatal(self):
+        with self.assertRaises(RuntimeError):
+            self.run_wait([{"user_id": "@someone:example.org", "device_id": argus.DEVICE_ID}])
+
+    def test_probes(self):
+        now = 10_000.0
+        self.assertFalse(argus.alive(now))
+        argus.stats["alive"] = now - 10
+        self.assertTrue(argus.alive(now))  # alive while unconnected...
+        self.assertFalse(argus.ready(now))  # ...but not ready
+        argus.stats.update(connected=1, last_check=now - 10)
+        self.assertTrue(argus.ready(now))
+        self.assertFalse(argus.alive(now + 4 * argus.HEARTBEAT))
+
+    def test_main_exits_when_run_fails(self):
+        exits = []
+        saved = (argus.run, argus._exit, argus.serve_metrics, signal.getsignal(signal.SIGTERM))
+
+        async def boom():
+            raise RuntimeError("Unable to introspect the access token")
+
+        argus.run, argus._exit, argus.serve_metrics = boom, exits.append, lambda: None
+        try:
+            with self.assertLogs("argus", "ERROR"):
+                argus.main()
+        finally:
+            argus.run, argus._exit, argus.serve_metrics = saved[:3]
+            signal.signal(signal.SIGTERM, saved[3])
+        self.assertEqual(exits, [1])
 
 
 if __name__ == "__main__":

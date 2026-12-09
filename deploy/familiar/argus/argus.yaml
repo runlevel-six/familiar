@@ -88,6 +88,9 @@ spec:
             - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
           ports: [{name: metrics, containerPort: 9100}]
           readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 60, failureThreshold: 3}
+          # Alive means the event loop runs, not that Matrix is reachable:
+          # an unconnected ARGUS keeps retrying and ArgusStale reports it.
+          livenessProbe: {httpGet: {path: /livez, port: metrics}, periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 4}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
           volumeMounts:
