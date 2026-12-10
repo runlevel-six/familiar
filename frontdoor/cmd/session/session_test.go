@@ -210,6 +210,14 @@ func (g *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-docs"):
+		_, _ = io.WriteString(w, `[{"name":"item.md","path":"x","type":"file","size":10},{"name":"design","path":"x","type":"dir"}]`)
+	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-docs/design"):
+		_, _ = io.WriteString(w, `[{"name":"sun.md","path":"x","type":"file","size":20}]`)
+	case strings.HasSuffix(r.URL.Path, "/raw/items/2026-12-09-docs/design/sun.md"):
+		_, _ = io.WriteString(w, "# Sun\n\n<script>alert(1)</script>\n")
+	case strings.Contains(r.URL.Path, "/raw/"):
+		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-newer/item.md"):
 		_, _ = io.WriteString(w, `{"type":"file","name":"item.md"}`)
 	case strings.Contains(r.URL.Path, "/contents/items/") && strings.HasSuffix(r.URL.Path, "/item.md"):
@@ -899,4 +907,30 @@ func decodeClaims(tok string) string {
 	}
 	b, _ := base64.RawURLEncoding.DecodeString(parts[1])
 	return string(b)
+}
+
+func TestItemDocuments(t *testing.T) {
+	h := start(t)
+	md := &meta{ID: "s20261209-130000-docs", Project: "stormkeep-upkeep", Item: "2026-12-09-docs", Phase: "plan",
+		Created: time.Now(), Activity: time.Now(), ClientToken: "t"}
+	if err := h.m.st.create(md); err != nil {
+		t.Fatal(err)
+	}
+	b := body(h.req("GET", "/s/"+md.ID+"/docs", "jason", nil, nil))
+	if !strings.Contains(b, `href="/s/`+md.ID+`/docs/item.md"`) || !strings.Contains(b, `href="/s/`+md.ID+`/docs/design/sun.md"`) {
+		t.Fatalf("list:\n%s", b)
+	}
+	r := h.req("GET", "/s/"+md.ID+"/docs/design/sun.md", "jason", nil, nil)
+	b = body(r)
+	if r.StatusCode != 200 || !strings.Contains(b, `data-md="1"`) || strings.Contains(b, "<script>alert") || !strings.Contains(b, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Fatalf("doc: %d\n%s", r.StatusCode, b)
+	}
+	for _, bad := range []string{"../meta.json", ".git/config", "a/b/c.md", "design/..", "%2e%2e/x"} {
+		if r := h.req("GET", "/s/"+md.ID+"/docs/"+bad, "jason", nil, nil); r.StatusCode == 200 {
+			t.Errorf("%s: served", bad)
+		}
+	}
+	if r := h.req("GET", "/s/"+md.ID+"/docs/design/sun.md", "", nil, nil); r.StatusCode != 403 {
+		t.Errorf("without a user: %d", r.StatusCode)
+	}
 }

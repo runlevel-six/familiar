@@ -7,6 +7,10 @@
 #                download, and Open PR, the only way a draft leaves.
 #
 # Secrets, made out of band (never in git):
+#   - drafts-denylist (key denylist): the site's denylist, one term a line, the
+#     same file scripts/check-private.sh reads. Open PR refuses a version
+#     containing any of them (whole words, any case), and refuses everything
+#     while the Secret is missing.
 #   - design-token-key: the HMAC key for design tokens, shared with
 #     forge-broker, at least 32 bytes. Not the build-token key.
 #       head -c 48 /dev/urandom | base64 | tr -d '\n' \
@@ -58,6 +62,10 @@ spec:
             - {name: DESIGN_TOKEN_KEY_FILE, value: /secrets/design-token-key/key}
             - {name: ROUTES_FILE, value: /config/dispatcher/config.json}
             - {name: DATA_DIR, value: /data}
+            # The public-doc gate: Open PR refuses a version with a denylisted
+            # term. The Secret is the site's; if it's missing, the file can't
+            # be read and Open PR is refused (fails closed).
+            - {name: DENYLIST_FILE, value: /secrets/denylist/denylist}
           ports:
             - {name: mcp, containerPort: 8080}
             - {name: web, containerPort: 8081}
@@ -70,6 +78,7 @@ spec:
             - {name: github-pr-app, mountPath: /secrets/github-pr-app, readOnly: true}
             # The builder's repositories and their forks: Open PR uses the same.
             - {name: dispatcher-config, mountPath: /config/dispatcher, readOnly: true}
+            - {name: denylist, mountPath: /secrets/denylist, readOnly: true}
       volumes:
         - {name: data, persistentVolumeClaim: {claimName: drafts-data}}
         - name: design-token-key
@@ -78,6 +87,8 @@ spec:
           secret: {secretName: dispatcher-github, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
         - name: dispatcher-config
           configMap: {name: dispatcher-config}
+        - name: denylist
+          secret: {secretName: drafts-denylist, optional: true, defaultMode: 0440, items: [{key: denylist, path: denylist}]}
 ---
 apiVersion: v1
 kind: Service

@@ -129,6 +129,7 @@ func main() {
 	}
 	wb := &web{st: st, pub: pub, owner: owner, origin: origin, csrfKey: csrfKey,
 		repoRead: mcp.Env("REPO_READ_URL", "http://repo-read.familiar-tools.svc.cluster.local:8080"),
+		deny:     loadDenylist(os.Getenv("DENYLIST_FILE")),
 		http:     &http.Client{Timeout: 5 * time.Second}, log: log, metrics: m, now: time.Now, pageTmpl: pt, indexTmpl: it}
 
 	ms := &mcp.Server{

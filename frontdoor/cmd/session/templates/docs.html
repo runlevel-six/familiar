@@ -1,0 +1,14 @@
+{{template "head" "Documents"}}
+<body>
+<header><a class="brand" href="/">sanctum</a>
+<span class="title"><a href="/s/{{.S.ID}}"><b>{{.S.Project}}</b> · {{.S.Item}}</a> · documents</span></header>
+<main>
+<p class="hint">The item's documents as they are on main: what earlier gates accepted. A session's unmerged writes show in its gate.</p>
+{{if not .Files}}<p>Nothing on main for this item yet.</p>{{end}}
+<ul class="sessions">
+{{range .Files}}<li><a href="/s/{{$.S.ID}}/docs/{{.Path}}">{{.Path}}</a> <span class="hint">{{.Size}} bytes</span></li>
+{{end}}
+</ul>
+</main>
+</body>
+</html>

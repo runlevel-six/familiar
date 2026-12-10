@@ -234,5 +234,13 @@ for (const f of document.querySelectorAll("form")) {
   });
 }
 
+// A document page: render the Markdown source beside it (md.js).
+function docPage() {
+  const src = document.getElementById("doc-src");
+  const out = document.getElementById("doc-render");
+  if (src && out && src.dataset.md) out.appendChild(mdRender(src.textContent));
+}
+
 home();
 session();
+docPage();

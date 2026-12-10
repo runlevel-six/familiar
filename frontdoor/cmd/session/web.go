@@ -9,6 +9,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -72,6 +73,8 @@ func (wb *web) handler() http.Handler {
 	mux.HandleFunc("POST /s/{id}/answer", wb.answer)
 	mux.HandleFunc("POST /s/{id}/cancel", wb.cancel)
 	mux.HandleFunc("GET /s/{id}/gate", wb.gatePage)
+	mux.HandleFunc("GET /s/{id}/docs", wb.docs)
+	mux.HandleFunc("GET /s/{id}/docs/{path...}", wb.doc)
 	mux.HandleFunc("POST /s/{id}/merge", wb.merge)
 	mux.HandleFunc("POST /s/{id}/end", wb.end)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -569,4 +572,78 @@ func (wb *web) image(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = w.Write(b)
+}
+
+// docSegRe: one path segment of an item document (no dot-files, no "..").
+var docSegRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+type docFile struct {
+	Path string // relative to the item
+	Size int64
+}
+
+// docs lists the item's documents on main: its files and those one
+// directory down (design/, handoffs/, promoted/, research/, eval/).
+func (wb *web) docs(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	base := "items/" + md.Item
+	top, err := wb.g.list(r.Context(), md.Project, base)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	var files []docFile
+	for _, e := range top {
+		switch e.Type {
+		case "file":
+			files = append(files, docFile{e.Name, e.Size})
+		case "dir":
+			sub, err := wb.g.list(r.Context(), md.Project, base+"/"+e.Name)
+			if err != nil {
+				wb.fail(w, r, 502, err.Error())
+				return
+			}
+			for _, f := range sub {
+				if f.Type == "file" {
+					files = append(files, docFile{e.Name + "/" + f.Name, f.Size})
+				}
+			}
+		}
+	}
+	wb.render(w, "docs.html", map[string]any{"S": md, "Files": files})
+}
+
+// doc shows one document of the item, as on main. Markdown is rendered in
+// the browser by md.js (as text, never markup); anything else as text.
+func (wb *web) doc(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	p := r.PathValue("path")
+	parts := strings.Split(p, "/")
+	if len(parts) > 2 {
+		wb.fail(w, r, 404, "no such document")
+		return
+	}
+	for _, seg := range parts {
+		if !docSegRe.MatchString(seg) {
+			wb.fail(w, r, 404, "no such document")
+			return
+		}
+	}
+	b, err := wb.g.raw(r.Context(), md.Project, "items/"+md.Item+"/"+p)
+	var ge *giteaError
+	if errors.As(err, &ge) && ge.Status == http.StatusNotFound {
+		wb.fail(w, r, 404, "no such document on main")
+		return
+	}
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	wb.render(w, "doc.html", map[string]any{"S": md, "Path": p, "Text": string(b), "Markdown": strings.HasSuffix(p, ".md")})
 }

@@ -88,6 +88,32 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
+type entry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Type string `json:"type"` // file, dir
+	Size int64  `json:"size"`
+}
+
+// list returns a directory's entries on main (nil if it doesn't exist).
+func (g *gitea) list(ctx context.Context, project, dir string) ([]entry, error) {
+	data, err := g.do(ctx, http.MethodGet, g.repo(project)+"/contents/"+escapePath(dir)+"?ref=main", nil, "application/json")
+	var ge *giteaError
+	if errors.As(err, &ge) && ge.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []entry
+	return out, json.Unmarshal(data, &out)
+}
+
+// raw returns a file's bytes on main.
+func (g *gitea) raw(ctx context.Context, project, path string) ([]byte, error) {
+	return g.do(ctx, http.MethodGet, g.repo(project)+"/raw/"+escapePath(path)+"?ref=main", nil, "application/octet-stream")
+}
+
 // items lists the item directories on main (newest first by name).
 func (g *gitea) items(ctx context.Context, project string) ([]string, error) {
 	data, err := g.do(ctx, http.MethodGet, g.repo(project)+"/contents/items?ref=main", nil, "application/json")

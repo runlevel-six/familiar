@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -263,7 +265,7 @@ func TestWebOnlyForTheOwner(t *testing.T) {
 	if code != 200 || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("%d %v", code, h)
 	}
-	if !strings.Contains(body, "JETHRO read no private repositories") {
+	if !strings.Contains(body, "No private repositories were read through repo-read") {
 		t.Errorf("reads notice missing")
 	}
 }
@@ -439,5 +441,63 @@ func TestPageShowsPRStateAndDefaultBranch(t *testing.T) {
 	_, body, _ = get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
 	if !strings.Contains(body, "differs from") {
 		t.Errorf("merged, different: %s", body)
+	}
+}
+
+func TestDenylistMatching(t *testing.T) {
+	f := t.TempDir() + "/denylist"
+	_ = os.WriteFile(f, []byte("# site terms\nquux\nexample.org\n\nSecretHost\n"), 0o600)
+	d := loadDenylist(f)
+	if !d.configured || !d.ok || len(d.terms) != 3 {
+		t.Fatalf("%+v", d)
+	}
+	got := d.hits("A quuxify design.\nUses Quux for media.\nSee docs.example.org/x and secrethost_v2.\nmy-example.org-thing is fine?")
+	want := []denyHit{{"quux", 2}, {"example.org", 3}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("hits %v, want %v (whole words only, case-insensitive; secrethost_v2 is one word)", got, want)
+	}
+	if h := d.hits("Nothing here: quuxify, Quuxglass."); len(h) != 0 {
+		t.Fatalf("substring matched: %v", h)
+	}
+	if u := loadDenylist(t.TempDir() + "/missing"); !u.configured || u.ok {
+		t.Fatalf("unreadable list: %+v", u)
+	}
+	if n := loadDenylist(""); n.configured {
+		t.Fatal("no file is not configured")
+	}
+}
+
+// The public-doc gate: a denylisted term keeps a version from being
+// published, the page says which and where, and an unreadable list refuses
+// everything.
+func TestOpenPRRefusesDenylisted(t *testing.T) {
+	srv, wb, f := setupWeb(t)
+	wb.deny = denylist{configured: true, ok: true, terms: []string{"zorbhost"}}
+	d, _, _ := wb.st.Save("runlevel-six/stormkeep", "almanac", "# Almanac\n\nRuns on Zorbhost's Ceph.\n", "", true)
+	_, body, _ := get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
+	if !strings.Contains(body, "<code>zorbhost</code> on line 3") || strings.Contains(body, `id="pr-form"`) {
+		t.Fatalf("page: hit not shown or Open PR still offered")
+	}
+	form := url.Values{"v": {"1"}, "csrf": {csrfFor(wb, "owner", d, 1)}}
+	if code, msg, _ := post(t, srv, "/d/runlevel-six/stormkeep/almanac/pr", "owner", "https://drafts.example.org", form); code != 412 || !strings.Contains(msg, "denylisted") {
+		t.Fatalf("Open PR with a hit: %d %s", code, msg)
+	}
+	if len(f.brokerReq) != 0 {
+		t.Fatal("published despite a denylisted term")
+	}
+	// A clean version publishes.
+	d, _, _ = wb.st.Save("runlevel-six/stormkeep", "almanac", "# Almanac\n\nNo site details.\n", "", true)
+	_, body, _ = get(t, srv, "/d/runlevel-six/stormkeep/almanac", "owner")
+	if !strings.Contains(body, "Denylist: clear") {
+		t.Fatal("clear notice missing")
+	}
+	form = url.Values{"v": {"2"}, "csrf": {csrfFor(wb, "owner", d, 2)}}
+	if code, msg, _ := post(t, srv, "/d/runlevel-six/stormkeep/almanac/pr", "owner", "https://drafts.example.org", form); code != 303 {
+		t.Fatalf("clean version: %d %s", code, msg)
+	}
+	// Configured but unreadable: refused.
+	wb.deny = denylist{configured: true}
+	if code, _, _ := post(t, srv, "/d/runlevel-six/stormkeep/almanac/pr", "owner", "https://drafts.example.org", form); code != 412 {
+		t.Fatalf("unreadable list: %d", code)
 	}
 }
