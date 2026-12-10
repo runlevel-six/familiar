@@ -84,6 +84,12 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-agents
             familiar/role: designer
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    # Front-door design sessions (M6 milestone 2), beside JETHRO until it retires.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
+            familiar/profile: design
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-system

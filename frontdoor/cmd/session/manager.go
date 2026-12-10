@@ -21,7 +21,7 @@ import (
 // podRunner is what the manager needs from the cluster (pods in
 // production, a fake in tests).
 type podRunner interface {
-	ensure(ctx context.Context, id, clientToken string) (string, error)
+	ensure(ctx context.Context, id, profile, clientToken string) (string, error)
 	stop(ctx context.Context, id string) error
 	remove(ctx context.Context, id string) error
 	running(ctx context.Context) ([]string, error)
@@ -168,7 +168,7 @@ func (m *manager) attach(ctx context.Context, id string) error {
 		return err
 	}
 	m.note(id, "starting", "starting the session's pod")
-	ip, err := m.pods.ensure(ctx, id, md.ClientToken)
+	ip, err := m.pods.ensure(ctx, id, md.Phase, md.ClientToken)
 	if err != nil {
 		m.note(id, "error", "the pod didn't start: "+err.Error())
 		return err

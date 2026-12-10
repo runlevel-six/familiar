@@ -3,8 +3,8 @@
 # The session service may create pods, PVCs and Secrets in familiar-sessions
 # (61-session-service.yaml). This policy, applied by hand and out of the
 # service's reach, is what limits that to session pods: the pinned image and
-# arguments, Kata, the session-plan ServiceAccount without a token, approve
-# mode, model-gate's plan port and the broker, no host access, non-root with a
+# arguments, Kata, the profile's ServiceAccount without a token, approve
+# mode, the profile's model-gate port and the broker, no host access, non-root with a
 # read-only root, only the session's own volume and Secret and an emptyDir,
 # bounded memory. It mirrors frontdoor/cmd/session/pods.go; change both
 # together (an image bump changes SESSION_IMAGE and the image here).
@@ -28,15 +28,21 @@ spec:
       expression: "has(object.spec.containers[0].env) ? object.spec.containers[0].env : []"
     - name: sessionID
       expression: "has(object.metadata.labels) && 'familiar/session' in object.metadata.labels ? object.metadata.labels['familiar/session'] : ''"
+    # The profile and what follows from it: each has its own ServiceAccount,
+    # profile directory in the image and model-gate role port (D60).
+    - name: profile
+      expression: "has(object.metadata.labels) && 'familiar/profile' in object.metadata.labels ? object.metadata.labels['familiar/profile'] : ''"
+    - name: gate
+      expression: "'http://model-gate.familiar-system.svc.cluster.local:' + (variables.profile == 'design' ? '8087' : '8086')"
   validations:
-    - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && object.metadata.labels['familiar/profile'] == 'plan' && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
-      message: "labels and name must be a plan session's"
+    - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && variables.profile in ['plan', 'design'] && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
+      message: "labels and name must be a session's, of a known profile (plan, design)"
     - expression: "object.metadata.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of', 'familiar/profile', 'familiar/kind', 'familiar/session'])"
       message: "no other labels: a session pod never wears an agent's (familiar/role)"
     - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata'"
       message: "session pods run under Kata"
-    - expression: "object.spec.serviceAccountName == 'session-plan' && has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
-      message: "ServiceAccount session-plan, no token"
+    - expression: "object.spec.serviceAccountName == 'session-' + variables.profile && has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "the profile's ServiceAccount (session-<profile>), no token"
     - expression: "!(has(object.spec.hostNetwork) && object.spec.hostNetwork) && !(has(object.spec.hostPID) && object.spec.hostPID) && !(has(object.spec.hostIPC) && object.spec.hostIPC) && !has(object.spec.nodeName)"
       message: "no host namespaces, no chosen node"
     - expression: "size(object.spec.containers) == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)"
@@ -47,10 +53,10 @@ spec:
       message: "environment values only, from nothing else"
     - expression: >-
         variables.env.exists(e, e.name == 'GOOSE_MODE' && e.value == 'approve') && variables.env.all(e, e.name != 'GOOSE_MODE' || e.value == 'approve') &&
-        variables.env.exists(e, e.name == 'PROFILE_DIR' && e.value == '/profiles/plan') && variables.env.all(e, e.name != 'PROFILE_DIR' || e.value == '/profiles/plan') &&
-        variables.env.exists(e, e.name == 'ANTHROPIC_HOST' && e.value == 'http://model-gate.familiar-system.svc.cluster.local:8086') && variables.env.all(e, e.name != 'ANTHROPIC_HOST' || e.value == 'http://model-gate.familiar-system.svc.cluster.local:8086') &&
+        variables.env.exists(e, e.name == 'PROFILE_DIR' && e.value == '/profiles/' + variables.profile) && variables.env.all(e, e.name != 'PROFILE_DIR' || e.value == '/profiles/' + variables.profile) &&
+        variables.env.exists(e, e.name == 'ANTHROPIC_HOST' && e.value == variables.gate) && variables.env.all(e, e.name != 'ANTHROPIC_HOST' || e.value == variables.gate) &&
         variables.env.exists(e, e.name == 'BROKER_URL' && e.value == 'http://work-repo.familiar-tools.svc.cluster.local:8080/mcp') && variables.env.all(e, e.name != 'BROKER_URL' || e.value == 'http://work-repo.familiar-tools.svc.cluster.local:8080/mcp')
-      message: "approve mode, the plan profile, model-gate's plan port and the work-repo broker"
+      message: "approve mode, the profile's directory, its model-gate port and the work-repo broker"
     - expression: >-
         has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
         has(variables.c.securityContext) && has(variables.c.securityContext.allowPrivilegeEscalation) && !variables.c.securityContext.allowPrivilegeEscalation &&

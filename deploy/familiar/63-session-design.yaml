@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- design sessions: the front door's design profile (§9.6, M6 milestone 2) ----------
+# The standing pieces only, as 60-session-plan.yaml for plan: the pods are
+# made per session by the session service in familiar-sessions, labelled
+# familiar/profile: design, and fixed in shape by 62-sessions-admission.yaml.
+#
+# What a design session may reach: model-gate's design port, the work-repo
+# broker (its item, and the site profile), repo-read (the owner's code) and
+# drafts' MCP port (save_draft; the owner publishes from drafts' page), and DNS
+# for those four names. No internet. Who may reach it: the session service.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: session-design, namespace: familiar-sessions}
+automountServiceAccountToken: false
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-design-egress, namespace: familiar-sessions}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: design}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: model-gate.familiar-system.svc.cluster.local
+              - matchName: work-repo.familiar-tools.svc.cluster.local
+              - matchName: repo-read.familiar-tools.svc.cluster.local
+              - matchName: drafts.familiar-system.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8087", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: work-repo
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: repo-read
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: drafts
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-design-ingress, namespace: familiar-sessions}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: design}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: session
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

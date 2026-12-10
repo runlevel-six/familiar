@@ -70,6 +70,24 @@ func (g *gitea) repo(project string) string {
 	return "/repos/" + url.PathEscape(g.org) + "/" + url.PathEscape(project)
 }
 
+// hasFile reports whether path exists on main.
+func (g *gitea) hasFile(ctx context.Context, project, path string) (bool, error) {
+	_, err := g.do(ctx, http.MethodGet, g.repo(project)+"/contents/"+escapePath(path)+"?ref=main", nil, "application/json")
+	var ge *giteaError
+	if errors.As(err, &ge) && ge.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func escapePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
 // items lists the item directories on main (newest first by name).
 func (g *gitea) items(ctx context.Context, project string) ([]string, error) {
 	data, err := g.do(ctx, http.MethodGet, g.repo(project)+"/contents/items?ref=main", nil, "application/json")

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # drafts (D49, §9.4a): design documents the designer saves and the owner
 # publishes. Code in tools/cmd/drafts. Two sides on two ports, never mixed:
-#   - mcp :8080  JETHRO only (familiar/role: designer): save, list, read.
+#   - mcp :8080  design sessions (familiar/profile: design in familiar-sessions)
+#                and JETHRO until it retires: save, list, read.
 #   - web :8081  the ingress controller only, behind Authelia: review, copy,
 #                download, and Open PR, the only way a draft leaves.
 #
@@ -120,6 +121,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-agents
             familiar/role: designer
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    # Front-door design sessions (M6 milestone 2), beside JETHRO until it retires.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
+            familiar/profile: design
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:

@@ -17,7 +17,7 @@ type podConfig struct {
 	namespace    string // familiar-sessions
 	image        string // familiar-session@sha256:…
 	brokerURL    string
-	modelGateURL string // model-gate's plan port
+	modelGate    string // model-gate's address without a port; each profile has its own (profilePorts)
 	storageClass string
 	storage      string // per-session volume, e.g. 1Gi
 }
@@ -26,28 +26,32 @@ func podName(id string) string    { return "session-" + id }
 func pvcName(id string) string    { return "session-" + id }
 func secretName(id string) string { return "session-" + id }
 
-func sessionLabels(id string) map[string]string {
+// profilePorts: the profiles a session may have, each with its own
+// model-gate role and port (D60). The admission policy pins the same pairs.
+var profilePorts = map[string]string{"plan": "8086", "design": "8087"}
+
+func sessionLabels(id, profile string) map[string]string {
 	return map[string]string{"app.kubernetes.io/name": "session", "app.kubernetes.io/part-of": "familiar",
-		"familiar/profile": "plan", "familiar/kind": "session", "familiar/session": id}
+		"familiar/profile": profile, "familiar/kind": "session", "familiar/session": id}
 }
 
-func (c podConfig) secret(id, clientToken string) map[string]any {
+func (c podConfig) secret(id, profile, clientToken string) map[string]any {
 	return map[string]any{"apiVersion": "v1", "kind": "Secret",
-		"metadata": map[string]any{"name": secretName(id), "labels": sessionLabels(id)},
+		"metadata": map[string]any{"name": secretName(id), "labels": sessionLabels(id, profile)},
 		"type":     "Opaque",
 		"data":     map[string]string{"token": base64.StdEncoding.EncodeToString([]byte(clientToken))}}
 }
 
-func (c podConfig) pvc(id string) map[string]any {
+func (c podConfig) pvc(id, profile string) map[string]any {
 	return map[string]any{"apiVersion": "v1", "kind": "PersistentVolumeClaim",
-		"metadata": map[string]any{"name": pvcName(id), "labels": sessionLabels(id)},
+		"metadata": map[string]any{"name": pvcName(id), "labels": sessionLabels(id, profile)},
 		"spec": map[string]any{"accessModes": []string{"ReadWriteOnce"}, "storageClassName": c.storageClass,
 			"resources": map[string]any{"requests": map[string]string{"storage": c.storage}}}}
 }
 
-func (c podConfig) pod(id string) map[string]any {
+func (c podConfig) pod(id, profile string) map[string]any {
 	env := []map[string]string{
-		{"name": "PROFILE_DIR", "value": "/profiles/plan"},
+		{"name": "PROFILE_DIR", "value": "/profiles/" + profile},
 		{"name": "DATA_DIR", "value": "/data"},
 		{"name": "CLIENT_TOKEN_FILE", "value": "/secrets/client/token"},
 		{"name": "BROKER_URL", "value": c.brokerURL},
@@ -56,7 +60,7 @@ func (c podConfig) pod(id string) map[string]any {
 		{"name": "GOOSE_PATH_ROOT", "value": "/data/goose"},
 		{"name": "GOOSE_PROVIDER", "value": "anthropic"},
 		{"name": "GOOSE_MODEL", "value": "claude-sonnet-5-5"},
-		{"name": "ANTHROPIC_HOST", "value": c.modelGateURL},
+		{"name": "ANTHROPIC_HOST", "value": c.modelGate + ":" + profilePorts[profile]},
 		{"name": "ANTHROPIC_API_KEY", "value": "placeholder"}, // model-gate adds the real key
 		{"name": "GOOSE_MODE", "value": "approve"},
 		{"name": "GOOSE_MAX_TURNS", "value": "30"},
@@ -67,11 +71,11 @@ func (c podConfig) pod(id string) map[string]any {
 		{"name": "RUST_LOG", "value": "info"},
 	}
 	return map[string]any{"apiVersion": "v1", "kind": "Pod",
-		"metadata": map[string]any{"name": podName(id), "labels": sessionLabels(id),
+		"metadata": map[string]any{"name": podName(id), "labels": sessionLabels(id, profile),
 			"annotations": map[string]string{
 				"io.katacontainers.config.hypervisor.kernel_params": "systemd.mask=chrony.service systemd.mask=systemd-timesyncd.service"}},
 		"spec": map[string]any{
-			"serviceAccountName":           "session-plan",
+			"serviceAccountName":           "session-" + profile,
 			"automountServiceAccountToken": false,
 			"enableServiceLinks":           false,
 			"priorityClassName":            "familiar-low",
@@ -120,12 +124,15 @@ type pods struct {
 // It looks before it creates: quota admission counts a create before the
 // API server finds the object exists, so "create, ignore AlreadyExists"
 // would fill the namespace's quota on every reattach (seen 2026-12-09).
-func (p *pods) ensure(ctx context.Context, id, clientToken string) (string, error) {
+func (p *pods) ensure(ctx context.Context, id, profile, clientToken string) (string, error) {
+	if _, ok := profilePorts[profile]; !ok {
+		return "", fmt.Errorf("unknown profile %q", profile)
+	}
 	ns := p.cfg.namespace
 	for _, step := range []struct {
 		res string
 		obj map[string]any
-	}{{"secrets", p.cfg.secret(id, clientToken)}, {"persistentvolumeclaims", p.cfg.pvc(id)}} {
+	}{{"secrets", p.cfg.secret(id, profile, clientToken)}, {"persistentvolumeclaims", p.cfg.pvc(id, profile)}} {
 		ok, err := p.k.exists(ctx, ns, step.res, "session-"+id)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", step.res, err)
@@ -150,7 +157,7 @@ func (p *pods) ensure(ctx context.Context, id, clientToken string) (string, erro
 		return "", fmt.Errorf("pod: %w", err)
 	}
 	if pod == nil {
-		if err := p.k.create(ctx, ns, "pods", p.cfg.pod(id)); err != nil && !isConflict(err) {
+		if err := p.k.create(ctx, ns, "pods", p.cfg.pod(id, profile)); err != nil && !isConflict(err) {
 			return "", fmt.Errorf("pod: %w", err)
 		}
 	}

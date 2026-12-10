@@ -20,7 +20,8 @@
 <input name="slug" placeholder="e.g. gateway-api" pattern="[a-z0-9][a-z0-9-]*" autocapitalize="none" autocomplete="off"></label>
 <fieldset><legend>Phase</legend>
 <label class="inline"><input type="radio" name="phase" value="plan" required> plan</label>
-<span class="hint">The only phase so far. A session's phase never changes.</span>
+<label class="inline"><input type="radio" name="phase" value="design" required> design <span class="hint">(an existing item with a merged item.md; reads your code and the site profile)</span></label>
+<span class="hint">A session's phase never changes: the next phase is a new session that reads the handoffs.</span>
 </fieldset>
 <label>First message <span class="hint">(optional)</span>
 <textarea name="message" rows="3"></textarea></label>
