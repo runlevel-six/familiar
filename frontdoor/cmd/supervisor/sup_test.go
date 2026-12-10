@@ -148,7 +148,7 @@ func fakeBroker(t *testing.T, up *bool) *httptest.Server {
 			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read_file"},{"name":"write_file"},{"name":"write_handoff"},{"name":"open_gate"}]}}`)
+		mcpAnswer(w, r, true, `[{"name":"read_file"},{"name":"write_file"},{"name":"write_handoff"},{"name":"open_gate"}]`)
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -662,8 +662,9 @@ func isTimeout(err error) bool {
 // server is probed, every one is given to the engine, and only the broker
 // gets the work token.
 func TestProfileServers(t *testing.T) {
-	var repoUp atomic.Bool
+	var repoUp, hints atomic.Bool
 	repoUp.Store(true)
+	hints.Store(true)
 	var sawAuth atomic.Value
 	sawAuth.Store("")
 	repo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -672,7 +673,7 @@ func TestProfileServers(t *testing.T) {
 			http.Error(w, "down", 503)
 			return
 		}
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read_file"},{"name":"search"}]}}`)
+		mcpAnswer(w, r, hints.Load(), `[{"name":"read_file"},{"name":"search"}]`)
 	}))
 	defer repo.Close()
 	h := start(t, func(c *config) {
@@ -698,6 +699,13 @@ func TestProfileServers(t *testing.T) {
 		p.MCPServers[1].Name != "repo" || len(p.MCPServers[1].Headers) != 0 {
 		t.Fatalf("servers given to the engine: %+v", p.MCPServers)
 	}
+	// One of them without the caching hints Goose's client requires (the
+	// stale repo-read of 2026-12-10): no session, and the reason says why.
+	hints.Store(false)
+	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "caching hints") {
+		t.Fatalf("session/new with a server Goose would drop: %+v", res)
+	}
+	hints.Store(true)
 	// One of them down: no session.
 	repoUp.Store(false)
 	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "without repo") {
@@ -727,5 +735,32 @@ func TestLoadServers(t *testing.T) {
 		if _, err := loadServers(write(bad), "http://b"); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// mcpAnswer answers the probe's 2026-07-28 handshake the way our MCP library
+// does: server/discover (with the caching hints, unless hints is false) and
+// tools/list; it insists on the protocol's headers, as the library does.
+func mcpAnswer(w http.ResponseWriter, r *http.Request, hints bool, tools string) {
+	var req struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if r.Header.Get("MCP-Protocol-Version") != "2026-07-28" || r.Header.Get("Mcp-Method") != req.Method {
+		http.Error(w, "missing protocol headers", http.StatusBadRequest)
+		return
+	}
+	switch req.Method {
+	case "server/discover":
+		res := `{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}`
+		if hints {
+			res += `,"ttlMs":300000,"cacheScope":"private"`
+		}
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":`+res+`}}`)
+	case "tools/list":
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"tools":`+tools+`}}`)
+	default:
+		http.Error(w, "unexpected "+req.Method, http.StatusTeapot)
 	}
 }
