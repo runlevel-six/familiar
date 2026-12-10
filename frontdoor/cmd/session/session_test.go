@@ -560,8 +560,11 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 		storageClass: "ceph-block", storage: "1Gi"}
 	pod := cfg.pod("s20261209-120000-abcd", "plan")
 	// Every profile has a model, and it's one its model-gate role allows.
-	gate, _ := os.ReadFile("../../../deploy/familiar/10-model-gate.yaml")
+	gate, gateErr := os.ReadFile("../../../deploy/familiar/10-model-gate.yaml")
 	for prof, model := range profileModels {
+		if gateErr != nil { // deploy/ isn't in the image build's context
+			break
+		}
 		if _, ok := profilePorts[prof]; !ok {
 			t.Errorf("%s has a model but no port", prof)
 		}
