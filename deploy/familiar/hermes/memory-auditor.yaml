@@ -120,7 +120,7 @@ spec:
           annotations:
             summary: "GIDEON's {{ $labels.area }} state changed (cron jobs, config drift or an unexpected file)"
             description: "Review: kubectl -n familiar-agents exec deploy/memory-auditor -- git -C /audit/repo log -p -3"
-        # GIDEON's auditor only (job): JETHRO's has its own alerts (jethro/).
+        # GIDEON's auditor (job). JETHRO's had its own until it retired (D71).
         # Memory changes are expected; reviewed weekly (Phase 1 exit criteria).
         - alert: GideonMemoryChanged
           expr: increase(memory_auditor_changes_total{job="memory-auditor",area="memories"}[15m]) > 0

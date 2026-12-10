@@ -71,7 +71,7 @@ kind: Service
 metadata: {name: repo-read, namespace: familiar-tools, labels: {app.kubernetes.io/name: repo-read}}
 spec: {selector: {app.kubernetes.io/name: repo-read}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
 ---
-# Who may call it: the designer only (familiar/role: designer, D48), drafts
+# Who may call it: design sessions (familiar/profile: design, D71), drafts
 # for /private-reads (D49), and Prometheus for /metrics.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -79,12 +79,8 @@ metadata: {name: repo-read-ingress, namespace: familiar-tools}
 spec:
   endpointSelector: {matchLabels: {app.kubernetes.io/name: repo-read}}
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-agents
-            familiar/role: designer
-      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
-    # Front-door design sessions (M6 milestone 2), beside JETHRO until it retires.
+    # Front-door design sessions (M6 milestone 2; JETHRO, the designer before
+    # them, retired 2026-12-10, D71).
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-sessions

@@ -3,7 +3,7 @@
 // drafts holds the designer's design documents until the owner publishes
 // them (D49, DESIGN §9.4a). Two sides, on two ports, that never mix:
 //
-//   - MCP (LISTEN_MCP): JETHRO saves, lists and reads drafts. Only the
+//   - MCP (LISTEN_MCP): design sessions save, list and read drafts. Only the
 //     designer's pod may connect. Nothing on this side can reach a forge.
 //   - Web (LISTEN_WEB): the owner, through the ingress and Authelia, reviews
 //     each draft (rendered, source, diff), copies or downloads it, and may

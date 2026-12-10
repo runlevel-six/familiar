@@ -165,7 +165,7 @@ func (b *broker) commitDesign(r *http.Request, c designtoken.Claims, content []b
 		return designResult{}, err
 	}
 	slug := designtoken.Slug(c.Path)
-	msg := fmt.Sprintf("docs: design %s\n\nDrafted by JETHRO (familiar's designer) and released by the owner\nfrom drafts %s.", slug, c.Draft)
+	msg := fmt.Sprintf("docs: design %s\n\nDrafted in familiar (a design session) and released by the owner\nfrom drafts %s.", slug, c.Draft)
 	if err := api(http.MethodPost, "/repos/"+c.Fork+"/git/commits", map[string]any{
 		"message": msg, "tree": tree.SHA, "parents": []string{base}}, &commit); err != nil {
 		return designResult{}, err

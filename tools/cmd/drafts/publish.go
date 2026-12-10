@@ -160,7 +160,7 @@ func (p *publisher) publish(ctx context.Context, d *Draft, v Version, content []
 		Number  int    `json:"number"`
 		HTMLURL string `json:"html_url"`
 	}
-	text := fmt.Sprintf("Design document `%s`, drafted with JETHRO (familiar's designer) and released by %s from the drafts page (version %d).\n\n"+
+	text := fmt.Sprintf("Design document `%s`, drafted in familiar (a design session) and released by %s from the drafts page (version %d).\n\n"+
 		"Review it here, and add `ci-approved` before merging so CI (including the spell checker and other linters) checks the document: "+
 		"the builder may not edit a design document, so one that fails the repository's checks stops its build. "+
 		"Once it's merged, open an issue with the line\n\n    Design: %s\n\nand add `build-approved` for the builder to implement it.",

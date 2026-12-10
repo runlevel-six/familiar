@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # drafts (D49, §9.4a): design documents the designer saves and the owner
 # publishes. Code in tools/cmd/drafts. Two sides on two ports, never mixed:
-#   - mcp :8080  design sessions (familiar/profile: design in familiar-sessions)
-#                and JETHRO until it retires: save, list, read.
+#   - mcp :8080  design sessions (familiar/profile: design in familiar-sessions):
+#                save, list, read.
 #   - web :8081  the ingress controller only, behind Authelia: review, copy,
 #                download, and Open PR, the only way a draft leaves.
 #
@@ -128,12 +128,7 @@ metadata: {name: drafts-ingress, namespace: familiar-system}
 spec:
   endpointSelector: {matchLabels: {app.kubernetes.io/name: drafts}}
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-agents
-            familiar/role: designer
-      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
-    # Front-door design sessions (M6 milestone 2), beside JETHRO until it retires.
+    # Front-door design sessions (M6 milestone 2; JETHRO retired 2026-12-10, D71).
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-sessions
@@ -203,7 +198,7 @@ spec:
           for: 15m
           labels: {severity: warning}
           annotations:
-            summary: "drafts isn't being scraped: JETHRO can't save drafts and the drafts page is down"
+            summary: "drafts isn't being scraped: design sessions can't save drafts and the drafts page is down"
         - alert: DraftsOpenPRFailed
           expr: increase(drafts_prs_total{outcome="failed"}[30m]) > 0
           labels: {severity: info}
