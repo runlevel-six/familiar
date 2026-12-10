@@ -69,8 +69,8 @@ kind: Service
 metadata: {name: work-repo, namespace: familiar-tools}
 spec: {selector: {app.kubernetes.io/name: work-repo}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
 ---
-# In: plan session pods only (milestone 1 has no other profile). A session
-# pod's own egress CNP (step 4) must allow this too.
+# In: plan and design session pods. A session pod's own egress CNP must
+# allow this too.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: work-repo-ingress, namespace: familiar-tools}
@@ -80,7 +80,8 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-sessions
-            familiar/profile: plan
+          matchExpressions:
+            - {key: familiar/profile, operator: In, values: [plan, design]}
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
 ---
 # Out: DNS for Gitea's name, and Gitea. Gitea's CNP must admit this pod.

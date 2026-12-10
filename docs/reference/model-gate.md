@@ -218,3 +218,15 @@ agent) on port 8086. Only pods labelled `familiar/profile: plan` in
   "Authentication required").
 - **Budget:** $2 an hour and $6 a day.
 - **Key:** `plan` in `model-gate-keys`. Add it before applying the role.
+
+## The design role
+
+Front-door design sessions (M6 milestone 2) on port 8087. Only pods labelled
+`familiar/profile: design` in `familiar-sessions` may reach it.
+
+- **Models:** Opus 5.5, and Haiku 5.5 for side tasks.
+- **`max_tokens`:** 64,000, with clamping, as the designer role (long design docs).
+- **Betas:** the watch officer's two, plus `thinking-binding-controls-2026-08-01` for Goose.
+- **Budget:** $5 an hour and $15 a day.
+- **Key:** the `designer` key in `model-gate-keys`, shared with JETHRO's role until
+  JETHRO retires (milestone 2's last step), when the `designer` role goes.

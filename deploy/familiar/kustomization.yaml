@@ -21,6 +21,7 @@ resources:
   - 60-session-plan.yaml
   - 61-session-service.yaml
   - 62-sessions-admission.yaml
+  - 63-session-design.yaml
   - log-keeper
   - hermes
   - argus

@@ -19,7 +19,8 @@ under the restricted Pod Security Standard.
 | `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
 | `60-session-plan.yaml` | The standing pieces of front-door plan sessions (§9.6) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `plan` port and work-repo only; in from the session service on the ACP port). The pods are made per session |
 | `61-session-service.yaml` | The session service and sanctum, its web client, in `familiar-system`: ServiceAccount with a Role in `familiar-sessions` (pods, PVCs and Secrets only), data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), and its policies (in from the ingress controller; out to the API server, session pods' ACP port and Gitea) |
-| `62-sessions-admission.yaml` | Two ValidatingAdmissionPolicies, bound to `familiar-sessions`: what a session pod may be (pinned image and arguments, Kata, `session-plan` without a token, approve mode, model-gate's plan port and the broker, no host access, non-root, only its own volume and Secret) and what its volume may be (Ceph, new and empty; the size, at most 1Gi, is a LimitRange). They mirror `frontdoor/cmd/session/pods.go` |
+| `62-sessions-admission.yaml` | Two ValidatingAdmissionPolicies, bound to `familiar-sessions`: what a session pod may be (pinned image and arguments, Kata, a known profile (plan, design) with its own ServiceAccount, profile directory and model-gate port, approve mode, the broker, no host access, non-root, only its own volume and Secret) and what its volume may be (Ceph, new and empty; the size, at most 1Gi, is a LimitRange). They mirror `frontdoor/cmd/session/pods.go` |
+| `63-session-design.yaml` | The standing pieces of design sessions (M6 milestone 2) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `design` port, work-repo, repo-read and drafts' MCP port only; in from the session service) |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
 | `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan sessions only, out to Gitea only) |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
@@ -114,6 +115,8 @@ Everything not listed is denied.
 | repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
 | plan sessions (`familiar/profile: plan`) | work-repo | 8080 |
 | plan sessions | model-gate | 8086 |
+| design sessions (`familiar/profile: design`) | model-gate, work-repo, repo-read, drafts' MCP port | 8087, 8080, 8080, 8080 |
+| design sessions | kube-dns, for those four names only | 53 |
 | plan sessions | kube-dns, for model-gate and work-repo only | 53 |
 | the session service | plan sessions' ACP port (health, 8091, is the kubelet's) | 8090 |
 | the session service | the Kubernetes API (its Role: `familiar-sessions` only), Gitea, and kube-dns for Gitea's name | 6443, 3000, 53 |

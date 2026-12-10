@@ -242,9 +242,22 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 	case !itemRe.MatchString(item):
 		wb.fail(w, r, 400, "bad item")
 		return
-	case phase != "plan": // the only profile in milestone 1; still chosen explicitly (D58)
+	case profilePorts[phase] == "": // chosen explicitly, never defaulted (D58)
 		wb.fail(w, r, 400, "pick a phase")
 		return
+	}
+	// Each phase needs its inputs first (D58): design starts from an item
+	// that has an item.md on main, so a new item starts with plan.
+	if phase == "design" {
+		ok, err := wb.g.hasFile(r.Context(), project, "items/"+item+"/item.md")
+		switch {
+		case err != nil:
+			wb.fail(w, r, 502, err.Error())
+			return
+		case !ok:
+			wb.fail(w, r, 400, "design needs the item's item.md on main: start with a plan session and merge its gate")
+			return
+		}
 	}
 	now := time.Now()
 	md := &meta{ID: newID(now), Project: project, Item: item, Phase: phase, Created: now, Activity: now, ClientToken: newSecret()}

@@ -151,17 +151,22 @@ func sessionOf(params json.RawMessage) string {
 }
 
 type fakePods struct {
-	mu      sync.Mutex
-	addr    string
-	up      map[string]bool
-	started []string
-	stopped []string
-	removed []string
+	profiles map[string]string // session -> the profile its pod was made for
+	mu       sync.Mutex
+	addr     string
+	up       map[string]bool
+	started  []string
+	stopped  []string
+	removed  []string
 }
 
-func (p *fakePods) ensure(_ context.Context, id, tok string) (string, error) {
+func (p *fakePods) ensure(_ context.Context, id, profile, tok string) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.profiles == nil {
+		p.profiles = map[string]string{}
+	}
+	p.profiles[id] = profile
 	if tok == "" {
 		return "", fmt.Errorf("no client token")
 	}
@@ -205,6 +210,10 @@ func (g *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-newer/item.md"):
+		_, _ = io.WriteString(w, `{"type":"file","name":"item.md"}`)
+	case strings.Contains(r.URL.Path, "/contents/items/") && strings.HasSuffix(r.URL.Path, "/item.md"):
+		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/contents/items"):
 		_, _ = io.WriteString(w, `[{"name":"2026-12-01-older","type":"dir"},{"name":"2026-12-09-newer","type":"dir"},{"name":"README.md","type":"file"}]`)
 	case strings.HasSuffix(r.URL.Path, "/pulls") && r.Method == http.MethodGet:
@@ -369,11 +378,13 @@ func TestAccess(t *testing.T) {
 	}
 	// Bad inputs.
 	for name, f := range map[string]url.Values{
-		"unknown project": {"project": {"platform"}, "item": {"new"}, "slug": {"x"}, "phase": {"plan"}},
-		"no phase":        {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}},
-		"other phase":     {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}, "phase": {"deploy"}},
-		"bad slug":        {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"../x"}, "phase": {"plan"}},
-		"bad item":        {"project": {"stormkeep-upkeep"}, "item": {"../../etc"}, "phase": {"plan"}},
+		"unknown project":   {"project": {"platform"}, "item": {"new"}, "slug": {"x"}, "phase": {"plan"}},
+		"no phase":          {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}},
+		"other phase":       {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}, "phase": {"deploy"}},
+		"design new item":   {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"x"}, "phase": {"design"}},
+		"design no item.md": {"project": {"stormkeep-upkeep"}, "item": {"2026-12-01-older"}, "phase": {"design"}},
+		"bad slug":          {"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"../x"}, "phase": {"plan"}},
+		"bad item":          {"project": {"stormkeep-upkeep"}, "item": {"../../etc"}, "phase": {"plan"}},
 	} {
 		if r := h.post("/start", f); r.StatusCode != 400 {
 			t.Errorf("%s: %d", name, r.StatusCode)
@@ -545,9 +556,9 @@ func TestGateAndMerge(t *testing.T) {
 // that policy pins are checked here against the pod and the policy file.
 func TestPodMatchesAdmissionPolicy(t *testing.T) {
 	cfg := podConfig{namespace: "familiar-sessions", image: "ghcr.io/runlevel-six/familiar-session@sha256:abc",
-		brokerURL: "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp", modelGateURL: "http://model-gate.familiar-system.svc.cluster.local:8086",
+		brokerURL: "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp", modelGate: "http://model-gate.familiar-system.svc.cluster.local",
 		storageClass: "ceph-block", storage: "1Gi"}
-	pod := cfg.pod("s20261209-120000-abcd")
+	pod := cfg.pod("s20261209-120000-abcd", "plan")
 	b, _ := json.Marshal(pod)
 	var p struct {
 		Metadata struct {
@@ -577,7 +588,8 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 		t.Skip("deploy/familiar not present")
 	}
 	pol := string(policy)
-	for _, want := range []string{env["ANTHROPIC_HOST"], env["BROKER_URL"], env["PROFILE_DIR"], "'approve'", "'kata'", "'session-plan'",
+	for _, want := range []string{"'http://model-gate.familiar-system.svc.cluster.local:'", "'8086'", "'8087'", env["BROKER_URL"],
+		"'/profiles/' + variables.profile", "['plan', 'design']", "'session-' + variables.profile", "'approve'", "'kata'",
 		"['--', '/usr/local/bin/goose', 'acp']", "'ceph-block'"} {
 		if !strings.Contains(pol, want) {
 			t.Errorf("policy doesn't pin %q", want)
@@ -813,17 +825,58 @@ func TestEnsureLooksBeforeCreating(t *testing.T) {
 	defer api.Close()
 	p := &pods{k: &kube{base: api.URL, http: api.Client()}, cfg: podConfig{namespace: "familiar-sessions", image: "img@sha256:x", storage: "1Gi", storageClass: "ceph-block"}}
 	ctx := context.Background()
-	if ip, err := p.ensure(ctx, "s20261209-120000-abcd", "tok"); err != nil || ip != "10.0.0.9" {
+	if ip, err := p.ensure(ctx, "s20261209-120000-abcd", "plan", "tok"); err != nil || ip != "10.0.0.9" {
 		t.Fatalf("first ensure: %q %v", ip, err)
 	}
 	if len(posts) != 3 {
 		t.Fatalf("a new session should create 3 objects: %v", posts)
 	}
 	posts = nil
-	if _, err := p.ensure(ctx, "s20261209-120000-abcd", "tok"); err != nil {
+	if _, err := p.ensure(ctx, "s20261209-120000-abcd", "plan", "tok"); err != nil {
 		t.Fatal(err)
 	}
 	if len(posts) != 0 {
 		t.Fatalf("reattaching created %v", posts)
 	}
+}
+
+// A design session: only on an item whose item.md is on main (D58); its pod
+// is made for the design profile (its ServiceAccount, profile directory and
+// model-gate port).
+func TestDesignSession(t *testing.T) {
+	h := start(t)
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"design"}, "token": {"t-design"}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("start: %d %s", r.StatusCode, body(r))
+	}
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the design session to start", func() bool { return h.m.state(id).Running })
+	h.pod.mu.Lock()
+	profile := h.pod.profiles[id]
+	h.pod.mu.Unlock()
+	if profile != "design" {
+		t.Fatalf("pod made for %q", profile)
+	}
+	h.sup.mu.Lock()
+	tok := h.sup.hellos[len(h.sup.hellos)-1]["workToken"]
+	h.sup.mu.Unlock()
+	if !strings.Contains(decodeClaims(tok), `"profile":"design"`) {
+		t.Fatalf("work token: %s", decodeClaims(tok))
+	}
+	cfg := podConfig{modelGate: "http://model-gate.familiar-system.svc.cluster.local", image: "i@sha256:x"}
+	b, _ := json.Marshal(cfg.pod(id, "design"))
+	for _, want := range []string{`"serviceAccountName":"session-design"`, `"value":"/profiles/design"`, `"value":"http://model-gate.familiar-system.svc.cluster.local:8087"`, `"familiar/profile":"design"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("design pod lacks %s", want)
+		}
+	}
+}
+
+func decodeClaims(tok string) string {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	b, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	return string(b)
 }
