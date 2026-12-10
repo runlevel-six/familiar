@@ -48,7 +48,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: drafts
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:332f52e4c4ffe3813bbbe7283f77d0ae185c5876155e93bfc7dc9d6e3034b119 # 0.34.0-7f32dad
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:62de57c0aa3c9d29b24c36298def591ef7c154b381d58b712f6124fee81830bb # 0.24.0-af4096f
           command: ["/drafts"]
           env:
             - {name: PUBLIC_URL, value: "https://drafts.example.org"} # site overlay
