@@ -559,6 +559,23 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 		brokerURL: "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp", modelGate: "http://model-gate.familiar-system.svc.cluster.local",
 		storageClass: "ceph-block", storage: "1Gi"}
 	pod := cfg.pod("s20261209-120000-abcd", "plan")
+	// Every profile has a model, and it's one its model-gate role allows.
+	gate, _ := os.ReadFile("../../../deploy/familiar/10-model-gate.yaml")
+	for prof, model := range profileModels {
+		if _, ok := profilePorts[prof]; !ok {
+			t.Errorf("%s has a model but no port", prof)
+		}
+		i := strings.Index(string(gate), `"name": "`+prof+`"`)
+		j := strings.Index(string(gate)[max(i, 0):], `"models":`)
+		if i < 0 || j < 0 || !strings.Contains(string(gate)[i+j:i+j+120], `"`+model+`"`) {
+			t.Errorf("model-gate's %s role doesn't list %s", prof, model)
+		}
+	}
+	for prof := range profilePorts {
+		if profileModels[prof] == "" {
+			t.Errorf("%s has no model", prof)
+		}
+	}
 	b, _ := json.Marshal(pod)
 	var p struct {
 		Metadata struct {
@@ -865,7 +882,7 @@ func TestDesignSession(t *testing.T) {
 	}
 	cfg := podConfig{modelGate: "http://model-gate.familiar-system.svc.cluster.local", image: "i@sha256:x"}
 	b, _ := json.Marshal(cfg.pod(id, "design"))
-	for _, want := range []string{`"serviceAccountName":"session-design"`, `"value":"/profiles/design"`, `"value":"http://model-gate.familiar-system.svc.cluster.local:8087"`, `"familiar/profile":"design"`} {
+	for _, want := range []string{`"value":"claude-opus-5-5"`, `"serviceAccountName":"session-design"`, `"value":"/profiles/design"`, `"value":"http://model-gate.familiar-system.svc.cluster.local:8087"`, `"familiar/profile":"design"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("design pod lacks %s", want)
 		}
