@@ -33,8 +33,6 @@ In [`deploy/familiar/hermes/memory-auditor.yaml`](../../deploy/familiar/hermes/m
 |---|---|---|
 | `GideonControlStateChanged` | warning | GIDEON's scheduled jobs, config, or the inventory of other files changed (`job="memory-auditor"`) |
 | `GideonMemoryChanged` | info | GIDEON's memory changed, including a write staged for approval. Expected; review weekly |
-| `JethroControlStateChanged` | warning | The same for JETHRO (`job="jethro-memory-auditor"`). Fires once after JETHRO's first message, when Hermes rewrites its config |
-| `JethroMemoryChanged` | info | JETHRO's memory changed |
 | `MemoryAuditorStale` | warning | An auditor (named by `job`) has no completed run for 15 minutes, or isn't scraped, for 10 minutes |
 | `MemoryAuditorErrors` | warning | An auditor's run failed in the last 30 minutes |
 
@@ -81,20 +79,18 @@ Two existing alerts already cover parts of Phase 4:
 | `DispatcherErrors` | info | More than 3 failed polls in 30 minutes (GitHub or the API server) |
 | `BuilderBuildFailed` | info | A build or revision failed; the reason is in a comment on its issue or PR |
 
-## repo-read and JETHRO
+## repo-read and drafts
 
-The designer's ([design §9.4a](../DESIGN.md)). Defined in `22-repo-read.yaml` and
-`hermes/jethro/deployment.yaml`. Hidden from GIDEON's `firing_alerts`.
+What design sessions read and save to ([design §9.6](../DESIGN.md)). Defined in
+`22-repo-read.yaml` and `52-drafts.yaml`. Hidden from GIDEON's `firing_alerts`.
 
 | Alert | Severity | When |
 |---|---|---|
-| `RepoReadDown` | warning | repo-read hasn't been scraped for 15 minutes: JETHRO can't read repositories |
-| `RepoReadTokenExpiring` | warning | A read token expires within 14 days; replace its key in `repo-read-github` ([how-to](../how-to/grant-jethro-a-repository.md)) |
+| `RepoReadDown` | warning | repo-read hasn't been scraped for 15 minutes: design sessions can't read repositories |
+| `RepoReadTokenExpiring` | warning | A read token expires within 14 days; replace its key in `repo-read-github` ([how-to](../how-to/grant-repo-read-a-repository.md)) |
 | `RepoReadSyncFailing` | warning | Repositories have failed to refresh for 30 minutes. A 401 or 404 usually means an expired or revoked token |
 | `RepoReadStale` | warning | No full refresh has finished in an hour |
-| `JethroDown` | warning | JETHRO has had no available replica for 10 minutes, or its Deployment is gone |
-| `JethroRestarting` | warning | More than 2 restarts in an hour |
-| `DraftsDown` | warning | The drafts service hasn't been scraped for 15 minutes: JETHRO can't save drafts and the page is down |
+| `DraftsDown` | warning | The drafts service hasn't been scraped for 15 minutes: design sessions can't save drafts and the page is down |
 | `DraftsOpenPRFailed` | info | An Open PR from the drafts page failed; its log says why |
 | `DraftsWebDenied` | warning | The drafts page refused requests without the owner's Authelia user: someone got past the ingress, or Authelia stopped sending it |
 

@@ -6,7 +6,8 @@ Manifest: [`deploy/familiar/52-drafts.yaml`](../../deploy/familiar/52-drafts.yam
 
 ## How it's used
 
-1. [JETHRO](jethro.md) saves a design with `save_draft` and replies in Matrix
+1. A design session saves a design with `save_draft` (JETHRO did, until it
+   [retired](jethro.md))
    with a link. The document never goes into the chat.
 2. The owner opens the link: the draft is shown rendered, as source, or as a
    diff between versions, with Copy and Download.
@@ -28,8 +29,7 @@ refuses everything while the denylist is configured but can't be read
 (`DENYLIST_FILE`, mounted from the Secret `drafts-denylist`, key `denylist`).
 Without `DENYLIST_FILE` the page says the version wasn't checked.
 
-Design sessions (M6 milestone 2) save drafts here as JETHRO does; the
-private-reads warning covers every read through repo-read, whoever made it.
+The private-reads warning covers every read through repo-read, whoever made it.
 
 ## Two sides, two ports
 
@@ -66,7 +66,7 @@ and 300 drafts.
 - the version is the latest;
 - the request carries the owner's user, this site's `Origin`, and an anti-forgery token tied to the user, the draft and the version.
 
-**When JETHRO read private repositories in the last 24 hours** (from repo-read's
+**When private repositories were read through repo-read in the last 24 hours** (from repo-read's
 `/private-reads`), or when that can't be checked, the page lists them and
 requires a confirmation box before it will publish.
 
@@ -105,7 +105,7 @@ renderer's own appears.
 | Variable | Default | |
 |---|---|---|
 | `LISTEN_MCP`, `LISTEN_WEB` | `:8080`, `:8081` | |
-| `PUBLIC_URL` | | Site overlay. The page links JETHRO sends, and the `Origin` check |
+| `PUBLIC_URL` | | Site overlay. The page's links, and the `Origin` check |
 | `OWNER_USER` | | Site overlay. The owner's Authelia user |
 | `GITHUB_PR_APP_ID`, `GITHUB_PR_APP_KEY_FILE` | | The PR App, as the dispatcher uses (Secret `dispatcher-github`) |
 | `DESIGN_TOKEN_KEY_FILE` | `/secrets/design-token-key/key` | Secret `design-token-key`, shared with forge-broker |

@@ -47,7 +47,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata: {name: quota, namespace: familiar-agents}
 spec:
-  # Sized for two Hermes under Kata (GIDEON and JETHRO, §9.4a), each with
+  # Sized for two Hermes under Kata (GIDEON, and JETHRO until it retired, D71), each with
   # VM overhead and a memory-auditor, plus the hourly feed-reader Job (a third
   # Kata VM while it runs, §8). 4 PVCs in use; kept above it, since at exactly
   # the limit KubeQuotaFullyUsed fires forever.

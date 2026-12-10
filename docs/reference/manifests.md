@@ -29,7 +29,6 @@ under the restricted Pod Security Standard.
 | `hermes/plugins/memory_pending/` | GIDEON's only plugin (D69): the read-only `memory_pending` tool, which lists its memory writes waiting for approval. Mounted read-only at `/opt/data/plugins` from ConfigMap `hermes-plugins` and enabled by name in `plugins.enabled`. Tests: `python3 -I deploy/familiar/hermes/memory_pending_test.py` |
 | `hermes/deployment.yaml` | Hermes: ServiceAccount (no token mounted), data PVC, Deployment. A Kata annotation masks the guest VM's time clients (chrony, timesyncd): the guest keeps time from the host, and their NTP lookups were refused by the egress policy every ~20 minutes |
 | `hermes/memory-auditor.yaml` | memory-auditor: its PVC, Deployment, Service, network policy, ServiceMonitor and alert rules |
-| `hermes/jethro/` | [JETHRO](jethro.md), the designer: `deployment.yaml` (ServiceAccount, data PVC, Deployment, `designer-egress`, alert rules), `memory-auditor.yaml` (its auditor, PVC, Service, ServiceMonitor, alert rules), `config.yaml` and `SOUL.md` (ConfigMap `jethro-config`) |
 | `hermes/alerts.yaml` | Hermes liveness alerts, and `GideonEgressDenied` for refused egress from familiar |
 | `hermes/config.yaml` | Hermes' configuration, copied onto its volume at every start. The model catalog fetch, the plugins for toolsets GIDEON doesn't have and every messaging platform but Matrix are off, so Hermes doesn't try to reach the internet on its own |
 | `hermes/SOUL.md` | The agent's persona and rules |
@@ -52,14 +51,13 @@ The base holds placeholders for these; set them in your overlay
 | The feed archiver's Fever endpoint | `feed-reader` CronJob, `FEVER_URL` | `http://feeds.example.svc.cluster.local/fever/` |
 | The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |
 | ARGUS's Matrix ID and digest room | `argus` Deployment, `MATRIX_USER_ID`, `MATRIX_ROOM_ID` | `@argus:example.org`, empty |
-| JETHRO's Matrix ID and the one user it answers | `jethro` Deployment, `MATRIX_USER_ID`, `MATRIX_ALLOWED_USERS` | `@jethro:example.org`, `@owner:example.org` |
 | The drafts page: public URL, the owner's Authelia user, the PR App ID, the Ingress host and its Authelia forwardAuth middleware | `drafts` Deployment (`PUBLIC_URL`, `OWNER_USER`, `GITHUB_PR_APP_ID`) and Ingress (host, `router.middlewares`) | `https://drafts.example.org`, `owner`, `0`, `drafts.example.org`, `example_authelia@kubernetescrd` |
 | The registered projects work-repo serves | `work-repo` Deployment, `PROJECTS` (the active projects of the registry) | `example-project` |
 | sanctum: the owner's Authelia user, its public URL and projects; the Ingress host and middleware | `session` Deployment (`OWNER_USER`, `PUBLIC_URL`, `PROJECTS`) and Ingress `sanctum` | `owner`, `https://sanctum.example.org`, `example-project`, `sanctum.example.org`, `example_authelia@kubernetescrd` |
-| What JETHRO may read | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-jethro-a-repository.md)) | `owner example-owner` |
+| What design sessions may read (repo-read) | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-repo-read-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
-`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `designer`, `plan`), `hermes-matrix` and `jethro-matrix` in
+`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `plan`, and `designer`, which the `design` role uses), `hermes-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
 (key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
@@ -84,7 +82,6 @@ The author's are in the private overlay.
 | `familiar/managed: "true"` | On the four namespaces |
 | `familiar/role: watch-officer` | The Hermes pod; selects the watch officer's egress policy and its access to model-gate and the tool servers |
 | `familiar/role: feed-reader` | The reader's Job pods; selects its egress policy and its access to model-gate's `reader` port |
-| `familiar/role: designer` | JETHRO's pod; selects `designer-egress`, model-gate's `designer` port and repo-read's ingress |
 | `familiar/kind: tool-server` | Tool server pods the watch officer may reach |
 | `familiar/kind: designer-tool` | repo-read. Deliberately not `tool-server`, so the watch officer can't reach it |
 | `familiar/kind: work-broker` | work-repo. Deliberately not `tool-server`: only plan sessions reach it |
@@ -106,12 +103,8 @@ Everything not listed is denied.
 | feed-reader | kube-dns, for model-gate's name and (from the overlay) the archiver's | 53 |
 | feed-reader | the feed archiver's pods (from the overlay) | container port |
 | ARGUS | the Matrix homeserver's HAProxy pods, and kube-dns for `ess-synapse.matrix` only | 8008, 53 |
-| JETHRO | model-gate | 8084 |
-| JETHRO | repo-read | 8080 |
-| JETHRO | drafts' MCP port | 8080 |
 | Traefik (the ingress) | drafts' web port | 8081 |
 | drafts | forge-broker, repo-read, and `api.github.com` by DNS name | 8090, 8080, 443 |
-| JETHRO | the Matrix homeserver's HAProxy pods, and kube-dns for model-gate, repo-read and `ess-synapse.matrix` only | 8008, 53 |
 | repo-read | `api.github.com` and `codeload.github.com`, by DNS name | 443 |
 | plan sessions (`familiar/profile: plan`) | work-repo | 8080 |
 | plan sessions | model-gate | 8086 |
@@ -132,7 +125,7 @@ Everything not listed is denied.
 | Prometheus | log-keeper metrics | 9100 |
 | Prometheus | ARGUS metrics | 9100 |
 | Prometheus | host-read metrics (the RBD-to-claim mapping; never its MCP port) | 9100 |
-| memory-auditor, JETHRO's memory-auditor | nothing | |
+| memory-auditor | nothing | |
 
 Names are fully qualified (`*.svc.cluster.local`), and every pod under a strict-DNS
 policy sets `ndots: 1`; see [Network isolation](../explanation/network-isolation.md).
@@ -141,7 +134,7 @@ policy sets `ndots: 1`; see [Network isolation](../explanation/network-isolation
 
 | Namespace | Quota |
 |---|---|
-| `familiar-agents` | 2 CPU and 5 GiB requested, 6 GiB memory limit, 7 pods (GIDEON and JETHRO, each with a memory-auditor, the reader's Job and spares), 5 PVCs, 16 GiB storage. Raised for JETHRO on 2026-12-05 |
+| `familiar-agents` | 2 CPU and 5 GiB requested, 6 GiB memory limit, 7 pods (GIDEON and its memory-auditor, the reader's Job and spares), 5 PVCs, 16 GiB storage. Raised for JETHRO on 2026-12-05, which retired 2026-12-10 (D71) |
 
 The other namespaces' quotas and the per-container defaults are in
 `01-priority-and-quotas.yaml`.

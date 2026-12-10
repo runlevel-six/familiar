@@ -1,7 +1,8 @@
 # repo-read reference
 
-The designer's read-only view of the owner's repositories ([design §9.4a](../DESIGN.md), D48).
-An MCP server that only [JETHRO](jethro.md) may call.
+Design sessions' read-only view of the owner's repositories ([design §9.4a](../DESIGN.md), D48).
+An MCP server that only front-door design sessions may call (JETHRO, the
+designer before them, [retired](jethro.md) 2026-12-10).
 Source: [`tools/cmd/repo-read`](../../tools/cmd/repo-read).
 Manifest: [`deploy/familiar/22-repo-read.yaml`](../../deploy/familiar/22-repo-read.yaml).
 
@@ -71,13 +72,13 @@ per resource owner:
 A repository uses its owner's token when there is one. Otherwise it uses the
 `DEFAULT_TOKEN_OWNER` token, or the first one alphabetically: any fine-grained
 token can read public repositories, and authenticated calls get 5,000 an hour
-instead of 60. The tokens never leave this pod; JETHRO holds none.
+instead of 60. The tokens never leave this pod; a design session holds none.
 
 **Why not a GitHub App:** an App's tokens are short-lived, but installing one in
 an organisation needs that organisation's owner, which gains nothing for
 read-only access. **Why not a classic token:** `repo` scope can write to everything.
 
-To add, renew or replace a token, see [Grant JETHRO a repository](../how-to/grant-jethro-a-repository.md).
+To add, renew or replace a token, see [Grant repo-read a repository](../how-to/grant-repo-read-a-repository.md).
 
 ## Private reads
 

@@ -65,7 +65,7 @@ worth taking; these pages explain each one.
    [log-keeper reference](reference/log-keeper.md),
    [feed-reader reference](reference/feed-reader.md),
    [ARGUS reference](reference/argus.md),
-   [JETHRO reference](reference/jethro.md) and
+   [design sessions](../frontdoor/README.md) (JETHRO, the designer before them, [retired](reference/jethro.md)) and
    [repo-read reference](reference/repo-read.md).
 2. [Build and publish the images](how-to/build-and-publish-images.md).
 3. [Keep site details out of the repository](how-to/keep-site-details-private.md).
@@ -90,10 +90,10 @@ worth taking; these pages explain each one.
 | [log-keeper](reference/log-keeper.md) | Reference | What it keeps and where, settings, access, reading the archive, metrics |
 | [feed-reader](reference/feed-reader.md) | Reference | Phase 3's reader: a run, the answer schema and its checks, outputs, settings, access |
 | [ARGUS](reference/argus.md) | Reference | The digest bot: the message, encryption, settings, access, metrics |
-| [JETHRO](reference/jethro.md) | Reference | The designer: model, tools, config, SOUL, network, operating it |
+| [JETHRO](reference/jethro.md) | Reference | The designer until 2026-12-10, now retired (D71): what it was, what replaced it |
 | [drafts](reference/drafts.md) | Reference | Design drafts: the two sides, tools, Open PR, page safety, settings, access |
 | [repo-read](reference/repo-read.md) | Reference | The designer's read-only view of repositories: allowlist, fetching, tools, tokens, access, metrics |
-| [Grant JETHRO a repository](how-to/grant-jethro-a-repository.md) | How-to | The allowlist, private repositories, making and replacing read tokens |
+| [Grant repo-read a repository](how-to/grant-repo-read-a-repository.md) | How-to | What design sessions may read: the allowlist, private repositories, read tokens |
 | [Manifests and policies](reference/manifests.md) | Reference | Files, site values, what a site applies outside the base, labels, what each network policy allows |
 | [Alerts](reference/alerts.md) | Reference | Every alert rule and what it means |
 | [How familiar is built](explanation/architecture.md) | Explanation | Components, the request flow, where the guardrails live |

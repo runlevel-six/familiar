@@ -11,17 +11,11 @@ resources:
   - deployment.yaml
   - memory-auditor.yaml
   - alerts.yaml
-  - jethro/deployment.yaml
-  - jethro/memory-auditor.yaml
 generatorOptions: {}
 configMapGenerator:
   - name: hermes-config
     namespace: familiar-agents
     files: [config.yaml, SOUL.md]
-  # JETHRO, the designer (§9.4a, D48)
-  - name: jethro-config
-    namespace: familiar-agents
-    files: [config.yaml=jethro/config.yaml, SOUL.md=jethro/SOUL.md]
   - name: hermes-scripts
     namespace: familiar-agents
     files: [scripts/alert-gate.py, scripts/vuln-gate.py]

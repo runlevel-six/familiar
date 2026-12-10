@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// repo-read is a read-only MCP tool server that lets the designer (JETHRO,
+// repo-read is a read-only MCP tool server that lets design sessions (once JETHRO,
 // D48, §9.4a) read the owner's repositories: their files at the default
 // branch, a code search and the recent commits. It can't write anywhere.
 //

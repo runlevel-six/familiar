@@ -15,7 +15,7 @@ and budget ([model-gate reference](../reference/model-gate.md)).
 | `watch-officer` (GIDEON) | Sonnet, Haiku | 32,000 tokens | $1 / $3 | $5.47 over its first week; quiet days $0.02–0.16 |
 | `reader` (the reader) | Haiku, no tools | 4,000 tokens | $0.25 / $1 | about $0.02 for a run of 40 items |
 | `builder` | Sonnet, Haiku | 64,000 tokens | $5 / $10 | $0.61 (stormkeep History) and $1.02 (the almanac) per build |
-| `designer` (JETHRO) | Opus, Haiku | 64,000 tokens | $5 / $15 | $0.34 for a first conversation; about $9.30 for the almanac's design, most of it reading a library's source |
+| `designer` (JETHRO, retired; now `design`) | Opus, Haiku | 64,000 tokens | $5 / $15 | $0.34 for a first conversation; about $9.30 for the almanac's design, most of it reading a library's source |
 
 Opus is reserved for the designer, where design quality matters most and the
 work is interactive and occasional. Routine and unattended work stays on Haiku

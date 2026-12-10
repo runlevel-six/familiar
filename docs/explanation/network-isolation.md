@@ -12,7 +12,7 @@ In short:
   and its own brokers, and can resolve only those names:
   - **GIDEON:** port 8081, its tool servers and propose-change, and the Matrix
     homeserver;
-  - **JETHRO:** port 8084, repo-read, drafts' MCP port, and the Matrix homeserver;
+  - **design sessions** (in `familiar-sessions`): model-gate's design port, the work-repo broker, repo-read and drafts' MCP port; JETHRO had port 8084, repo-read, drafts and Matrix until it retired (D71);
   - **the reader's Job:** port 8082 and the site's feed archiver, inside the
     cluster;
   - **build steps:** forge-broker, and for the build step only, model-gate's

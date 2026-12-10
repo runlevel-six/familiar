@@ -8,6 +8,7 @@
 #        kubectl -n familiar-system create secret generic model-gate-keys \
 #          --from-file=watch-officer=/path/to/key --from-file=reader=/path/to/key2 \
 #          --from-file=builder=/path/to/key3 --from-file=designer=/path/to/key4 \
+#          (designer: the design role's key, named for JETHRO's old role, D71)
 #          --from-file=plan=/path/to/key5
 #      (one key per role, so each can be capped and revoked on its own)
 #   3. Confirm the budgets in the ConfigMap (Q9).
@@ -65,17 +66,6 @@ data:
           "allowed_betas": ["claude-code-20250219", "interleaved-thinking-2025-05-14", "context-management-2025-06-27", "per-turn-control-2026-07-01", "mid-conversation-tool-changes-2026-07-01", "thinking-token-count-2026-05-13", "advanced-tool-use-2025-11-20", "effort-2025-11-24", "thinking-display-updates-2026-08-18"],
           "hourly_usd": 5.0,
           "daily_usd": 10.0
-        },
-        {
-          "name": "designer",
-          "listen": ":8084",
-          "key_file": "/etc/model-gate/keys/designer",
-          "models": ["claude-opus-5-5", "claude-haiku-5-5"],
-          "max_tokens_per_request": 64000,
-          "clamp_max_tokens": true,
-          "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14"],
-          "hourly_usd": 5.0,
-          "daily_usd": 15.0
         },
         {
           "name": "plan",
@@ -143,7 +133,6 @@ spec:
             - {name: watch-officer, containerPort: 8081}
             - {name: reader, containerPort: 8082}
             - {name: builder, containerPort: 8083}
-            - {name: designer, containerPort: 8084}
             - {name: plan, containerPort: 8086}
             - {name: design, containerPort: 8087}
             - {name: metrics, containerPort: 9090}
@@ -180,13 +169,12 @@ spec:
     - {name: watch-officer, port: 8081, targetPort: watch-officer}
     - {name: reader, port: 8082, targetPort: reader}
     - {name: builder, port: 8083, targetPort: builder}
-    - {name: designer, port: 8084, targetPort: designer}
     - {name: plan, port: 8086, targetPort: plan}
     - {name: design, port: 8087, targetPort: design}
     - {name: metrics, port: 9090, targetPort: metrics}
 ---
 # Who may reach model-gate: the watch officer, the Phase 3 reader (§8) and the
-# Phase 4 builder's build step (§9.1a) and the designer (§9.4a, D48), each on its own role port only, and Prometheus on the metrics port. A role's port
+# Phase 4 builder's build step (§9.1a) and the front door's plan and design sessions (§9.6), each on its own role port only, and Prometheus on the metrics port. A role's port
 # is its identity (§4.1).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -209,11 +197,6 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-build
             familiar/role: builder
       toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-agents
-            familiar/role: designer
-      toPorts: [{ports: [{port: "8084", protocol: TCP}]}]
     # Front-door plan sessions (§9.6, D60): one role per profile, not per agent.
     - fromEndpoints:
         - matchLabels:

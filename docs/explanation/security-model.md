@@ -22,7 +22,7 @@ by adding a member rather than widening one (D33).
 | **the reader** | None: a dedicated feed account, no cluster access | High: feed items anyone can write | None for its model (no tools); its answers are validated in code before anything else sees them |
 | **ARGUS** | The digest it delivers | None it acts on: no model | One encrypted room, to the owner |
 | **the builder** | The project's source | The repository itself: dependencies, code, docs | Its own branch on a fork, which only the owner merges; the model provider. No internet, no secret in the pod |
-| **JETHRO** | The owner's repositories, private ones included; the conversation | The repositories' content, written by others | Matrix to the owner, and drafts, which become public only when the owner clicks Open PR on a page that shows which private repositories it read |
+| **design sessions** (JETHRO until D71) | The owner's repositories, private ones included; the conversation; the site profile | The repositories' content, written by others | sanctum to the owner, the item's work repo through its gate, and drafts, which become public only when the owner clicks Open PR on a page that shows which private repositories it read |
 
 The research assistant planned next (§9.5) is the case that forces the rule's
 other side: web search and pages are untrusted input and its queries leave the
@@ -43,7 +43,7 @@ cluster, so it must hold **no private data** at all.
 | T9 | Untrusted input steers actions | Tool results are marked as data; the reader has no tools; the builder's instructions are the owner-merged doc and the owner's own comments only (D46) | Matrix accepts only the owner; decisions that would silence a finding live where no agent can write |
 | T10 | An agent hides what it did | Brokers log every call independently of the agent; log-keeper keeps the lines | Falco, later |
 | T11 | Code the builder writes or runs escapes the sandbox or the build | Kata VMs; no internet in the build step; modules only from `go.sum`; no secret in the pod; a token for one branch on a fork | Secret scans before the push and in verify; denied paths (CI config, `go.mod`, the specs); CI only after the owner's `ci-approved` |
-| T12 | Private material is published | Nothing an agent writes is public until the owner acts: merging a PR, or clicking Open PR on the drafts page | The drafts page lists the private repositories JETHRO read and asks for confirmation; Open PR refuses private repositories for now |
+| T12 | Private material is published | Nothing an agent writes is public until the owner acts: merging a PR, or clicking Open PR on the drafts page | The drafts page lists the private repositories read through repo-read and asks for confirmation; Open PR refuses private repositories for now |
 | T13 | One agent reaches another's data or powers | Each agent has its own model-gate port, key and budget, tool servers, memory and network policy; servers admit only their own agent (repo-read: the designer only) | Guardrail alerts are hidden from GIDEON's tools; memory is audited per agent |
 | T14 | A publishing step is driven by someone else's text | The owner's labels and clicks start every build and publication; the dispatcher reads only the owner's comments | Owner-only Matrix; an anti-forgery token and origin check on Open PR |
 
@@ -88,7 +88,7 @@ GIDEON's `firing_alerts`, so it can't inspect model-gate, the brokers or the
 auditors. Access would be read-only anyway; this removes the reconnaissance.
 
 **A human click is the release.** Writing is separated from publishing.
-GIDEON writes PRs, the builder writes a branch, JETHRO writes drafts; only the
+GIDEON writes PRs, the builder writes a branch, design sessions write drafts; only the
 owner merges, approves a build, runs CI on it, or clicks Open PR. Where an
 agent's output could leak private material, the owner sees what it read before
 deciding (D49). That replaces trying to track, inside the agent, which

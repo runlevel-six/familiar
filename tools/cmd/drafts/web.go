@@ -123,7 +123,7 @@ type readInfo struct {
 	Reads         []string
 }
 
-// privateReads asks repo-read which private repositories JETHRO read in the
+// privateReads asks repo-read which private repositories were read in the
 // last day, for the warning on the page.
 func (wb *web) privateReads(ctx context.Context) readInfo {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

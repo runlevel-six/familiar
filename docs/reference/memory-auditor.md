@@ -8,7 +8,7 @@ for Prometheus scraping its metrics. Source:
 How to use what it records: [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md).
 
 Two instances run the same script: `memory-auditor` on GIDEON's volume and
-`jethro-memory-auditor` on [JETHRO](jethro.md)'s, each with its own audit
+`jethro-memory-auditor` on [JETHRO](jethro.md)'s until it retired (D71), each with its own audit
 repository. Their metrics are told apart by `job`, and so are their alerts.
 
 ## Environment variables

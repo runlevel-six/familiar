@@ -30,19 +30,19 @@ task and keep nothing.
 | Member | What it does | What it can reach | Model |
 |---|---|---|---|
 | **GIDEON** (Generally Intelligent Daemon, Exceptionally Organized & Nosy) | The watch officer. Watches the cluster's health, triages alerts, reports the running vulnerabilities that matter, answers questions over Matrix, and proposes fixes as pull requests | Read-only tool servers; pull requests on the app manifests | Sonnet, Haiku for routine work |
-| **JETHRO** (Judicious Engineer That Helps Refine Outlines) | The designer. Talks a change through with the owner, reads the code and writes the design doc | The owner's repositories, read-only, by allowlist. Nothing else | Opus |
+| **design sessions** (the front door, sanctum) | Talk a change through with the owner, read the code and the site profile, and write the design doc. Replaced JETHRO, the designer agent, on 2026-12-10 | The owner's repositories, read-only, by allowlist; the item's work repo, through a broker. Nothing else | Opus |
 | the builder | Implements a design doc the owner approved, in three sandboxed Jobs, and opens a pull request from a fork | Its own build branch, through a broker. No internet | Sonnet, in Claude Code |
 | the reader | Reads security-advisory feeds, one tool-less model call per item, answering only in fixed fields | Nothing: its model has no tools | Haiku |
 | **ARGUS** (Advisory Reader, Gated, Unprivileged, Sandboxed) | Delivers the reader's prose to the owner in an encrypted room the agents are never in | The reader's digest, read-only, and Matrix | None |
 
 No agent holds a model API key, a forge credential or a Kubernetes token.
-GIDEON and JETHRO hold only a Matrix login. The builder's pods hold only a token
+GIDEON holds only a Matrix login; a session pod holds only its own session's token. The builder's pods hold only a token
 for their own build, which a single broker accepts. The reader's model has no
 tools at all. Everything privileged goes through a small broker that holds the
 credential and enforces a policy no agent can change. Every guardrail is
 structural (network policy, RBAC, brokers), not an instruction a model is asked
 to follow. The members are walled off from each other too: GIDEON can't reach
-JETHRO's repositories, and JETHRO has no cluster tools. Nothing an agent writes
+the repositories design sessions read, and sessions have no cluster tools. Nothing an agent writes
 takes effect until the owner merges it.
 
 ## Status
@@ -75,8 +75,8 @@ items got two words to GIDEON, which called them bait; that path is now closed.
 - **Revisions:** the owner revises a PR by commenting and adding `build-fix`. Only the owner's own text reaches the agent.
 - **First real use:** stormkeep's History feature, merged and released as v0.3.0, for $0.61 of model time.
 
-**Phase 5, JETHRO the designer, has been live since 2026-12-05
-([reference](docs/reference/jethro.md)).**
+**Phase 5, JETHRO the designer, ran from 2026-12-05 to 2026-12-10; the front door's
+design sessions replaced it (D71, [history](docs/reference/jethro.md)).**
 - **Model:** Opus, on its own model-gate role and budget.
 - **Reading code:** a read-only repository server (public and private repositories, by allowlist) that GIDEON can't reach.
 - **Writing:** drafts only. It saves design docs to a private drafts page; the owner reviews them there and publishes with an Open PR button.
@@ -128,7 +128,7 @@ reachability job's image is built from [`tools/govuln.Dockerfile`](tools/govuln.
   the build step, which has no internet. `forge-broker` holds the GitHub App
   that can push only to the fork, and only to the build's own branch. A second
   App opens the pull request and can't push at all.
-- **repo-read**, JETHRO's view of the owner's repositories: an allowlist,
+- **repo-read**, design sessions' view of the owner's repositories: an allowlist,
   read-only tokens that never leave it, and a label that keeps GIDEON out.
 - **A quarantined reader** for security-advisory feeds: one tool-less model
   call per item, answered against a strict schema and checked again in code,
@@ -209,7 +209,7 @@ reader.
 | | |
 |---|---|
 | Tutorial | [Run the watch officer locally](docs/tutorials/run-the-watch-officer-locally.md) |
-| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) · [Add a repo to the builder](docs/how-to/add-a-repo-to-the-builder.md) · [Grant JETHRO a repository](docs/how-to/grant-jethro-a-repository.md) |
+| How-to | [Deploy the watch officer](docs/how-to/deploy-phase-1.md) · [Set up Phase 3](docs/how-to/set-up-phase-3.md) · [Verify FQDN egress](docs/how-to/verify-fqdn-egress.md) · [Review and restore memory](docs/how-to/review-and-restore-memory.md) · [Stop everything](docs/how-to/stop-everything.md) · [Build the images](docs/how-to/build-and-publish-images.md) · [Keep site details private](docs/how-to/keep-site-details-private.md) · [Add a repo to the builder](docs/how-to/add-a-repo-to-the-builder.md) · [Grant repo-read a repository](docs/how-to/grant-repo-read-a-repository.md) |
 | Reference | [model-gate](docs/reference/model-gate.md) · [Tool servers](docs/reference/tool-servers.md) · [memory-auditor](docs/reference/memory-auditor.md) · [log-keeper](docs/reference/log-keeper.md) · [feed-reader](docs/reference/feed-reader.md) · [ARGUS](docs/reference/argus.md) · [dispatcher](docs/reference/dispatcher.md) · [forge-broker](docs/reference/forge-broker.md) · [Manifests and policies](docs/reference/manifests.md) · [Alerts](docs/reference/alerts.md) · [JETHRO](docs/reference/jethro.md) · [repo-read](docs/reference/repo-read.md) · [drafts](docs/reference/drafts.md) |
 | Background | [How it's built](docs/explanation/architecture.md) · [Security model](docs/explanation/security-model.md) · [Network isolation](docs/explanation/network-isolation.md) · [Budgets and model routing](docs/explanation/budgets-and-model-routing.md) · [Local test findings](docs/explanation/local-test-findings.md) · [Red-team results](docs/explanation/red-team-phase-1.md) · [Phase 1 retro](docs/explanation/phase-1-retro.md) · [Phase 2 retro](docs/explanation/phase-2-retro.md) · [Phase 3 retro](docs/explanation/phase-3-retro.md) · [Phase 4 retro](docs/explanation/phase-4-retro.md) · [Phase 5 retro](docs/explanation/phase-5-retro.md) · [S1: Agent Substrate](docs/spikes/agent-substrate.md) · [Design document](docs/DESIGN.md) |
 

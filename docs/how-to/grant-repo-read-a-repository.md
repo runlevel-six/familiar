@@ -1,6 +1,6 @@
-# Grant JETHRO a repository
+# Grant repo-read a repository
 
-JETHRO reads repositories only through [repo-read](../reference/repo-read.md),
+Design sessions read repositories only through [repo-read](../reference/repo-read.md),
 and repo-read holds only what its allowlist names. The allowlist is site detail,
 kept in your private overlay.
 

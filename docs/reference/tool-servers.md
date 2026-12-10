@@ -15,7 +15,7 @@ Go standard library only.
 | `propose-change` | A Gitea bot user's token (`write:repository`), Write collaborator on the app repository only; Gitea's branch protection stops it pushing to or merging into `main` (D35) | The app repository in a self-hosted Gitea |
 | `vuln-read` | A ClusterRole with get/list on the Trivy Operator's `vulnerabilityreports`, pods (names, owners, labels, containers, images, host-network ports), services and ingresses; get on the one `vuln-intel` ConfigMap; Prometheus (port forwards) | The scanner's reports, exploit intelligence and exposure (D27, design §6.1) |
 
-[repo-read](repo-read.md), in the same image, serves the designer (JETHRO), not
+[repo-read](repo-read.md), in the same image, serves design sessions (JETHRO until it retired), not
 the watch officer, and has its own reference.
 
 ## Tools

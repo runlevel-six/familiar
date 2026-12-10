@@ -19,11 +19,12 @@ what it found along the way.
 | **the reader** | 3 | Reads security-advisory feeds in quarantine, one tool-less model call per item, answering only in fixed fields | Haiku (`reader`, :8082) | Nothing: its model has no tools | Two ConfigMaps: the validated fields (for GIDEON) and a digest (for ARGUS) |
 | **ARGUS** | 3 | Delivers the reader's digest to the owner, encrypted | None | The digest ConfigMap; Matrix | One Matrix room GIDEON is never in |
 | **the builder** | 4 | Implements a design doc the owner approved, in three sandboxed Jobs | Sonnet, in Claude Code (`builder`, :8083) | Its own build branch, through forge-broker; no internet | A PR from a fork, opened by the dispatcher |
-| **JETHRO**, the designer | 5 | Talks a change through with the owner and writes the design doc | Opus, Haiku for side tasks (`designer`, :8084) | The owner's repositories, read-only, by allowlist; Matrix | Drafts, which the owner reviews and publishes |
+| **design sessions** (the front door) | M6.2 | Talk a change through with the owner and write the design doc. Replaced JETHRO (phase 5) on 2026-12-10, D71 | Opus, Haiku for side tasks (`design`, :8087) | The owner's repositories, read-only, by allowlist; the item's work repo through the broker; the site profile | Drafts, which the owner reviews and publishes; the item's design/ through its gate |
 
-GIDEON and JETHRO are [Hermes Agent](https://github.com/NousResearch/hermes-agent)
-instances, each with its own `config.yaml`, SOUL, memory and memory-auditor,
-in a Kata VM. The reader and the builder start for one task and keep nothing.
+GIDEON is a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+instance with its own `config.yaml`, SOUL, memory and memory-auditor, in a
+Kata VM. Front-door sessions run Goose behind our supervisor, one Kata pod per
+session (§9.6). The reader and the builder start for one task and keep nothing.
 
 ## The brokers and guards
 
@@ -35,8 +36,8 @@ in a Kata VM. The reader and the builder start for one task and keep nothing.
 | **feed-reader runner** (`familiar-agents`, Kata CronJob) | The feed archiver's key; patch on two named ConfigMaps | Runs the reader's model calls and validates every answer in code before writing it. [Reference](../reference/feed-reader.md) |
 | **dispatcher** (`familiar-system`) | The PR App's key; RBAC for Jobs and Secrets in `familiar-build` only | Starts builds for approved issues, opens their PRs, reports CI. No model. [Reference](../reference/dispatcher.md) |
 | **forge-broker** (`familiar-system`) | The push App's key (forks org only) | The build Jobs' only path to the forges, one token per build step; also commits released design docs for drafts. [Reference](../reference/forge-broker.md) |
-| **repo-read** (`familiar-tools`) | Read-only fine-grained tokens | JETHRO's view of the owner's repositories, public and private, by allowlist. GIDEON can't reach it. [Reference](../reference/repo-read.md) |
-| **drafts** (`familiar-system`) | The PR App's key; the design-token key | JETHRO saves drafts on one port; the owner reviews them on the other, behind Authelia, and only the owner's Open PR click publishes. [Reference](../reference/drafts.md) |
+| **repo-read** (`familiar-tools`) | Read-only fine-grained tokens | Design sessions' view of the owner's repositories, public and private, by allowlist. GIDEON can't reach it. [Reference](../reference/repo-read.md) |
+| **drafts** (`familiar-system`) | The PR App's key; the design-token key | Design sessions save drafts on one port; the owner reviews them on the other, behind Authelia, and only the owner's Open PR click publishes. [Reference](../reference/drafts.md) |
 | **memory-auditor** ×2 (`familiar-agents`) | Read-only access to one agent's volume | Commits every change to that agent's memory, jobs and config to a repository the agent can't reach, and alerts. [Reference](../reference/memory-auditor.md) |
 | **log-keeper** (`familiar-system`) | Read-only pod logs | Keeps the brokers' audit lines and the build logs after their pods are gone. [Reference](../reference/log-keeper.md) |
 | **vuln-intel**, **govuln**, **vuln-policy** (outside familiar) | Two internet hostnames; registries; nothing | The daily exploit intelligence, nightly Go reachability, and the owner's decisions about findings, each read by vuln-read and never written by an agent |
@@ -49,14 +50,14 @@ in a Kata VM. The reader and the builder start for one task and keep nothing.
                     (one port per role)  repo-read, dispatcher ───┘ prefetch Job
                        ▲    ▲    ▲    ▲
                        │    │    │    │
-  familiar-agents  GIDEON  reader JETHRO   familiar-build: prefetch → build → verify
+  familiar-agents  GIDEON  reader          familiar-build: prefetch → build → verify
                      │       │      │      (Kata Jobs; build has no internet)
                      │       │      ├── repo-read (read)
                      │       │      └── drafts (save) ── owner's click ──► PR
                      │       ├── the site's feed archiver (in the cluster)
                      │       └── ConfigMaps ──► vuln-read (fields), ARGUS (digest)
                      ├── tool servers (read-only), propose-change (Gitea PRs)
-                     └── Matrix (E2EE) ◄── JETHRO, ARGUS
+                     └── Matrix (E2EE) ◄── ARGUS
 ```
 
 ## How work flows
@@ -73,8 +74,8 @@ the answer against a schema and the running images; only enum values,
 checked IDs and versions reach GIDEON. The prose goes to the owner through
 ARGUS, never to GIDEON.
 
-**Design, then build.** The owner talks a change through with JETHRO, which
-reads the code through repo-read and saves the design doc as a draft. The
+**Design, then build.** The owner talks a change through with a design session
+in sanctum, which reads the code through repo-read and saves the design doc as a draft. The
 owner reviews it on the drafts page and clicks Open PR; forge-broker commits it
 to the fork and drafts opens the PR. After merging it, the owner opens an issue
 naming the doc and adds `build-approved`. The dispatcher starts three Kata
