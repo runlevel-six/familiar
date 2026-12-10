@@ -36,6 +36,7 @@ type web struct {
 	origin    string // scheme://host of the public URL, for the Origin check
 	csrfKey   []byte
 	repoRead  string // repo-read base URL, for /private-reads
+	deny      denylist
 	http      *http.Client
 	log       *slog.Logger
 	metrics   *promtext.Registry
@@ -176,6 +177,7 @@ func (wb *web) page(w http.ResponseWriter, r *http.Request) {
 		"D": d, "V": v, "View": view, "Page": pageURL(d), "Source": string(content),
 		"Raw":    fmt.Sprintf("/raw/%s/%s/v%d.md", d.Repo, d.Slug, v.N),
 		"Latest": v.N == d.Latest().N, "Reads": wb.privateReads(r.Context()),
+		"Deny": map[string]any{"Configured": wb.deny.configured, "OK": wb.deny.ok, "Hits": wb.deny.hits(string(content))},
 		"CSRF": wb.csrf(r.Header.Get("Remote-User"), d, v.N),
 	}
 	_, data["CanPR"] = wb.pub.routeFor(d.Repo)
@@ -269,13 +271,27 @@ func (wb *web) openPR(w http.ResponseWriter, r *http.Request) {
 	}
 	reads := wb.privateReads(r.Context())
 	if (!reads.OK || len(reads.Reads) > 0) && r.PostForm.Get("confirm_private") != "yes" {
-		fail(http.StatusPreconditionFailed, "JETHRO read private repositories recently (or that couldn't be checked): confirm on the page that this document contains nothing from them")
+		fail(http.StatusPreconditionFailed, "private repositories were read through repo-read recently (or that couldn't be checked): confirm on the page that this document contains nothing from them")
 		return
 	}
 	v, content, err := wb.st.Content(d, n)
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	// The public-doc gate: nothing on the site's denylist leaves.
+	if wb.deny.configured {
+		if !wb.deny.ok {
+			wb.log.Warn("open_pr", "decision", "refused", "reason", "denylist unreadable", "draft", key(d.Repo, d.Slug))
+			fail(http.StatusPreconditionFailed, "the denylist couldn't be read, so this can't be checked: nothing is published until it can")
+			return
+		}
+		if hits := wb.deny.hits(string(content)); len(hits) > 0 {
+			wb.metrics.Inc("drafts_prs_total", "outcome", "denylisted")
+			wb.log.Warn("open_pr", "decision", "refused", "reason", "denylisted terms", "draft", key(d.Repo, d.Slug), "version", n, "hits", len(hits))
+			fail(http.StatusPreconditionFailed, fmt.Sprintf("this version contains %d denylisted term(s), listed on the page: change the draft before publishing", len(hits)))
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()

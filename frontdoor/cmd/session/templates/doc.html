@@ -1,0 +1,11 @@
+{{template "head" .Path}}
+<body>
+<header><a class="brand" href="/">sanctum</a>
+<span class="title"><a href="/s/{{.S.ID}}"><b>{{.S.Project}}</b> · {{.S.Item}}</a> · <a href="/s/{{.S.ID}}/docs">documents</a> · {{.Path}}</span></header>
+<main>
+{{if .Markdown}}<article id="doc-render" class="doc"></article>
+<details class="raw"><summary>Show the exact text</summary><pre id="doc-src" class="doc-src" data-md="1">{{.Text}}</pre></details>
+{{else}}<pre class="doc-src">{{.Text}}</pre>{{end}}
+</main>
+</body>
+</html>

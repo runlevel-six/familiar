@@ -18,6 +18,19 @@ Manifest: [`deploy/familiar/52-drafts.yaml`](../../deploy/familiar/52-drafts.yam
 
 **The designer can't publish.** Open PR exists only on the web side, behind the owner.
 
+## The public-doc gate (denylist)
+
+Before Open PR publishes a version, it's checked against the site's denylist:
+the same terms and the same matching as `scripts/check-private.sh` (`grep -i -w
+-F`: any case, whole words, fixed strings). The page shows the result: clear, or
+each term with the line it's on. **Open PR refuses a version with any hit**, and
+refuses everything while the denylist is configured but can't be read
+(`DENYLIST_FILE`, mounted from the Secret `drafts-denylist`, key `denylist`).
+Without `DENYLIST_FILE` the page says the version wasn't checked.
+
+Design sessions (M6 milestone 2) save drafts here as JETHRO does; the
+private-reads warning covers every read through repo-read, whoever made it.
+
 ## Two sides, two ports
 
 | Side | Port | Who can reach it | What it does |

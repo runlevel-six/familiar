@@ -59,3 +59,5 @@ details.danger { margin-top:1rem; }
 .approval .doc-label { font-size:.8rem; color:var(--dim); margin-top:.5rem; }
 .approval .md { border:1px solid var(--line); border-radius:.4rem; padding:.6rem .7rem; background:var(--bg); max-height:60vh; overflow:auto; }
 .approval details.raw { margin-top:.3rem; font-size:.85rem; }
+.doc-src { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.45 ui-monospace, monospace; background:var(--card); border:1px solid var(--line); border-radius:.4rem; padding:.7rem; }
+article.doc { background:var(--card); border:1px solid var(--line); border-radius:.5rem; padding:.8rem 1rem; }

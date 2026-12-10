@@ -22,12 +22,25 @@
 
 <section class="reads {{if or (not .Reads.OK) .Reads.Reads}}warn{{end}}" aria-label="Private repositories">
 {{if not .Reads.OK}}
-  <p>⚠ Couldn't check which private repositories JETHRO read recently. Treat this document as if it might contain private material.</p>
+  <p>⚠ Couldn't check which private repositories were read through repo-read recently. Treat this document as if it might contain private material.</p>
 {{else if .Reads.Reads}}
-  <p>⚠ In the last 24 hours JETHRO read these private repositories, so this document may contain material from them:</p>
+  <p>⚠ In the last 24 hours these private repositories were read through repo-read (by JETHRO or a design session), so this document may contain material from them:</p>
   <ul>{{range .Reads.Reads}}<li>{{.}}</li>{{end}}</ul>
 {{else}}
-  <p>JETHRO read no private repositories in the last 24 hours (record complete since {{.Reads.CompleteSince}}).</p>
+  <p>No private repositories were read through repo-read in the last 24 hours (record complete since {{.Reads.CompleteSince}}).</p>
+{{end}}
+</section>
+
+<section class="deny {{if and .Deny.Configured (or (not .Deny.OK) .Deny.Hits)}}warn{{end}}" aria-label="Denylist">
+{{if not .Deny.Configured}}
+  <p>No denylist is configured: this version wasn't checked for site details.</p>
+{{else if not .Deny.OK}}
+  <p>⚠ The denylist couldn't be read, so this version can't be checked. Open PR is refused until it can.</p>
+{{else if .Deny.Hits}}
+  <p>⚠ This version contains denylisted terms. Open PR is refused until they're gone:</p>
+  <ul>{{range .Deny.Hits}}<li><code>{{.Term}}</code> on line {{.Line}}</li>{{end}}</ul>
+{{else}}
+  <p>Denylist: clear. No site details found in this version.</p>
 {{end}}
 </section>
 
@@ -60,6 +73,8 @@
   <p>Open PR isn't available for {{.D.Repo}}: it works for the builder's repositories. Copy or download the document instead.</p>
 {{else if not .Latest}}
   <p>Open PR publishes the latest version only.</p>
+{{else if and .Deny.Configured (or (not .Deny.OK) .Deny.Hits)}}
+  <p>Open PR is off for this version: see the denylist above.</p>
 {{else}}
   <form method="post" action="{{.Page}}/pr" id="pr-form">
     <input type="hidden" name="v" value="{{.V.N}}">
