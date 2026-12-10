@@ -30,6 +30,11 @@ func secretName(id string) string { return "session-" + id }
 // model-gate role and port (D60). The admission policy pins the same pairs.
 var profilePorts = map[string]string{"plan": "8086", "design": "8087"}
 
+// profileModels: each profile's main model, one its model-gate role allows
+// (Goose's side calls use the role's other model). A model the role doesn't
+// list is refused by model-gate (seen 2026-12-10: design on Sonnet).
+var profileModels = map[string]string{"plan": "claude-sonnet-5-5", "design": "claude-opus-5-5"}
+
 func sessionLabels(id, profile string) map[string]string {
 	return map[string]string{"app.kubernetes.io/name": "session", "app.kubernetes.io/part-of": "familiar",
 		"familiar/profile": profile, "familiar/kind": "session", "familiar/session": id}
@@ -59,7 +64,7 @@ func (c podConfig) pod(id, profile string) map[string]any {
 		{"name": "TMPDIR", "value": "/data/tmp"},
 		{"name": "GOOSE_PATH_ROOT", "value": "/data/goose"},
 		{"name": "GOOSE_PROVIDER", "value": "anthropic"},
-		{"name": "GOOSE_MODEL", "value": "claude-sonnet-5-5"},
+		{"name": "GOOSE_MODEL", "value": profileModels[profile]},
 		{"name": "ANTHROPIC_HOST", "value": c.modelGate + ":" + profilePorts[profile]},
 		{"name": "ANTHROPIC_API_KEY", "value": "placeholder"}, // model-gate adds the real key
 		{"name": "GOOSE_MODE", "value": "approve"},
