@@ -73,6 +73,35 @@ function session() {
     card.querySelector(".status").textContent = label;
   };
 
+  // What a tool call would do, readable: short fields as "key: value", each
+  // long text (a document) rendered, with its exact characters one tap away.
+  // An approval must show exactly what is being approved.
+  function inputView(input) {
+    const box = el("div", "input");
+    if (input === null || typeof input !== "object" || Array.isArray(input)) {
+      box.appendChild(el("pre", "", JSON.stringify(input, null, 2)));
+      return box;
+    }
+    const fields = el("dl", "fields");
+    const docs = [];
+    for (const [k, v] of Object.entries(input)) {
+      if (typeof v === "string" && (v.length > 120 || v.includes("\n"))) { docs.push([k, v]); continue; }
+      fields.appendChild(el("dt", "", k));
+      fields.appendChild(el("dd", "", typeof v === "string" ? v : JSON.stringify(v)));
+    }
+    if (fields.childNodes.length) box.appendChild(fields);
+    for (const [k, v] of docs) {
+      box.appendChild(el("div", "doc-label", k + " (" + v.length + " characters)"));
+      const looksMarkdown = /^(markdown|content|text|body|summary)$/.test(k) && !/\.(ya?ml|json)$/.test(String(input.path || ""));
+      box.appendChild(looksMarkdown ? mdRender(v) : el("pre", "", v));
+      const raw = el("details", "raw");
+      raw.appendChild(el("summary", "", "Show the exact text"));
+      raw.appendChild(el("pre", "", v));
+      box.appendChild(raw);
+    }
+    return box;
+  }
+
   function approval(m) {
     agent = null;
     const key = JSON.stringify(m.id);
@@ -80,17 +109,7 @@ function session() {
     const tc = p.toolCall || {};
     const card = el("div", "approval");
     card.appendChild(el("b", "", "Approval: " + (tc.title || "a tool call")));
-    if (tc.rawInput !== undefined) {
-      const input = tc.rawInput;
-      // Show what would be written as it is: the content as text, the rest as JSON.
-      if (input && typeof input.content === "string") {
-        const rest = Object.assign({}, input); delete rest.content;
-        card.appendChild(el("pre", "", JSON.stringify(rest, null, 2)));
-        card.appendChild(el("pre", "", input.content));
-      } else {
-        card.appendChild(el("pre", "", JSON.stringify(input, null, 2)));
-      }
-    }
+    if (tc.rawInput !== undefined) card.appendChild(inputView(tc.rawInput));
     const row = el("div", "row");
     for (const o of p.options || []) {
       const b = el("button", o.kind && o.kind.startsWith("reject") ? "secondary" : "", o.kind === "allow_once" ? "Allow" : o.kind === "reject_once" ? "Deny" : (o.name || o.optionId));
@@ -112,8 +131,9 @@ function session() {
     switch (u.sessionUpdate) {
       case "agent_message_chunk": {
         const t = (u.content && u.content.text) || "";
-        if (!agent) { agent = el("div", "msg agent", ""); add(agent); }
-        agent.textContent += t;
+        if (!agent) { agent = el("div", "msg agent", ""); agent.raw = ""; add(agent); }
+        agent.raw += t;
+        agent.replaceChildren(mdRender(agent.raw)); // rendered as it streams
         if (atBottom) window.scrollTo(0, document.body.scrollHeight);
         break;
       }

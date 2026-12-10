@@ -120,43 +120,37 @@ func loadServers(file, brokerURL string) ([]mcpServer, error) {
 	return out, nil
 }
 
-// probeBroker asks one of the profile's MCP servers for its tools (with the
-// session's token, for the broker). Goose starts a session even when an MCP server fails (step 1), so
-// the supervisor checks first and refuses to start one without its tools.
+// probeBroker checks one of the profile's MCP servers the way Goose will
+// talk to it, with the session's token for the broker. Goose starts a
+// session even when a server fails, and drops its tools without a word
+// (M1 step 1): seen 2026-12-10, when repo-read and drafts, built before our
+// library sent the discover result's caching hints, were dropped while a
+// plain tools/list still answered. So: the 2026-07-28 handshake Goose uses
+// (server/discover, then tools/list, with the protocol's headers), the
+// caching hints its client requires, and every tool the profile names.
 func probeBroker(ctx context.Context, client *http.Client, url, workToken string, need []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url,
-		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
-	if err != nil {
+	var disc struct {
+		TTL   *json.RawMessage `json:"ttlMs"`
+		Scope string           `json:"cacheScope"`
+	}
+	if err := modernCall(ctx, client, url, workToken, 1, "server/discover", &disc); err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if workToken != "" {
-		req.Header.Set("Authorization", "Bearer "+workToken)
+	if disc.TTL == nil || disc.Scope == "" {
+		return errors.New("its discover result lacks the caching hints (ttlMs, cacheScope) Goose's client requires: rebuild it on the current MCP library")
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("unreachable: %w", err)
+	var list struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("answered HTTP %d", resp.StatusCode)
-	}
-	var out struct {
-		Result struct {
-			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return fmt.Errorf("bad tools/list: %w", err)
+	if err := modernCall(ctx, client, url, workToken, 2, "tools/list", &list); err != nil {
+		return err
 	}
 	have := map[string]bool{}
-	for _, t := range out.Result.Tools {
+	for _, t := range list.Tools {
 		have[t.Name] = true
 	}
 	for _, n := range need {
@@ -165,4 +159,44 @@ func probeBroker(ctx context.Context, client *http.Client, url, workToken string
 		}
 	}
 	return nil
+}
+
+// modernVersion is the MCP version Goose 1.61.1 speaks (M1 step 1).
+const modernVersion = "2026-07-28"
+
+func modernCall(ctx context.Context, client *http.Client, url, workToken string, id int, method string, out any) error {
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":%q,"io.modelcontextprotocol/clientInfo":{"name":"familiar-supervisor","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`, id, method, modernVersion)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", modernVersion)
+	req.Header.Set("Mcp-Method", method)
+	if workToken != "" {
+		req.Header.Set("Authorization", "Bearer "+workToken)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("unreachable: %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s answered HTTP %d", method, resp.StatusCode)
+	}
+	var env struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return fmt.Errorf("bad %s answer: %w", method, err)
+	}
+	if env.Error != nil {
+		return fmt.Errorf("%s refused: %s", method, env.Error.Message)
+	}
+	return json.Unmarshal(env.Result, out)
 }
