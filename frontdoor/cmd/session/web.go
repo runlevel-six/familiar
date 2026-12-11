@@ -57,6 +57,7 @@ type web struct {
 	mu      sync.Mutex
 	started map[string]string // start form token -> the session it made
 	merging map[string]*sync.Mutex
+	resumed map[string]time.Time // session -> when Continue last sent its message
 }
 
 func (wb *web) handler() http.Handler {
@@ -80,6 +81,7 @@ func (wb *web) handler() http.Handler {
 	mux.HandleFunc("POST /s/{id}/end", wb.end)
 	mux.HandleFunc("GET /s/{id}/sites", wb.sites)
 	mux.HandleFunc("POST /s/{id}/site", wb.decideSite)
+	mux.HandleFunc("POST /s/{id}/sites/continue", wb.continueSites)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -693,7 +695,8 @@ func (wb *web) sites(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"pending": pending, "approved": approved, "standing": st.Standing})
+	_ = json.NewEncoder(w).Encode(map[string]any{"pending": pending, "approved": approved, "standing": st.Standing,
+		"decided": wb.siteResults(md.ID)})
 }
 
 // decideSite approves or declines one of this session's site requests, as
@@ -752,6 +755,90 @@ func (wb *web) decideSite(w http.ResponseWriter, r *http.Request) {
 	if decision == "decline" {
 		verb = "declined"
 	}
-	wb.m.note(md.ID, "site", fmt.Sprintf("site %s %s by %s", req.Target, verb, user))
+	wb.m.record(md.ID, msg{JSONRPC: "2.0", Method: "_sanctum/notice", Params: mustJSON(map[string]string{
+		"kind": "site", "message": fmt.Sprintf("site %s %s by %s", req.Target, verb, user), "target": req.Target, "result": verb})})
+	wb.done(w, r, "/s/"+md.ID)
+}
+
+// siteResults lists the site decisions made since the owner's last message
+// to the session, from its transcript ("docs.cilium.io: approved for 24
+// hours"), for Continue.
+func (wb *web) siteResults(id string) []string {
+	out := []string{}
+	_ = wb.m.st.events(id, 0, func(_ int, line []byte) {
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				Kind   string `json:"kind"`
+				Target string `json:"target"`
+				Result string `json:"result"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(line, &m) != nil {
+			return
+		}
+		switch {
+		case m.Method == "_sanctum/prompt":
+			out = []string{}
+		case m.Method == "_sanctum/notice" && m.Params.Kind == "site" && m.Params.Target != "":
+			out = append(out, m.Params.Target+": "+m.Params.Result)
+		}
+	})
+	return out
+}
+
+// continueSites tells the session its site requests were answered, once
+// none is waiting, so the owner doesn't have to type it: the decisions go
+// in a message of their own, sent as the owner's.
+func (wb *web) continueSites(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if !webProfiles[md.Phase] || wb.wr == nil {
+		wb.fail(w, r, 404, "this session doesn't reach the web")
+		return
+	}
+	st, err := wb.wr.state(r.Context(), md.ID)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	for _, p := range st.Pending {
+		if p.Session == md.ID {
+			wb.fail(w, r, 409, "a site request is still waiting: approve or decline it first")
+			return
+		}
+	}
+	results := wb.siteResults(md.ID)
+	switch {
+	case len(results) == 0:
+		wb.fail(w, r, 409, "nothing was decided since your last message")
+		return
+	case wb.m.state(md.ID).Turn:
+		wb.fail(w, r, 409, "the session is in the middle of a turn; Continue when it ends")
+		return
+	}
+	wb.mu.Lock()
+	if wb.resumed == nil {
+		wb.resumed = map[string]time.Time{}
+	}
+	if t, ok := wb.resumed[md.ID]; ok && time.Since(t) < 15*time.Second { // a second tap
+		wb.mu.Unlock()
+		wb.done(w, r, "/s/"+md.ID)
+		return
+	}
+	wb.resumed[md.ID] = time.Now()
+	wb.mu.Unlock()
+	text := "Your site requests were answered: " + strings.Join(results, "; ") +
+		". Check `approved` for what you can read now, and carry on."
+	user := r.Header.Get("Remote-User")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err := wb.m.prompt(ctx, md.ID, user, text, nil); err != nil {
+			wb.m.note(md.ID, "error", err.Error())
+		}
+	}()
 	wb.done(w, r, "/s/"+md.ID)
 }

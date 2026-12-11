@@ -232,6 +232,12 @@ function session() {
           if (!shown.has(req.id)) { const c = siteCard(req); shown.set(req.id, c); cards.appendChild(c); }
         }
         for (const [k, c] of shown) if (!ids.has(k)) { c.remove(); shown.delete(k); }
+        // Every request answered since the last message: one tap tells the session.
+        const decided = d.decided || [];
+        const cont = document.getElementById("site-continue");
+        cont.hidden = shown.size > 0 || decided.length === 0;
+        const dl = document.getElementById("site-decided");
+        dl.replaceChildren(...decided.map((t) => el("li", "", t)));
         list.replaceChildren();
         for (const h of d.standing || []) list.appendChild(el("li", "", h + " (standing)"));
         for (const a of d.approved || []) list.appendChild(el("li", "", a.target + " — until " + until(a.expires) + (a.scope === "item" ? ", this item" : "") + ", by " + a.by));
@@ -239,6 +245,14 @@ function session() {
         box.hidden = false;
       } catch (_) {}
     }
+    const contBtn = document.getElementById("site-continue-btn");
+    contBtn.addEventListener("click", async () => {
+      const status = document.querySelector("#site-continue .status");
+      contBtn.disabled = true;
+      try { await post("/s/" + id + "/sites/continue", { csrf }); status.textContent = "sent"; atBottom = true; }
+      catch (e) { status.textContent = e.message; }
+      setTimeout(() => { contBtn.disabled = false; status.textContent = ""; loadSites(); }, 4000);
+    });
     loadSites(); setInterval(loadSites, 5000);
   }
 
