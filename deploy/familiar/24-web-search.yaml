@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- web-search: the front door's search broker (§9.6, M6 milestone 3, D50) ----------
+# search(query) → the site's SearXNG, JSON; titles, links, snippets marked
+# untrusted. It reaches only SearXNG; SearXNG's engines are what leave the
+# cluster. Callers present a web token (research or design-public sessions;
+# design sessions never search). Queries with a denylisted term are refused;
+# if the list is configured but unreadable, every query is.
+#
+# Secrets, created by hand, never in git:
+#   web-token-key       key key: the HMAC key for web tokens (at least 32
+#                       bytes). Its own key, not work-token-key: a broker that
+#                       can check a work token could also make one. The session
+#                       service (signs) and web-read get the same key.
+#   web-search-denylist key terms: the site's denylist (as drafts-denylist)
+#
+# Labelled familiar/kind: web-broker, not tool-server: the tool-servers-ingress
+# rule admits the watch officer to every tool server. Only research and
+# design-public sessions may call this one. SearXNG's own ingress policy must
+# admit it (site).
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web-search, namespace: familiar-tools}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-search
+  namespace: familiar-tools
+  labels: &wslabels {app.kubernetes.io/name: web-search, app.kubernetes.io/part-of: familiar, familiar/kind: web-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: web-search}}
+  template:
+    metadata: {labels: *wslabels}
+    spec:
+      serviceAccountName: web-search
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web-search
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:SET-AT-DEPLOY # web-search arrives in 0.27.0
+          command: ["/web-search"]
+          env:
+            - {name: SEARXNG_URL, value: "http://searxng.searxng.svc.cluster.local:8080"}
+            - {name: SEARCHES_PER_HOUR, value: "60"}
+            - {name: WEB_TOKEN_KEY_FILE, value: /secrets/web-token-key/key}
+            - {name: DENYLIST_FILE, value: /secrets/denylist/terms}
+          ports: [{name: mcp, containerPort: 8080}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: mcp}, periodSeconds: 15}
+          volumeMounts:
+            - {name: web-token-key, mountPath: /secrets/web-token-key, readOnly: true}
+            - {name: denylist, mountPath: /secrets/denylist, readOnly: true}
+      volumes:
+        - name: web-token-key
+          secret: {secretName: web-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: denylist
+          secret: {secretName: web-search-denylist, defaultMode: 0440, items: [{key: terms, path: terms}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-search, namespace: familiar-tools}
+spec: {selector: {app.kubernetes.io/name: web-search}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
+---
+# In: research and design-public session pods. A session pod's own egress CNP
+# must allow this too.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-search-ingress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-search}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
+          matchExpressions:
+            - {key: familiar/profile, operator: In, values: [research, design-public]}
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# Out: DNS for SearXNG's name, and SearXNG. Nothing else.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-search-egress, namespace: familiar-tools}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-search}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: searxng.searxng.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: searxng
+            app: searxng
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
