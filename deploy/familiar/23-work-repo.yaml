@@ -69,7 +69,7 @@ kind: Service
 metadata: {name: work-repo, namespace: familiar-tools}
 spec: {selector: {app.kubernetes.io/name: work-repo}, ports: [{name: mcp, port: 8080, targetPort: mcp}]}
 ---
-# In: plan and design session pods. A session pod's own egress CNP must
+# In: plan, design and research session pods. A session pod's own egress CNP must
 # allow this too.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -81,7 +81,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-sessions
           matchExpressions:
-            - {key: familiar/profile, operator: In, values: [plan, design]}
+            - {key: familiar/profile, operator: In, values: [plan, design, research]}
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
 ---
 # Out: DNS for Gitea's name, and Gitea. Gitea's CNP must admit this pod.

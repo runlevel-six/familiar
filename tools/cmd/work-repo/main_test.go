@@ -599,3 +599,80 @@ func TestSiteProfileNotAProject(t *testing.T) {
 		t.Fatalf("authenticate: %v", err)
 	}
 }
+
+// research (milestone 3) reads the brief and research/ only, writes
+// research/*.md, and its handoff stays in research/: plan and design read
+// handoffs/ as trusted, and research text is untrusted until promoted.
+func TestResearchProfile(t *testing.T) {
+	b, f := newBroker(t)
+	c := claims("s-research-one", "2026-12-09-first")
+	c.Profile = worktoken.ProfileResearch
+	ctx := ctxFor(c)
+
+	m := must(t)(b.listFiles(ctx))
+	if got := strings.Join(m["files"].([]string), ","); got != "brief.md,research/report.md" {
+		t.Fatalf("list: %s", got)
+	}
+	for p, ok := range map[string]bool{
+		"brief.md":                    true,
+		"research/report.md":          true,
+		"item.md":                     false,
+		"decisions.md":                false,
+		"handoffs/s-older-session.md": false,
+		"promoted/excerpt.md":         false,
+		"design/deploy-note.md":       false,
+		"eval/checks.yaml":            false,
+		"research/../item.md":         false,
+		"../2026-12-09-other/item.md": false,
+	} {
+		_, err := b.readFile(ctx, p)
+		if (err == nil) != ok {
+			t.Errorf("read %s: %v", p, err)
+		}
+	}
+	_, err := b.readSiteProfile(ctx)
+	wantToolErr(t, err, "doesn't read the site profile", true)
+
+	must(t)(b.writeFile(ctx, "research/cilium-routing.md", "# Routing\n\nSource: https://docs.cilium.io/\n", "Report on routing"))
+	for p, oos := range map[string]bool{
+		"brief.md":                   true,
+		"item.md":                    true,
+		"decisions.md":               true,
+		"promoted/x.md":              true,
+		"handoffs/s-research-one.md": true,
+		"design/x.md":                true,
+		"research/x.yaml":            true,
+		"research/a/b.md":            true,
+		// Its handoff only through write_handoff, and never another's.
+		"research/handoff-s-research-one.md": false,
+		"research/handoff-s-other.md":        false,
+	} {
+		_, err := b.writeFile(ctx, p, "x", "Write it")
+		te, ok := errors.AsType[*mcp.ToolError](err)
+		if !ok || (te.Outcome == mcp.OutcomeOutOfScope) != oos {
+			t.Errorf("write %s: %v", p, err)
+		}
+	}
+	must(t)(b.writeHandoff(ctx, "## Done\nread the docs\n"))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var paths []string
+	for _, cm := range f.commits {
+		paths = append(paths, cm["path"].(string))
+	}
+	want := "items/2026-12-09-first/research/cilium-routing.md,items/2026-12-09-first/research/handoff-s-research-one.md"
+	if got := strings.Join(paths, ","); got != want {
+		t.Fatalf("commits: %s", got)
+	}
+}
+
+// Plan and design never see research/, a research handoff included.
+func TestResearchNotReadByOthers(t *testing.T) {
+	b, _ := newBroker(t)
+	for _, ctx := range []context.Context{ctxFor(claims("s-plan-one", "2026-12-09-first")), designCtx("s-design-one")} {
+		for _, p := range []string{"research/report.md", "research/handoff-s-research-one.md"} {
+			_, err := b.readFile(ctx, p)
+			wantToolErr(t, err, "outside what this session may read", true)
+		}
+	}
+}

@@ -1,0 +1,8 @@
+[
+  {"name": "work", "url": "${BROKER_URL}", "workToken": true,
+   "tools": ["list_files", "read_file", "write_file", "write_handoff", "open_gate"]},
+  {"name": "websearch", "url": "http://web-search.familiar-tools.svc.cluster.local:8080/mcp", "webToken": true,
+   "tools": ["search"]},
+  {"name": "webread", "url": "http://web-read.familiar-tools.svc.cluster.local:8080/mcp", "webToken": true,
+   "tools": ["fetch", "request_site", "request_status", "approved"]}
+]

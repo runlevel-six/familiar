@@ -89,6 +89,7 @@ type mcpServer struct {
 	Name      string   `json:"name"`      // the extension name its rules use (work__write_file)
 	URL       string   `json:"url"`       // ${BROKER_URL} stands for the broker's address
 	WorkToken bool     `json:"workToken"` // send the session's work token (the broker only)
+	WebToken  bool     `json:"webToken"`  // send the session's web token (web-search, web-read)
 	Tools     []string `json:"tools"`     // tools it must list before a session starts
 }
 
@@ -111,6 +112,9 @@ func loadServers(file, brokerURL string) ([]mcpServer, error) {
 		if !serverNameRe.MatchString(sv.Name) || seen[sv.Name] || !strings.HasPrefix(sv.URL, "http://") || len(sv.Tools) == 0 {
 			return nil, fmt.Errorf("%s: server %d (%q) needs a plain unique name, an http:// URL and its tools", file, i, sv.Name)
 		}
+		if sv.WorkToken && sv.WebToken {
+			return nil, fmt.Errorf("%s: server %q may take one token, not both", file, sv.Name)
+		}
 		seen[sv.Name] = true
 		out[i] = sv
 	}
@@ -121,7 +125,7 @@ func loadServers(file, brokerURL string) ([]mcpServer, error) {
 }
 
 // probeBroker checks one of the profile's MCP servers the way Goose will
-// talk to it, with the session's token for the broker. Goose starts a
+// talk to it, with the session's token for it, if it takes one. Goose starts a
 // session even when a server fails, and drops its tools without a word
 // (M1 step 1): seen 2026-12-10, when repo-read and drafts, built before our
 // library sent the discover result's caching hints, were dropped while a

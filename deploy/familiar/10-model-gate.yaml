@@ -9,7 +9,7 @@
 #          --from-file=watch-officer=/path/to/key --from-file=reader=/path/to/key2 \
 #          --from-file=builder=/path/to/key3 --from-file=designer=/path/to/key4 \
 #          (designer: the design role's key, named for JETHRO's old role, D71)
-#          --from-file=plan=/path/to/key5
+#          --from-file=plan=/path/to/key5 --from-file=research=/path/to/key6
 #      (one key per role, so each can be capped and revoked on its own)
 #   3. Confirm the budgets in the ConfigMap (Q9).
 apiVersion: v1
@@ -88,6 +88,17 @@ data:
           "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14", "thinking-binding-controls-2026-08-01"],
           "hourly_usd": 5.0,
           "daily_usd": 15.0
+        },
+        {
+          "name": "research",
+          "listen": ":8085",
+          "key_file": "/etc/model-gate/keys/research",
+          "models": ["claude-sonnet-5-5", "claude-haiku-5-5"],
+          "max_tokens_per_request": 32000,
+          "clamp_max_tokens": true,
+          "allowed_betas": ["interleaved-thinking-2025-05-14", "fine-grained-tool-streaming-2025-05-14", "thinking-binding-controls-2026-08-01"],
+          "hourly_usd": 2.0,
+          "daily_usd": 6.0
         }
       ]
     }
@@ -135,6 +146,7 @@ spec:
             - {name: builder, containerPort: 8083}
             - {name: plan, containerPort: 8086}
             - {name: design, containerPort: 8087}
+            - {name: research, containerPort: 8085}
             - {name: metrics, containerPort: 9090}
           securityContext:
             allowPrivilegeEscalation: false
@@ -171,10 +183,11 @@ spec:
     - {name: builder, port: 8083, targetPort: builder}
     - {name: plan, port: 8086, targetPort: plan}
     - {name: design, port: 8087, targetPort: design}
+    - {name: research, port: 8085, targetPort: research}
     - {name: metrics, port: 9090, targetPort: metrics}
 ---
 # Who may reach model-gate: the watch officer, the Phase 3 reader (§8) and the
-# Phase 4 builder's build step (§9.1a) and the front door's plan and design sessions (§9.6), each on its own role port only, and Prometheus on the metrics port. A role's port
+# Phase 4 builder's build step (§9.1a) and the front door's plan, design and research sessions (§9.6), each on its own role port only, and Prometheus on the metrics port. A role's port
 # is its identity (§4.1).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -208,6 +221,11 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-sessions
             familiar/profile: design
       toPorts: [{ports: [{port: "8087", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-sessions
+            familiar/profile: research
+      toPorts: [{ports: [{port: "8085", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring

@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- research sessions: the front door's research profile (§9.6, M6 milestone 3) ----------
+# The standing pieces only, as 60 and 63 for plan and design: the pods are
+# made per session by the session service in familiar-sessions, labelled
+# familiar/profile: research, and fixed in shape by 62-sessions-admission.yaml.
+#
+# What a research session may reach: model-gate's research port, the
+# work-repo broker (its item's brief.md and research/ only), web-search and
+# web-read, and DNS for those four names. Not the internet itself: the two
+# brokers are what reach SearXNG and approved sites, and they check every
+# query and URL. Nothing private is in its reach (no repo-read, no site
+# profile, no item.md or handoffs). Who may reach it: the session service.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: session-research, namespace: familiar-sessions}
+automountServiceAccountToken: false
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-research-egress, namespace: familiar-sessions}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: research}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: model-gate.familiar-system.svc.cluster.local
+              - matchName: work-repo.familiar-tools.svc.cluster.local
+              - matchName: web-search.familiar-tools.svc.cluster.local
+              - matchName: web-read.familiar-tools.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8085", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: work-repo
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: web-search
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-tools
+            app.kubernetes.io/name: web-read
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: session-research-ingress, namespace: familiar-sessions}
+spec:
+  endpointSelector: {matchLabels: {familiar/profile: research}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: session
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

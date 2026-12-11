@@ -42,6 +42,7 @@ var (
 type web struct {
 	m        *manager
 	g        *gitea
+	wr       *webRead // web-read's owner API; nil: no research sessions
 	owner    string
 	origin   string // scheme://host of the public URL
 	csrfKey  []byte
@@ -77,6 +78,8 @@ func (wb *web) handler() http.Handler {
 	mux.HandleFunc("GET /s/{id}/docs/{path...}", wb.doc)
 	mux.HandleFunc("POST /s/{id}/merge", wb.merge)
 	mux.HandleFunc("POST /s/{id}/end", wb.end)
+	mux.HandleFunc("GET /s/{id}/sites", wb.sites)
+	mux.HandleFunc("POST /s/{id}/site", wb.decideSite)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -195,7 +198,7 @@ func (wb *web) home(w http.ResponseWriter, r *http.Request) {
 			open = append(open, row{m, wb.m.state(m.ID)})
 		}
 	}
-	wb.render(w, "home.html", map[string]any{"Open": open, "Ended": ended, "Projects": wb.projects,
+	wb.render(w, "home.html", map[string]any{"Open": open, "Ended": ended, "Projects": wb.projects, "Research": wb.wr != nil,
 		"CSRF": wb.csrf(wb.owner, "start"), "Token": newSecret()[:24], "Today": time.Now().UTC().Format("2006-01-02"), "KeepDays": int(wb.keep.Hours() / 24)})
 }
 
@@ -250,15 +253,26 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Each phase needs its inputs first (D58): design starts from an item
-	// that has an item.md on main, so a new item starts with plan.
-	if phase == "design" {
-		ok, err := wb.g.hasFile(r.Context(), project, "items/"+item+"/item.md")
+	// that has an item.md on main, research from one with a brief.md on main
+	// (the question, written shareable by a plan session), so a new item
+	// starts with plan.
+	need := map[string]string{
+		"design":   "design needs the item's item.md on main: start with a plan session and merge its gate",
+		"research": "research needs the item's brief.md on main: a plan session writes the question there, shareable, and you merge its gate",
+	}
+	if webProfiles[phase] && wb.wr == nil {
+		wb.fail(w, r, 400, phase+" sessions aren't set up on this service (no web-read owner API)")
+		return
+	}
+	if msg, ok := need[phase]; ok {
+		file := map[string]string{"design": "item.md", "research": "brief.md"}[phase]
+		ok, err := wb.g.hasFile(r.Context(), project, "items/"+item+"/"+file)
 		switch {
 		case err != nil:
 			wb.fail(w, r, 502, err.Error())
 			return
 		case !ok:
-			wb.fail(w, r, 400, "design needs the item's item.md on main: start with a plan session and merge its gate")
+			wb.fail(w, r, 400, msg)
 			return
 		}
 	}
@@ -314,7 +328,7 @@ func (wb *web) session(w http.ResponseWriter, r *http.Request) {
 	if md == nil {
 		return
 	}
-	wb.render(w, "session.html", map[string]any{"S": md, "State": wb.m.state(md.ID), "CSRF": wb.csrf(wb.owner, md.ID)})
+	wb.render(w, "session.html", map[string]any{"S": md, "State": wb.m.state(md.ID), "CSRF": wb.csrf(wb.owner, md.ID), "Web": webProfiles[md.Phase] && wb.wr != nil})
 }
 
 func (wb *web) stateJSON(w http.ResponseWriter, r *http.Request) {
@@ -646,4 +660,98 @@ func (wb *web) doc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wb.render(w, "doc.html", map[string]any{"S": md, "Path": p, "Text": string(b), "Markdown": strings.HasSuffix(p, ".md")})
+}
+
+// ---------- site requests (milestone 3) ----------
+
+// sites lists a web session's pending site requests, and the approvals in
+// force that its item can use, for the cards in its page.
+func (wb *web) sites(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if !webProfiles[md.Phase] || wb.wr == nil {
+		wb.fail(w, r, 404, "this session doesn't reach the web")
+		return
+	}
+	st, err := wb.wr.state(r.Context(), md.ID)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	pending := []siteRequest{}
+	for _, p := range st.Pending {
+		if p.Session == md.ID {
+			pending = append(pending, p)
+		}
+	}
+	approved := []siteApproval{}
+	for _, a := range st.Approvals {
+		if a.Kind == "site" && (a.Scope != "item" || (a.Project == md.Project && a.Item == md.Item)) {
+			approved = append(approved, a)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"pending": pending, "approved": approved, "standing": st.Standing})
+}
+
+// decideSite approves or declines one of this session's site requests, as
+// the signed-in owner. Only a request this session made is decided here.
+func (wb *web) decideSite(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	if !webProfiles[md.Phase] || wb.wr == nil {
+		wb.fail(w, r, 404, "this session doesn't reach the web")
+		return
+	}
+	f := r.PostForm
+	id, decision, scope := f.Get("req"), f.Get("decision"), f.Get("scope")
+	days := 0
+	switch {
+	case decision == "decline":
+		scope = ""
+	case decision != "approve":
+		wb.fail(w, r, 400, "approve or decline")
+		return
+	case scope == "days":
+		n, err := strconv.Atoi(f.Get("days"))
+		if err != nil || n < 1 || n > 90 {
+			wb.fail(w, r, 400, "days: 1 to 90")
+			return
+		}
+		days = n
+	case scope != "day" && scope != "item":
+		wb.fail(w, r, 400, "scope: 24 hours, this item, or a number of days")
+		return
+	}
+	st, err := wb.wr.state(r.Context(), md.ID)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	var req *siteRequest
+	for i := range st.Pending {
+		if st.Pending[i].ID == id && st.Pending[i].Session == md.ID {
+			req = &st.Pending[i]
+		}
+	}
+	if req == nil {
+		wb.fail(w, r, 409, "that request isn't waiting any more (decided, or lapsed after 24 hours)")
+		return
+	}
+	user := r.Header.Get("Remote-User")
+	if err := wb.wr.decide(r.Context(), id, decision, scope, days, user); err != nil {
+		wb.fail(w, r, 409, err.Error())
+		return
+	}
+	how := map[string]string{"day": "for 24 hours", "item": "for this item", "days": fmt.Sprintf("for %d days", days)}[scope]
+	verb := "approved " + how
+	if decision == "decline" {
+		verb = "declined"
+	}
+	wb.m.note(md.ID, "site", fmt.Sprintf("site %s %s by %s", req.Target, verb, user))
+	wb.done(w, r, "/s/"+md.ID)
 }

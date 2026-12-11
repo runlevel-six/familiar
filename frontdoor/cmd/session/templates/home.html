@@ -21,6 +21,8 @@
 <fieldset><legend>Phase</legend>
 <label class="inline"><input type="radio" name="phase" value="plan" required> plan</label>
 <label class="inline"><input type="radio" name="phase" value="design" required> design <span class="hint">(an existing item with a merged item.md; reads your code and the site profile)</span></label>
+{{if .Research}}<label class="inline"><input type="radio" name="phase" value="research" required> research <span class="hint">(an existing item with a merged brief.md; searches the web and reads sites you approve; sees the brief and research/ only)</span></label>
+<p class="hint warn-text" id="research-warning">Research sessions search the web: <b>anything you type in one may leave the cluster in a search query.</b> Keep private details out of the first message and the conversation.</p>{{end}}
 <span class="hint">A session's phase never changes: the next phase is a new session that reads the handoffs.</span>
 </fieldset>
 <label>First message <span class="hint">(optional)</span>

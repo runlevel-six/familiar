@@ -28,11 +28,12 @@ import (
 
 // Profiles a token may name.
 const (
-	ProfilePlan   = "plan"
-	ProfileDesign = "design" // milestone 2
+	ProfilePlan     = "plan"
+	ProfileDesign   = "design"   // milestone 2
+	ProfileResearch = "research" // milestone 3
 )
 
-var profiles = []string{ProfilePlan, ProfileDesign}
+var profiles = []string{ProfilePlan, ProfileDesign, ProfileResearch}
 
 // MinKeyBytes is the shortest HMAC key accepted.
 const MinKeyBytes = 32

@@ -33,10 +33,10 @@ spec:
     - name: profile
       expression: "has(object.metadata.labels) && 'familiar/profile' in object.metadata.labels ? object.metadata.labels['familiar/profile'] : ''"
     - name: gate
-      expression: "'http://model-gate.familiar-system.svc.cluster.local:' + (variables.profile == 'design' ? '8087' : '8086')"
+      expression: "'http://model-gate.familiar-system.svc.cluster.local:' + (variables.profile == 'design' ? '8087' : variables.profile == 'research' ? '8085' : '8086')"
   validations:
-    - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && variables.profile in ['plan', 'design'] && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
-      message: "labels and name must be a session's, of a known profile (plan, design)"
+    - expression: "has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'session' && variables.profile in ['plan', 'design', 'research'] && object.metadata.labels['familiar/kind'] == 'session' && variables.sessionID.matches('^[a-z0-9][a-z0-9-]{7,63}$') && object.metadata.name == 'session-' + variables.sessionID"
+      message: "labels and name must be a session's, of a known profile (plan, design, research)"
     - expression: "object.metadata.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of', 'familiar/profile', 'familiar/kind', 'familiar/session'])"
       message: "no other labels: a session pod never wears an agent's (familiar/role)"
     - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'kata'"

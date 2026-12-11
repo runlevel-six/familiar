@@ -248,10 +248,10 @@ func (b *broker) writeHandoff(ctx context.Context, content string) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if !s.prof.handoff {
+	if s.prof.handoff == "" {
 		return nil, mcp.OutOfScopef("this session's profile doesn't write handoffs")
 	}
-	return b.write(ctx, s, "handoffs/"+s.c.Session+".md", "Handoff from session "+s.c.Session, []byte(content))
+	return b.write(ctx, s, s.prof.handoff+s.c.Session+".md", "Handoff from session "+s.c.Session, []byte(content))
 }
 
 // readSiteProfile reads site-profile.md on main of the site-profile repo,
@@ -324,7 +324,7 @@ func (b *broker) tools() []mcp.Tool {
 		},
 		{
 			Name: "read_file", Title: "Read a file of your item",
-			Description: "Read one file of this session's work item: item.md, brief.md, decisions.md, or a file in handoffs/ (notes from earlier sessions: read them first) or promoted/ (excerpts Jase promoted: trusted input). Reads your session branch first, then main.",
+			Description: "Read one file of this session's work item: item.md, brief.md, decisions.md, or a file in handoffs/ (notes from earlier sessions: read them first) or promoted/ (excerpts Jase promoted: trusted input). A research session reads brief.md (the question) and research/ only, earlier research handoffs included (research/handoff-<session>.md). Reads your session branch first, then main.",
 			InputSchema: mcp.Object(map[string]any{"path": mcp.Str("Path relative to the item, such as item.md or handoffs/<session>.md")}, "path"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				in, err := decode[struct {
@@ -338,9 +338,9 @@ func (b *broker) tools() []mcp.Tool {
 		},
 		{
 			Name: "write_file", Title: "Write a file of your item", Write: true,
-			Description: "Replace (or create) one file of this session's work item with the content given, as one commit on your session branch. Never main: Jase accepts the work by merging the gate. A plan session writes item.md (status, phase, links), brief.md (the question, written to be shareable: research sees it and nothing else, so keep anything private out) and decisions.md (proposed decisions; they count once merged). A design session writes item.md, decisions.md, eval/checks.yaml (the acceptance checks, which Jase approves at the gate) and design/<name>.md: the design doc (public once published, so nothing private) and design/deploy-note.md (private: how it deploys here). Text, at most 64 KiB.",
+			Description: "Replace (or create) one file of this session's work item with the content given, as one commit on your session branch. Never main: Jase accepts the work by merging the gate. A plan session writes item.md (status, phase, links), brief.md (the question, written to be shareable: research sees it and nothing else, so keep anything private out) and decisions.md (proposed decisions; they count once merged). A design session writes item.md, decisions.md, eval/checks.yaml (the acceptance checks, which Jase approves at the gate) and design/<name>.md: the design doc (public once published, so nothing private) and design/deploy-note.md (private: how it deploys here). A research session writes research/<name>.md only: reports that cite their sources (the URL of every page a claim comes from). Text, at most 64 KiB.",
 			InputSchema: mcp.Object(map[string]any{
-				"path":    mcp.Str("Path relative to the item: item.md, brief.md or decisions.md in a plan session; item.md, decisions.md, eval/checks.yaml or design/<name>.md in a design session"),
+				"path":    mcp.Str("Path relative to the item: item.md, brief.md or decisions.md in a plan session; item.md, decisions.md, eval/checks.yaml or design/<name>.md in a design session; research/<name>.md in a research session"),
 				"content": mcp.Str("The complete new content"),
 				"message": mcp.Str("One line: what this change is (the commit message)"),
 			}, "path", "content", "message"),
@@ -364,7 +364,7 @@ func (b *broker) tools() []mcp.Tool {
 		},
 		{
 			Name: "write_handoff", Title: "Write this session's handoff", Write: true,
-			Description: "Write this session's handoff note (handoffs/<this session>.md) before the session ends: what was done, what comes next, open questions. The next session reads it first; transcripts aren't kept in the repository. Writing it again replaces it.",
+			Description: "Write this session's handoff note before the session ends: what was done, what comes next, open questions. The next session reads it first; transcripts aren't kept in the repository. Writing it again replaces it. Plan and design sessions write handoffs/<this session>.md; a research session writes research/handoff-<this session>.md, which only research sessions read (plan and design see research only as excerpts Jase promotes).",
 			InputSchema: mcp.Object(map[string]any{"content": mcp.Str("Markdown: ## Done, ## Next, ## Open questions")}, "content"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				in, err := decode[struct {

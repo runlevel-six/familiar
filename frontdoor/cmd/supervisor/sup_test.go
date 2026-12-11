@@ -725,12 +725,13 @@ func TestLoadServers(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	for name, bad := range map[string]string{
-		"empty":     `[]`,
-		"bad name":  `[{"name":"repo-read","url":"http://x","tools":["a"]}]`,
-		"duplicate": `[{"name":"a","url":"http://x","tools":["a"]},{"name":"a","url":"http://y","tools":["b"]}]`,
-		"https":     `[{"name":"a","url":"https://x","tools":["a"]}]`,
-		"no tools":  `[{"name":"a","url":"http://x"}]`,
-		"not json":  `{`,
+		"empty":      `[]`,
+		"bad name":   `[{"name":"repo-read","url":"http://x","tools":["a"]}]`,
+		"duplicate":  `[{"name":"a","url":"http://x","tools":["a"]},{"name":"a","url":"http://y","tools":["b"]}]`,
+		"https":      `[{"name":"a","url":"https://x","tools":["a"]}]`,
+		"no tools":   `[{"name":"a","url":"http://x"}]`,
+		"two tokens": `[{"name":"a","url":"http://x","workToken":true,"webToken":true,"tools":["a"]}]`,
+		"not json":   `{`,
 	} {
 		if _, err := loadServers(write(bad), "http://b"); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -762,5 +763,56 @@ func mcpAnswer(w http.ResponseWriter, r *http.Request, hints bool, tools string)
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"tools":`+tools+`}}`)
 	default:
 		http.Error(w, "unexpected "+req.Method, http.StatusTeapot)
+	}
+}
+
+// A research profile's web brokers take the session's web token, never the
+// work token, and the broker never gets the web token. Without a web token
+// the session doesn't start, and the token stays out of the event log.
+func TestWebTokenServers(t *testing.T) {
+	var sawAuth atomic.Value
+	sawAuth.Store("")
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawAuth.Store(r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer x1.web-token" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		mcpAnswer(w, r, true, `[{"name":"search"}]`)
+	}))
+	defer web.Close()
+	h := start(t, func(c *config) {
+		c.servers = append(c.servers, mcpServer{Name: "websearch", URL: web.URL + "/mcp", WebToken: true, Tools: []string{"search"}})
+	}, "")
+	c := hello(t, h) // a work token only
+	c.call("initialize", map[string]any{})
+	if res, _ := c.call("session/new", map[string]any{}); res.Error == nil || !strings.Contains(string(res.Error), "no web token for websearch") {
+		t.Fatalf("session/new without a web token: %+v", res)
+	}
+	c = dial(t, h) // the session service's next attach
+	if res, _ := c.call("_supervisor/hello", map[string]string{"token": clientSecret, "workToken": "w1.session-token", "webToken": "x1.web-token"}); res.Error != nil {
+		t.Fatalf("hello: %s", res.Error)
+	}
+	c.call("initialize", map[string]any{})
+	if res, _ := c.call("session/new", map[string]any{}); res.Error != nil {
+		t.Fatalf("session/new: %s", res.Error)
+	}
+	if a := sawAuth.Load().(string); a != "Bearer x1.web-token" {
+		t.Fatalf("the web broker's probe: %q", a)
+	}
+	var p struct {
+		MCPServers []struct {
+			Name    string
+			Headers []struct{ Name, Value string }
+		} `json:"mcpServers"`
+	}
+	got := h.eng.sawMethod("session/new")
+	_ = json.Unmarshal(got[len(got)-1], &p)
+	if len(p.MCPServers) != 2 || p.MCPServers[0].Headers[0].Value != "Bearer w1.session-token" ||
+		p.MCPServers[1].Name != "websearch" || len(p.MCPServers[1].Headers) != 1 || p.MCPServers[1].Headers[0].Value != "Bearer x1.web-token" {
+		t.Fatalf("servers given to the engine: %+v", p.MCPServers)
+	}
+	if log := h.log(t); strings.Contains(log, "x1.web-token") {
+		t.Fatal("the web token reached the event log")
 	}
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // sanctum's only script: the item picker on the home page, and on a
-// session's page the live transcript (server-sent events), approval buttons
-// and the prompt box. Everything from the session is put in as text, never
+// session's page the live transcript (server-sent events), approval buttons,
+// site-request cards (research) and the prompt box. Everything from the session is put in as text, never
 // as HTML.
 "use strict";
 
@@ -183,6 +183,63 @@ function session() {
         break;
       case "_supervisor/turn_ended": agent = null; add(el("hr", "turn-end")); break;
     }
+  }
+
+  // Site requests (research): cards from web-read's owner API, kept as
+  // they are while they wait, so a typed number of days isn't lost.
+  if (body.dataset.web) {
+    const box = document.getElementById("sites");
+    const cards = document.getElementById("site-cards");
+    const list = document.getElementById("site-list");
+    const shown = new Map(); // request id -> card
+    const until = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    function siteCard(req) {
+      const card = el("div", "site-card");
+      card.appendChild(el("div", "hint", "The session asks to read a site:"));
+      card.appendChild(el("div", "target", req.target));
+      if (req.reason) card.appendChild(el("div", "reason", req.reason));
+      const row = el("div", "row");
+      const status = el("div", "hint status", "");
+      const decide = async (fields) => {
+        for (const x of row.querySelectorAll("button, input")) x.disabled = true;
+        try { await post("/s/" + id + "/site", Object.assign({ csrf, req: req.id }, fields)); status.textContent = "sent"; loadSites(); }
+        catch (e) { status.textContent = e.message; for (const x of row.querySelectorAll("button, input")) x.disabled = false; }
+      };
+      const button = (label, cls, fields) => {
+        const b = el("button", cls, label); b.type = "button";
+        b.addEventListener("click", () => decide(typeof fields === "function" ? fields() : fields));
+        row.appendChild(b);
+      };
+      button("24 hours", "", { decision: "approve", scope: "day" });
+      button("This item", "", { decision: "approve", scope: "item" });
+      const days = el("input"); days.type = "number"; days.min = "1"; days.max = "90"; days.value = "7";
+      days.setAttribute("aria-label", "days");
+      button("Days:", "secondary", () => ({ decision: "approve", scope: "days", days: days.value }));
+      row.appendChild(days);
+      button("Decline", "secondary", { decision: "decline" });
+      card.appendChild(row);
+      card.appendChild(status);
+      return card;
+    }
+    async function loadSites() {
+      try {
+        const r = await fetch("/s/" + id + "/sites", { headers: { "Accept": "application/json" } });
+        if (!r.ok) return;
+        const d = await r.json();
+        const ids = new Set();
+        for (const req of d.pending || []) {
+          ids.add(req.id);
+          if (!shown.has(req.id)) { const c = siteCard(req); shown.set(req.id, c); cards.appendChild(c); }
+        }
+        for (const [k, c] of shown) if (!ids.has(k)) { c.remove(); shown.delete(k); }
+        list.replaceChildren();
+        for (const h of d.standing || []) list.appendChild(el("li", "", h + " (standing)"));
+        for (const a of d.approved || []) list.appendChild(el("li", "", a.target + " — until " + until(a.expires) + (a.scope === "item" ? ", this item" : "") + ", by " + a.by));
+        if (!list.childNodes.length) list.appendChild(el("li", "hint", "none yet"));
+        box.hidden = false;
+      } catch (_) {}
+    }
+    loadSites(); setInterval(loadSites, 5000);
   }
 
   const es = new EventSource("/s/" + id + "/events");

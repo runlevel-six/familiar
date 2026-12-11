@@ -136,6 +136,7 @@ type sup struct {
 	engineQ    chan []byte // to the engine's stdin, written by one goroutine
 	client     *clientConn
 	workToken  string
+	webToken   string // for servers marked webToken; only profiles that reach the web get one
 	initResult json.RawMessage
 	nextID     int64
 	calls      map[int64]*origin
@@ -555,6 +556,7 @@ func (s *sup) helloLocked(cc *clientConn, m msg) bool {
 	var p struct {
 		Token     string `json:"token"`
 		WorkToken string `json:"workToken"`
+		WebToken  string `json:"webToken"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	if m.Method != "_supervisor/hello" || !m.isRequest() ||
@@ -576,7 +578,10 @@ func (s *sup) helloLocked(cc *clientConn, m msg) bool {
 	if p.WorkToken != "" {
 		s.workToken = p.WorkToken
 	}
-	s.ev.event("client-attach", map[string]any{"remote": cc.c.RemoteAddr().String(), "workToken": p.WorkToken != ""})
+	if p.WebToken != "" {
+		s.webToken = p.WebToken
+	}
+	s.ev.event("client-attach", map[string]any{"remote": cc.c.RemoteAddr().String(), "workToken": p.WorkToken != "", "webToken": p.WebToken != ""})
 	cut := []string{}
 	for sid := range s.cut {
 		cut = append(cut, sid)
@@ -643,9 +648,10 @@ func (s *sup) clientRequestLocked(cc *clientConn, m msg, line []byte) {
 			return
 		}
 		for _, sv := range s.cfg.servers {
-			tok := ""
-			if sv.WorkToken {
-				tok = s.workToken
+			tok := s.tokenFor(sv)
+			if sv.WebToken && tok == "" {
+				reply(nil, rpcErr(-32002, "no web token for "+sv.Name+": send one in _supervisor/hello"))
+				return
 			}
 			if err := probeBroker(context.Background(), s.http, sv.URL, tok, sv.Tools); err != nil {
 				s.ev.event("mcp-probe-failed", map[string]any{"server": sv.Name, "err": err.Error()})
@@ -691,8 +697,19 @@ func (s *sup) clientRequestLocked(cc *clientConn, m msg, line []byte) {
 	s.toEngineLocked(fwd, false)
 }
 
+// tokenFor is the token a server of the profile takes, if any.
+func (s *sup) tokenFor(sv mcpServer) string {
+	switch {
+	case sv.WorkToken:
+		return s.workToken
+	case sv.WebToken:
+		return s.webToken
+	}
+	return ""
+}
+
 // rewriteSessionParams fixes the cwd and replaces the client's MCP servers
-// with the profile's, the work token only to those that take it.
+// with the profile's, each token only to the servers that take it.
 func (s *sup) rewriteSessionParams(params json.RawMessage) json.RawMessage {
 	var p map[string]json.RawMessage
 	if json.Unmarshal(params, &p) != nil {
@@ -702,8 +719,8 @@ func (s *sup) rewriteSessionParams(params json.RawMessage) json.RawMessage {
 	servers := []map[string]any{}
 	for _, sv := range s.cfg.servers {
 		headers := []map[string]string{}
-		if sv.WorkToken {
-			headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer " + s.workToken})
+		if tok := s.tokenFor(sv); tok != "" {
+			headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer " + tok})
 		}
 		servers = append(servers, map[string]any{"type": "http", "name": sv.Name, "url": sv.URL, "headers": headers})
 	}

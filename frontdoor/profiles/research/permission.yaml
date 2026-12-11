@@ -1,0 +1,23 @@
+user:
+  # Research (milestone 3): reads the brief and research/, searches, and reads
+  # sites Jase approved. Those run freely: web-read enforces the approvals,
+  # and a search query is checked against the denylist. request_site only
+  # files a request; Jase approves or declines it in sanctum, so it doesn't
+  # ask here too. Every write to the work repo asks, as in the other profiles
+  # (crash recovery depends on it).
+  always_allow:
+    - work__list_files
+    - work__read_file
+    - websearch__search
+    - webread__fetch
+    - webread__request_site
+    - webread__request_status
+    - webread__approved
+  ask_before:
+    - work__write_file
+    - work__write_handoff
+    - work__open_gate
+  never_allow:
+    - load_skill
+    - work__read_site_profile # design sessions only
+    - webread__request_url    # per-URL approvals are design's

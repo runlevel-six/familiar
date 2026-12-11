@@ -39,6 +39,7 @@ type manager struct {
 	st      *store
 	pods    podRunner
 	workKey []byte
+	webKey  []byte // signs web tokens for profiles that reach the web (webProfiles); nil: none start
 	dial    func(ctx context.Context, addr string) (net.Conn, error)
 	now     func() time.Time
 	log     *slog.Logger
@@ -301,7 +302,19 @@ func (m *manager) handshake(ctx context.Context, l *live, md *meta) error {
 	if err != nil {
 		return err
 	}
-	if _, err := m.call(ctx, l, "_supervisor/hello", map[string]string{"token": md.ClientToken, "workToken": tok}); err != nil {
+	hello := map[string]string{"token": md.ClientToken, "workToken": tok}
+	if webProfiles[md.Phase] {
+		if len(m.webKey) == 0 {
+			return errors.New("this service has no web-token key, so it can't start a " + md.Phase + " session")
+		}
+		wt, err := signWebToken(m.webKey, webClaims{Session: md.ID, Project: md.Project, Item: md.Item,
+			Profile: md.Phase, Exp: m.now().Add(12 * time.Hour).Unix()})
+		if err != nil {
+			return err
+		}
+		hello["webToken"] = wt
+	}
+	if _, err := m.call(ctx, l, "_supervisor/hello", hello); err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
 	if _, err := m.call(ctx, l, "initialize", map[string]any{"protocolVersion": 1,
