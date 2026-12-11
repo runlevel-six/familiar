@@ -91,13 +91,13 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: session
-          image: ghcr.io/runlevel-six/familiar-session@sha256:33dffc33330b4bebab6b532423d6fba31946b81b5b70fd7fb8db2b0eb1f00702 # 0.8.1-772a23c
+          image: ghcr.io/runlevel-six/familiar-session@sha256:81463997bda3a46e1473288633cb3eda668f7ad796a6f533d57b26a1e9c1c42d # 0.9.0-ab755a0
           command: ["/usr/local/bin/session"]
           env:
             - {name: OWNER_USER, value: "owner"} # site overlay: the owner's Authelia user
             - {name: PUBLIC_URL, value: "https://sanctum.example.org"} # site overlay
             - {name: PROJECTS, value: "example-project"} # site overlay: the registry's active projects
-            - {name: SESSION_IMAGE, value: "ghcr.io/runlevel-six/familiar-session@sha256:33dffc33330b4bebab6b532423d6fba31946b81b5b70fd7fb8db2b0eb1f00702"} # 0.8.1-772a23c
+            - {name: SESSION_IMAGE, value: "ghcr.io/runlevel-six/familiar-session@sha256:81463997bda3a46e1473288633cb3eda668f7ad796a6f533d57b26a1e9c1c42d"} # 0.9.0-ab755a0
             - {name: SESSION_NAMESPACE, value: familiar-sessions}
             - {name: BUILD_NAMESPACE, value: familiar-build}
             - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
