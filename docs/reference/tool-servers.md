@@ -100,6 +100,7 @@ more than `kubectl top` reports from inside the VM.
 | `firing_alerts` | | Firing alerts, except `Watchdog`, `InfoInhibitor` and familiar's detection alerts (operational ones about familiar are included; see above) |
 | `targets_down` | | Scrape targets that are down, outside `familiar-*` |
 | `backup_age_hours` | | Hours since the last successful backup of each kind (see `BACKUP_METRIC`) |
+| `backup_failures` | | What failed in the last PVC backup run, by `target` and `reason` (see `BACKUP_FAILED_METRIC`); failures in familiar's namespaces are counted by reason, without a target |
 | `kubelet_restarts` | `window` | kubelet restarts within the window |
 | `network_drops` | `namespace`, `window`, `limit` | Packets Cilium dropped, by source and destination namespace and reason |
 | `network_policy_denials` | `namespace`, `window`, `limit` | Flows a network policy denied, by source and destination namespace |
@@ -493,6 +494,7 @@ reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories
 | `PROMETHEUS_URL` | metrics-query, ceph-health | `http://kps-prometheus.monitoring.svc:9090` | Prometheus base URL |
 | `UNIFI_FIREWALL_ZONES` | metrics-query | | UniFi firewall zone names, as `id=Name,id=Name` (unpoller labels zones by ID only). `inbound_firewall_rules` selects the zones named `External` and `VPN`; any zone without a name shows as `unnamed zone <id>`. IDs must be UUIDs and names plain words |
 | `BACKUP_METRIC` | metrics-query | `backup_last_success_timestamp_seconds` | The gauge your backup jobs write (a Unix timestamp per backup kind). Must be a bare metric name |
+| `BACKUP_FAILED_METRIC` | metrics-query | `backup_failed_item` | The gauge your PVC backup writes for each item that failed in its last run (value 1, labels `target` and `reason`). Must be a bare metric name |
 | `TARGET` | cert-probe | `traefik.traefik.svc:443` | Where to connect; each host is sent as the TLS server name |
 | `HOSTS` | cert-probe | | Comma-separated hosts to probe |
 | `PROC_ROOT` | host-read | `/proc` | Where procfs is mounted (tests) |

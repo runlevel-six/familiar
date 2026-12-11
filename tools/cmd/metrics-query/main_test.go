@@ -108,6 +108,24 @@ func TestBackupMetricSetting(t *testing.T) {
 	}
 }
 
+// backup_failures names what failed, except inside familiar's namespaces.
+func TestBackupFailures(t *testing.T) {
+	defer func(old string) { backupFailedMetric = old }(backupFailedMetric)
+	if err := setBackupFailedMetric("site_backup_failed_item"); err != nil {
+		t.Fatal(err)
+	}
+	q := templates["backup_failures"].Build(params{})
+	want := `count by (target, reason) (site_backup_failed_item{target!~"familiar-.*"} == 1) or count by (reason) (site_backup_failed_item{target=~"familiar-.*"} == 1)`
+	if q != want {
+		t.Fatalf("query: %s", q)
+	}
+	for _, bad := range []string{"", "x == 1) or vector(1", "a b"} {
+		if setBackupFailedMetric(bad) == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
 // familiar's own namespaces and alerts stay invisible (design §3 T3), as in cluster-read.
 func TestFamiliarHidden(t *testing.T) {
 	f := &fakeProm{}

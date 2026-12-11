@@ -75,4 +75,5 @@ patches:
               - name: metrics-query
                 env:
                   - {name: BACKUP_METRIC, value: "site_backup_last_success_timestamp_seconds"}
+                  - {name: BACKUP_FAILED_METRIC, value: "site_backup_failed_item"}
                   - {name: UNIFI_FIREWALL_ZONES, value: "00000000-0000-4000-8000-000000000001=External,00000000-0000-4000-8000-000000000002=VPN,00000000-0000-4000-8000-000000000003=Internal"}

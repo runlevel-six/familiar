@@ -47,6 +47,7 @@ The base holds placeholders for these; set them in your overlay
 | The one user it answers | `hermes` Deployment, `MATRIX_ALLOWED_USERS` | `@owner:example.org` |
 | Its home room, for scheduled output | `hermes` Deployment, `MATRIX_HOME_ROOM` | commented out |
 | The backup gauge | `metrics-query` Deployment, `BACKUP_METRIC` | the code's default |
+| The backup failures gauge | `metrics-query` Deployment, `BACKUP_FAILED_METRIC` | the code's default |
 | UniFi firewall zone names | `metrics-query` Deployment, `UNIFI_FIREWALL_ZONES` | made-up IDs for External, VPN and Internal |
 | The feed archiver's Fever endpoint | `feed-reader` CronJob, `FEVER_URL` | `http://feeds.example.svc.cluster.local/fever/` |
 | The archiver's Service name and pods | appended to the `feed-reader-egress` policy (DNS rule, and the pods on their container port) | none in the base |

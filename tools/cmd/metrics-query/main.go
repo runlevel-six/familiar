@@ -149,9 +149,13 @@ func sumFlows(metric, by string, sels []string, window string, limit int) string
 // backupMetric is the gauge the host backup jobs write (a Unix timestamp per
 // backup kind). Site-specific, so it's set by BACKUP_METRIC; validated as a
 // bare Prometheus metric name so the setting can't inject PromQL.
+//
+// backupFailedMetric is the gauge the PVC backup writes for each item that
+// failed in its last run, labelled target and reason (BACKUP_FAILED_METRIC).
 var (
-	backupMetric = "backup_last_success_timestamp_seconds"
-	reMetricName = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
+	backupMetric       = "backup_last_success_timestamp_seconds"
+	backupFailedMetric = "backup_failed_item"
+	reMetricName       = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
 )
 
 // volInfo maps RBD devices to claims; volRate and volWait express a
@@ -180,6 +184,14 @@ func setBackupMetric(name string) error {
 		return fmt.Errorf("BACKUP_METRIC %q is not a metric name", name)
 	}
 	backupMetric = name
+	return nil
+}
+
+func setBackupFailedMetric(name string) error {
+	if !reMetricName.MatchString(name) {
+		return fmt.Errorf("BACKUP_FAILED_METRIC %q is not a metric name", name)
+	}
+	backupFailedMetric = name
 	return nil
 }
 
@@ -382,6 +394,16 @@ var templates = map[string]tmpl{
 		Build: func(params) string { return `up{` + notFamiliar + `} == 0` }},
 	"backup_age_hours": {Description: "Hours since the last successful etcd snapshot and PVC backup.",
 		Build: func(params) string { return fmt.Sprintf(`(time() - %s) / 3600`, backupMetric) }},
+	"backup_failures": {Description: "What failed in the last nightly PVC backup run: one series per failed item, with labels target (namespace/volume, sqlite/<app>, etcd, or a host path) and reason. " +
+		"Reasons: reader-refused (Kubernetes refused the temporary pod that mounts an unmounted volume: an admission policy or quota in that namespace), reader-not-ready (that pod never became ready in 3 minutes), " +
+		"no-mount (no kubelet mount found for the volume), over-size-limit (volume bigger than the per-volume cap; skipped), snapshot-failed (Kopia failed), " +
+		"sqlite-missing, sqlite-copy-failed, sqlite-integrity (a database copy failed its integrity check), tier-over-cap (the backup disk is over its size cap). " +
+		"Items in familiar's own namespaces come back without a target, counted by reason (you can see these but not investigate them). " +
+		"No series means the last run had no failures. Use this before guessing why a backup is stale.",
+		Build: func(params) string {
+			return `count by (target, reason) (` + backupFailedMetric + `{target!~"familiar-.*"} == 1)` +
+				` or count by (reason) (` + backupFailedMetric + `{target=~"familiar-.*"} == 1)`
+		}},
 	"kubelet_restarts": {Description: "kubelet process restarts within the window.", Uses: []string{"window"},
 		Build: func(p params) string {
 			return fmt.Sprintf(`changes(process_start_time_seconds{job="kubelet", metrics_path="/metrics"}[%s])`, p.Window)
@@ -742,6 +764,10 @@ func contains(l []string, s string) bool {
 func main() {
 	log := mcp.NewLogger()
 	if err := setBackupMetric(mcp.Env("BACKUP_METRIC", backupMetric)); err != nil {
+		log.Error("fatal", "err", err.Error())
+		os.Exit(1)
+	}
+	if err := setBackupFailedMetric(mcp.Env("BACKUP_FAILED_METRIC", backupFailedMetric)); err != nil {
 		log.Error("fatal", "err", err.Error())
 		os.Exit(1)
 	}
