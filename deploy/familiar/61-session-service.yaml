@@ -14,6 +14,8 @@
 #                    web-read verify the web tokens this signs; research only)
 #   web-read-owner   key token: the same as familiar-tools' copy (web-read's
 #                    owner API: the site requests answered in sanctum)
+#   web-search-denylist  key terms: the same as familiar-tools' copy (a research
+#                    question typed in sanctum is checked before it becomes brief.md)
 # Site values (overlay): OWNER_USER, PUBLIC_URL, PROJECTS, the Ingress host
 # and its Authelia middleware.
 ---
@@ -105,6 +107,7 @@ spec:
             - {name: WEB_READ_OWNER_URL, value: "http://web-read.familiar-tools.svc.cluster.local:8081"}
             - {name: WEB_READ_OWNER_TOKEN_FILE, value: /secrets/web-read-owner/token}
             - {name: WEB_TOKEN_KEY_FILE, value: /secrets/web-token-key/key}
+            - {name: DENYLIST_FILE, value: /secrets/denylist/terms}
             - {name: TRANSCRIPT_DAYS, value: "90"}
             - {name: IDLE, value: 30m}
             - {name: DATA_DIR, value: /data}
@@ -122,6 +125,7 @@ spec:
             - {name: work-token-key, mountPath: /secrets/work-token-key, readOnly: true}
             - {name: web-token-key, mountPath: /secrets/web-token-key, readOnly: true}
             - {name: web-read-owner, mountPath: /secrets/web-read-owner, readOnly: true}
+            - {name: denylist, mountPath: /secrets/denylist, readOnly: true}
       volumes:
         - {name: data, persistentVolumeClaim: {claimName: session-data}}
         - name: gitea
@@ -132,6 +136,8 @@ spec:
           secret: {secretName: web-token-key, defaultMode: 0440, items: [{key: key, path: key}]}
         - name: web-read-owner
           secret: {secretName: web-read-owner, defaultMode: 0440, items: [{key: token, path: token}]}
+        - name: denylist
+          secret: {secretName: web-search-denylist, defaultMode: 0440, items: [{key: terms, path: terms}]}
 ---
 apiVersion: v1
 kind: Service

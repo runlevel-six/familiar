@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed static templates
@@ -43,6 +44,7 @@ type web struct {
 	m        *manager
 	g        *gitea
 	wr       *webRead // web-read's owner API; nil: no research sessions
+	deny     denylist // checks a research question before it becomes brief.md
 	owner    string
 	origin   string // scheme://host of the public URL
 	csrfKey  []byte
@@ -78,6 +80,7 @@ func (wb *web) handler() http.Handler {
 	mux.HandleFunc("GET /s/{id}/docs", wb.docs)
 	mux.HandleFunc("GET /s/{id}/docs/{path...}", wb.doc)
 	mux.HandleFunc("POST /s/{id}/merge", wb.merge)
+	mux.HandleFunc("POST /s/{id}/promote", wb.promote)
 	mux.HandleFunc("POST /s/{id}/end", wb.end)
 	mux.HandleFunc("GET /s/{id}/sites", wb.sites)
 	mux.HandleFunc("POST /s/{id}/site", wb.decideSite)
@@ -118,6 +121,9 @@ func (wb *web) handler() http.Handler {
 			multi := strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
 			if multi && strings.HasSuffix(r.URL.Path, "/prompt") { // a message with images (D70)
 				limit = maxPromptBody
+			}
+			if strings.HasSuffix(r.URL.Path, "/promote") { // a document, form-encoded
+				limit = 4 * maxDocBytes
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			var err error
@@ -266,6 +272,20 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 		wb.fail(w, r, 400, phase+" sessions aren't set up on this service (no web-read owner API)")
 		return
 	}
+	// A research question typed here becomes the item's brief.md on main
+	// first (M3 step 4), so research needs no plan session to start.
+	question := strings.TrimSpace(f.Get("question"))
+	user := r.Header.Get("Remote-User")
+	if question != "" {
+		if phase != "research" {
+			wb.fail(w, r, 400, "a question is for research sessions; leave it empty for "+phase)
+			return
+		}
+		if err := wb.writeBrief(r.Context(), project, item, question, user); err != nil {
+			wb.fail(w, r, 400, err.Error())
+			return
+		}
+	}
 	if msg, ok := need[phase]; ok {
 		file := map[string]string{"design": "item.md", "research": "brief.md"}[phase]
 		ok, err := wb.g.hasFile(r.Context(), project, "items/"+item+"/"+file)
@@ -298,7 +318,9 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	first := strings.TrimSpace(f.Get("message"))
-	user := r.Header.Get("Remote-User")
+	if first == "" && question != "" {
+		first = "Research the question in brief.md: search, ask me for the sites you need, and write a cited report to research/."
+	}
 	wb.m.note(md.ID, "created", fmt.Sprintf("%s session on %s, item %s, started by %s", phase, project, item, user))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -661,7 +683,17 @@ func (wb *web) doc(w http.ResponseWriter, r *http.Request) {
 		wb.fail(w, r, 502, err.Error())
 		return
 	}
-	wb.render(w, "doc.html", map[string]any{"S": md, "Path": p, "Text": string(b), "Markdown": strings.HasSuffix(p, ".md")})
+	data := map[string]any{"S": md, "Path": p, "Text": string(b), "Markdown": strings.HasSuffix(p, ".md")}
+	if len(parts) == 2 && parts[0] == "research" && strings.HasSuffix(p, ".md") { // Promote (M3 step 4)
+		c, err := wb.g.lastCommit(r.Context(), md.Project, "items/"+md.Item+"/"+p)
+		if err == nil && c != "" {
+			data["Promote"] = true
+			data["Commit"] = c
+			data["CSRF"] = wb.csrf(wb.owner, md.ID)
+			data["Name"] = strings.TrimSuffix(strings.TrimPrefix(parts[1], "handoff-"), ".md")
+		}
+	}
+	wb.render(w, "doc.html", data)
 }
 
 // ---------- site requests (milestone 3) ----------
@@ -841,4 +873,109 @@ func (wb *web) continueSites(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	wb.done(w, r, "/s/"+md.ID)
+}
+
+// ---------- writing to main as the owner's tap (M3 step 4) ----------
+
+// maxDocBytes is the most a promoted excerpt or a brief may be: the
+// broker's limit for an item file.
+const maxDocBytes = 64 << 10
+
+var promoteNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,59}$`)
+
+// writeBrief makes the owner's research question the item's brief.md on
+// main. It is the owner's own text, written knowing research searches with
+// it; it is checked against the denylist all the same, and never replaces a
+// brief that exists (a plan session changes that one).
+func (wb *web) writeBrief(ctx context.Context, project, item, question, user string) error {
+	switch {
+	case len(question) > 4000:
+		return errors.New("the question is too long: a paragraph or two (at most 4000 characters)")
+	case !utf8.ValidString(question):
+		return errors.New("the question must be text")
+	case wb.deny.configured && !wb.deny.ok:
+		return errors.New("the denylist couldn't be read, so no question can be checked; ask through a plan session")
+	}
+	if hits := wb.deny.hits(question); len(hits) > 0 {
+		return fmt.Errorf("the question names something private (%s): research searches with it, so leave it out", strings.Join(hits, ", "))
+	}
+	path := "items/" + item + "/brief.md"
+	ok, err := wb.g.hasFile(ctx, project, path)
+	if err != nil {
+		return err
+	}
+	if ok {
+		return errors.New("this item has a brief.md already: leave the question empty to research it, or change it in a plan session")
+	}
+	now := time.Now().UTC()
+	content := fmt.Sprintf("# Brief\n\n%s\n\n---\n\nWritten in sanctum by %s on %s as the question for research. Research searches with it: nothing private.\n",
+		question, user, now.Format("2006-01-02"))
+	_, err = wb.g.addToMain(ctx, project, path, []byte(content), "Research brief for "+item,
+		fmt.Sprintf("Written in sanctum by %s (Authelia), %s, to start a research session.", user, now.Format(time.RFC3339)))
+	if err != nil {
+		return fmt.Errorf("writing brief.md: %w", err)
+	}
+	return nil
+}
+
+// promote makes an excerpt of a research report trusted input: the owner
+// trims the text to what they vouch for and names it, and it goes to
+// promoted/<name>.md on main, which plan and design read. The research file
+// must be as the owner saw it (same commit), and an existing promoted file
+// is never replaced.
+func (wb *web) promote(w http.ResponseWriter, r *http.Request) {
+	md := wb.get(w, r)
+	if md == nil {
+		return
+	}
+	f := r.PostForm
+	src, seen, name := f.Get("source"), f.Get("commit"), strings.TrimSpace(f.Get("name"))
+	text := strings.ReplaceAll(f.Get("text"), "\r\n", "\n")
+	parts := strings.Split(src, "/")
+	switch {
+	case len(parts) != 2 || parts[0] != "research" || !docSegRe.MatchString(parts[1]) || !strings.HasSuffix(src, ".md"):
+		wb.fail(w, r, 400, "only a research/ report can be promoted")
+		return
+	case !promoteNameRe.MatchString(name):
+		wb.fail(w, r, 400, "name: lower-case letters, digits and hyphens, such as cilium-service-routing")
+		return
+	case strings.TrimSpace(text) == "":
+		wb.fail(w, r, 400, "the excerpt is empty")
+		return
+	case len(text) > maxDocBytes-512 || !utf8.ValidString(text):
+		wb.fail(w, r, 400, "the excerpt must be text, under 64 KiB")
+		return
+	}
+	full := "items/" + md.Item + "/" + src
+	now, err := wb.g.lastCommit(r.Context(), md.Project, full)
+	switch {
+	case err != nil:
+		wb.fail(w, r, 502, err.Error())
+		return
+	case now == "" || now != seen:
+		wb.fail(w, r, 409, "the report changed on main since you opened it; open it again")
+		return
+	}
+	dest := "promoted/" + name + ".md"
+	exists, err := wb.g.hasFile(r.Context(), md.Project, "items/"+md.Item+"/"+dest)
+	if err != nil {
+		wb.fail(w, r, 502, err.Error())
+		return
+	}
+	if exists {
+		wb.fail(w, r, 409, dest+" exists already: pick another name")
+		return
+	}
+	user := r.Header.Get("Remote-User")
+	at := time.Now().UTC()
+	content := fmt.Sprintf("> Promoted by %s on %s from %s at %s: from here on, trusted input.\n\n%s\n",
+		user, at.Format("2006-01-02"), src, now[:min(len(now), 12)], strings.TrimRight(text, "\n"))
+	title := fmt.Sprintf("Promote %s as %s", src, dest)
+	msg := fmt.Sprintf("Promoted in sanctum by %s (Authelia), %s, from items/%s/%s at %s.", user, at.Format(time.RFC3339), md.Item, src, now)
+	if _, err := wb.g.addToMain(r.Context(), md.Project, "items/"+md.Item+"/"+dest, []byte(content), title, msg); err != nil {
+		wb.fail(w, r, 502, "promote: "+err.Error())
+		return
+	}
+	wb.m.note(md.ID, "promoted", fmt.Sprintf("%s promoted to %s by %s", src, dest, user))
+	http.Redirect(w, r, "/s/"+md.ID+"/docs/"+dest, http.StatusSeeOther)
 }

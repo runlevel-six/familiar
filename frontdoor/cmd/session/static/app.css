@@ -70,3 +70,5 @@ article.doc { background:var(--card); border:1px solid var(--line); border-radiu
 .site-card .reason { white-space:pre-wrap; overflow-wrap:anywhere; margin:.4rem 0; }
 .site-card input[type=number] { width:5rem; }
 #site-list { padding-left:1.2rem; font-size:.875rem; } #site-list li { overflow-wrap:anywhere; }
+details.promote { margin-top:1rem; border:1px solid var(--line); border-radius:.6rem; padding:.5rem .8rem; background:var(--card); }
+details.promote textarea { font:13px/1.45 ui-monospace, monospace; }

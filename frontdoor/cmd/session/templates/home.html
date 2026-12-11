@@ -22,7 +22,9 @@
 <label class="inline"><input type="radio" name="phase" value="plan" required> plan</label>
 <label class="inline"><input type="radio" name="phase" value="design" required> design <span class="hint">(an existing item with a merged item.md; reads your code and the site profile)</span></label>
 {{if .Research}}<label class="inline"><input type="radio" name="phase" value="research" required> research <span class="hint">(an existing item with a merged brief.md; searches the web and reads sites you approve; sees the brief and research/ only)</span></label>
-<p class="hint warn-text" id="research-warning">Research sessions search the web: <b>anything you type in one may leave the cluster in a search query.</b> Keep private details out of the first message and the conversation.</p>{{end}}
+<p class="hint warn-text" id="research-warning">Research sessions search the web: <b>anything you type in one may leave the cluster in a search query.</b> Keep private details out of the first message and the conversation.</p>
+<label id="question-row">Research question <span class="hint">(optional: for an item with no brief.md yet. It becomes the item's brief.md on main, then research starts on it. Nothing private: it is searched with, and checked against the denylist)</span>
+<textarea name="question" rows="4" placeholder="e.g. How do Cilium's eBPF kube-proxy replacement and kube-proxy's iptables mode differ in handling Service traffic?"></textarea></label>{{end}}
 <span class="hint">A session's phase never changes: the next phase is a new session that reads the handoffs.</span>
 </fieldset>
 <label>First message <span class="hint">(optional)</span>

@@ -28,8 +28,14 @@ function home() {
   const item = document.getElementById("item");
   const slugRow = document.getElementById("slug-row");
   if (!project) return;
-  const toggle = () => { slugRow.hidden = item.value !== "new"; };
+  const qRow = document.getElementById("question-row");
+  const toggle = () => {
+    slugRow.hidden = item.value !== "new";
+    const phase = document.querySelector('input[name="phase"]:checked');
+    if (qRow) qRow.hidden = !phase || phase.value !== "research";
+  };
   item.addEventListener("change", toggle);
+  for (const r of document.querySelectorAll('input[name="phase"]')) r.addEventListener("change", toggle);
   project.addEventListener("change", async () => {
     while (item.options.length > 1) item.remove(1);
     if (!project.value) return;

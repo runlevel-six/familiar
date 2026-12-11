@@ -5,6 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -185,11 +188,75 @@ func (g *gitea) diff(ctx context.Context, project string, number int) (string, e
 // merge merges PR number at exactly head (Gitea refuses if the branch moved
 // since the owner looked at the diff), with a message naming who merged.
 func (g *gitea) merge(ctx context.Context, project string, number int, head, user, session string) error {
+	return g.mergeAs(ctx, project, number, head, fmt.Sprintf("Merge gate of session %s", session),
+		fmt.Sprintf("Merged in sanctum by %s (Authelia), %s.", user, time.Now().UTC().Format(time.RFC3339)), false)
+}
+
+func (g *gitea) mergeAs(ctx context.Context, project string, number int, head, title, message string, deleteBranch bool) error {
 	_, err := g.do(ctx, http.MethodPost, fmt.Sprintf("%s/pulls/%d/merge", g.repo(project), number), map[string]any{
-		"Do":                  "merge",
-		"head_commit_id":      head,
-		"merge_title_field":   fmt.Sprintf("Merge gate of session %s", session),
-		"merge_message_field": fmt.Sprintf("Merged in sanctum by %s (Authelia), %s.", user, time.Now().UTC().Format(time.RFC3339)),
+		"Do":                        "merge",
+		"head_commit_id":            head,
+		"merge_title_field":         title,
+		"merge_message_field":       message,
+		"delete_branch_after_merge": deleteBranch,
 	}, "application/json")
 	return err
+}
+
+// lastCommit is the newest commit on main that touched path ("" if none).
+func (g *gitea) lastCommit(ctx context.Context, project, path string) (string, error) {
+	data, err := g.do(ctx, http.MethodGet, g.repo(project)+"/commits?sha=main&limit=1&stat=false&verification=false&files=false&path="+url.QueryEscape(path), nil, "application/json")
+	if err != nil {
+		return "", err
+	}
+	var cs []struct {
+		SHA string `json:"sha"`
+	}
+	if err := json.Unmarshal(data, &cs); err != nil {
+		return "", err
+	}
+	if len(cs) == 0 {
+		return "", nil
+	}
+	return cs[0].SHA, nil
+}
+
+// addToMain puts a new file on main the only way this bot can: a branch of
+// its own from main with the one commit, a pull request, and a merge at
+// exactly that commit (the bot is on main's merge list, never its push
+// list). It never replaces a file: Gitea refuses to create one that exists.
+// The owner's tap in sanctum is the approval; the messages name them.
+func (g *gitea) addToMain(ctx context.Context, project, path string, content []byte, title, message string) (string, error) {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	branch := "sanctum/" + time.Now().UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b)
+	data, err := g.do(ctx, http.MethodPost, g.repo(project)+"/contents/"+escapePath(path), map[string]any{
+		"branch": "main", "new_branch": branch, "message": title + "\n\n" + message,
+		"content": base64.StdEncoding.EncodeToString(content),
+	}, "application/json")
+	if err != nil {
+		return "", err
+	}
+	var put struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := json.Unmarshal(data, &put); err != nil || put.Commit.SHA == "" {
+		return "", fmt.Errorf("gitea: no commit for %s", path)
+	}
+	data, err = g.do(ctx, http.MethodPost, g.repo(project)+"/pulls", map[string]any{
+		"head": branch, "base": "main", "title": title, "body": message,
+	}, "application/json")
+	if err != nil {
+		return "", err
+	}
+	var pr pull
+	if err := json.Unmarshal(data, &pr); err != nil || pr.Number == 0 {
+		return "", errors.New("gitea: no pull request")
+	}
+	if err := g.mergeAs(ctx, project, pr.Number, put.Commit.SHA, title, message, true); err != nil {
+		return "", err
+	}
+	return put.Commit.SHA, nil
 }

@@ -137,7 +137,7 @@ func main() {
 	if err != nil {
 		fail("templates", err)
 	}
-	wb := &web{m: m, g: g, wr: wr, owner: owner, origin: u.Scheme + "://" + u.Host, csrfKey: csrfKey, projects: projects,
+	wb := &web{m: m, g: g, wr: wr, deny: loadDenylist(os.Getenv("DENYLIST_FILE")), owner: owner, origin: u.Scheme + "://" + u.Host, csrfKey: csrfKey, projects: projects,
 		log: log, tmpl: tmpl, keep: time.Duration(days) * 24 * time.Hour}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
