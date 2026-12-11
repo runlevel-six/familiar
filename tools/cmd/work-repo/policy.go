@@ -26,7 +26,7 @@ type profile struct {
 	readDirs    []string // directories whose files (one level) may be read
 	writeFiles  []string // files write_file may replace or create
 	writeDirs   []string // directories where write_file may write .md files (one level)
-	handoff     bool     // may write handoffs/<own session>.md
+	handoff     string   // where write_handoff writes: this prefix + <own session>.md; empty: never
 	siteProfile bool     // may read the site profile (read_site_profile)
 }
 
@@ -35,7 +35,7 @@ var profiles = map[string]profile{
 		readFiles:  []string{"item.md", "brief.md", "decisions.md"},
 		readDirs:   []string{"handoffs", "promoted"},
 		writeFiles: []string{"item.md", "brief.md", "decisions.md"},
-		handoff:    true,
+		handoff:    "handoffs/",
 	},
 	// design (milestone 2): the public design doc and the private deploy note
 	// in design/, the item's decisions, and the acceptance checks it drafts for
@@ -46,8 +46,20 @@ var profiles = map[string]profile{
 		readDirs:    []string{"handoffs", "promoted", "design"},
 		writeFiles:  []string{"item.md", "decisions.md", "eval/checks.yaml"},
 		writeDirs:   []string{"design"},
-		handoff:     true,
+		handoff:     "handoffs/",
 		siteProfile: true,
+	},
+	// research (milestone 3): the shareable question (brief.md) and its own
+	// directory, nothing else of the item: no item.md, decisions, handoffs,
+	// promoted excerpts or site profile, since what it reads may leave in a
+	// search query. Its handoff stays in research/ too: plan and design read
+	// handoffs/ as trusted, and research text is untrusted until Jase
+	// promotes an excerpt of it. Plan and design never read research/.
+	worktoken.ProfileResearch: {
+		readFiles: []string{"brief.md"},
+		readDirs:  []string{"research"},
+		writeDirs: []string{"research"},
+		handoff:   "research/handoff-",
 	},
 }
 
@@ -89,7 +101,7 @@ func (pr profile) canWrite(p string) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(p, "handoffs/") && pr.handoff {
+	if pr.handoff != "" && strings.HasPrefix(p, pr.handoff) {
 		return mcp.Errorf("path %q: write your handoff with write_handoff", p)
 	}
 	if slices.Contains(pr.writeFiles, p) {

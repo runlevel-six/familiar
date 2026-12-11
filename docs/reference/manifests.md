@@ -18,11 +18,12 @@ under the restricted Pod Security Standard.
 | `argus/` | [ARGUS](argus.md) in `familiar-system`: ServiceAccount, a Role in `familiar-agents` (get on `reader-digest` only), crypto PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `argus.py` |
 | `52-drafts.yaml` | [drafts](drafts.md) in `familiar-system`: ServiceAccount, data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), network policies, ServiceMonitor and alert rules |
 | `60-session-plan.yaml` | The standing pieces of front-door plan sessions (§9.6) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `plan` port and work-repo only; in from the session service on the ACP port). The pods are made per session |
-| `61-session-service.yaml` | The session service and sanctum, its web client, in `familiar-system`: ServiceAccount with a Role in `familiar-sessions` (pods, PVCs and Secrets only), data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), and its policies (in from the ingress controller; out to the API server, session pods' ACP port and Gitea) |
-| `62-sessions-admission.yaml` | Two ValidatingAdmissionPolicies, bound to `familiar-sessions`: what a session pod may be (pinned image and arguments, Kata, a known profile (plan, design) with its own ServiceAccount, profile directory and model-gate port, approve mode, the broker, no host access, non-root, only its own volume and Secret) and what its volume may be (Ceph, new and empty; the size, at most 1Gi, is a LimitRange). They mirror `frontdoor/cmd/session/pods.go` |
+| `61-session-service.yaml` | The session service and sanctum, its web client, in `familiar-system`: ServiceAccount with a Role in `familiar-sessions` (pods, PVCs and Secrets only), data PVC, Deployment, Service, the owner's Ingress (placeholder host, Authelia forward-auth), and its policies (in from the ingress controller; out to the API server, session pods' ACP port, Gitea and web-read's owner port) |
+| `62-sessions-admission.yaml` | Two ValidatingAdmissionPolicies, bound to `familiar-sessions`: what a session pod may be (pinned image and arguments, Kata, a known profile (plan, design, research) with its own ServiceAccount, profile directory and model-gate port, approve mode, the broker, no host access, non-root, only its own volume and Secret) and what its volume may be (Ceph, new and empty; the size, at most 1Gi, is a LimitRange). They mirror `frontdoor/cmd/session/pods.go` |
 | `63-session-design.yaml` | The standing pieces of design sessions (M6 milestone 2) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `design` port, work-repo, repo-read and drafts' MCP port only; in from the session service) |
+| `64-session-research.yaml` | The standing pieces of research sessions (M6 milestone 3) in `familiar-sessions`: their ServiceAccount and two policies (out to model-gate's `research` port, work-repo, web-search and web-read only; in from the session service). The brokers, not the session, reach SearXNG and the internet |
 | `22-repo-read.yaml` | [repo-read](repo-read.md) in `familiar-tools`: the allowlist ConfigMap (placeholder), Deployment, Service, network policies, ServiceMonitor and alert rules |
-| `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan sessions only, out to Gitea only) |
+| `23-work-repo.yaml` | [work-repo](tool-servers.md#work-repo), the front door's work-repo broker (§9.6, D68), in `familiar-tools`: Deployment, Service, and its two policies (in from plan, design and research sessions only, out to Gitea only) |
 | `21-host-read.yaml` | host-read in `familiar-host`: shares the host's PID namespace, otherwise non-root with no capabilities, no hostPath and no host network; ClusterRole to list pods and PersistentVolumes |
 | `log-keeper/` | log-keeper in `familiar-system`: ServiceAccount, read-only Roles in the namespaces it keeps, archive PVC, Deployment, Service, network policy, ServiceMonitor and alert rules; its ConfigMap is generated from `log-keeper.py` |
 | `hermes/kustomization.yaml` | Hermes and memory-auditor; ConfigMaps generated from `config.yaml`, `SOUL.md`, `scripts/`, `plugins/` and `memory-auditor.py`, so a change rolls the pods |
@@ -58,9 +59,9 @@ The base holds placeholders for these; set them in your overlay
 | What design sessions may read (repo-read) | ConfigMap `repo-read-allowlist`, key `allowlist` ([how-to](../how-to/grant-repo-read-a-repository.md)) | `owner example-owner` |
 
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
-`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `plan`, and `designer`, which the `design` role uses), `hermes-matrix` in
+`familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `plan`, `research`, and `designer`, which the `design` role uses), `hermes-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; `web-token-key` (key `key`), `web-read-owner` (key `token`) and `web-search-denylist` (key `terms`) in `familiar-tools`, and the same `web-token-key` and `web-read-owner` in `familiar-system` for the session service; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
@@ -111,9 +112,11 @@ Everything not listed is denied.
 | plan sessions | model-gate | 8086 |
 | design sessions (`familiar/profile: design`) | model-gate, work-repo, repo-read, drafts' MCP port | 8087, 8080, 8080, 8080 |
 | design sessions | kube-dns, for those four names only | 53 |
+| research sessions (`familiar/profile: research`) | model-gate, work-repo, web-search, web-read | 8085, 8080, 8080, 8080 |
+| research sessions | kube-dns, for those four names only | 53 |
 | plan sessions | kube-dns, for model-gate and work-repo only | 53 |
 | the session service | plan sessions' ACP port (health, 8091, is the kubelet's) | 8090 |
-| the session service | the Kubernetes API (its Role: `familiar-sessions` only), Gitea, and kube-dns for Gitea's name | 6443, 3000, 53 |
+| the session service | the Kubernetes API (its Role: `familiar-sessions` only), Gitea, web-read's owner API, and kube-dns for those two names | 6443, 3000, 8081, 53 |
 | Traefik (the ingress) | the session service's web port (sanctum) | 8080 |
 | work-repo | Gitea, and kube-dns for Gitea's name only | 3000, 53 |
 | model-gate | `api.anthropic.com`, by DNS name | 443 |

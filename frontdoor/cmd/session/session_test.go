@@ -227,7 +227,9 @@ func (g *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-newer/item.md"):
 		_, _ = io.WriteString(w, `{"type":"file","name":"item.md"}`)
-	case strings.Contains(r.URL.Path, "/contents/items/") && strings.HasSuffix(r.URL.Path, "/item.md"):
+	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-newer/brief.md"):
+		_, _ = io.WriteString(w, `{"type":"file","name":"brief.md"}`)
+	case strings.Contains(r.URL.Path, "/contents/items/") && (strings.HasSuffix(r.URL.Path, "/item.md") || strings.HasSuffix(r.URL.Path, "/brief.md")):
 		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/contents/items"):
 		_, _ = io.WriteString(w, `[{"name":"2026-12-01-older","type":"dir"},{"name":"2026-12-09-newer","type":"dir"},{"name":"README.md","type":"file"}]`)
@@ -623,8 +625,8 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 		t.Skip("deploy/familiar not present")
 	}
 	pol := string(policy)
-	for _, want := range []string{"'http://model-gate.familiar-system.svc.cluster.local:'", "'8086'", "'8087'", env["BROKER_URL"],
-		"'/profiles/' + variables.profile", "['plan', 'design']", "'session-' + variables.profile", "'approve'", "'kata'",
+	for _, want := range []string{"'http://model-gate.familiar-system.svc.cluster.local:'", "'8086'", "'8087'", "'8085'", env["BROKER_URL"],
+		"'/profiles/' + variables.profile", "['plan', 'design', 'research']", "'session-' + variables.profile", "'approve'", "'kata'",
 		"['--', '/usr/local/bin/goose', 'acp']", "'ceph-block'"} {
 		if !strings.Contains(pol, want) {
 			t.Errorf("policy doesn't pin %q", want)
@@ -1021,5 +1023,169 @@ func TestBuildsFromPods(t *testing.T) {
 		if got := buildsFrom(c.pods); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// The token made by tools/internal/webtoken (web-search's and web-read's
+// verifier) for these claims and key.
+func TestWebTokenMatchesBrokers(t *testing.T) {
+	const want = "x1.eyJzZXNzaW9uIjoiczIwMjYxMjExLXZlY3RvciIsInByb2plY3QiOiJzdG9ybWtlZXAtdXBrZWVwIiwiaXRlbSI6IjIwMjYtMTItMDktZmlyc3QiLCJwcm9maWxlIjoicmVzZWFyY2giLCJleHAiOjIwMDAwMDAwMDB9.8jDq9xM-vHvn9YjO8j6Sj5g8mXQklRIHBYY5ZZyKw6w"
+	got, err := signWebToken([]byte(strings.Repeat("k", 32)), webClaims{Session: "s20261211-vector", Project: "stormkeep-upkeep",
+		Item: "2026-12-09-first", Profile: "research", Exp: 2000000000})
+	if err != nil || got != want {
+		t.Fatalf("token differs from the brokers':\n got %s\nwant %s", got, want)
+	}
+}
+
+// fakeWebRead is web-read's owner API.
+type fakeWebRead struct {
+	mu        sync.Mutex
+	pending   []siteRequest
+	decisions []map[string]any
+	auth      []string
+}
+
+func (f *fakeWebRead) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	switch r.URL.Path {
+	case "/owner/state":
+		var out []siteRequest
+		for _, p := range f.pending {
+			if s := r.URL.Query().Get("session"); s == "" || p.Session == s {
+				out = append(out, p)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"pending": out, "standing": []string{"docs.example.org"},
+			"approvals": []siteApproval{{ID: "a1", Kind: "site", Target: "go.dev", Scope: "day", Expires: time.Now().Add(time.Hour), By: "jason"},
+				{ID: "a2", Kind: "site", Target: "other-item.example", Scope: "item", Project: "stormkeep-upkeep", Item: "2026-12-01-older", By: "jason"}}})
+	case "/owner/decide":
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.decisions = append(f.decisions, in)
+		for i, p := range f.pending {
+			if p.ID == in["id"] {
+				f.pending = slices.Delete(f.pending, i, i+1)
+				break
+			}
+		}
+		_, _ = io.WriteString(w, `{}`)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func TestResearchSession(t *testing.T) {
+	h := start(t)
+	// Not set up for the web: refused.
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"research"}})
+	if r.StatusCode != http.StatusBadRequest || !strings.Contains(body(r), "aren&#39;t set up") {
+		t.Fatalf("research without web-read: %d", r.StatusCode)
+	}
+	fw := &fakeWebRead{}
+	ws := httptest.NewServer(fw)
+	t.Cleanup(ws.Close)
+	h.wb.wr = &webRead{base: ws.URL, token: "owner-token", http: ws.Client()}
+	h.m.webKey = []byte(strings.Repeat("w", 32))
+	if b := body(h.req(http.MethodGet, "/", "jason", nil, nil)); !strings.Contains(b, `value="research"`) || !strings.Contains(b, "may leave the cluster") {
+		t.Fatal("the start form doesn't offer research with its warning")
+	}
+	// D58: research needs the brief on main.
+	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-01-older"}, "phase": {"research"}})
+	if r.StatusCode != http.StatusBadRequest || !strings.Contains(body(r), "brief.md on main") {
+		t.Fatalf("research without a brief: %d", r.StatusCode)
+	}
+	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"fresh"}, "phase": {"research"}})
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("research on a new item: %d", r.StatusCode)
+	}
+	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"research"}, "token": {"t-research"}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("start: %d %s", r.StatusCode, body(r))
+	}
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the research session to start", func() bool { return h.m.state(id).Running })
+	h.pod.mu.Lock()
+	profile := h.pod.profiles[id]
+	h.pod.mu.Unlock()
+	h.sup.mu.Lock()
+	hello := h.sup.hellos[len(h.sup.hellos)-1]
+	h.sup.mu.Unlock()
+	wt := hello["webToken"]
+	if profile != "research" || !strings.HasPrefix(wt, "x1.") || !strings.Contains(decodeClaims(wt), `"profile":"research"`) ||
+		!strings.Contains(decodeClaims(wt), `"session":"`+id+`"`) || !strings.Contains(decodeClaims(hello["workToken"]), `"profile":"research"`) {
+		t.Fatalf("pod %q, hello %v", profile, hello)
+	}
+	cfg := podConfig{modelGate: "http://model-gate.familiar-system.svc.cluster.local", image: "i@sha256:x"}
+	b, _ := json.Marshal(cfg.pod(id, "research"))
+	for _, want := range []string{`"value":"claude-sonnet-5-5"`, `"serviceAccountName":"session-research"`, `"value":"/profiles/research"`, `"value":"http://model-gate.familiar-system.svc.cluster.local:8085"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("research pod lacks %s", want)
+		}
+	}
+	if !strings.Contains(body(h.req(http.MethodGet, "/s/"+id, "jason", nil, nil)), `data-web="1"`) {
+		t.Error("the session page has no site cards")
+	}
+
+	// Site requests: this session's only; the item's approvals, not another item's.
+	fw.mu.Lock()
+	fw.pending = []siteRequest{{ID: "r1", Kind: "site", Target: "docs.cilium.io", Reason: "routing docs", Session: id, Project: "stormkeep-upkeep", Item: "2026-12-09-newer"},
+		{ID: "r2", Kind: "site", Target: "elsewhere.example", Session: "s-another-session"}}
+	fw.mu.Unlock()
+	var st struct {
+		Pending  []siteRequest
+		Approved []siteApproval
+		Standing []string
+	}
+	_ = json.Unmarshal([]byte(body(h.req(http.MethodGet, "/s/"+id+"/sites", "jason", nil, nil))), &st)
+	if len(st.Pending) != 1 || st.Pending[0].Target != "docs.cilium.io" || len(st.Approved) != 1 || st.Approved[0].Target != "go.dev" || len(st.Standing) != 1 {
+		t.Fatalf("sites: %+v", st)
+	}
+	for name, form := range map[string]url.Values{
+		"another session's": {"req": {"r2"}, "decision": {"approve"}, "scope": {"day"}},
+		"bad scope":         {"req": {"r1"}, "decision": {"approve"}, "scope": {"forever"}},
+		"too many days":     {"req": {"r1"}, "decision": {"approve"}, "scope": {"days"}, "days": {"400"}},
+		"bad decision":      {"req": {"r1"}, "decision": {"maybe"}},
+	} {
+		if r := h.post("/s/"+id+"/site", form); r.StatusCode/100 != 4 {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	if r := h.post("/s/"+id+"/site", url.Values{"req": {"r1"}, "decision": {"approve"}, "scope": {"days"}, "days": {"7"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("decide: %d %s", r.StatusCode, body(r))
+	}
+	fw.mu.Lock()
+	dec := fw.decisions
+	auth := fw.auth
+	fw.mu.Unlock()
+	if len(dec) != 1 || dec[0]["id"] != "r1" || dec[0]["scope"] != "days" || dec[0]["days"] != float64(7) || dec[0]["by"] != "jason" || dec[0]["decision"] != "approve" {
+		t.Fatalf("decisions: %v", dec)
+	}
+	for _, a := range auth {
+		if a != "Bearer owner-token" {
+			t.Fatalf("owner API called with %q", a)
+		}
+	}
+	if tr := h.transcript(id); !strings.Contains(tr, "site docs.cilium.io approved for 7 days by jason") {
+		t.Fatalf("transcript: %s", tr)
+	}
+	// Decided once: a second tap finds it gone.
+	if r := h.post("/s/"+id+"/site", url.Values{"req": {"r1"}, "decision": {"decline"}}); r.StatusCode != http.StatusConflict {
+		t.Fatalf("second decision: %d", r.StatusCode)
+	}
+
+	// A plan session gets no web token and no site cards.
+	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"plan"}, "token": {"t-plan"}})
+	pid := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the plan session to start", func() bool { return h.m.state(pid).Running })
+	h.sup.mu.Lock()
+	hello = h.sup.hellos[len(h.sup.hellos)-1]
+	h.sup.mu.Unlock()
+	if _, ok := hello["webToken"]; ok {
+		t.Fatal("a plan session got a web token")
+	}
+	if r := h.req(http.MethodGet, "/s/"+pid+"/sites", "jason", nil, nil); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("plan sites: %d", r.StatusCode)
 	}
 }

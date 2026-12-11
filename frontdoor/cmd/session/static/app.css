@@ -61,3 +61,12 @@ details.danger { margin-top:1rem; }
 .approval details.raw { margin-top:.3rem; font-size:.85rem; }
 .doc-src { white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.45 ui-monospace, monospace; background:var(--card); border:1px solid var(--line); border-radius:.4rem; padding:.7rem; }
 article.doc { background:var(--card); border:1px solid var(--line); border-radius:.5rem; padding:.8rem 1rem; }
+/* site requests (research sessions) */
+.warn-text { color:var(--warn); }
+.sites { border:1px solid var(--line); border-radius:.6rem; padding:.2rem .8rem .6rem; background:var(--card); }
+.sites h3 { margin:.5rem 0; }
+.site-card { border:2px solid var(--warn); border-radius:.6rem; padding:.7rem; margin:.5rem 0; background:var(--bg); }
+.site-card .target { font:600 1rem/1.4 ui-monospace, monospace; overflow-wrap:anywhere; }
+.site-card .reason { white-space:pre-wrap; overflow-wrap:anywhere; margin:.4rem 0; }
+.site-card input[type=number] { width:5rem; }
+#site-list { padding-left:1.2rem; font-size:.875rem; } #site-list li { overflow-wrap:anywhere; }

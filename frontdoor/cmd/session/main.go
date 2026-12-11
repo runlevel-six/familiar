@@ -10,7 +10,10 @@
 //     takes only the owner's Remote-User, same-site POSTs and CSRF tokens.
 //   - Each session gets a work token for its project, item and profile,
 //     signed here (WORK_TOKEN_KEY_FILE), sent fresh at every attach; and a
-//     random secret its supervisor checks.
+//     random secret its supervisor checks. A research session also gets a
+//     web token (WEB_TOKEN_KEY_FILE, a key of its own) for the web brokers,
+//     and its site requests are answered in its page, through web-read's
+//     owner API (WEB_READ_OWNER_URL), with the owner's user.
 //   - What a session pod may look like is fixed by an admission policy this
 //     service can't change; its Role allows pods, PVCs and Secrets in the
 //     sessions namespace only.
@@ -117,6 +120,14 @@ func main() {
 		builds: env("BUILD_NAMESPACE", "familiar-build")}}
 	m := newManager(st, p, readSecret("WORK_TOKEN_KEY_FILE", "/secrets/work-token-key/key", 32), log)
 	m.idle = idle
+	// Research (milestone 3): web tokens, and web-read's owner API for the
+	// site requests shown in a session's page. Without them, no research.
+	var wr *webRead
+	if wrURL := os.Getenv("WEB_READ_OWNER_URL"); wrURL != "" {
+		m.webKey = readSecret("WEB_TOKEN_KEY_FILE", "/secrets/web-token-key/key", 32)
+		wr = &webRead{base: strings.TrimRight(wrURL, "/"), token: string(readSecret("WEB_READ_OWNER_TOKEN_FILE", "/secrets/web-read-owner/token", 32)),
+			http: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	}
 	g := &gitea{base: strings.TrimRight(env("GITEA_URL", "http://gitea.gitea.svc.cluster.local:3000"), "/"),
 		org: env("WORK_ORG", "work"), token: string(readSecret("GITEA_TOKEN_FILE", "/secrets/gitea/token", 8)),
 		http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
@@ -126,7 +137,7 @@ func main() {
 	if err != nil {
 		fail("templates", err)
 	}
-	wb := &web{m: m, g: g, owner: owner, origin: u.Scheme + "://" + u.Host, csrfKey: csrfKey, projects: projects,
+	wb := &web{m: m, g: g, wr: wr, owner: owner, origin: u.Scheme + "://" + u.Host, csrfKey: csrfKey, projects: projects,
 		log: log, tmpl: tmpl, keep: time.Duration(days) * 24 * time.Hour}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -151,7 +162,7 @@ func main() {
 	}()
 	srv := &http.Server{Addr: env("LISTEN", ":8080"), Handler: wb.handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute} // no WriteTimeout: the transcript streams
-	log.Info("sanctum up", "version", version, "public", public, "projects", projects, "idle", idle.String(), "transcriptDays", days)
+	log.Info("sanctum up", "version", version, "public", public, "projects", projects, "idle", idle.String(), "transcriptDays", days, "web", wr != nil)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

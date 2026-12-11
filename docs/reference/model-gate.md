@@ -198,7 +198,7 @@ JETHRO's role on port 8084 (D48), removed when JETHRO retired on 2026-12-10
 
 Front-door plan sessions (DESIGN §9.6, D60: one role per profile, not per
 agent) on port 8086. Only pods labelled `familiar/profile: plan` in
-`familiar-agents` may reach it. Port 8085 is left for the research role.
+`familiar-agents` may reach it.
 
 - **Models:** Sonnet 5.5, and Haiku 5.5 for side tasks.
 - **`max_tokens`:** 32,000, with clamping: Goose asks for 128,000 (S4).
@@ -219,3 +219,16 @@ Front-door design sessions (M6 milestone 2) on port 8087. Only pods labelled
 - **Budget:** $5 an hour and $15 a day.
 - **Key:** the `designer` key in `model-gate-keys`, JETHRO's until it retired
   (D71); the `designer` role went with it.
+
+## The research role
+
+Front-door research sessions (M6 milestone 3, D50) on port 8085. Only pods
+labelled `familiar/profile: research` in `familiar-sessions` may reach it.
+
+- **Models:** Sonnet 5.5, and Haiku 5.5 for side tasks.
+- **`max_tokens`:** 32,000, with clamping, as the plan role.
+- **Betas:** the plan role's three.
+- **Budget:** $2 an hour and $6 a day (D50).
+- **Key:** `research` in `model-gate-keys`, its own, so it can be capped and
+  revoked apart from the others. Add it before applying the role: a missing
+  key file stops model-gate for every role.

@@ -228,7 +228,8 @@ carry no namespace of their own, so a plain `apply -f` would create them in
 The front door's work-repo broker (design §9.6, D61, D68): the only way a
 session reads or writes its project's work repository on Gitea, as the
 `work-broker` bot. **Not a tool server for the watch officer**: it is
-labelled `familiar/kind: work-broker` and admits only plan session pods.
+labelled `familiar/kind: work-broker` and admits only session pods (plan,
+design and research).
 
 Every request needs `Authorization: Bearer <work token>`; without a valid
 one the server answers 401 before reading the request. The token
@@ -248,7 +249,7 @@ item and profile, and decides everything the model could otherwise steer:
 | `list_files` | none | The item's readable files, from the session branch once it exists, else `main` |
 | `read_file` | `path` (relative to the item) | The file's content and the branch it came from (the session branch first, then `main`) |
 | `write_file` | `path`, `content` (whole file), `message` | One commit on the session branch; `created`, or `unchanged` with no commit |
-| `write_handoff` | `content` | The same, for `handoffs/<session>.md` |
+| `write_handoff` | `content` | The same, for `handoffs/<session>.md` (research: `research/handoff-<session>.md`) |
 | `open_gate` | `title`, `summary` | The PR from the session branch to `main` (number, URL); the existing one if it is already open |
 
 The plan profile reads `item.md`, `brief.md`, `decisions.md` and the files
@@ -256,7 +257,19 @@ in `handoffs/` and `promoted/`, and writes `item.md`, `brief.md` and
 `decisions.md` (plus its own handoff). Anything else is refused as
 `out_of_scope`: `research/` (untrusted until promoted), other items, the
 repository's own files, other sessions' handoffs. Content must be UTF-8 text
-up to 64 KiB; nothing can be deleted. Every commit carries
+up to 64 KiB; nothing can be deleted.
+
+The design profile also reads `eval/checks.yaml` and `design/`, writes
+`item.md`, `decisions.md`, `eval/checks.yaml` and `design/*.md`, and may call
+`read_site_profile`. The **research** profile (milestone 3) reads `brief.md`
+and `research/` only, and writes `research/*.md` only: no `item.md`,
+`decisions.md`, handoffs, promoted excerpts or site profile, since what it
+reads may leave in a search query. Its handoff goes to
+`research/handoff-<session>.md`, never `handoffs/`: plan and design read
+`handoffs/` as trusted, and research text is untrusted until the owner
+promotes an excerpt of it. Plan and design never read `research/`.
+
+Every commit carries
 `Familiar-Session`, `Familiar-Profile` and `Familiar-Audit-Id` trailers, and
 every audit line names the session (never the token). In the PR body the
 model's summary sits in a fence it can't close.

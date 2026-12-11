@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Goose config for the research profile (DESIGN §9.6, D57; milestone 3). The
+# supervisor copies it into the engine's config directory at start and compares
+# it after every turn; a difference ends the session.
+#
+# Every platform extension Goose 1.61.1 has is listed disabled, not only the
+# seven on by default (analyze, apps, Extension Manager, scheduler, summon,
+# developer, tom): leaving one out leaves it on, and Extension Manager can add
+# extensions mid-session (step 1, docs/spikes/goose-mcp.md). Keys are the
+# names lower-cased without spaces. The only tools left are those of the MCP
+# servers in mcp.json (work, websearch, webread), which the supervisor adds to each
+# session.
+GOOSE_MODE: approve
+extensions:
+  analyze: {type: platform, name: analyze, description: "", enabled: false}
+  apps: {type: platform, name: apps, description: "", enabled: false}
+  chatrecall: {type: platform, name: chatrecall, description: "", enabled: false}
+  code_execution: {type: platform, name: code_execution, description: "", enabled: false}
+  developer: {type: platform, name: developer, description: "", enabled: false}
+  extensionmanager: {type: platform, name: Extension Manager, description: "", enabled: false}
+  scheduler: {type: platform, name: scheduler, description: "", enabled: false}
+  summarize: {type: platform, name: summarize, description: "", enabled: false}
+  summon: {type: platform, name: summon, description: "", enabled: false}
+  todo: {type: platform, name: todo, description: "", enabled: false}
+  tom: {type: platform, name: tom, description: "", enabled: false}

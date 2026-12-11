@@ -1,11 +1,14 @@
 {{template "head" .S.Item}}
-<body data-session="{{.S.ID}}" data-csrf="{{.CSRF}}" data-ended="{{.S.Ended}}">
+<body data-session="{{.S.ID}}" data-csrf="{{.CSRF}}" data-ended="{{.S.Ended}}"{{if .Web}} data-web="1"{{end}}>
 <header><a class="brand" href="/">sanctum</a>
 <span class="title"><b>{{.S.Project}}</b> · {{.S.Item}} <span class="tag">{{.S.Phase}}</span></span>
 <span id="state" class="tag dim">…</span></header>
 <main class="session">
 <div id="log" aria-live="polite"><noscript><p class="hint">The transcript needs JavaScript; the forms below work without it.</p></noscript></div>
+{{if .Web}}<section id="sites" class="sites" hidden><h3>Site requests</h3><div id="site-cards"></div>
+<details id="site-approved"><summary>Sites this session can read</summary><ul id="site-list"></ul></details></section>{{end}}
 {{if not .S.Ended}}
+{{if .Web}}<p class="hint warn-text">This session searches the web: anything you type here may leave the cluster in a search query.</p>{{end}}
 <form method="post" action="/s/{{.S.ID}}/prompt" class="prompt" id="prompt" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <textarea name="text" rows="3" placeholder="Message…"></textarea>

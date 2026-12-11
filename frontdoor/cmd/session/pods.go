@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// podConfig is the one shape a plan session pod has. The admission policy in
+// podConfig is the one shape a session pod has. The admission policy in
 // 62-sessions.yaml checks the same fields; a change here that it doesn't
 // allow is refused by the API server.
 type podConfig struct {
@@ -29,12 +29,12 @@ func secretName(id string) string { return "session-" + id }
 
 // profilePorts: the profiles a session may have, each with its own
 // model-gate role and port (D60). The admission policy pins the same pairs.
-var profilePorts = map[string]string{"plan": "8086", "design": "8087"}
+var profilePorts = map[string]string{"plan": "8086", "design": "8087", "research": "8085"}
 
 // profileModels: each profile's main model, one its model-gate role allows
 // (Goose's side calls use the role's other model). A model the role doesn't
 // list is refused by model-gate (seen 2026-12-10: design on Sonnet).
-var profileModels = map[string]string{"plan": "claude-sonnet-5-5", "design": "claude-opus-5-5"}
+var profileModels = map[string]string{"plan": "claude-sonnet-5-5", "design": "claude-opus-5-5", "research": "claude-sonnet-5-5"}
 
 func sessionLabels(id, profile string) map[string]string {
 	return map[string]string{"app.kubernetes.io/name": "session", "app.kubernetes.io/part-of": "familiar",

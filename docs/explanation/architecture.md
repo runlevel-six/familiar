@@ -20,6 +20,7 @@ what it found along the way.
 | **ARGUS** | 3 | Delivers the reader's digest to the owner, encrypted | None | The digest ConfigMap; Matrix | One Matrix room GIDEON is never in |
 | **the builder** | 4 | Implements a design doc the owner approved, in three sandboxed Jobs | Sonnet, in Claude Code (`builder`, :8083) | Its own build branch, through forge-broker; no internet | A PR from a fork, opened by the dispatcher |
 | **design sessions** (the front door) | M6.2 | Talk a change through with the owner and write the design doc. Replaced JETHRO (phase 5) on 2026-12-10, D71 | Opus, Haiku for side tasks (`design`, :8087) | The owner's repositories, read-only, by allowlist; the item's work repo through the broker; the site profile | Drafts, which the owner reviews and publishes; the item's design/ through its gate |
+| **research sessions** (the front door) | M6.3 | Answer the item's shareable question (brief.md) from the web, with cited sources | Sonnet, Haiku for side tasks (`research`, :8085) | brief.md and research/ through the broker; web-search; sites the owner approved, through web-read. Nothing private | The item's research/ through its gate; untrusted until the owner promotes an excerpt |
 
 GIDEON is a [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 instance with its own `config.yaml`, SOUL, memory and memory-auditor, in a
