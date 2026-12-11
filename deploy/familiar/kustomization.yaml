@@ -13,6 +13,7 @@ resources:
   - 21-host-read.yaml
   - 22-repo-read.yaml
   - 23-work-repo.yaml
+  - 24-web-search.yaml
   - 30-feed-reader.yaml
   - 40-forge-broker.yaml
   - 50-familiar-build.yaml

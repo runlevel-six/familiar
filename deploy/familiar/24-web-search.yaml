@@ -43,7 +43,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: web-search
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:SET-AT-DEPLOY # web-search arrives in 0.27.0
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:dbabd30d5e3beefb8dd914efec86bacab61df4f4937a4ffe1ce8dc8050367db6 # 0.27.0-11b2704
           command: ["/web-search"]
           env:
             - {name: SEARXNG_URL, value: "http://searxng.searxng.svc.cluster.local:8080"}
