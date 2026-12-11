@@ -1141,7 +1141,7 @@ func TestResearchSession(t *testing.T) {
 	}
 	// D58: research needs the brief on main.
 	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-01-older"}, "phase": {"research"}})
-	if r.StatusCode != http.StatusBadRequest || !strings.Contains(body(r), "brief.md on main") {
+	if r.StatusCode != http.StatusBadRequest || !strings.Contains(body(r), "research needs a question") {
 		t.Fatalf("research without a brief: %d", r.StatusCode)
 	}
 	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"fresh"}, "phase": {"research"}})
@@ -1431,5 +1431,32 @@ func TestPromote(t *testing.T) {
 	}
 	if !strings.Contains(h.transcript(md.ID), "promoted to promoted/cilium-routing.md by jason") {
 		t.Fatal("no transcript note")
+	}
+}
+
+// The start form learns which phases an item can start, before submitting.
+func TestPhases(t *testing.T) {
+	h, _ := webHarness(t)
+	get := func(item string) map[string]map[string]any {
+		r := h.req(http.MethodGet, "/phases?project=stormkeep-upkeep&item="+item, "jason", nil, nil)
+		var out map[string]map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&out)
+		r.Body.Close()
+		return out
+	}
+	n := get("new")
+	if n["plan"]["ok"] != true || n["design"]["ok"] != false || n["research"]["ok"] != true || n["research"]["question"] != true ||
+		!strings.Contains(fmt.Sprint(n["design"]["note"]), "item.md") {
+		t.Fatalf("new: %v", n)
+	}
+	e := get("2026-12-09-newer") // item.md and brief.md on main
+	if e["design"]["ok"] != true || e["research"]["question"] != nil {
+		t.Fatalf("existing: %v", e)
+	}
+	if o := get("2026-12-01-older"); o["design"]["ok"] != false || o["research"]["question"] != true {
+		t.Fatalf("older: %v", o)
+	}
+	if r := h.req(http.MethodGet, "/phases?project=nope&item=new", "jason", nil, nil); r.StatusCode != 404 {
+		t.Fatalf("unknown project: %d", r.StatusCode)
 	}
 }

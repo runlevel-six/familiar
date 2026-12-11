@@ -68,6 +68,7 @@ func (wb *web) handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(static))))
 	mux.HandleFunc("GET /{$}", wb.home)
 	mux.HandleFunc("GET /items", wb.items)
+	mux.HandleFunc("GET /phases", wb.phases)
 	mux.HandleFunc("POST /start", wb.start)
 	mux.HandleFunc("GET /s/{id}", wb.session)
 	mux.HandleFunc("GET /s/{id}/events", wb.events)
@@ -168,6 +169,9 @@ func (wb *web) render(w http.ResponseWriter, name string, data map[string]any) {
 }
 
 func (wb *web) fail(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	if r.Method == http.MethodPost { // what the owner tried and why it was refused
+		wb.log.Info("refused", "path", r.URL.Path, "status", code, "reason", msg)
+	}
 	if r.Header.Get("Accept") == "application/json" || r.Header.Get("X-Requested-With") == "fetch" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
@@ -266,7 +270,7 @@ func (wb *web) start(w http.ResponseWriter, r *http.Request) {
 	// starts with plan.
 	need := map[string]string{
 		"design":   "design needs the item's item.md on main: start with a plan session and merge its gate",
-		"research": "research needs the item's brief.md on main: a plan session writes the question there, shareable, and you merge its gate",
+		"research": "research needs a question: type one in the research question box (it becomes the item's brief.md), or have a plan session write brief.md",
 	}
 	if webProfiles[phase] && wb.wr == nil {
 		wb.fail(w, r, 400, phase+" sessions aren't set up on this service (no web-read owner API)")
@@ -978,4 +982,43 @@ func (wb *web) promote(w http.ResponseWriter, r *http.Request) {
 	}
 	wb.m.note(md.ID, "promoted", fmt.Sprintf("%s promoted to %s by %s", src, dest, user))
 	http.Redirect(w, r, "/s/"+md.ID+"/docs/"+dest, http.StatusSeeOther)
+}
+
+// phases says, for an item chosen in the start form, which phases can start
+// on it and why the others can't (D58: each needs its inputs on main), so the
+// form can say so before the owner submits. "new" is an item not made yet.
+func (wb *web) phases(w http.ResponseWriter, r *http.Request) {
+	p, item := r.URL.Query().Get("project"), r.URL.Query().Get("item")
+	if !slices.Contains(wb.projects, p) || (item != "new" && !itemRe.MatchString(item)) {
+		wb.fail(w, r, 404, "no such project or item")
+		return
+	}
+	hasItem, hasBrief := false, false
+	if item != "new" {
+		var err error
+		if hasItem, err = wb.g.hasFile(r.Context(), p, "items/"+item+"/item.md"); err == nil {
+			hasBrief, err = wb.g.hasFile(r.Context(), p, "items/"+item+"/brief.md")
+		}
+		if err != nil {
+			wb.fail(w, r, 502, err.Error())
+			return
+		}
+	}
+	out := map[string]map[string]any{
+		"plan":   {"ok": true, "note": "writes item.md, brief.md and decisions.md"},
+		"design": {"ok": hasItem, "note": "reads item.md, promoted/ and your code"},
+	}
+	if !hasItem {
+		out["design"]["note"] = "needs this item's item.md on main: a plan session writes it"
+	}
+	if wb.wr != nil {
+		switch {
+		case hasBrief:
+			out["research"] = map[string]any{"ok": true, "note": "researches this item's brief.md"}
+		default:
+			out["research"] = map[string]any{"ok": true, "question": true, "note": "no brief.md yet: type the question below and it becomes one"}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
