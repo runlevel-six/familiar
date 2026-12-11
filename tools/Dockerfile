@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # All six read-only MCP tool servers in one static, distroless, non-root
-# image (design §4.1, T8), propose-change (Phase 2's PR broker, §7), work-repo (the front door's work-repo broker, §9.6), web-search (its search broker, M6 milestone 3,
+# image (design §4.1, T8), propose-change (Phase 2's PR broker, §7), work-repo (the front door's work-repo broker, §9.6), web-search and web-read (its search and fetch brokers, M6 milestone 3,
 # §9.6), plus vuln-intel, the daily KEV/EPSS fetch that
 # runs as a CronJob outside familiar (design §6.1; not an MCP server). Base images pinned by multi-arch index digest
 # (resolved 2026-11-22; golang bumped to 1.27.4 on 2026-12-03 for GO-2026-6859; see model-gate/Dockerfile for the tags).
@@ -11,7 +11,7 @@ COPY internal ./internal
 COPY cmd ./cmd
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN go vet ./... && go test ./... && \
-    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher repo-read drafts work-repo web-search; do \
+    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher repo-read drafts work-repo web-search web-read; do \
       CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/$c ./cmd/$c || exit 1; \
     done
 
