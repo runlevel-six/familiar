@@ -29,12 +29,36 @@ function home() {
   const slugRow = document.getElementById("slug-row");
   if (!project) return;
   const qRow = document.getElementById("question-row");
+  let needQuestion = false;
   const toggle = () => {
     slugRow.hidden = item.value !== "new";
     const phase = document.querySelector('input[name="phase"]:checked');
-    if (qRow) qRow.hidden = !phase || phase.value !== "research";
+    const research = !!phase && phase.value === "research";
+    if (qRow) {
+      qRow.hidden = !research;
+      qRow.querySelector("textarea").required = research && needQuestion;
+    }
   };
-  item.addEventListener("change", toggle);
+  // Which phases the chosen item can start (D58), said before submitting.
+  async function phases() {
+    if (!project.value) return;
+    try {
+      const r = await fetch("/phases?project=" + encodeURIComponent(project.value) + "&item=" + encodeURIComponent(item.value || "new"), { headers: { "Accept": "application/json" } });
+      if (!r.ok) return;
+      const d = await r.json();
+      for (const radio of document.querySelectorAll('input[name="phase"]')) {
+        const p = d[radio.value];
+        const note = document.querySelector('.phase-note[data-phase="' + radio.value + '"]');
+        if (!p) continue;
+        radio.disabled = !p.ok;
+        if (!p.ok && radio.checked) radio.checked = false;
+        if (note) note.textContent = "(" + p.note + ")";
+        if (radio.value === "research") needQuestion = !!p.question;
+      }
+    } catch (_) {}
+    toggle();
+  }
+  item.addEventListener("change", () => { toggle(); phases(); });
   for (const r of document.querySelectorAll('input[name="phase"]')) r.addEventListener("change", toggle);
   project.addEventListener("change", async () => {
     while (item.options.length > 1) item.remove(1);
@@ -45,6 +69,7 @@ function home() {
       for (const name of data.items || []) item.add(new Option(name, name));
     } catch (_) {}
     toggle();
+    phases();
   });
   toggle();
 }
