@@ -270,6 +270,33 @@ the bot's own token.
 `work-repo mint -key-file <key> -session <id> -project <p> -item <date-slug>
 [-ttl 1h]` prints a token, for tests before the session service exists.
 
+### web-search
+
+The front door's search broker (design §9.6, M6 milestone 3, D50): one tool
+for research and design-public sessions, answered from the site's SearXNG in
+JSON. **Not a tool server for the watch officer**: it is labelled
+`familiar/kind: web-broker` and admits only those session pods. It reaches
+only SearXNG; SearXNG's engines are what leave the cluster.
+
+Every request needs `Authorization: Bearer <web token>`
+(`tools/internal/webtoken`, signed by the session service with the key in
+`web-token-key`, which is not the work token's key: a broker that can check a
+token can also make one, and the web brokers handle content from the
+internet). Private design sessions' tokens are refused: they get web-read's
+one-URL mode, never search.
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `search` | `query` (at most 300 bytes), `limit` (1–20, default 8), `page` (1–5), `time_range` (`day`, `week`, `month`, `year`) | Titles, links (http and https only, one per URL, no user info), sites, snippets, publication dates and engines; suggestions; a note that all of it is untrusted |
+
+**A query is a way out:** anything in the session can leave in one. Each is
+checked against the site's denylist (`DENYLIST_FILE`, the same terms and
+whole-word matching as `scripts/check-private.sh` and drafts' Open PR) and
+refused on a hit, logged as `denylisted`; a list that is configured but
+unreadable refuses every query. Each session may search `SEARCHES_PER_HOUR`
+times an hour. Requests carry an `Accept-Language` and their own User-Agent,
+which SearXNG's bot detection asks for.
+
 ### host-read
 
 | Tool | Parameters | Returns |
@@ -511,6 +538,10 @@ reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories
 | `WORK_TOKEN_KEY_FILE` | work-repo | `/secrets/work-token-key/key` | HMAC key for work tokens (at least 32 bytes) |
 | `WORK_ORG` | work-repo | `work` | The Gitea organization of work repositories |
 | `PROJECTS` | work-repo | | Registered projects, comma-separated (required); the repository is `<WORK_ORG>/<project>` |
+| `SEARXNG_URL` | web-search | `http://searxng.searxng.svc.cluster.local:8080` | The site's SearXNG (JSON output enabled) |
+| `WEB_TOKEN_KEY_FILE` | web-search | `/secrets/web-token-key/key` | HMAC key for web tokens (at least 32 bytes); not the work token's key |
+| `DENYLIST_FILE` | web-search | | The site's denylist, one term per line; queries with a term are refused. If set but unreadable, every query is refused |
+| `SEARCHES_PER_HOUR` | web-search | `60` | Searches each session may make per hour |
 | `KUBE_DEV_PROXY_URL` | cluster-read, host-read, vuln-read | | Local testing only: use a `kubectl proxy` instead of the pod's ServiceAccount |
 | `FORWARD_AUTH_MIDDLEWARES`, `ALLOWLIST_MIDDLEWARES` | cluster-read, vuln-read | | Comma-separated Traefik middleware references (as Ingresses name them, e.g. `traefik_authelia@kubernetescrd`) that require a login, or limit client addresses. Others leave a route's auth `unknown` |
 
