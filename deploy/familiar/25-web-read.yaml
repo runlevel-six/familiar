@@ -53,7 +53,7 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: web-read
-          image: ghcr.io/runlevel-six/familiar-tools@sha256:SET-AT-DEPLOY # web-read arrives in 0.28.0
+          image: ghcr.io/runlevel-six/familiar-tools@sha256:af6c4779436811ec89de5eae9a8093052ee511801a6f0b083afcadec679a2c47 # 0.28.0-a2aed09
           command: ["/web-read"]
           env:
             - {name: WEB_TOKEN_KEY_FILE, value: /secrets/web-token-key/key}

@@ -14,6 +14,7 @@ resources:
   - 22-repo-read.yaml
   - 23-work-repo.yaml
   - 24-web-search.yaml
+  - 25-web-read.yaml
   - 30-feed-reader.yaml
   - 40-forge-broker.yaml
   - 50-familiar-build.yaml
