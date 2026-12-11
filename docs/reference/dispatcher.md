@@ -37,9 +37,15 @@ prefetch. Labels on the issue: `build-running`, then `build-pr-open` or
 **Pod sizes.** Each step reserves only what it needs: prefetch 512 Mi, build
 and verify 1 Gi (verify's secret-scan init container 512 Mi), with 1 CPU. Every
 step keeps a 4 Gi and 2 CPU limit, which under Kata is the VM's size. **A step
-whose pod finds no node for 2 minutes** (`PodScheduled` False, `Unschedulable`)
+whose pod finds no node for 15 minutes** (`PodScheduled` False, `Unschedulable`)
 is stopped, and the build fails with the scheduler's message, rather than
-waiting out the step's deadline. That happened on 2026-12-06: the node's memory
+waiting out the step's deadline. The wait was 2 minutes until 2026-12-10, when a
+build failed that way while a design session pod and the hourly reader held the
+memory; a retry a few minutes later ran fine. A Job's deadline counts the time
+its pod is pending, so each Job is created with its step's deadline plus 15
+minutes, and once a node takes the pod the dispatcher pins it to the time
+waited plus the step's own deadline (annotation `familiar/deadline-pinned`).
+The step's token lasts that long plus 5 minutes. A tight squeeze happened first on 2026-12-06: the node's memory
 was 94% *reserved* (though 61% used), and a 2 Gi prefetch didn't fit. Build
 was first lowered to 1.5 Gi, then 1 Gi: transient jobs (scans, the hourly
 reader) swing the free reservation by a few hundred Mi.

@@ -283,34 +283,70 @@ func (d *dispatcher) stepFailed(ctx context.Context, b build, step string, j job
 }
 
 // unschedulableAfter is how long a step's pod may wait for a node before the
-// build is failed, instead of waiting out the step's whole deadline.
-const unschedulableAfter = 2 * time.Minute
+// build is failed. Fifteen minutes lets a finished session pod or a short
+// Kata job give back its memory (2026-12-10: two minutes failed a build that
+// a later retry ran fine).
+const unschedulableAfter = 15 * time.Minute
 
 const (
 	lblUnschedulable = "familiar/unschedulable"
 	annUnschedulable = "familiar/scheduler-message"
+	// annDeadlinePinned marks a Job whose deadline was set once its pod had a
+	// node: the step's own deadline, counted from then.
+	annDeadlinePinned = "familiar/deadline-pinned"
 )
 
-// checkSchedulable fails a step whose pod has found no node for
-// unschedulableAfter: it marks the Job and ends it, and the next tick
-// reports why (stepFailed).
+// jobDeadline is the deadline a step's Job is created with: the step's own
+// plus the wait for a node, since a Job's deadline also counts the time its
+// pod is pending. checkSchedulable takes back what the wait didn't use.
+func jobDeadline(step int) int { return step + int(unschedulableAfter/time.Second) }
+
+// checkSchedulable watches a running step's pod. Once a node takes it, the
+// Job's deadline is pinned to the time the pod waited plus the step's own
+// deadline, so the wait doesn't eat into the step. A pod that has found no
+// node for unschedulableAfter fails the step: the Job is marked and ended,
+// and the next tick reports why (stepFailed).
 func (d *dispatcher) checkSchedulable(ctx context.Context, b build, step string, j job) {
 	created, err := time.Parse(time.RFC3339, j.Metadata.CreationTimestamp)
-	if err != nil || d.now().Sub(created) < unschedulableAfter {
+	if err != nil {
 		return
 	}
-	stuck, msg, err := d.kube.unschedulable(ctx, j.Metadata.Name)
-	if err != nil || !stuck {
+	if j.Metadata.Annotations[annDeadlinePinned] != "" {
 		return
 	}
-	d.log.Warn("step unschedulable", "build", b.ID, "step", step, "job", j.Metadata.Name, "message", msg)
-	if len(msg) > 300 {
-		msg = msg[:300]
+	s, err := d.kube.podScheduling(ctx, j.Metadata.Name)
+	if err != nil {
+		return
 	}
-	// The message rides on an annotation so stepFailed can quote it.
-	if err := d.kube.stopJob(ctx, j.Metadata.Name, map[string]string{lblUnschedulable: "true"},
-		map[string]string{annUnschedulable: msg}); err != nil {
-		d.log.Warn("stopping an unschedulable step", "build", b.ID, "err", err.Error())
+	switch {
+	case s.Scheduled:
+		start := created
+		if t, err := time.Parse(time.RFC3339, j.Status.StartTime); err == nil {
+			start = t
+		}
+		waited := 0
+		if !s.At.IsZero() && s.At.After(start) {
+			waited = int(s.At.Sub(start).Seconds()) + 1
+		}
+		limit := min(waited+d.deadline(step), jobDeadline(d.deadline(step)))
+		if err := d.kube.setDeadline(ctx, j.Metadata.Name, limit, map[string]string{annDeadlinePinned: strconv.Itoa(limit)}); err != nil {
+			d.log.Warn("pinning a step's deadline", "build", b.ID, "step", step, "err", err.Error())
+			return
+		}
+		if waited > 60 {
+			d.log.Info("step scheduled after a wait", "build", b.ID, "step", step, "waited_s", waited)
+		}
+	case s.Unscheduled && d.now().Sub(created) >= unschedulableAfter:
+		msg := s.Message
+		d.log.Warn("step unschedulable", "build", b.ID, "step", step, "job", j.Metadata.Name, "message", msg)
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		// The message rides on an annotation so stepFailed can quote it.
+		if err := d.kube.stopJob(ctx, j.Metadata.Name, map[string]string{lblUnschedulable: "true"},
+			map[string]string{annUnschedulable: msg}); err != nil {
+			d.log.Warn("stopping an unschedulable step", "build", b.ID, "err", err.Error())
+		}
 	}
 }
 
@@ -452,7 +488,7 @@ func (d *dispatcher) startStep(ctx context.Context, b build, step string) error 
 	// Base is where the agent's commits start, so the broker signs only this
 	// build's new ones.
 	tok, err := buildtoken.Sign(d.key, buildtoken.Claims{Build: b.ID, Forge: "github", Upstream: b.Upstream,
-		Push: b.push(), Branch: b.Branch, Step: step, Base: b.from(), Exp: d.now().Add(time.Duration(deadline+300) * time.Second).Unix()})
+		Push: b.push(), Branch: b.Branch, Step: step, Base: b.from(), Exp: d.now().Add(time.Duration(jobDeadline(deadline)+300) * time.Second).Unix()})
 	if err != nil {
 		return err
 	}
@@ -468,7 +504,7 @@ func (d *dispatcher) startStep(ctx context.Context, b build, step string) error 
 	if err := d.kube.createSecret(ctx, sec, map[string]string{lblBuild: b.ID, lblStep: step}, map[string]string{"token": tok}); err != nil {
 		return fmt.Errorf("token secret: %w", err)
 	}
-	if err := d.kube.createJob(ctx, d.jobSpec(b, step, sec, deadline, fixCtx)); err != nil {
+	if err := d.kube.createJob(ctx, d.jobSpec(b, step, sec, jobDeadline(deadline), fixCtx)); err != nil {
 		d.kube.deleteSecret(ctx, sec)
 		return fmt.Errorf("job: %w", err)
 	}

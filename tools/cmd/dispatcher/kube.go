@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/kube"
 )
@@ -83,6 +84,7 @@ type job struct {
 		CreationTimestamp string            `json:"creationTimestamp"`
 	} `json:"metadata"`
 	Status struct {
+		StartTime  string `json:"startTime"`
 		Conditions []struct {
 			Type   string `json:"type"`
 			Status string `json:"status"`
@@ -149,33 +151,54 @@ func (k *kubeAPI) deleteSecret(ctx context.Context, name string) error {
 	return err
 }
 
-// unschedulable reports whether a Job's pod is waiting because no node can
-// take it (PodScheduled False, reason Unschedulable), with the scheduler's
-// message.
-func (k *kubeAPI) unschedulable(ctx context.Context, jobName string) (bool, string, error) {
+// scheduling is where a Job's pod stands with the scheduler.
+type scheduling struct {
+	Scheduled   bool      // a node took the pod
+	At          time.Time // when it did (zero if unknown)
+	Unscheduled bool      // no node can take it (PodScheduled False, reason Unschedulable)
+	Message     string    // the scheduler's message when Unscheduled
+}
+
+// podScheduling reports whether a Job's pod has been scheduled, and when, or
+// is waiting because no node can take it, with the scheduler's message.
+func (k *kubeAPI) podScheduling(ctx context.Context, jobName string) (scheduling, error) {
 	var l struct {
 		Items []struct {
 			Status struct {
 				Conditions []struct {
-					Type    string `json:"type"`
-					Status  string `json:"status"`
-					Reason  string `json:"reason"`
-					Message string `json:"message"`
+					Type               string `json:"type"`
+					Status             string `json:"status"`
+					Reason             string `json:"reason"`
+					Message            string `json:"message"`
+					LastTransitionTime string `json:"lastTransitionTime"`
 				} `json:"conditions"`
 			} `json:"status"`
 		} `json:"items"`
 	}
 	if err := k.do(ctx, http.MethodGet, "/api/v1/namespaces/"+k.ns+"/pods?labelSelector="+url.QueryEscape("job-name="+jobName), "", nil, &l); err != nil {
-		return false, "", err
+		return scheduling{}, err
 	}
+	var s scheduling
 	for _, p := range l.Items {
 		for _, c := range p.Status.Conditions {
-			if c.Type == "PodScheduled" && c.Status == "False" && c.Reason == "Unschedulable" {
-				return true, c.Message, nil
+			switch {
+			case c.Type == "PodScheduled" && c.Status == "True":
+				at, _ := time.Parse(time.RFC3339, c.LastTransitionTime)
+				return scheduling{Scheduled: true, At: at}, nil
+			case c.Type == "PodScheduled" && c.Status == "False" && c.Reason == "Unschedulable":
+				s = scheduling{Unscheduled: true, Message: c.Message}
 			}
 		}
 	}
-	return false, "", nil
+	return s, nil
+}
+
+// setDeadline sets a running Job's deadline (seconds from its start) and
+// annotates it.
+func (k *kubeAPI) setDeadline(ctx context.Context, name string, seconds int, annotations map[string]string) error {
+	return k.do(ctx, http.MethodPatch, "/apis/batch/v1/namespaces/"+k.ns+"/jobs/"+name, "application/merge-patch+json",
+		map[string]any{"metadata": map[string]any{"annotations": annotations},
+			"spec": map[string]any{"activeDeadlineSeconds": seconds}}, nil)
 }
 
 // stopJob labels and annotates a Job and ends it at once by shortening its

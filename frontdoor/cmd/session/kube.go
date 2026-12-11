@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-// kube is the few Kubernetes API calls the service makes, all in the
-// sessions namespace: create, read and delete pods, PVCs and Secrets. Its
-// Role allows nothing else, and an admission policy it can't change decides
+// kube is the few Kubernetes API calls the service makes: in the sessions
+// namespace, create, read and delete pods, PVCs and Secrets; in the builder's,
+// list pods (sessions yield to builds). Its Roles allow nothing else, and an admission policy it can't change decides
 // what a session pod may look like (deploy/familiar/62-sessions.yaml).
 type kube struct {
 	base      string
@@ -142,6 +142,16 @@ type podState struct {
 			Status string `json:"status"`
 		} `json:"conditions"`
 	} `json:"status"`
+}
+
+// scheduled reports whether a node has taken the pod.
+func (p *podState) scheduled() bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == "PodScheduled" && c.Status == "True" {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *podState) ready() bool {

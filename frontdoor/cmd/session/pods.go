@@ -20,6 +20,7 @@ type podConfig struct {
 	modelGate    string // model-gate's address without a port; each profile has its own (profilePorts)
 	storageClass string
 	storage      string // per-session volume, e.g. 1Gi
+	builds       string // the builder's namespace (familiar-build), watched so sessions yield to builds; empty: don't
 }
 
 func podName(id string) string    { return "session-" + id }
@@ -229,4 +230,38 @@ func (p *pods) running(ctx context.Context) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// buildState is what the builder's pods are doing. Sessions yield to builds:
+// the node's memory is mostly reserved, and a session pod (~480 Mi with
+// Kata) can be what keeps a build step from being scheduled (2026-12-10).
+type buildState struct {
+	Active  bool // a build step's pod exists and hasn't finished
+	Waiting bool // one is pending without a node
+}
+
+// builds reports what the builder's step pods are doing.
+func (p *pods) builds(ctx context.Context) (buildState, error) {
+	if p.cfg.builds == "" {
+		return buildState{}, nil
+	}
+	items, err := p.k.listPods(ctx, p.cfg.builds, "familiar%2Fbuild")
+	if err != nil {
+		return buildState{}, err
+	}
+	return buildsFrom(items), nil
+}
+
+func buildsFrom(items []podState) buildState {
+	var b buildState
+	for _, it := range items {
+		if it.Metadata.DeletionTimestamp != "" || (it.Status.Phase != "Pending" && it.Status.Phase != "Running") {
+			continue
+		}
+		b.Active = true
+		if it.Status.Phase == "Pending" && !it.scheduled() {
+			b.Waiting = true
+		}
+	}
+	return b
 }

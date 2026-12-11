@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -25,12 +26,15 @@ type podRunner interface {
 	stop(ctx context.Context, id string) error
 	remove(ctx context.Context, id string) error
 	running(ctx context.Context) ([]string, error)
+	builds(ctx context.Context) (buildState, error)
 }
 
 // manager keeps one connection to each session's supervisor that is in use,
 // records everything that comes over it in the store, and tells web clients
 // watching that session. Only one session pod runs at a time (memory): a
-// new one stops an idle one, or is refused while the other is busy.
+// new one stops an idle one, or is refused while the other is busy. Sessions
+// also yield to builds: none starts while a build step runs, and idle ones
+// stop when a build step is waiting for a node.
 type manager struct {
 	st      *store
 	pods    podRunner
@@ -141,6 +145,8 @@ func (m *manager) state(id string) sessionState {
 
 var errBusy = errors.New("another session is in the middle of a turn or waiting for an approval; finish it first")
 
+var errBuilding = errors.New("a build is running, and sessions wait for builds so they have the memory; nothing was sent. Try again when the build is done (a build takes up to an hour or so)")
+
 // attach makes sure the session's pod runs and is connected, starting it if
 // needed (and stopping another, idle one first).
 func (m *manager) attach(ctx context.Context, id string) error {
@@ -164,6 +170,9 @@ func (m *manager) attach(ctx context.Context, id string) error {
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); delete(m.busy, id); m.mu.Unlock() }()
 
+	if err := m.yieldToBuilds(ctx, id); err != nil {
+		return err
+	}
 	if err := m.makeRoom(ctx, id); err != nil {
 		return err
 	}
@@ -226,6 +235,64 @@ func (m *manager) makeRoom(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+// yieldToBuilds refuses to start a session's pod while a build step runs. A
+// pod that runs already (the service restarted) is only reconnected. If the
+// builds can't be read, the session starts: this is about memory, not access.
+func (m *manager) yieldToBuilds(ctx context.Context, id string) error {
+	ids, err := m.pods.running(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(ids, id) {
+		return nil
+	}
+	b, err := m.pods.builds(ctx)
+	if err != nil {
+		m.log.Warn("reading the builder's pods; starting anyway", "err", err)
+		return nil
+	}
+	if b.Active {
+		return errBuilding
+	}
+	return nil
+}
+
+// makeRoomForBuild stops every session pod that isn't busy, when a build
+// step's pod is waiting for a node.
+func (m *manager) makeRoomForBuild(ctx context.Context) {
+	b, err := m.pods.builds(ctx)
+	if err != nil {
+		m.log.Warn("reading the builder's pods", "err", err)
+		return
+	}
+	if !b.Waiting {
+		return
+	}
+	ids, err := m.pods.running(ctx)
+	if err != nil {
+		m.log.Error("listing session pods", "err", err)
+		return
+	}
+	for _, id := range ids {
+		m.mu.Lock()
+		l := m.live[id]
+		busy := m.busy[id] || (l != nil && (l.turn || len(l.approvals) > 0))
+		m.mu.Unlock()
+		if busy {
+			continue
+		}
+		if l != nil {
+			m.disconnect(l)
+		}
+		if err := m.pods.stop(ctx, id); err != nil {
+			m.log.Error("stopping a session for a build", "session", id, "err", err)
+			continue
+		}
+		m.log.Info("stopped a session for a build", "session", id)
+		m.note(id, "stopped", "stopped to make room for a build waiting for memory; it starts again when you send a message after the build")
+	}
 }
 
 func (m *manager) handshake(ctx context.Context, l *live, md *meta) error {
@@ -535,8 +602,10 @@ func (m *manager) end(ctx context.Context, id, user string) error {
 
 // ---------- housekeeping ----------
 
-// sweep stops idle session pods and expires old transcripts.
+// sweep stops idle session pods (at once if a build needs the room) and
+// expires old transcripts.
 func (m *manager) sweep(ctx context.Context, keep time.Duration) {
+	m.makeRoomForBuild(ctx)
 	m.mu.Lock()
 	var idle []*live
 	for _, l := range m.live {
