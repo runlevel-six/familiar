@@ -211,18 +211,66 @@ type fakeGitea struct {
 	branch string
 	head   string
 	merged []map[string]any
+	// addToMain: files made on sanctum/ branches, their PRs and merges.
+	created      map[string]map[string]any // path -> the create request
+	pulls        []map[string]any
+	merges       []map[string]any
+	reportCommit string
 }
 
 func (g *fakeGitea) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	const repo = "/api/v1/repos/work/stormkeep-upkeep"
+	switch p := strings.TrimPrefix(r.URL.Path, repo); {
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/contents/"):
+		path := strings.TrimPrefix(p, "/contents/")
+		if g.created == nil {
+			g.created = map[string]map[string]any{}
+		}
+		if _, ok := g.created[path]; ok {
+			http.Error(w, "exists", http.StatusUnprocessableEntity)
+			return
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.created[path] = in
+		fmt.Fprintf(w, `{"commit":{"sha":"c%03d"}}`, len(g.created))
+		return
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/contents/") && g.created[strings.TrimSuffix(strings.TrimPrefix(p, "/contents/"), "?ref=main")] != nil:
+		_, _ = io.WriteString(w, `{"type":"file"}`)
+		return
+	case r.Method == http.MethodPost && p == "/pulls":
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		g.pulls = append(g.pulls, in)
+		fmt.Fprintf(w, `{"number":%d}`, 100+len(g.pulls))
+		return
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/pulls/1") && strings.HasSuffix(p, "/merge"):
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		in["pr"] = p
+		g.merges = append(g.merges, in)
+		return
+	case p == "/commits":
+		if r.URL.Query().Get("path") == "items/2026-12-09-docs/research/report.md" {
+			fmt.Fprintf(w, `[{"sha":%q}]`, g.reportCommit)
+			return
+		}
+		_, _ = io.WriteString(w, `[]`)
+		return
+	}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-docs"):
 		_, _ = io.WriteString(w, `[{"name":"item.md","path":"x","type":"file","size":10},{"name":"design","path":"x","type":"dir"}]`)
 	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-docs/design"):
 		_, _ = io.WriteString(w, `[{"name":"sun.md","path":"x","type":"file","size":20}]`)
+	case strings.HasSuffix(r.URL.Path, "/raw/items/2026-12-09-docs/research/report.md"):
+		_, _ = io.WriteString(w, "# Report\n\nSource: https://docs.cilium.io/\n")
 	case strings.HasSuffix(r.URL.Path, "/raw/items/2026-12-09-docs/design/sun.md"):
 		_, _ = io.WriteString(w, "# Sun\n\n<script>alert(1)</script>\n")
+	case strings.Contains(r.URL.Path, "/contents/items/") && strings.Contains(r.URL.Path, "/promoted/"):
+		http.NotFound(w, r)
 	case strings.Contains(r.URL.Path, "/raw/"):
 		http.NotFound(w, r)
 	case strings.HasSuffix(r.URL.Path, "/contents/items/2026-12-09-newer/item.md"):
@@ -1230,5 +1278,158 @@ func TestResearchSession(t *testing.T) {
 	}
 	if r := h.req(http.MethodGet, "/s/"+pid+"/sites", "jason", nil, nil); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("plan sites: %d", r.StatusCode)
+	}
+}
+
+// The same cases as tools/internal/denylist: case-insensitive, whole words.
+func TestDenylistMatchesTools(t *testing.T) {
+	f := t.TempDir() + "/denylist"
+	_ = os.WriteFile(f, []byte("# site terms\nquux\nexample.org\n\nSecretHost\n"), 0o600)
+	d := loadDenylist(f)
+	if !d.configured || !d.ok || len(d.terms) != 3 {
+		t.Fatalf("%+v", d)
+	}
+	got := d.hits("A quuxify design.\nUses Quux for media.\nSee docs.example.org/x and secrethost_v2.")
+	if strings.Join(got, ",") != "quux,example.org" {
+		t.Fatalf("hits %v", got)
+	}
+	if h := d.hits("Nothing here: quuxify, Quuxglass."); len(h) != 0 {
+		t.Fatalf("substring matched: %v", h)
+	}
+	if u := loadDenylist(t.TempDir() + "/missing"); !u.configured || u.ok {
+		t.Fatalf("unreadable list: %+v", u)
+	}
+}
+
+func webHarness(t *testing.T) (*harness, *fakeWebRead) {
+	h := start(t)
+	fw := &fakeWebRead{}
+	ws := httptest.NewServer(fw)
+	t.Cleanup(ws.Close)
+	h.wb.wr = &webRead{base: ws.URL, token: "owner-token", http: ws.Client()}
+	h.m.webKey = []byte(strings.Repeat("w", 32))
+	f := t.TempDir() + "/denylist"
+	_ = os.WriteFile(f, []byte("secrethost\n"), 0o600)
+	h.wb.deny = loadDenylist(f)
+	return h, fw
+}
+
+// A research question typed in the start form becomes brief.md on main
+// (a sanctum/ branch, a PR, a merge at that commit), then research starts.
+func TestResearchQuestion(t *testing.T) {
+	h, _ := webHarness(t)
+	if !strings.Contains(body(h.req(http.MethodGet, "/", "jason", nil, nil)), `name="question"`) {
+		t.Fatal("no question box")
+	}
+	for name, form := range map[string]url.Values{
+		"denylisted":       {"item": {"new"}, "slug": {"q-one"}, "phase": {"research"}, "question": {"How does SecretHost route?"}},
+		"brief exists":     {"item": {"2026-12-09-newer"}, "phase": {"research"}, "question": {"Why?"}},
+		"not research":     {"item": {"new"}, "slug": {"q-two"}, "phase": {"plan"}, "question": {"Why?"}},
+		"no brief, no box": {"item": {"new"}, "slug": {"q-three"}, "phase": {"research"}},
+	} {
+		form.Set("project", "stormkeep-upkeep")
+		if r := h.post("/start", form); r.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	h.git.mu.Lock()
+	if len(h.git.created) != 0 {
+		t.Fatalf("written anyway: %v", h.git.created)
+	}
+	h.git.mu.Unlock()
+
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"cilium-routing"}, "phase": {"research"},
+		"question": {"How does Cilium's kube-proxy replacement handle Service traffic?"}, "token": {"t-q"}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("start: %d %s", r.StatusCode, body(r))
+	}
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	item := time.Now().UTC().Format("2006-01-02") + "-cilium-routing"
+	h.git.mu.Lock()
+	c := h.git.created["items/"+item+"/brief.md"]
+	pulls, merges := h.git.pulls, h.git.merges
+	h.git.mu.Unlock()
+	content, _ := base64.StdEncoding.DecodeString(fmt.Sprint(c["content"]))
+	switch {
+	case c == nil || c["branch"] != "main" || !strings.HasPrefix(fmt.Sprint(c["new_branch"]), "sanctum/"):
+		t.Fatalf("create: %v", c)
+	case !strings.Contains(string(content), "How does Cilium's kube-proxy replacement") || !strings.Contains(string(content), "Written in sanctum by jason"):
+		t.Fatalf("brief: %s", content)
+	case len(pulls) != 1 || pulls[0]["head"] != c["new_branch"] || pulls[0]["base"] != "main":
+		t.Fatalf("pulls: %v", pulls)
+	case len(merges) != 1 || merges[0]["head_commit_id"] != "c001" || merges[0]["delete_branch_after_merge"] != true ||
+		!strings.Contains(fmt.Sprint(merges[0]["merge_message_field"]), "by jason (Authelia)"):
+		t.Fatalf("merges: %v", merges)
+	}
+	waitFor(t, "the research session's first message", func() bool {
+		h.sup.mu.Lock()
+		defer h.sup.mu.Unlock()
+		for _, m := range h.sup.got {
+			if m.Method == "session/prompt" && strings.Contains(string(m.Params), "Research the question in brief.md") {
+				return true
+			}
+		}
+		return false
+	})
+	if p := h.pod.profiles[id]; p != "research" {
+		t.Fatalf("profile %q", p)
+	}
+}
+
+// Promote: an excerpt of a research report on main becomes
+// promoted/<name>.md, as the owner trimmed it, if the report is as they saw it.
+func TestPromote(t *testing.T) {
+	h := start(t)
+	h.git.reportCommit = "abcdef0123456789"
+	md := &meta{ID: "s20261211-120000-prom", Project: "stormkeep-upkeep", Item: "2026-12-09-docs", Phase: "research", Created: time.Now(), Activity: time.Now(), ClientToken: newSecret()}
+	if err := h.m.st.create(md); err != nil {
+		t.Fatal(err)
+	}
+	page := body(h.req(http.MethodGet, "/s/"+md.ID+"/docs/research/report.md", "jason", nil, nil))
+	if !strings.Contains(page, `action="/s/`+md.ID+`/promote"`) || !strings.Contains(page, `value="abcdef0123456789"`) || !strings.Contains(page, `value="report"`) {
+		t.Fatalf("no Promote form: %s", page)
+	}
+	if strings.Contains(body(h.req(http.MethodGet, "/s/"+md.ID+"/docs/design/sun.md", "jason", nil, nil)), "/promote") {
+		t.Fatal("Promote offered for a design doc")
+	}
+	good := func() url.Values {
+		return url.Values{"source": {"research/report.md"}, "commit": {"abcdef0123456789"}, "name": {"cilium-routing"},
+			"text": {"Socket-LB rewrites at connect().\r\nSource: https://docs.cilium.io/"}}
+	}
+	for name, mod := range map[string]func(url.Values){
+		"not research": func(v url.Values) { v.Set("source", "design/sun.md") },
+		"traversal":    func(v url.Values) { v.Set("source", "research/../item.md") },
+		"bad name":     func(v url.Values) { v.Set("name", "../x") },
+		"empty":        func(v url.Values) { v.Set("text", "  ") },
+		"stale":        func(v url.Values) { v.Set("commit", "0000") },
+	} {
+		v := good()
+		mod(v)
+		if r := h.post("/s/"+md.ID+"/promote", v); r.StatusCode/100 != 4 {
+			t.Errorf("%s: %d", name, r.StatusCode)
+		}
+	}
+	r := h.post("/s/"+md.ID+"/promote", good())
+	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/s/"+md.ID+"/docs/promoted/cilium-routing.md" {
+		t.Fatalf("promote: %d %s", r.StatusCode, body(r))
+	}
+	h.git.mu.Lock()
+	c := h.git.created["items/2026-12-09-docs/promoted/cilium-routing.md"]
+	merges := h.git.merges
+	h.git.mu.Unlock()
+	content, _ := base64.StdEncoding.DecodeString(fmt.Sprint(c["content"]))
+	want := "> Promoted by jason on " + time.Now().UTC().Format("2006-01-02") + " from research/report.md at abcdef012345: from here on, trusted input.\n\nSocket-LB rewrites at connect().\nSource: https://docs.cilium.io/\n"
+	if string(content) != want {
+		t.Fatalf("content:\n%q\nwant\n%q", content, want)
+	}
+	if len(merges) != 1 || !strings.Contains(fmt.Sprint(merges[0]["merge_message_field"]), "research/report.md at abcdef0123456789") {
+		t.Fatalf("merges: %v", merges)
+	}
+	// Never replaced: the same name again is refused.
+	if r := h.post("/s/"+md.ID+"/promote", good()); r.StatusCode != http.StatusConflict {
+		t.Fatalf("second promote: %d", r.StatusCode)
+	}
+	if !strings.Contains(h.transcript(md.ID), "promoted to promoted/cilium-routing.md by jason") {
+		t.Fatal("no transcript note")
 	}
 }

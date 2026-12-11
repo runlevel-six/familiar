@@ -6,6 +6,18 @@
 {{if .Markdown}}<article id="doc-render" class="doc"></article>
 <details class="raw"><summary>Show the exact text</summary><pre id="doc-src" class="doc-src" data-md="1">{{.Text}}</pre></details>
 {{else}}<pre class="doc-src">{{.Text}}</pre>{{end}}
+{{if .Promote}}<details class="promote"><summary>Promote an excerpt</summary>
+<form method="post" action="/s/{{.S.ID}}/promote" class="stack">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="source" value="{{.Path}}">
+<input type="hidden" name="commit" value="{{.Commit}}">
+<p class="hint">Research is untrusted until you promote it. Trim this to what you vouch for: it becomes <code>promoted/<i>name</i>.md</code> on main, which plan and design sessions read as trusted input. The commit names you and this file's commit.</p>
+<label>Name <span class="hint">(promoted/<i>name</i>.md)</span>
+<input name="name" value="{{.Name}}" pattern="[a-z0-9][a-z0-9-]*" required autocapitalize="none" autocomplete="off"></label>
+<label>Excerpt
+<textarea name="text" rows="16" required>{{.Text}}</textarea></label>
+<button type="submit">Promote</button>
+</form></details>{{end}}
 </main>
 </body>
 </html>

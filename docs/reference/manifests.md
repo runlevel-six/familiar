@@ -61,7 +61,7 @@ The base holds placeholders for these; set them in your overlay
 Secrets are created by hand, never kept in the repository: `model-gate-keys` in
 `familiar-system` (one file per role: `watch-officer`, `reader`, `builder`, `plan`, `research`, and `designer`, which the `design` role uses), `hermes-matrix` in
 `familiar-agents` (key `access-token`), `feed-reader-fever` in `familiar-agents`
-(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; `web-token-key` (key `key`), `web-read-owner` (key `token`) and `web-search-denylist` (key `terms`) in `familiar-tools`, and the same `web-token-key` and `web-read-owner` in `familiar-system` for the session service; see
+(key `fever-key`), `argus-matrix` in `familiar-system` (key `access-token`) `repo-read-github` in `familiar-tools` (one read-only token per owner) `design-token-key` in `familiar-system` (shared by drafts and forge-broker), `work-repo-gitea` (key `token`) and `work-token-key` (key `key`) in `familiar-tools`, and `session-gitea` (key `token`) and the same `work-token-key` in `familiar-system`; `web-token-key` (key `key`), `web-read-owner` (key `token`) and `web-search-denylist` (key `terms`) in `familiar-tools`, and the same `web-token-key`, `web-read-owner` and `web-search-denylist` in `familiar-system` for the session service; see
 [Set up Phase 3](../how-to/set-up-phase-3.md).
 
 ## Applied by the site, outside the base
