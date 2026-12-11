@@ -1175,6 +1175,49 @@ func TestResearchSession(t *testing.T) {
 		t.Fatalf("second decision: %d", r.StatusCode)
 	}
 
+	// Continue: every request answered, one tap sends the results as the
+	// owner's message; then nothing is left to send.
+	var dec2 struct{ Decided []string }
+	_ = json.Unmarshal([]byte(body(h.req(http.MethodGet, "/s/"+id+"/sites", "jason", nil, nil))), &dec2)
+	if strings.Join(dec2.Decided, "|") != "docs.cilium.io: approved for 7 days" {
+		t.Fatalf("decided: %v", dec2.Decided)
+	}
+	fw.mu.Lock()
+	fw.pending = append(fw.pending, siteRequest{ID: "r3", Kind: "site", Target: "go.dev", Session: id})
+	fw.mu.Unlock()
+	if r := h.post("/s/"+id+"/sites/continue", url.Values{}); r.StatusCode != http.StatusConflict || !strings.Contains(body(r), "still waiting") {
+		t.Fatalf("continue with a request waiting: %d", r.StatusCode)
+	}
+	fw.mu.Lock()
+	fw.pending = nil
+	fw.mu.Unlock()
+	if r := h.post("/s/"+id+"/sites/continue", url.Values{}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("continue: %d %s", r.StatusCode, body(r))
+	}
+	waitFor(t, "the results to reach the session", func() bool {
+		h.sup.mu.Lock()
+		defer h.sup.mu.Unlock()
+		for _, m := range h.sup.got {
+			if m.Method == "session/prompt" && strings.Contains(string(m.Params), "docs.cilium.io: approved for 7 days") {
+				return true
+			}
+		}
+		return false
+	})
+	waitFor(t, "the decisions to be cleared", func() bool { return len(h.wb.siteResults(id)) == 0 })
+	h.wb.mu.Lock()
+	h.wb.resumed = nil
+	h.wb.mu.Unlock()
+	if r := h.post("/s/"+id+"/sites/continue", url.Values{}); r.StatusCode != http.StatusConflict {
+		t.Fatalf("continue with nothing decided: %d", r.StatusCode)
+	}
+	// End the turn the fake started: answer its approval.
+	waitFor(t, "the turn's approval", func() bool { return h.m.state(id).Approvals == 1 })
+	if r := h.post("/s/"+id+"/answer", url.Values{"req": {`"perm-1"`}, "option": {"allow_once"}}); r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("answer: %d", r.StatusCode)
+	}
+	waitFor(t, "the turn to end", func() bool { return !h.m.state(id).Turn })
+
 	// A plan session gets no web token and no site cards.
 	r = h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"2026-12-09-newer"}, "phase": {"plan"}, "token": {"t-plan"}})
 	pid := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
