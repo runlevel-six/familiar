@@ -47,7 +47,7 @@ spec:
       message: "no host namespaces, no chosen node"
     - expression: "size(object.spec.containers) == 1 && !has(object.spec.initContainers) && !has(object.spec.ephemeralContainers)"
       message: "one container, nothing else"
-    - expression: "variables.c.image == 'ghcr.io/runlevel-six/familiar-session@sha256:75423166cac7df2f4c7a22bb628f08f970e118e6b19b5329dedcac392f61ad86' && !has(variables.c.command) && variables.c.args == ['--', '/usr/local/bin/goose', 'acp']"
+    - expression: "variables.c.image == 'ghcr.io/runlevel-six/familiar-session@sha256:89ceea76f1e4e3c83863787a8a6c40f6ea5e78ad4ec7ee01bfbd34fa2f2d4379' && !has(variables.c.command) && variables.c.args == ['--', '/usr/local/bin/goose', 'acp']"
       message: "the pinned session image, with its fixed arguments"
     - expression: "!has(variables.c.envFrom) && variables.env.all(e, !has(e.valueFrom))"
       message: "environment values only, from nothing else"
