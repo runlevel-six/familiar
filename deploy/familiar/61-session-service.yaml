@@ -39,6 +39,23 @@ metadata: {name: session, namespace: familiar-sessions}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: session}
 subjects: [{kind: ServiceAccount, name: session, namespace: familiar-system}]
 ---
+# Sessions yield to builds (M6 post-M2): the service lists the builder's step
+# pods, to start no session pod while one runs and to stop idle ones when one
+# is waiting for a node. Read only, pods only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: session-watch-builds, namespace: familiar-build}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: session-watch-builds, namespace: familiar-build}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: session-watch-builds}
+subjects: [{kind: ServiceAccount, name: session, namespace: familiar-system}]
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: session-data, namespace: familiar-system}
@@ -76,6 +93,7 @@ spec:
             - {name: PROJECTS, value: "example-project"} # site overlay: the registry's active projects
             - {name: SESSION_IMAGE, value: "ghcr.io/runlevel-six/familiar-session@sha256:996a61c0b5efb7357c1458767b13a0cd6fc69735f89f6347bc9e8c82f543542e"} # 0.6.0-14358b1
             - {name: SESSION_NAMESPACE, value: familiar-sessions}
+            - {name: BUILD_NAMESPACE, value: familiar-build}
             - {name: GITEA_URL, value: "http://gitea.gitea.svc.cluster.local:3000"}
             - {name: GITEA_TOKEN_FILE, value: /secrets/gitea/token}
             - {name: WORK_TOKEN_KEY_FILE, value: /secrets/work-token-key/key}

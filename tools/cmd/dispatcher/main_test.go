@@ -238,16 +238,17 @@ func (prTokens) InstallationToken(_ context.Context, account string) (string, er
 // ---------- fake Kubernetes ----------
 
 type fakeKube struct {
-	mu      sync.Mutex
-	jobs    map[string]map[string]any
-	order   []string
-	secrets map[string]map[string]any
-	failed  map[string][2]any // job -> {container, exit code}
-	pending map[string]string // job -> scheduler message: its pod can't be scheduled
+	mu        sync.Mutex
+	jobs      map[string]map[string]any
+	order     []string
+	secrets   map[string]map[string]any
+	failed    map[string][2]any    // job -> {container, exit code}
+	pending   map[string]string    // job -> scheduler message: its pod can't be scheduled
+	scheduled map[string]time.Time // job -> when a node took its pod
 }
 
 func newFakeKube() *fakeKube {
-	return &fakeKube{jobs: map[string]map[string]any{}, secrets: map[string]map[string]any{}, failed: map[string][2]any{}, pending: map[string]string{}}
+	return &fakeKube{jobs: map[string]map[string]any{}, secrets: map[string]map[string]any{}, failed: map[string][2]any{}, pending: map[string]string{}, scheduled: map[string]time.Time{}}
 }
 
 func labelsOf(obj map[string]any) map[string]string {
@@ -344,7 +345,11 @@ func (k *fakeKube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			md["annotations"] = ann
 		}
 		if spec, ok := patch["spec"].(map[string]any); ok {
-			if _, ok := spec["activeDeadlineSeconds"]; ok {
+			js, _ := j["spec"].(map[string]any)
+			if js != nil {
+				js["activeDeadlineSeconds"] = spec["activeDeadlineSeconds"]
+			}
+			if v, _ := spec["activeDeadlineSeconds"].(float64); v == 1 {
 				j["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Failed", "status": "True", "reason": "DeadlineExceeded"}}}
 			}
 		}
@@ -366,6 +371,10 @@ func (k *fakeKube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jn := strings.TrimPrefix(r.URL.Query().Get("labelSelector"), "job-name=")
 		f, ok := k.failed[jn]
 		var items []map[string]any
+		if at, ok := k.scheduled[jn]; ok {
+			items = append(items, map[string]any{"status": map[string]any{"conditions": []any{
+				map[string]any{"type": "PodScheduled", "status": "True", "lastTransitionTime": at.Format(time.RFC3339)}}}})
+		}
 		if msg, stuck := k.pending[jn]; stuck {
 			items = append(items, map[string]any{"status": map[string]any{"conditions": []any{
 				map[string]any{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": msg}}}})
@@ -1001,12 +1010,12 @@ func TestUnschedulableStepFailsWithTheReason(t *testing.T) {
 	w.kube.pending[name] = "0/1 nodes are available: 1 Insufficient memory."
 	w.kube.mu.Unlock()
 
-	w.now = w.now.Add(time.Minute) // within the grace period: nothing happens
+	w.now = w.now.Add(14 * time.Minute) // within the wait: nothing happens
 	w.tick(t)
 	if w.gh.has(12, labelFailed) {
 		t.Fatal("failed too early")
 	}
-	w.now = w.now.Add(2 * time.Minute) // past it: the Job is stopped...
+	w.now = w.now.Add(2 * time.Minute) // past 15 minutes: the Job is stopped...
 	w.tick(t)
 	w.tick(t) // ...and the next tick reports why
 	if !w.gh.has(12, labelFailed) {
@@ -1015,6 +1024,48 @@ func TestUnschedulableStepFailsWithTheReason(t *testing.T) {
 	last := w.gh.comments[12][len(w.gh.comments[12])-1]
 	if !strings.Contains(last, "couldn't start") || !strings.Contains(last, "Insufficient memory") {
 		t.Errorf("comment: %s", last)
+	}
+}
+
+// A step's Job allows for the wait for a node; once its pod has one, the
+// deadline is pinned to the wait plus the step's own, so waiting costs the
+// step nothing.
+func TestLateScheduledStepKeepsItsFullDeadline(t *testing.T) {
+	w := newWorld(t)
+	w.gh.addIssue(12, owner, goodBody, owner)
+	w.tick(t)
+	pj := w.kube.job("prefetch")
+	md := pj["metadata"].(map[string]any)
+	name := md["name"].(string)
+	if got := pj["spec"].(map[string]any)["activeDeadlineSeconds"]; got != float64(900+900) && got != 900+900 {
+		t.Fatalf("created with deadline %v, want the step's 900 plus a 900 wait", got)
+	}
+	w.kube.mu.Lock()
+	md["creationTimestamp"] = w.now.Format(time.RFC3339)
+	pj["status"] = map[string]any{"startTime": w.now.Format(time.RFC3339)}
+	w.kube.pending[name] = "0/1 nodes are available: 1 Insufficient memory."
+	w.kube.mu.Unlock()
+
+	w.now = w.now.Add(10 * time.Minute)
+	w.tick(t)
+	w.kube.mu.Lock()
+	delete(w.kube.pending, name)
+	w.kube.scheduled[name] = w.now.Add(-time.Minute) // a node took it 9 minutes in
+	w.kube.mu.Unlock()
+	w.tick(t)
+
+	w.kube.mu.Lock()
+	got := pj["spec"].(map[string]any)["activeDeadlineSeconds"]
+	ann, _ := pj["metadata"].(map[string]any)["annotations"].(map[string]any)
+	w.kube.mu.Unlock()
+	if got != float64(9*60+1+900) {
+		t.Errorf("pinned deadline %v, want %d (waited 541 s + 900)", got, 9*60+1+900)
+	}
+	if ann[annDeadlinePinned] == nil {
+		t.Error("not marked pinned")
+	}
+	if w.gh.has(12, labelFailed) {
+		t.Error("pinning failed the step")
 	}
 }
 

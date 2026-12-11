@@ -4,7 +4,8 @@
 // (DESIGN §9.1a). The dispatcher signs one for each step of a build; the
 // forge broker checks it on every git request. A token is a capability, not
 // a secret worth much: it names one repository to read, one to push to, one
-// branch, one step, and it expires within the hour.
+// branch, one step, and it expires with the step: its deadline (at most an
+// hour), plus the 15 minutes the step may wait for a node, plus 5.
 //
 // Format: "v1." + base64url(JSON claims) + "." + base64url(HMAC-SHA256).
 package buildtoken

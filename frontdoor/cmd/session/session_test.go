@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -158,6 +159,7 @@ type fakePods struct {
 	started  []string
 	stopped  []string
 	removed  []string
+	build    buildState
 }
 
 func (p *fakePods) ensure(_ context.Context, id, profile, tok string) (string, error) {
@@ -188,6 +190,11 @@ func (p *fakePods) remove(ctx context.Context, id string) error {
 	p.removed = append(p.removed, id)
 	p.mu.Unlock()
 	return nil
+}
+func (p *fakePods) builds(context.Context) (buildState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.build, nil
 }
 func (p *fakePods) running(context.Context) ([]string, error) {
 	p.mu.Lock()
@@ -932,5 +939,87 @@ func TestItemDocuments(t *testing.T) {
 	}
 	if r := h.req("GET", "/s/"+md.ID+"/docs/design/sun.md", "", nil, nil); r.StatusCode != 403 {
 		t.Errorf("without a user: %d", r.StatusCode)
+	}
+}
+
+// Sessions yield to builds: none starts while a build step runs, and an idle
+// one stops when a build step waits for a node (2026-12-10).
+func TestSessionsYieldToBuilds(t *testing.T) {
+	h := start(t)
+	h.pod.mu.Lock()
+	h.pod.build = buildState{Active: true}
+	h.pod.mu.Unlock()
+	r := h.post("/start", url.Values{"project": {"stormkeep-upkeep"}, "item": {"new"}, "slug": {"during-a-build"}, "phase": {"plan"}, "message": {"Hello."}})
+	if r.StatusCode != http.StatusSeeOther {
+		t.Fatalf("start: %d %s", r.StatusCode, body(r))
+	}
+	id := strings.TrimPrefix(r.Header.Get("Location"), "/s/")
+	waitFor(t, "the refusal", func() bool { return strings.Contains(h.transcript(id), "a build is running") })
+	h.pod.mu.Lock()
+	started := len(h.pod.started)
+	h.pod.mu.Unlock()
+	if started != 0 {
+		t.Fatal("a session pod started during a build")
+	}
+
+	// The build is done: the session starts.
+	h.pod.mu.Lock()
+	h.pod.build = buildState{}
+	h.pod.mu.Unlock()
+	ctx := context.Background()
+	if err := h.m.attach(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	// A running build doesn't stop a running session...
+	h.pod.mu.Lock()
+	h.pod.build = buildState{Active: true}
+	h.pod.mu.Unlock()
+	h.m.sweep(ctx, time.Hour)
+	if st := h.m.state(id); !st.Running {
+		t.Fatal("stopped while the build had its node")
+	}
+	// ...one waiting for a node does, once the session is idle.
+	h.pod.mu.Lock()
+	h.pod.build = buildState{Active: true, Waiting: true}
+	h.pod.mu.Unlock()
+	h.m.sweep(ctx, time.Hour)
+	h.pod.mu.Lock()
+	stopped := slices.Contains(h.pod.stopped, id)
+	h.pod.mu.Unlock()
+	if !stopped || !strings.Contains(h.transcript(id), "make room for a build") {
+		t.Fatalf("not stopped for the build:\n%s", h.transcript(id))
+	}
+}
+
+func TestBuildsFromPods(t *testing.T) {
+	pod := func(phase string, scheduled bool, deleting bool) podState {
+		var p podState
+		p.Status.Phase = phase
+		if scheduled {
+			p.Status.Conditions = append(p.Status.Conditions, struct {
+				Type   string `json:"type"`
+				Status string `json:"status"`
+			}{"PodScheduled", "True"})
+		}
+		if deleting {
+			p.Metadata.DeletionTimestamp = "2026-12-10T00:00:00Z"
+		}
+		return p
+	}
+	for _, c := range []struct {
+		name string
+		pods []podState
+		want buildState
+	}{
+		{"none", nil, buildState{}},
+		{"finished", []podState{pod("Succeeded", true, false), pod("Failed", true, false)}, buildState{}},
+		{"running", []podState{pod("Running", true, false)}, buildState{Active: true}},
+		{"pulling", []podState{pod("Pending", true, false)}, buildState{Active: true}},
+		{"no node", []podState{pod("Pending", false, false)}, buildState{Active: true, Waiting: true}},
+		{"going", []podState{pod("Pending", false, true)}, buildState{}},
+	} {
+		if got := buildsFrom(c.pods); got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
 	}
 }

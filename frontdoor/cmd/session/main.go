@@ -113,7 +113,8 @@ func main() {
 	p := &pods{k: k, cfg: podConfig{namespace: env("SESSION_NAMESPACE", "familiar-sessions"), image: image,
 		brokerURL:    env("BROKER_URL", "http://work-repo.familiar-tools.svc.cluster.local:8080/mcp"),
 		modelGate:    env("MODEL_GATE", "http://model-gate.familiar-system.svc.cluster.local"),
-		storageClass: env("SESSION_STORAGE_CLASS", "ceph-block"), storage: env("SESSION_STORAGE", "1Gi")}}
+		storageClass: env("SESSION_STORAGE_CLASS", "ceph-block"), storage: env("SESSION_STORAGE", "1Gi"),
+		builds: env("BUILD_NAMESPACE", "familiar-build")}}
 	m := newManager(st, p, readSecret("WORK_TOKEN_KEY_FILE", "/secrets/work-token-key/key", 32), log)
 	m.idle = idle
 	g := &gitea{base: strings.TrimRight(env("GITEA_URL", "http://gitea.gitea.svc.cluster.local:3000"), "/"),
