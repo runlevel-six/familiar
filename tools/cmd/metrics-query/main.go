@@ -77,7 +77,7 @@ const (
 	// come from absent(), which leaves no namespace label to hide them by.
 	// TestEveryFamiliarAlertIsHidden keeps this list complete.
 	familiarAlerts = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*|Jethro.*|RepoRead.*|` +
-		`ForgeBroker.*|Dispatcher.*|Builder.*|LogKeeper.*|Argus.*|FeedReader.*|Drafts.*`
+		`ForgeBroker.*|Dispatcher.*|Builder.*|LogKeeper.*|Argus.*|FeedReader.*|Drafts.*|WebRead.*|WebSearch.*`
 	operationalAlerts = `HermesDown|HermesRestarting|HermesIdle|ModelGateDown|ModelGateDailyBudgetHigh|ModelGateBudgetExhausted|ModelGateUnpricedModel|` +
 		`KubeQuotaAlmostFull|KubeQuotaFullyUsed|KubeQuotaExceeded|KubePodCrashLooping|KubePodNotReady|KubeContainerWaiting|` +
 		`KubeDeploymentReplicasMismatch|KubeDeploymentRolloutStuck|KubePersistentVolumeFillingUp|KubePersistentVolumeErrors|CPUThrottlingHigh`

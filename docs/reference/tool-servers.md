@@ -297,6 +297,50 @@ unreadable refuses every query. Each session may search `SEARCHES_PER_HOUR`
 times an hour. Requests carry an `Accept-Language` and their own User-Agent,
 which SearXNG's bot detection asks for.
 
+### web-read
+
+The front door's fetch broker (design §9.6, M6 milestone 3, D50): reads
+approved web pages for sessions, as text. Labelled `familiar/kind:
+web-broker`; it admits research, design and design-public session pods. It
+takes the same web token as web-search, and the profile in it sets the mode:
+
+| Mode | Profiles | What can be read | Asked for with |
+|---|---|---|---|
+| site | research, design-public | any page on an approved host | `request_site(site, reason)` |
+| URL | design (holds private data) | only exact approved URLs: Jase sees each whole, since a query string could carry something out | `request_url(url, reason)` |
+
+| Tool | Parameters | Returns |
+|---|---|---|
+| `fetch` | `url`, `offset` | The page's title, text (30,000 bytes a part; `next_offset` for more), links (absolute https, first part only), final URL after redirects, and a note that it is untrusted |
+| `request_site` | `site` (a host), `reason` | A request id, or `approved` if it already is, or `declined` if Jase declined it in the last day |
+| `request_url` | `url`, `reason` | The same, for one exact URL |
+| `request_status` | `request_id` | `pending`, `approved` or `declined` |
+| `approved` | none | What this session can read now, and until when |
+
+**Approvals** are Jase's, made in sanctum, which calls the owner API on
+port 8081 (its own bearer token, `web-read-owner`; admitted from the session
+service only) and names his Authelia user: `GET /owner/state[?session=]`,
+`POST /owner/decide {id, decision: approve|decline, scope: day|days|item,
+days, by}`, `POST /owner/revoke {id, by}`. Scopes: 24 hours, 1–90 days (any
+session of the same mode), or this item (sessions on the same project item,
+up to 90 days). Hosts in `STANDING_SITES` are approved for good. Requests
+lapse after 24 hours unanswered; a session may have 10 waiting.
+
+**The checks** (D50, option A: the broker enforces): only https on port 443,
+no user info, no IP literal in any spelling, no single-label or internal
+names, ASCII only (international names in their `xn--` form, which is what
+Jase sees), not the site's own domains (`SITE_DOMAINS`), nothing on the
+denylist. Every redirect is checked and must be approved too (in URL mode,
+the exact target). The address actually dialled, after DNS, must be public
+unicast, which stops a public name that resolves somewhere private; the
+pod's egress policy cuts the private ranges out as well. Only text content
+types are read (HTML is reduced to text with the standard library), up to 4
+MiB; no cookies, no proxy, a fixed User-Agent. Each session may fetch
+`FETCHES_PER_HOUR` pages an hour.
+
+Refusals are counted in `web_read_refusals_total{reason}` (metrics on port
+9100); one with reason `blocked_address` raises `WebReadBlockedAddress`.
+
 ### host-read
 
 | Tool | Parameters | Returns |
@@ -542,6 +586,13 @@ reports `not_configured`) and `ADVISORIES_CONFIGMAP` (default `reader-advisories
 | `WEB_TOKEN_KEY_FILE` | web-search | `/secrets/web-token-key/key` | HMAC key for web tokens (at least 32 bytes); not the work token's key |
 | `DENYLIST_FILE` | web-search | | The site's denylist, one term per line; queries with a term are refused. If set but unreadable, every query is refused |
 | `SEARCHES_PER_HOUR` | web-search | `60` | Searches each session may make per hour |
+| `WEB_TOKEN_KEY_FILE`, `DENYLIST_FILE` | web-read | as web-search | As web-search; a URL or request with a denylisted term is refused |
+| `OWNER_TOKEN_FILE` | web-read | `/secrets/owner/token` | The owner API's bearer token (at least 32 bytes), shared with the session service |
+| `APPROVALS_FILE` | web-read | `/data/approvals.json` | Requests and approvals, rewritten whole on each change |
+| `SITE_DOMAINS` | web-read | | The site's own domains, never read (with their subdomains) |
+| `STANDING_SITES` | web-read | | Hosts approved for good, comma-separated |
+| `FETCHES_PER_HOUR` | web-read | `120` | Fetches each session may make per hour |
+| `OWNER_LISTEN`, `METRICS_LISTEN` | web-read | `:8081`, `:9100` | The owner API and metrics listeners |
 | `KUBE_DEV_PROXY_URL` | cluster-read, host-read, vuln-read | | Local testing only: use a `kubectl proxy` instead of the pod's ServiceAccount |
 | `FORWARD_AUTH_MIDDLEWARES`, `ALLOWLIST_MIDDLEWARES` | cluster-read, vuln-read | | Comma-separated Traefik middleware references (as Ingresses name them, e.g. `traefik_authelia@kubernetescrd`) that require a login, or limit client addresses. Others leave a route's auth `unknown` |
 

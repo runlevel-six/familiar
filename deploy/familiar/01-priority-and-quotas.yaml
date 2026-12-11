@@ -43,7 +43,8 @@ metadata: {name: quota, namespace: familiar-tools}
 spec:
   # Eight tool servers and brokers, plus web-search and web-read (M6
   # milestone 3), plus a rollout's surge pod: 11 at most; kept above it.
-  hard: {requests.cpu: 400m, requests.memory: 512Mi, limits.memory: 2Gi, pods: "13", persistentvolumeclaims: "0"}
+  # One volume: web-read's approvals.
+  hard: {requests.cpu: 400m, requests.memory: 512Mi, limits.memory: 2Gi, pods: "13", persistentvolumeclaims: "2", requests.storage: 2Gi}
 ---
 apiVersion: v1
 kind: ResourceQuota
