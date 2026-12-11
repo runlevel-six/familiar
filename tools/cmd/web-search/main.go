@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -323,7 +324,45 @@ func readKey(file string) ([]byte, error) {
 	return key, nil
 }
 
+// mint prints a web token. Only for laptop tests until the session service
+// signs them (milestone 3, step 3); it needs the key file, so it is no wider
+// than the key.
+func mint(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("mint", flag.ContinueOnError)
+	keyFile := fs.String("key-file", os.Getenv("WEB_TOKEN_KEY_FILE"), "HMAC key file")
+	c := webtoken.Claims{}
+	fs.StringVar(&c.Session, "session", "", "session id")
+	fs.StringVar(&c.Project, "project", "", "project")
+	fs.StringVar(&c.Item, "item", "", "<YYYY-MM-DD>-<slug>")
+	fs.StringVar(&c.Profile, "profile", webtoken.ProfileResearch, "profile")
+	ttl := fs.Duration("ttl", time.Hour, "lifetime (at most 24h)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *ttl <= 0 || *ttl > webtoken.MaxLifetime {
+		return fmt.Errorf("ttl must be more than 0 and at most %s", webtoken.MaxLifetime)
+	}
+	key, err := readKey(*keyFile)
+	if err != nil {
+		return err
+	}
+	c.Exp = time.Now().Add(*ttl).Unix()
+	tok, err := webtoken.Sign(key, c)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, tok)
+	return err
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mint" {
+		if err := mint(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "mint:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := mcp.NewLogger()
 	fail := func(what string, err error) {
 		log.Error("fatal", "what", what, "err", err.Error())

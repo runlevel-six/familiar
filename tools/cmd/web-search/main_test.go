@@ -234,3 +234,19 @@ func TestClean(t *testing.T) {
 		t.Errorf("cut mid-rune: %q", got)
 	}
 }
+
+func TestMint(t *testing.T) {
+	f := t.TempDir() + "/key"
+	_ = os.WriteFile(f, key, 0o600)
+	var b strings.Builder
+	if err := mint([]string{"-key-file", f, "-session", "s20261211-a1b2c3d4", "-project", "platform-upkeep", "-item", "2026-12-11-gate-one"}, &b); err != nil {
+		t.Fatal(err)
+	}
+	c, err := webtoken.Verify(key, strings.TrimSpace(b.String()), time.Now())
+	if err != nil || c.Profile != webtoken.ProfileResearch {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if err := mint([]string{"-key-file", f, "-session", "s20261211-a1b2c3d4", "-project", "p", "-item", "2026-12-11-x", "-ttl", "25h"}, &b); err == nil {
+		t.Error("25h minted")
+	}
+}
