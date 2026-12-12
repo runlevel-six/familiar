@@ -76,7 +76,7 @@ in `scripts/v3-check.sh` + ledger + reviewed push. No cluster changes without th
 
 | M1.1-S6 Scoped artifact storage | content-addressed artifacts with labels (class, provenance) in the control plane database; workers put/get only their own assignment's; labels only rise (S-07); checkpoints must name a stored artifact; quotas and retention | S-07, S-19, R-08; T-05 (artifact path), T-36 | implemented |
 
-M1.2–M1.5 as in design §13; detailed when M1.1 closes.
+M1.2: slices S1–S7 in [m1.2-plan.md](m1.2-plan.md) (owner decisions OD-14 release, OD-15 v3 model gateway, OD-16 worker capacity). M1.3–M1.5 as in design §13.
 
 ### M2 – M5
 
@@ -107,6 +107,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 | OD-12 | M0 exit / M1.1 start | **decided 2026-12-12 (owner): M0 accepted, M1.1 started** with 12 points of guidance (session note "OD-11, M0 accepted") |
 | OD-13 | ADR-0004 amendment P1: artifacts as database rows, not files | **decided 2026-12-12 (owner): approved**; owner also asked for the deployment manifests to be prepared (not applied) |
+| OD-14 | Release from private to public context (research briefs) | **open** — proposal in m1.2-plan.md |
+| OD-15 | v3 model gateway: separate instance vs shared redeploy; frontier data ceiling; prompt caching | **open** — m1.2-plan.md (recommend separate instance) |
+| OD-16 | Node capacity for v3 workers (requests above the 92% admission threshold) | **open** — m1.2-plan.md (recommend Ceph right-sizing, v2 scale-down as stopgap) |
 
 ## Session notes
 
@@ -323,3 +326,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Backup: database added to the host's SQLite backup list (prior script kept as a dated `.bak`); the step was run by hand into a scratch dir: copy passes `integrity_check`; witness directory deliberately excluded. Namespace exported to the private export repo.
 - Owner to do: merge deploy repo PR #1 (main lags the cluster by the DNS fix until then); confirm owner access in a browser (`GET /api/assignments` → `{"assignments":[]}`).
 - Next concrete action: M1.2 planning (provisioner + worker namespace, kill lists, assignment spend, model-gate v3 role, admission without cluster-wide pod list).
+
+## Session 2026-12-12 (cont.) / owner check; M1.2 plan
+- Owner merged deploy repo PR #1 (main matches the cluster) and tested the owner URL with two accounts: correct (owner served, the other refused).
+- M1.2 planned: `docs/v3/m1.2-plan.md` (S1 provisioner + worker namespace, S2 worker protocol + context, S3 reasoning worker, S4 v3 model gateway + assignment spend, S5 research + release, S6 owner path + site policy, S7 verification). Capacity measured (site figures in private records): node requests above the ceiling, mostly the storage system; kube-state-metrics has `kube_pod_container_resource_requests` and `kube_pod_overhead_memory_bytes` (admission can drop the cluster-wide pod list).
+- Next concrete action: owner decisions OD-14/15/16; S1 and S2 code can start meanwhile (local, no cluster change).
