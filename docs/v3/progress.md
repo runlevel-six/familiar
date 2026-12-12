@@ -295,3 +295,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   9. LOW policy revert revived approvals. **Fixed**: activation invalidates approved, unused approvals of other versions; test.
   10. MINOR `require_approval` without parking when a found approval no longer applied. **Fixed**: parks for a new approval.
 - Verification: model-gate and controlplane `go test -race` pass; `scripts/v3-check.sh` (below).
+
+## Session 2026-12-12 (cont.) / M1.1 exit summary
+- `docs/v3/m1.1-exit.md` written: M1.1 implemented (S1–S7 + review fixes), awaiting owner review. Open to the owner: OD-13, deployment approval (incl. witness location), then in-cluster envelope and T-22.
+- Next concrete action: owner review of m1.1-exit.md; meanwhile no cluster changes. If accepted: prepare deployment manifests for review (deploy repo, not applied) and plan M1.2.
