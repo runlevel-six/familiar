@@ -1,11 +1,41 @@
 # E-02 results: application policy backend
 
+Two runs. Run 1 compared the backends on baseline cases and led to OD-2. Run 2 (after the owner chose Go
+predicates with requirements R1–R9, ADR-0002) rebuilt the predicate backend as generic primitives,
+moved grants/destinations/skills/templates into the policy document, and added representative v3
+policies. Run 2 supersedes run 1's predicate numbers.
+
+## Run 2 (2026-12-12, after OD-2)
+
+- Engine: `policy/` (contract, document validation, semantics) 947 lines; `pred/` 567 lines; no
+  third-party dependencies. CEL backend kept, test-only.
+- `parity/`: 39 cases × {pred, CEL}, content-bound version test, 18 invalid-reload cases × 2 reload modes
+  × 2 backends, CEL type and cost cases — 119 tests/subtests pass.
+- `scenarios/` (pred, fixture `testdata/v3-policy.json`): dependency maintenance, progressive delegation,
+  right-sizing, destinations, skills, admission, 27 invalid documents, guard/error semantics — 35
+  tests/subtests pass. Every outcome change in these tests is a document edit.
+- Defect found and fixed during the run: list values in the document's `data` section reached the
+  primitives as JSON `[]any` and every rule reading them errored. It failed closed (deny), as intended;
+  data is now normalized to fact form at load.
+
+| | CEL (test-only) | pred |
+|---|---|---|
+| Third-party modules | 8 | 0 |
+| Minimal static binary | 10.3 MB | 2.8 MB |
+| Evaluate: approved merge | 3.5 µs, 81 allocs | 1.7 µs, 54 allocs |
+| Evaluate: scoped read | 3.0 µs, 86 allocs | 0.9 µs, 36 allocs |
+
+(Run 2's per-request cost includes grant resolution, scope intersection and fact building, which run 1
+didn't have; both remain negligible at Familiar's request rates.)
+
+## Run 1 (2026-12-12, before OD-2)
+
 - Date: 2026-12-12. Code: `spikes/e02-policy/` (laptop, darwin/arm64, go 1.27.3). Synthetic fixtures only.
 - Candidates: (a) embedded CEL, `cel.dev/cel-go` v0.32.0; (b) plain Go predicates behind the same
   contract. (c) OPA / Kyverno Authz were not built: both add a policy language and a larger dependency
   tree or a service, and nothing in the cases needed more than (a) or (b). Kyverno is not installed.
 
-## What was tested (both backends, same policy and cases)
+### What was tested (both backends, same policy and cases)
 
 The trusted Go engine owns everything except the rule condition:
 
@@ -23,7 +53,7 @@ The trusted Go engine owns everything except the rule condition:
 | CEL only: non-bool, undeclared variable, type error, syntax error refused at load | 4 | pass |
 | CEL only: quadratic comprehension over 1000 items stopped by cost limit ⇒ deny | 1 | pass |
 
-## Measurements
+### Measurements
 
 | | CEL | Go predicates |
 |---|---|---|
@@ -35,7 +65,7 @@ The trusted Go engine owns everything except the rule condition:
 Latency is irrelevant at Familiar's request rates either way. Resident memory was not measured
 separately; the binary size difference is the main footprint signal.
 
-## Findings
+### Findings
 
 1. The design's split holds: matching, precedence, approval validation, versioning and fail-closed
    behaviour are ~200 lines of Go, identical for both backends. The backend only answers "does this

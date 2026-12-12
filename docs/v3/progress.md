@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 done (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 proposed) | E-06: model-gate spend reservation + per-role concurrency (fixture tests, no spend); then E-05/E-03 laptop prototypes |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9) | E-06: model-gate spend reservation + per-role concurrency (fixture tests, no spend); then E-05/E-03 laptop prototypes |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -77,8 +77,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 
 | # | Question | Status |
 |---|---|---|
-| OD-1 | What happens to the in-flight v2 work (M6 milestone 3: start-form fix built but not deployed; steps 5–7) now that v3 replaces chosen-per-session phases? | asked 2026-12-12 |
-| OD-2 | Policy condition backend: A embedded CEL everywhere, B Go predicates (zero deps; recommended), C CEL only in the control plane (ADR-0002). Same question shapes the SQLite-driver choice in E-05 | asked 2026-12-12 |
+| OD-1 | What happens to the in-flight v2 work (M6 milestone 3: start-form fix built but not deployed; steps 5–7) now that v3 replaces chosen-per-session phases? | **decided 2026-12-12 (owner): stop v2 development and move to v3.** No further v2 feature work; the undeployed 0.9.1 start-form fix stays undeployed. v2 components stay running as the live system and its protections stay in place until each v3 replacement is verified (design §12 migration rule) |
+| OD-2 | Policy condition backend (ADR-0002) | **decided 2026-12-12 (owner): Go predicates, under nine requirements** recorded verbatim in ADR-0002 (declarative owner-controlled policy deployable without images; generic typed parameterized composable primitives; ordinary authority changes are configuration; contract and parity tests kept; no central authorization service or extra dependencies for CEL's sake; representative future policies exercised; limitations and CEL reconsideration criteria documented) |
 | OD-3 | Prometheus keeps less history than design §9.2's 30/90-day windows | to ask at E-07 |
 | OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
@@ -108,3 +108,15 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers / owner decisions: OD-1, OD-2 asked.
 - Current state: committed on `v3`, not pushed.
 - Next concrete action: E-06 — add spend reservation (estimate from max_tokens × output price + input bytes bound) and a per-role concurrency limit to model-gate with a concurrent-overspend test; record in `evaluation/e06-model-gateway.md`. Prerequisite: none (model-gate is dependency-free; no deploy without owner OK).
+
+## Session 2026-12-12 (cont.) / OD-1, OD-2 answered; E-02 run 2
+- Starting revision / branch: `v3` at bd7a481.
+- Owner decisions: OD-1 — stop v2 development, move to v3 (v2 stays live, protections in place; 0.9.1 not deployed). OD-2 — Go predicates under requirements R1–R9 (recorded in ADR-0002).
+- Work items and requirements: M0.3 / E-02 (D-11; S-01, S-02, S-04, S-05, S-07, S-11, S-16, S-20).
+- Changes and paths: `spikes/e02-policy/` reworked — `policy/` (document with grants, destinations, skills, templates, data, named conditions; scope intersection; information-flow check; content-bound version), `pred/` (generic primitives; replaces the app-specific `gocond/`, deleted), `celcond/` (test-only), `parity/`, `scenarios/` (+ `testdata/v3-policy.json`). ADR-0002 accepted; `evaluation/e02-policy.md` run 2.
+- Verification: `cd spikes/e02-policy && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./...` → parity 119 and scenarios 35 tests/subtests pass, 0 fail. One defect found by the scenarios (data lists as `[]any` ⇒ condition errors ⇒ deny) and fixed.
+- Security cases exercised (fixture level): T-03 (forged/missing facts, evaluator failure, invalid documents), T-05 evaluator half (private context to public destination), T-06 evaluator half (unapproved/disabled destination, no fallback), T-12 evaluator half (approval binding), T-23 evaluator half (optimizer has no grant on admission policy), T-32/T-33 evaluator half (unapproved/revoked skill, skill can't widen). Approval consumption/replay and broker-side enforcement unverified (M1).
+- Resource measurements: pred binary 2.8 MB, 0 third-party modules.
+- Blockers: none.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-06 — model-gate spend reservation (reserve worst-case cost from max_tokens × output price + input bound before forwarding; reconcile on completion; release on error) and per-role concurrency limit, with a concurrent-overspend test and `count_tokens` budget check; results in `evaluation/e06-model-gateway.md`. Change stays in the working tree/branch; no deploy (v2 model-gate is live; deploying needs owner OK).

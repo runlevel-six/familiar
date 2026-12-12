@@ -21,7 +21,7 @@ in the design; an ADR that settles or changes one names it.
 | ADR | Title | Status | Settles |
 |---|---|---|---|
 | [0001](0001-v3-records-and-v2-relationship.md) | Where v3's records live, and how they relate to v2's | accepted | §0.1, M0.2 |
-| [0002](0002-application-policy-backend.md) | Application policy evaluator and its condition backend | proposed (backend: owner, OD-2) | D-11, E-02 |
+| [0002](0002-application-policy-backend.md) | Application policy evaluator and its condition backend | accepted (owner, OD-2) | D-11, E-02 |
 
 ## Template
 
