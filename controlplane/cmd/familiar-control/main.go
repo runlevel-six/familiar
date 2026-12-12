@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,11 +31,12 @@ import (
 	"github.com/runlevel-six/familiar/controlplane/internal/policy/pred"
 )
 
-// Migrations of the control plane database. The controller's tables arrive
-// with S2; the list only ever grows.
+// Migrations of the control plane database; the list only ever grows. (The
+// fencing epoch lives in the controller's journal_state.) Nothing is
+// deployed yet, so migration 2 still changes in place; it freezes at the
+// first deployment.
 var migrations = []string{
-	`CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
-	 INSERT INTO meta(key,value) VALUES('epoch',1);`,
+	`CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);`,
 	controller.Schema,
 }
 
@@ -70,6 +73,7 @@ func main() {
 	heavyMiB := flag.Int64("heavy-request-mib", 2048, "memory one heavy execution adds to node requests, incl. pod overhead")
 	admitEvery := flag.Duration("admission-interval", 30*time.Second, "resource facts refresh interval")
 	tickEvery := flag.Duration("tick", 5*time.Second, "scheduler pass interval")
+	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -83,6 +87,26 @@ func main() {
 	defer d.Close()
 
 	ctl := controller.New(d, controller.Config{})
+	if rel, err := filepath.Rel(filepath.Dir(*dbPath), *witnessFile); err == nil && !strings.HasPrefix(rel, "..") {
+		log.Error("the witness must not be in the database's directory (a restore would bring it back too)")
+		os.Exit(2)
+	}
+	if err := os.MkdirAll(filepath.Dir(*witnessFile), 0o700); err != nil {
+		log.Error("witness directory", "err", err)
+		os.Exit(1)
+	}
+	ctl.Witness = controller.FileWitness{Path: *witnessFile}
+	// Before anything else touches the database (ADR-0004 restore safety).
+	rep, err := ctl.RecoverIfRestored(context.Background())
+	if err != nil {
+		log.Error("restore witness unreadable: not starting", "err", err)
+		os.Exit(1)
+	}
+	if rep.Restored {
+		au.Emit(audit.Event{Kind: "store.restore_recovered", Actor: "control-plane", Reason: rep.Reason, Outcome: fmt.Sprintf(
+			"epoch=%d approvals_invalidated=%d executions_ended=%d operations_uncertain=%d assignments_suspended=%d terminate=%d",
+			rep.Epoch, rep.ApprovalsInvalidated, rep.ExecutionsEnded, rep.OperationsUncertain, rep.AssignmentsSuspended, len(rep.TerminateHolders))})
+	}
 	engine := policy.NewEngine(pred.New(), policy.FailClosed)
 	loader := &policy.Loader{Path: *policyPath, Engine: engine, Notify: func(v string, err error) {
 		if err != nil {

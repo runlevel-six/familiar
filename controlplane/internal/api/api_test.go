@@ -299,3 +299,39 @@ func TestLimit(t *testing.T) {
 		t.Fatalf("third concurrent request: %d", rr.Code)
 	}
 }
+
+type memWitness struct{ hw, epoch int64 }
+
+func (m *memWitness) Load() (int64, int64, bool, error) { return m.hw, m.epoch, true, nil }
+func (m *memWitness) Store(hw, epoch int64) error       { m.hw, m.epoch = hw, epoch; return nil }
+
+// After a restore the epoch rises: a token from before names a fence the
+// restored database may hand out again, so its epoch alone must refuse it.
+func TestTokensFromBeforeARestore(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.do(e.owner, req{"POST", "/api/assignments", create, e.ownerHdr()})
+	old, _ := e.start(t, "deps-1")
+	e.svc.Ctl.Witness = &memWitness{hw: 1 << 40, epoch: 1} // the witness has seen more than this database
+	r, err := e.svc.Ctl.RecoverIfRestored(ctx)
+	if err != nil || !r.Restored || r.Epoch != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := e.svc.Ctl.Resume(ctx, "deps-1", "owner resumes", func(controller.Assignment) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	cur, fence := e.start(t, "deps-1")
+	hb := func(tok string) int {
+		c, _ := e.do(e.worker, req{"POST", "/w/heartbeat", "{}", map[string]string{"Authorization": "Bearer " + tok}})
+		return c
+	}
+	if hb(old) != 401 || hb(cur) != 200 {
+		t.Fatalf("old %d, current %d", hb(old), hb(cur))
+	}
+	// Same live fence, old epoch: refused.
+	stale, _ := e.svc.Tokens.Sign(identity.Claims{Fence: fence, Assignment: "deps-1", Project: "app-a", Template: "reasoning",
+		Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix(), Epoch: 1}, e.clk)
+	if hb(stale) != 401 {
+		t.Fatal("token from the previous epoch accepted")
+	}
+}

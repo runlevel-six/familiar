@@ -180,6 +180,9 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live, err := s.Ctl.Live(r.Context(), c.Fence)
+	if err == nil && !s.currentEpoch(r, c) {
+		err = controller.ErrFenced
+	}
 	if err != nil || live != c.Assignment {
 		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Execution: c.Fence, Assignment: c.Assignment, Action: in.Action,
 			Decision: string(policy.Deny), Reason: "execution not live"})

@@ -38,8 +38,11 @@ type Config struct {
 type Controller struct {
 	db    *sql.DB
 	owned *db.DB
-	cfg   Config
-	Now   func() time.Time
+	// Witness receives the journal high-water before each write commits
+	// (restore safety); nil only in tests and tools.
+	Witness Witness
+	cfg     Config
+	Now     func() time.Time
 	// Crash, if set, is called at named points so tests can kill the
 	// process exactly there.
 	Crash func(point string)
@@ -120,7 +123,21 @@ func (c *Controller) tx(ctx context.Context, f func(*sql.Tx) error) error {
 		tx.Rollback()
 		return err
 	}
+	if err := c.bumpJournal(ctx, tx); err != nil {
+		tx.Rollback()
+		return err
+	}
 	return tx.Commit()
+}
+
+// rtx is a transaction for reads: it doesn't move the journal.
+func (c *Controller) rtx(ctx context.Context, f func(*sql.Tx) error) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return f(tx)
 }
 
 // move transitions an assignment if the edge is allowed, recording an event.
@@ -828,7 +845,7 @@ func (c *Controller) Events(ctx context.Context, id string) ([]string, error) {
 // holders are checked with it on every call: a dead fence is a revoked token.
 func (c *Controller) Live(ctx context.Context, fence int64) (string, error) {
 	var id string
-	err := c.tx(ctx, func(tx *sql.Tx) error {
+	err := c.rtx(ctx, func(tx *sql.Tx) error {
 		var err error
 		id, err = c.liveFence(ctx, tx, fence)
 		return err
@@ -998,10 +1015,12 @@ func (c *Controller) ParkForApproval(ctx context.Context, fence int64, approvalI
 // RecordVerification stores the trusted verifier's result for an artifact
 // of an assignment; a later result for the same artifact replaces it.
 func (c *Controller) RecordVerification(ctx context.Context, assignment, digest, status, verifier string) error {
-	_, err := c.db.ExecContext(ctx, `INSERT INTO verifications(assignment_id,artifact_digest,status,verifier,recorded_ns) VALUES(?,?,?,?,?)
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO verifications(assignment_id,artifact_digest,status,verifier,recorded_ns) VALUES(?,?,?,?,?)
 		ON CONFLICT(assignment_id,artifact_digest) DO UPDATE SET status=excluded.status, verifier=excluded.verifier, recorded_ns=excluded.recorded_ns`,
-		assignment, digest, status, verifier, c.Now().UnixNano())
-	return err
+			assignment, digest, status, verifier, c.Now().UnixNano())
+		return err
+	})
 }
 
 // VerificationOf returns the recorded status of an assignment's artifact

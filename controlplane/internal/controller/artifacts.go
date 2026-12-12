@@ -179,12 +179,19 @@ func (c *Controller) ListArtifacts(ctx context.Context, assignment string) ([]Ar
 // ExpireArtifacts deletes artifacts of assignments that finished (completed,
 // failed or cancelled) before cutoff; ADR-0004 bounded growth.
 func (c *Controller) ExpireArtifacts(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := c.db.ExecContext(ctx, `DELETE FROM artifacts WHERE assignment_id IN
+	var n int64
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM artifacts WHERE assignment_id IN
 		(SELECT id FROM assignments WHERE state IN ('completed','failed','cancelled') AND updated_ns < ?)`, cutoff.UnixNano())
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
 	if n > 0 {
 		_, _ = c.db.ExecContext(ctx, `PRAGMA incremental_vacuum`)
 	}
