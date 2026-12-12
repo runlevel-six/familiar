@@ -12,7 +12,7 @@ race=()
 fail=0
 step() { printf '\n== %s\n' "$*"; }
 
-for m in tools model-gate frontdoor; do
+for m in tools model-gate frontdoor controlplane; do
 	step "go: $m"
 	(cd "$m" && go vet ./... && go test -count=1 "${race[@]}" ./...) || fail=1
 done
@@ -27,6 +27,18 @@ for m in tools model-gate frontdoor; do
 		echo "  $m: none"
 	fi
 done
+# The control plane may hold only the SQLite driver accepted in ADR-0004.
+allowed='^(github.com/ncruces/go-sqlite3|github.com/ncruces/go-sqlite3-wasm/v6|github.com/ncruces/julianday|golang.org/x/sys) '
+# Modules actually compiled into the control plane's packages and tests (the
+# full module graph also lists the driver's own test/tool requirements).
+extra=$(cd controlplane && GOWORK=off go list -deps -test -f '{{with .Module}}{{if not .Main}}{{.Path}} {{end}}{{end}}' ./... | sort -u | grep -Ev "$allowed" || true)
+if [ -n "$extra" ]; then
+	echo "  controlplane has modules outside the ADR-0004 allowlist:" >&2
+	echo "$extra" | sed 's/^/    /' >&2
+	fail=1
+else
+	echo "  controlplane: SQLite driver set only"
+fi
 for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsizing spikes/e01-runtime; do
 	step "spike: $s"
 	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1

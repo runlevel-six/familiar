@@ -1,0 +1,105 @@
+{
+  "version": "v3-example-1",
+  "resource_attributes": {
+    "kind": "string",
+    "namespace": "string",
+    "visibility": "string",
+    "protected": "bool",
+    "criticality": "string",
+    "changed_paths": "list",
+    "memory_request_delta_frac": "number"
+  },
+  "grant_params": {
+    "max_step_down": "number",
+    "max_step_up": "number"
+  },
+  "heavy_actions": ["sandbox.start", "build.*"],
+  "data": {
+    "low_criticality": ["low"],
+    "dependency_files": ["go.mod", "go.sum", "package.json", "package-lock.json"],
+    "protected_namespaces": ["kube-system", "rook-ceph", "familiar-system"],
+    "effect_authorities": ["A1", "A2", "A3"],
+    "approval_authorities": ["A2", "A3"],
+    "admission": {
+      "max_memory_requested_frac": 0.92,
+      "max_memory_used_frac": 0.85,
+      "max_metrics_age_seconds": 120
+    }
+  },
+  "templates": [
+    {"id": "tmpl-builder", "actions": ["sandbox.start", "build.*", "forge.*"]},
+    {"id": "tmpl-reasoning", "actions": ["model.invoke", "research.*", "artifact.*"]},
+    {"id": "tmpl-investigation", "actions": ["k8s.read", "metrics.query", "gitops.*", "skill.run"]}
+  ],
+  "destinations": [
+    {"id": "frontier-api", "kind": "model", "max_class": "internal-private", "enabled": true},
+    {"id": "local-model", "kind": "model", "max_class": "confidential", "enabled": true},
+    {"id": "public-search", "kind": "search", "max_class": "internal-shareable", "enabled": true},
+    {"id": "push-notify", "kind": "notification", "max_class": "internal-shareable", "enabled": false}
+  ],
+  "skills": [
+    {"id": "rightsizing-report", "digest": "sha256:1111", "capabilities": ["skill.run", "k8s.read", "metrics.query"]}
+  ],
+  "grants": [
+    {"id": "g-deps-app-a", "project": "app-a", "responsibility": "dependency-maintenance", "authority": "A2",
+     "actions": ["sandbox.start", "build.*", "forge.pull_request.create", "forge.pull_request.merge"],
+     "resources": ["repo:app-a", "sandbox:*"]},
+    {"id": "g-rightsize", "project": "site", "responsibility": "right-sizing", "authority": "A1",
+     "actions": ["k8s.read", "metrics.query", "gitops.pull_request.*", "skill.run"],
+     "resources": ["k8s:*", "prom:*", "deploy:*", "skill:*"],
+     "params": {"max_step_down": 0.25, "max_step_up": 1.0}},
+    {"id": "g-research", "project": "app-a", "responsibility": "*", "authority": "A3",
+     "actions": ["research.search", "research.fetch", "model.invoke"], "resources": ["*"]}
+  ],
+  "conditions": {
+    "metrics-present": {"all": [
+      {"exists": "environment.memory_requested_frac"},
+      {"exists": "environment.memory_used_frac"},
+      {"exists": "environment.metrics_age_seconds"}]},
+    "verified-artifact": {"all": [
+      {"exists": "verification.status"},
+      {"eq": {"path": "verification.status", "value": "passed"}},
+      {"eq": {"path": "verification.artifact_digest", "to": "artifact.digest"}}]},
+    "dependency-only-change": {"all": [
+      {"in": {"path": "resource.criticality", "set": "data.low_criticality"}},
+      {"all_match": {"path": "resource.changed_paths", "patterns_from": "data.dependency_files"}}]}
+  },
+  "rules": [
+    {"id": "deny-protected", "actions": ["*"], "effect": "deny",
+     "when": {"all": [{"exists": "resource.protected"}, {"eq": {"path": "resource.protected", "value": true}}]}},
+    {"id": "deny-protected-namespaces", "actions": ["gitops.*", "k8s.read"], "effect": "deny",
+     "when": {"all": [{"exists": "resource.namespace"}, {"in": {"path": "resource.namespace", "set": "data.protected_namespaces"}}]}},
+    {"id": "deny-secret-values", "actions": ["k8s.read"], "effect": "deny",
+     "when": {"eq": {"path": "resource.kind", "value": "Secret"}}},
+
+    {"id": "prepare-changes", "actions": ["forge.pull_request.create", "gitops.pull_request.create"], "effect": "allow",
+     "when": {"in": {"path": "grant.authority", "set": "data.effect_authorities"}}},
+    {"id": "merge-needs-verification", "actions": ["forge.pull_request.merge"], "effect": "deny",
+     "when": {"not": {"ref": "verified-artifact"}}},
+    {"id": "merge-autonomous", "actions": ["forge.pull_request.merge"], "effect": "allow",
+     "when": {"all": [{"eq": {"path": "grant.authority", "value": "A3"}}, {"ref": "dependency-only-change"}]}},
+    {"id": "merge-supervised", "actions": ["forge.pull_request.merge"], "effect": "require_approval",
+     "when": {"all": [{"in": {"path": "grant.authority", "set": "data.approval_authorities"}},
+                      {"not": {"all": [{"eq": {"path": "grant.authority", "value": "A3"}}, {"ref": "dependency-only-change"}]}}]}},
+
+    {"id": "rightsizing-step-limits", "actions": ["gitops.pull_request.*"], "effect": "deny",
+     "when": {"any": [
+       {"cmp": {"path": "resource.memory_request_delta_frac", "op": "<", "to": "grant.params.max_step_down", "times": -1}},
+       {"cmp": {"path": "resource.memory_request_delta_frac", "op": ">", "to": "grant.params.max_step_up"}}]}},
+    {"id": "gitops-merge-supervised", "actions": ["gitops.pull_request.merge"], "effect": "require_approval",
+     "when": {"in": {"path": "grant.authority", "set": "data.approval_authorities"}}},
+
+    {"id": "observe", "actions": ["k8s.read", "metrics.query"], "effect": "allow"},
+    {"id": "research-and-models", "actions": ["research.*", "model.invoke"], "effect": "allow"},
+    {"id": "approved-skills", "actions": ["skill.run"], "effect": "allow"},
+
+    {"id": "admission-metrics-missing", "actions": ["sandbox.start", "build.*"], "effect": "defer",
+     "when": {"not": {"ref": "metrics-present"}}},
+    {"id": "admission-pressure", "actions": ["sandbox.start", "build.*"], "effect": "defer",
+     "when": {"all": [{"ref": "metrics-present"}, {"any": [
+       {"cmp": {"path": "environment.memory_requested_frac", "op": ">", "to": "data.admission.max_memory_requested_frac"}},
+       {"cmp": {"path": "environment.memory_used_frac", "op": ">", "to": "data.admission.max_memory_used_frac"}},
+       {"cmp": {"path": "environment.metrics_age_seconds", "op": ">", "to": "data.admission.max_metrics_age_seconds"}}]}]}},
+    {"id": "admission-ok", "actions": ["sandbox.start", "build.*"], "effect": "allow"}
+  ]
+}

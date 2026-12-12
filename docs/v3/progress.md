@@ -39,8 +39,8 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 
 | Milestone | Dependencies | Status | Evidence / next action |
 |---|---|---|---|
-| M0 | None | in-progress | M0.1, M0.2 implemented 2026-12-12; M0.3 in progress (E-02 done, [experiments.md](evaluation/experiments.md)); owner decisions open (below) |
-| M1 | M0 selected foundation | not-started | — |
+| M0 | None | **accepted** (owner, 2026-12-12) | M0.1, M0.2 implemented 2026-12-12; M0.3 in progress (E-02 done, [experiments.md](evaluation/experiments.md)); owner decisions open (below) |
+| M1 | M0 selected foundation | in-progress | M1.1 slices planned below |
 | M2 | M1 minimum policy/model/broker foundation | not-started | — |
 | M3 | M1, M2 assignment foundation | not-started | — |
 | M4 | M2, M3 verified execution/approval | not-started | — |
@@ -60,7 +60,23 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
 trust-boundary diagram; T-01, T-02 and baseline security tests recorded; no autonomous effects enabled.
 
-### M1 – M5
+### M1 — Trusted foundation and engineering partner
+
+M1.1 is built as vertical slices in a new Go module `controlplane/` (in `go.work`; dependencies limited to the
+ADR-0004 SQLite driver set, enforced by the harness). Each slice: code + positive and malicious-request tests
+in `scripts/v3-check.sh` + ledger + reviewed push. No cluster changes without the owner.
+
+| Slice | Content | Reqs / cases | Status |
+|---|---|---|---|
+| M1.1-S1 Foundation | module skeleton; `internal/db` (ADR-0004 opener, migrations, backup, restore witness); `internal/policy` (ADR-0002 engine + pred, policy file loader, fail-closed reload, version audit); `internal/audit` (enforcement-point audit events to stdout for log-keeper, sequence + journal high-water); `cmd/familiar-control` with health; harness dependency allowlist | R-08, S-01, S-06, S-13, S-19; T-03 (loader half), T-36 (emitter half) | implemented |
+| M1.1-S2 Identity + owner/worker API | owner listener (Authelia `Remote-User`, Origin, CSRF) and worker listener separated; execution tokens (HMAC, audience, expiry, fence-bound, revocable by fence); assignment API on the ADR-0005 controller; approvals list/decide | S-02, S-05, S-17; T-03, T-11, T-12 | not-started |
+| M1.1-S3 Broker decision API | brokers present their service identity + the worker's execution token + typed action/resource; control plane derives the principal (never from the caller), evaluates policy, returns decision + fingerprint; approvals as control-plane records | S-01–S-05; T-03, T-04, T-12 | not-started |
+| M1.1-S4 Model gateway | destination/class enforcement from control-plane-signed execution claims; partial charging of client-cancelled streams (E-01 finding) | S-16, S-11; T-05, T-06, T-10 | not-started |
+| M1.1-S5 Resource admission minimum | read-only node/pod facts + thresholds from policy data; admit/defer/heavy-slot accounting for the controller; envelope measurement | R-13, S-11; T-17, T-18 | not-started |
+
+M1.2–M1.5 as in design §13; detailed when M1.1 closes.
+
+### M2 – M5
 
 Not started. Work items are as listed in design §13 (M1.1–M1.5, M2.1–M2.6, M3.1–M3.5, M4.1–M4.5,
 M5.1–M5.4); they are copied here as each milestone begins, with their requirement IDs.
@@ -223,3 +239,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Spend: ≈ $0.27 real; gate-charged $1.59 (four cut-off streams charged full reservations — M1 follow-up recorded).
 - Cleanup: containers and network removed; key file removed; keychain item deleted. Owner: delete the key in the Console.
 - Next concrete action: OD-11 answer; then the M0 exit review (m0-exit.md) and M1.1 planning.
+
+## Session 2026-12-12 (cont.) / OD-11, M0 accepted, M1.1-S1
+- Owner decisions: OD-11 Pydantic AI (ADR-0009 accepted, P1–P12); M0 accepted (OD-12) with M1.1 guidance; routine local work and reviewed pushes proceed without approval.
+- M1.1-S1 done: new module `controlplane/` (in go.work): `internal/policy` (ADR-0002 engine + pred from the spike, scenario tests carried over, new `Loader`: file activation, fail-closed on missing/invalid/unreadable, no re-activation of unchanged content, every outcome notified), `internal/db` (ADR-0004 opener, migrations, backup, integrity, stats), `internal/audit` (typed JSON-line events, sequence, label sanitizing), `cmd/familiar-control` (umask 077, policy watch, /livez, /readyz). Reference: `docs/reference/control-plane.md`.
+- Verification: `cd controlplane && go test -race ./...` → policy, pred (scenarios), db, audit pass; smoke run: readiness 200 with version, invalid edit → 503 + `policy.rejected` audit line, DB 0600 in a 0700 dir. Harness: controlplane added; its linked modules limited to the ADR-0004 driver set (check counts compiled modules, not the full graph); `scripts/v3-check.sh` all passed.
+- Next concrete action: M1.1-S2 — move the ADR-0005 controller into `internal/controller` on `internal/db`; execution tokens; owner and worker listeners with authentication and malicious-request tests.
