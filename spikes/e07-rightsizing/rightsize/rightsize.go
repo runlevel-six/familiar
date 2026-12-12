@@ -45,24 +45,37 @@ type Workload struct {
 	Pods          []PodSeries
 	Restarts      int // container restarts in the window
 	OOMKills      int // OOMKilled terminations in the window
+	// The last approved change (OD-9 requirement 8): no further reduction
+	// until the observation period has passed with enough coverage and the
+	// workload stayed healthy; an unhealthy result recommends rollback.
+	LastChangeAt       time.Time
+	PreviousRequest    float64 // request before the last change (rollback target)
+	PostChangeCoverage float64
+	PostChangeHealthy  *bool
 }
 
-// Policy is owner-approved configuration (design §9.2: margin, floor, step,
-// observation period, criticality exclusions). No universal rule.
+// Policy is owner-approved configuration (design §9.2, ADR-0006): data,
+// not code. No universal rule.
 type Policy struct {
 	Window       time.Duration // analysis window requested
 	Step         time.Duration // sample step
-	MinWindow    time.Duration // shorter history ⇒ defer
+	MinWindow    time.Duration // shorter history ⇒ defer (a minimum, not a guarantee)
 	MinCoverage  float64       // fraction of steps with data ⇒ else defer
-	Margin       float64       // proposed ≥ P99 × (1+Margin)
-	PeakMargin   float64       // proposed ≥ max × (1+PeakMargin) (0 = at least the observed max)
+	Margin       float64       // target ≥ P99 × (1+Margin)
+	PeakMargin   float64       // target ≥ max × (1+PeakMargin)
 	FloorBytes   float64       // never propose below
-	MaxStepDown  float64       // one change may cut at most this fraction
-	MinChange    float64       // smaller relative changes are not worth a rollout
+	MaxStepDown  float64       // one reduction may cut at most this fraction
+	MinChange    float64       // smaller reductions are not worth a rollout (never applied to increases)
 	ProposalOnly []string      // criticalities that are proposal-only (owner review)
 	Exclude      []string      // criticalities never touched
 	RoundToBytes float64       // round proposals up to this (e.g. 16 MiB)
 	MinSamples   int
+	// Cycles not yet observed twice (e.g. a weekly job seen once) get an
+	// extra margin (OD-3 requirement 10, OD-9 requirement 4).
+	CycleDays          int
+	ShortHistoryMargin float64
+	ObservationPeriod  time.Duration // after an approved change
+	MinPostCoverage    float64
 }
 
 type Action string
@@ -88,7 +101,8 @@ type Recommendation struct {
 	Workload        string
 	Action          Action
 	CurrentBytes    float64 // request (+ overhead when pod-level)
-	ProposedBytes   float64 // request to set (without overhead)
+	TargetBytes     float64 // where the evidence points (request, without overhead)
+	ProposedBytes   float64 // next incremental request (without overhead)
 	Stats           Stats
 	Reasons         []string
 	OwnerReview     bool    // proposal-only criticality, QoS change, limit change
@@ -123,7 +137,7 @@ func Analyze(w Workload, p Policy, from, to time.Time) Stats {
 	total := int(to.Sub(from)/p.Step) + 1
 	st.Coverage = float64(len(steps)) / float64(total)
 	if !first.IsZero() {
-		st.Span = last.Sub(first)
+		st.Span = last.Sub(first) + p.Step // each sample covers one step
 	}
 	for _, n := range steps {
 		st.MaxConcurrentPods = max(st.MaxConcurrentPods, n)
@@ -146,13 +160,23 @@ func roundUp(v, to float64) float64 {
 	return math.Ceil(v/to) * to
 }
 
-// Recommend applies the policy. Missing data is never treated as zero;
-// insufficient evidence defers; restarts and OOM kills block decreases.
+// Recommend applies the policy to a workload's raw samples.
 func Recommend(w Workload, p Policy, from, to time.Time) Recommendation {
-	st := Analyze(w, p, from, to)
-	r := Recommendation{Workload: w.ID, Stats: st, CurrentBytes: w.RequestBytes}
+	return RecommendFromStats(w.ID, Analyze(w, p, from, to), w, p)
+}
+
+// RecommendFromStats applies the policy to statistics from any source (raw
+// samples, or merged daily histograms whose percentiles are upper bucket
+// edges, at most 10% high: conservative, so no extra margin is added for the
+// approximation). Only memory requests are sized here; limits are never
+// changed by this method (OD-9 requirements 2, 3). Missing data is never
+// zero; insufficient evidence defers; restarts and OOM kills block
+// reductions; reduction thresholds never suppress a necessary increase.
+func RecommendFromStats(id string, st Stats, w Workload, p Policy) Recommendation {
+	r := Recommendation{Workload: id, Stats: st, CurrentBytes: w.RequestBytes}
+	ov := w.OverheadBytes * b2f(w.PodLevel)
+	r.CurrentBytes += ov
 	if w.PodLevel {
-		r.CurrentBytes = w.RequestBytes + w.OverheadBytes
 		r.Reasons = append(r.Reasons, "pod-level usage (includes runtime overhead) compared with request + overhead")
 	}
 	if slices.Contains(p.Exclude, w.Criticality) {
@@ -174,37 +198,49 @@ func Recommend(w Workload, p Policy, from, to time.Time) Recommendation {
 		r.Reasons = append(r.Reasons, fmt.Sprintf("coverage %.0f%% below %.0f%%", st.Coverage*100, p.MinCoverage*100))
 		return r
 	}
-	need := max(st.P99*(1+p.Margin), st.Max*(1+p.PeakMargin), p.FloorBytes+w.OverheadBytes*b2f(w.PodLevel))
+	margin := p.Margin
+	if p.CycleDays > 0 && st.Span < time.Duration(2*p.CycleDays)*24*time.Hour {
+		margin += p.ShortHistoryMargin
+		r.Reasons = append(r.Reasons, fmt.Sprintf("history %v covers fewer than two %d-day cycles: +%.0f%% margin",
+			st.Span.Round(time.Hour), p.CycleDays, p.ShortHistoryMargin*100))
+	}
+	need := max(st.P99*(1+margin), st.Max*(1+p.PeakMargin), p.FloorBytes+ov)
 	if w.OOMKills > 0 {
 		// Observed usage is truncated by the limit: the real need is unknown.
 		need = max(need, r.CurrentBytes*1.25, st.Max*1.25)
 		r.Reasons = append(r.Reasons, fmt.Sprintf("%d OOM kills: usage is capped by the limit, so its peak understates need", w.OOMKills))
 	}
 	need = roundUp(need, p.RoundToBytes)
+	target := need
 	delta := (need - r.CurrentBytes) / r.CurrentBytes
+	changed := !w.LastChangeAt.IsZero() && p.ObservationPeriod > 0
 	switch {
-	case need > r.CurrentBytes*(1+p.MinChange):
+	case changed && w.PostChangeHealthy != nil && !*w.PostChangeHealthy && w.PreviousRequest > w.RequestBytes:
+		r.Action = Increase
+		need = max(need, roundUp(w.PreviousRequest+ov, p.RoundToBytes))
+		target = need
+		r.Reasons = append(r.Reasons, "unhealthy after the last change: roll back to the previous request")
+	case need > r.CurrentBytes:
 		r.Action = Increase
 		r.Reasons = append(r.Reasons, fmt.Sprintf("undersized: P99 %s, max %s vs current %s", mib(st.P99), mib(st.Max), mib(r.CurrentBytes)))
 	case w.OOMKills > 0 || w.Restarts > 0:
 		r.Action, need = Keep, r.CurrentBytes
-		r.Reasons = append(r.Reasons, fmt.Sprintf("%d restarts / %d OOM kills in the window: no decrease", w.Restarts, w.OOMKills))
+		r.Reasons = append(r.Reasons, fmt.Sprintf("%d restarts / %d OOM kills in the window: no reduction", w.Restarts, w.OOMKills))
 	case delta > -p.MinChange:
 		r.Action, need = Keep, r.CurrentBytes
-		r.Reasons = append(r.Reasons, "change below threshold")
+		r.Reasons = append(r.Reasons, "reduction below threshold")
+	case changed && (time.Since(w.LastChangeAt) < p.ObservationPeriod || w.PostChangeCoverage < p.MinPostCoverage || w.PostChangeHealthy == nil):
+		r.Action, need = Keep, r.CurrentBytes
+		r.Reasons = append(r.Reasons, "observing the last change: elapsed time, post-change coverage or health not yet sufficient for another cut")
 	default:
 		r.Action = Decrease
 		if floor := r.CurrentBytes * (1 - p.MaxStepDown); need < floor {
 			need = roundUp(floor, p.RoundToBytes)
-			r.Reasons = append(r.Reasons, fmt.Sprintf("step limited to %.0f%%; further cuts after the observation period", p.MaxStepDown*100))
+			r.Reasons = append(r.Reasons, fmt.Sprintf("step limited to %.0f%%; target %s reached in further steps after observation", p.MaxStepDown*100, mib(target-ov)))
 		}
 		r.Reasons = append(r.Reasons, fmt.Sprintf("P99 %s, max %s, request %s", mib(st.P99), mib(st.Max), mib(r.CurrentBytes)))
 	}
-	if w.PodLevel {
-		r.ProposedBytes = need - w.OverheadBytes
-	} else {
-		r.ProposedBytes = need
-	}
+	r.ProposedBytes, r.TargetBytes = need-ov, target-ov
 	r.SchedulingDelta = r.CurrentBytes - need
 	if r.Action == Decrease && w.Guaranteed {
 		r.QoSChange, r.LimitReview = true, true
@@ -212,7 +248,7 @@ func Recommend(w Workload, p Policy, from, to time.Time) Recommendation {
 	}
 	if w.LimitBytes > 0 && r.ProposedBytes > w.LimitBytes {
 		r.LimitReview = true
-		r.Reasons = append(r.Reasons, "proposed request above the current limit")
+		r.Reasons = append(r.Reasons, "proposed request above the current limit: a separately justified limit change is needed")
 	}
 	r.OwnerReview = r.QoSChange || r.LimitReview || slices.Contains(p.ProposalOnly, w.Criticality)
 	return r
