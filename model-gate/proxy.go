@@ -65,8 +65,10 @@ type Gate struct {
 	budgets *Budgets
 	metrics *Metrics
 	client  *http.Client
-	log     *slog.Logger
-	now     func() time.Time
+	// cpClient reaches the control plane (roles with execution_tokens).
+	cpClient *http.Client
+	log      *slog.Logger
+	now      func() time.Time
 }
 
 // requestInfo is what the gate reads from a request body.
@@ -162,6 +164,12 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			reject(*rj)
 			return
 		}
+		if role.ExecutionTokens {
+			if rj := g.authorize(req.Context(), executionToken(req), rec.ID, requestModels(&info), &rec); rj != nil {
+				reject(*rj)
+				return
+			}
+		}
 		if isMessages {
 			reserved = g.cfg.reservationUSD(role, &info, body)
 			if reason := g.budgets.Reserve(role, rec.ID, reserved, start); reason != "" {
@@ -245,7 +253,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	var usage Usage
 	var model string
-	var haveUsage bool
+	var haveUsage, sawStart bool
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		w.WriteHeader(resp.StatusCode)
 		sse := &sseUsage{}
@@ -260,7 +268,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 					_, _ = capture.Write(buf[:n])
 				}
 				if _, werr := w.Write(buf[:n]); werr != nil {
-					rec.Error = "client_disconnected"
+					rec.Error = errClientGone
 					break
 				}
 				if flusher != nil {
@@ -270,6 +278,10 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) && rec.Error == "" {
 					rec.Error = "upstream_stream_error"
+					if req.Context().Err() != nil {
+						// The read failed because the client went away.
+						rec.Error = errClientGone
+					}
 				}
 				break
 			}
@@ -278,6 +290,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			_ = capture.Close()
 		}
 		usage, model, haveUsage = sse.Usage, sse.Model, sse.Seen
+		sawStart = sse.Started
 		if sse.Error != "" {
 			rec.Error = "stream_error:" + sse.Error
 		} else if !sse.Complete && rec.Error == "" && resp.StatusCode == http.StatusOK {
@@ -319,9 +332,20 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 		model = rec.Model
 	}
 	cost, unpriced := g.cfg.totalCost(model, usage)
-	if rec.Error == "" {
+	switch {
+	case rec.Error == "":
 		charge, settledFromUsage = cost, true
-	} else {
+	case rec.Error == errClientGone && sawStart && len(usage.Iterations) == 0:
+		// The client cancelled; the gate closed the upstream at once. Input
+		// is known from message_start and output up to the last event; add
+		// bounded slack for output generated before the upstream noticed.
+		slack := min(g.cfg.CancelOutputSlackTokens, max(rec.MaxTokens-usage.OutputTokens, 0))
+		u := usage
+		u.OutputTokens += slack
+		charge, _ = g.cfg.totalCost(model, u)
+		settledFromUsage = true
+		rec.ChargedSlack = slack
+	default:
 		// A cut or failed stream may have been billed for more than it
 		// reported: charge whichever is larger.
 		charge = max(cost, reserved)
@@ -464,6 +488,11 @@ type auditRecord struct {
 	DayUSD             float64 `json:"day_usd,omitempty"`
 	Unpriced           bool    `json:"unpriced,omitempty"`
 	LatencyMS          int64   `json:"latency_ms"`
+	// v3 roles: the execution the control plane identified, and its policy.
+	Assignment    string `json:"assignment,omitempty"`
+	Execution     int64  `json:"execution,omitempty"`
+	PolicyVersion string `json:"policy_version,omitempty"`
+	ChargedSlack  int64  `json:"charged_slack_output_tokens,omitempty"`
 }
 
 func (g *Gate) audit(r auditRecord) {
@@ -512,6 +541,10 @@ func writeAPIError(w http.ResponseWriter, status int, msg string) {
 		"error": map[string]string{"type": typ, "message": msg},
 	})
 }
+
+// errClientGone marks a stream the client cancelled (as opposed to an
+// upstream failure, whose billing is uncertain).
+const errClientGone = "client_disconnected"
 
 func newID() string {
 	b := make([]byte, 8)

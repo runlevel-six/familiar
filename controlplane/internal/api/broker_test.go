@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func brokerEnv(t *testing.T) *env {
 	return e
 }
 
-const depsAssignment = `{"id":"deps-1","project":"app-a","responsibility":"dependency-maintenance","objective":"bump deps",
+const depsAssignment = `{"id":"deps-1","project":"app-a","responsibility":"dependency-maintenance","context_class":"internal-private","objective":"bump deps",
  "deadline_hours":24,"budget_usd":2,"scope":{"actions":["forge.*","sandbox.start"],"resources":["repo:app-a","sandbox:*"]}}`
 
 func (e *env) startTemplate(t *testing.T, id, template string) string {
@@ -203,6 +204,61 @@ func TestBrokerSetValidation(t *testing.T) {
 	} {
 		if _, err := NewBrokerSet(bs); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// T-06/S-16: what model-gate sends (see model-gate/authorize.go) is decided
+// by the assignment's class against the destination's ceiling; a broker can
+// raise the class but not lower it, and a model call must name a model
+// destination.
+func TestModelDestinationAndClass(t *testing.T) {
+	e := brokerEnv(t)
+	research := func(id, class string) string {
+		return `{"id":"` + id + `","project":"app-a","responsibility":"research","context_class":"` + class + `","objective":"read up",
+ "deadline_hours":1,"budget_usd":1,"light":true,"scope":{"actions":["model.invoke"],"resources":["model:*"]}}`
+	}
+	gate := func(tok, model string, extra ...any) map[string]any {
+		return call(tok, "req-1:"+model, "model.invoke", map[string]any{"id": "model:" + model}, append([]any{"destination_id", "frontier-api"}, extra...)...)
+	}
+	for _, c := range []struct {
+		name, class string
+		body        func(tok string) map[string]any
+		want        policy.Outcome
+		reason      string
+	}{
+		{"shareable context", "internal-shareable", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5") }, policy.Allow, ""},
+		{"private context at its ceiling", "internal-private", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5") }, policy.Allow, ""},
+		{"confidential context", "confidential", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5") }, policy.Deny, "exceeds destination"},
+		{"broker raises the class", "internal-shareable", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5", "context_class", "restricted") }, policy.Deny, "exceeds destination"},
+		{"broker can't lower the class", "confidential", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5", "context_class", "public") }, policy.Deny, "exceeds destination"},
+		{"invented class from a broker", "public", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5", "context_class", "harmless") }, policy.Deny, "exceeds destination"},
+		{"no destination", "public", func(tok string) map[string]any {
+			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:claude-opus-5-5"})
+		}, policy.Deny, "denied by rule"},
+		{"non-model destination", "public", func(tok string) map[string]any {
+			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:claude-opus-5-5"}, "destination_id", "public-search")
+		}, policy.Deny, "denied by rule"},
+		{"confidential context to the local model", "confidential", func(tok string) map[string]any {
+			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:local-a"}, "destination_id", "local-model")
+		}, policy.Allow, ""},
+		{"restricted context: no eligible model", "restricted", func(tok string) map[string]any {
+			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:local-a"}, "destination_id", "local-model")
+		}, policy.Deny, "exceeds destination"},
+		{"unknown destination", "public", func(tok string) map[string]any {
+			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:claude-opus-5-5"}, "destination_id", "local-gpu")
+		}, policy.Deny, "destination not approved"},
+	} {
+		id := "r-" + regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(c.name, "-")
+		if code, b := e.do(e.owner, req{"POST", "/api/assignments", research(id, c.class), e.ownerHdr()}); code != 201 {
+			t.Fatalf("%s: create %d %v", c.name, code, b)
+		}
+		tok := e.startTemplate(t, id, "tmpl-reasoning")
+		bs, _ := NewBrokerSet([]Broker{{Name: "model-gate", TokenSHA256: hashKey("gate-key-0123456789abcdef"), Actions: []string{"model.invoke"}}})
+		e.svc.Brokers = bs
+		code, d := e.decide(t, "gate-key-0123456789abcdef", c.body(tok))
+		if code != 200 || d.Outcome != c.want || !strings.Contains(d.Reason, c.reason) {
+			t.Errorf("%s: %d %+v, want %s (%s)", c.name, code, d, c.want, c.reason)
 		}
 	}
 }

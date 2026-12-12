@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeControlPlane answers /b/decide by model and records the requests.
+type fakeControlPlane struct {
+	mu       sync.Mutex
+	srv      *httptest.Server
+	bodies   []map[string]any
+	auth     []string
+	outcomes map[string]string // model → outcome; missing = allow
+}
+
+func newFakeCP(t *testing.T) *fakeControlPlane {
+	f := &fakeControlPlane{outcomes: map[string]string{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		f.mu.Lock()
+		f.bodies = append(f.bodies, m)
+		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		model := strings.TrimPrefix(m["resource"].(map[string]any)["id"].(string), "model:")
+		out := f.outcomes[model]
+		f.mu.Unlock()
+		if out == "" {
+			out = "allow"
+		}
+		if out == "500" {
+			w.WriteHeader(500)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"outcome": out, "reason": "test " + out, "assignment": "deps-1", "execution": 7, "policy_version": "v1@abc"})
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func tokenHarness(t *testing.T, cp *fakeControlPlane) *harness {
+	h := newHarness(t, jsonUpstream(okJSON), func(c *Config) {
+		c.ControlPlane = &ControlPlane{DecideURL: cp.srv.URL + "/b/decide", BrokerKeyFile: "unused", Destination: "frontier-api"}
+		c.Roles[0].ExecutionTokens = true
+	})
+	h.gate.cfg.ControlPlane.key = "broker-key"
+	h.gate.cpClient = cp.srv.Client()
+	return h
+}
+
+func TestExecutionTokenAuthorization(t *testing.T) {
+	cp := newFakeCP(t)
+	h := tokenHarness(t, cp)
+	body := `{"model":"claude-opus-5-5","max_tokens":100}`
+	tok := map[string]string{"X-Api-Key": "e1.worker-token"}
+
+	if rr := h.do(t, "POST", "/v1/messages", body, nil); rr.Code != 401 || h.calls.Load() != 0 {
+		t.Fatalf("no token: %d, upstream calls %d", rr.Code, h.calls.Load())
+	}
+	rr := h.do(t, "POST", "/v1/messages", body, tok)
+	if rr.Code != 200 || h.calls.Load() != 1 {
+		t.Fatalf("allowed: %d %s", rr.Code, rr.Body)
+	}
+	// What the gate asked, and that the token never went upstream.
+	cp.mu.Lock()
+	got, auth := cp.bodies[0], cp.auth[0]
+	cp.mu.Unlock()
+	res := got["resource"].(map[string]any)
+	if got["action"] != "model.invoke" || res["id"] != "model:claude-opus-5-5" || got["destination_id"] != "frontier-api" ||
+		got["execution_token"] != "e1.worker-token" || auth != "Bearer broker-key" || got["context_class"] != nil {
+		t.Fatalf("decide request = %v (auth %q)", got, auth)
+	}
+	if k := h.lastReq.Load().Header.Get("X-Api-Key"); k != roleKey {
+		t.Fatalf("upstream key %q", k)
+	}
+	if a := h.lastAudit(t); a["assignment"] != "deps-1" || a["execution"] != float64(7) || a["policy_version"] != "v1@abc" {
+		t.Fatalf("audit = %v", a)
+	}
+	// Bearer form works too.
+	if rr := h.do(t, "POST", "/v1/messages", body, map[string]string{"Authorization": "Bearer e1.worker-token"}); rr.Code != 200 {
+		t.Fatalf("bearer: %d", rr.Code)
+	}
+
+	for _, c := range []struct {
+		outcome string
+		code    int
+	}{{"deny", 403}, {"defer", 503}, {"require_approval", 403}, {"something-new", 403}, {"500", 503}} {
+		cp.mu.Lock()
+		cp.outcomes["claude-opus-5-5"] = c.outcome
+		cp.mu.Unlock()
+		before := h.calls.Load()
+		if rr := h.do(t, "POST", "/v1/messages", body, tok); rr.Code != c.code || h.calls.Load() != before {
+			t.Errorf("%s: %d (upstream called: %v)", c.outcome, rr.Code, h.calls.Load() != before)
+		}
+	}
+	cp.mu.Lock()
+	cp.outcomes = map[string]string{"claude-sonnet-5-5": "deny"}
+	cp.mu.Unlock()
+	// A fallback model is a destination too: denied fallback, denied request.
+	fb := `{"model":"claude-opus-5-5","max_tokens":100,"fallbacks":[{"model":"claude-sonnet-5-5"}]}`
+	if rr := h.do(t, "POST", "/v1/messages", fb, tok); rr.Code != 403 {
+		t.Fatalf("denied fallback: %d", rr.Code)
+	}
+	// count_tokens sends the context upstream as well: authorized the same way.
+	cp.mu.Lock()
+	cp.outcomes = map[string]string{"claude-opus-5-5": "deny"}
+	cp.mu.Unlock()
+	if rr := h.do(t, "POST", "/v1/messages/count_tokens", `{"model":"claude-opus-5-5"}`, tok); rr.Code != 403 {
+		t.Fatalf("count_tokens: %d", rr.Code)
+	}
+	// Control plane unreachable: fail closed.
+	cp.srv.Close()
+	if rr := h.do(t, "POST", "/v1/messages", body, tok); rr.Code != 503 {
+		t.Fatalf("control plane down: %d", rr.Code)
+	}
+}
+
+func TestExecutionTokenConfig(t *testing.T) {
+	base := func() *Config {
+		return &Config{Prices: testPrices, Roles: []Role{{Name: "w", Listen: ":1", Models: []string{"claude-opus-5-5"},
+			MaxTokensPerRequest: 100, AllowedBetas: []string{}, ExecutionTokens: true}},
+			ControlPlane: &ControlPlane{DecideURL: "http://cp:8083/b/decide", BrokerKeyFile: "k", Destination: "frontier-api"}}
+	}
+	if err := base().validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, tweak := range map[string]func(*Config){
+		"no control plane":       func(c *Config) { c.ControlPlane = nil },
+		"no destination":         func(c *Config) { c.ControlPlane.Destination = "" },
+		"no broker key":          func(c *Config) { c.ControlPlane.BrokerKeyFile = "" },
+		"bad url":                func(c *Config) { c.ControlPlane.DecideURL = "cp:8083" },
+		"server-picked fallback": func(c *Config) { c.Roles[0].AllowDefaultFallbacks = true },
+		"negative slack":         func(c *Config) { c.CancelOutputSlackTokens = -1 },
+	} {
+		c := base()
+		tweak(c)
+		if err := c.validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// A client that cancels a stream after usage was seen is charged that usage
+// plus bounded output slack, not the whole reservation (E-01 finding).
+func TestClientCancelChargesObservedUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		events    string
+		wantSlack bool
+		maxTokens int
+	}{
+		{"after message_start and a delta", `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n" +
+			`data: {"type":"message_delta","usage":{"output_tokens":50}}` + "\n\n", true, 8000},
+		{"slack capped by max_tokens", `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n" +
+			`data: {"type":"message_delta","usage":{"output_tokens":50}}` + "\n\n", true, 300},
+		{"before any usage", `event: ping` + "\n\n" + `data: {"type":"ping"}` + "\n\n", false, 8000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.events)
+				w.(http.Flusher).Flush()
+				select { // hold the stream open until the client goes
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}, nil)
+			defer close(release)
+			done := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				h.gate.handler(h.role).ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			body := `{"model":"claude-opus-5-5","max_tokens":` + itoa(tc.maxTokens) + `,"stream":true}`
+			req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+"/v1/messages", strings.NewReader(body))
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Read until the last event the upstream sent has arrived.
+			br := bufio.NewReader(resp.Body)
+			want := strings.Count(tc.events, "\n\n")
+			for seen := 0; seen < want; {
+				line, err := br.ReadString('\n')
+				if err != nil {
+					t.Fatal(err)
+				}
+				if line == "\n" {
+					seen++
+				}
+			}
+			cancel()
+			resp.Body.Close()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("gate did not finish after the client left")
+			}
+			a := h.lastAudit(t)
+			if a["error"] != "client_disconnected" {
+				t.Fatalf("audit = %v", a)
+			}
+			reserved, cost := a["reserved_usd"].(float64), a["cost_usd"].(float64)
+			if !tc.wantSlack {
+				if a["charged_reservation"] != true || cost != reserved {
+					t.Fatalf("no usage seen: want reservation charged, audit = %v", a)
+				}
+				return
+			}
+			slack := min(1024, tc.maxTokens-50)
+			wantCost := (1000*4 + float64(50+slack)*20) / 1e6
+			if a["charged_slack_output_tokens"] != float64(slack) || !near(cost, wantCost) || (tc.maxTokens == 8000 && cost >= reserved) || a["charged_reservation"] != nil {
+				t.Fatalf("cost %v want %v (reserved %v), audit = %v", cost, wantCost, reserved, a)
+			}
+			if s := h.gate.budgets.Snapshot("watch-officer", time.Now()); !near(s.HourUSD, wantCost) {
+				t.Fatalf("spend %v want %v", s.HourUSD, wantCost)
+			}
+		})
+	}
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

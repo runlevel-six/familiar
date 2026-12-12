@@ -116,6 +116,7 @@ type sseUsage struct {
 	Model    string
 	Seen     bool // at least one usage-bearing event parsed
 	Complete bool // message_stop seen
+	Started  bool // message_start with usage seen: input is known
 	Error    string
 }
 
@@ -160,6 +161,7 @@ func (s *sseUsage) line(l []byte) {
 			if ev.Message.Usage != nil {
 				s.Usage.merge(*ev.Message.Usage)
 				s.Seen = true
+				s.Started = true
 			}
 		}
 	case "message_delta":

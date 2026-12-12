@@ -101,7 +101,7 @@ func with(m map[string]string, k, v string) map[string]string {
 	return out
 }
 
-const create = `{"id":"deps-1","project":"app-a","objective":"update go.sum","deadline_hours":24,"budget_usd":2}`
+const create = `{"id":"deps-1","project":"app-a","context_class":"internal-private","objective":"update go.sum","deadline_hours":24,"budget_usd":2}`
 
 func TestOwnerAuthentication(t *testing.T) {
 	e := newEnv(t)
@@ -121,6 +121,8 @@ func TestOwnerAuthentication(t *testing.T) {
 		{"unknown field", req{"POST", "/api/assignments", `{"id":"x-1","project":"app-a","deadline_hours":1,"budget_usd":1,"grant":"A3"}`, h}, 400},
 		{"trailing data", req{"POST", "/api/assignments", create + `{}`, h}, 400},
 		{"oversized", req{"POST", "/api/assignments", `{"id":"big-1","objective":"` + strings.Repeat("x", 70<<10) + `"}`, h}, 413},
+		{"no context class", req{"POST", "/api/assignments", strings.Replace(create, `"context_class":"internal-private",`, "", 1), h}, 400},
+		{"invented context class", req{"POST", "/api/assignments", strings.Replace(create, "internal-private", "secret-ish", 1), h}, 400},
 		{"unknown project", req{"POST", "/api/assignments", strings.Replace(create, "app-a", "app-zzz", 1), h}, 400},
 		{"bad id", req{"POST", "/api/assignments", strings.Replace(create, "deps-1", "../etc", 1), h}, 400},
 		{"budget out of range", req{"POST", "/api/assignments", strings.Replace(create, `"budget_usd":2`, `"budget_usd":5000`, 1), h}, 400},

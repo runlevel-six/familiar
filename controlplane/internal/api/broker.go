@@ -200,7 +200,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: a.Project, Authenticated: true},
 		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
 		TemplateID: c.Template, Action: in.Action, Resource: in.Resource,
-		DestinationID: in.DestinationID, ContextClass: in.ContextClass,
+		DestinationID: in.DestinationID, ContextClass: effectiveClass(a.ContextClass, in.ContextClass),
 	}
 	if in.ArtifactDigest != "" {
 		req.Artifact = &policy.Artifact{Digest: in.ArtifactDigest}
@@ -268,6 +268,27 @@ func (s *Service) resolveApproval(r *http.Request, req *policy.Request, d policy
 	s.Audit.Emit(audit.Event{Kind: "approval.requested", Assignment: assignment, Execution: fence, Approval: id, Action: req.Action, PolicyVersion: d.PolicyVersion})
 	d.Reason = "approval requested; execution parked"
 	return d, id
+}
+
+// effectiveClass is the higher of the assignment's owner-set class and the
+// class a broker reports for this context: a broker can raise it (it saw
+// more sensitive data) but never lower it. Unknown classes count as
+// restricted (S-20).
+func effectiveClass(assignment, reported string) string {
+	norm := func(c string) string {
+		if policy.ClassRank(c) < 0 {
+			return "restricted"
+		}
+		return c
+	}
+	a := norm(assignment)
+	if reported == "" {
+		return a
+	}
+	if r := norm(reported); policy.ClassRank(r) > policy.ClassRank(a) {
+		return r
+	}
+	return a
 }
 
 func newID(prefix string) string {

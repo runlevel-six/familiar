@@ -216,6 +216,7 @@ type createReq struct {
 	ID             string  `json:"id"`
 	Project        string  `json:"project"`
 	Responsibility string  `json:"responsibility"`
+	ContextClass   string  `json:"context_class"`
 	Objective      string  `json:"objective"`
 	DeadlineHours  float64 `json:"deadline_hours"`
 	BudgetUSD      float64 `json:"budget_usd"`
@@ -256,6 +257,9 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 		// implicit authority (S-20).
 		fail(w, 400, "unknown project")
 		return
+	case policy.ClassRank(in.ContextClass) < 0:
+		fail(w, 400, "context_class must be one of "+strings.Join(policy.Classes, ", "))
+		return
 	case in.Responsibility != "" && !respRe.MatchString(in.Responsibility):
 		fail(w, 400, "invalid responsibility")
 		return
@@ -270,7 +274,7 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 		in.MaxAttempts = 3
 	}
 	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
-		Responsibility: in.Responsibility, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
+		Responsibility: in.Responsibility, ContextClass: in.ContextClass, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
 		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light})
 	switch {
 	case errors.Is(err, controller.ErrConflict):
