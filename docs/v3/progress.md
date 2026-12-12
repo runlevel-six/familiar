@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified; E-07 implemented (ADR-0006 proposed); remaining: E-01 (OD-4), E-08, E-04 deferred to M3 |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified; E-07, E-08 implemented (ADR-0006 proposed, ADR-0007 accepted); remaining: E-01 (OD-4), E-04 deferred to M3 |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -193,3 +193,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Decisions: ADR-0006 proposed; OD-3 (history) and OD-9 (policy values) asked.
 - Current state: committed on `v3`, not pushed; private report committed in `local/`.
 - Next concrete action: E-08 (sanctum evolution evaluation: conversation → assignment, approval objects, live updates, reconnect) — desk + code review, no cluster. E-01 once the owner has stored the scratch key (OD-4). Then M0.4.
+
+## Session 2026-12-12 (cont.) / E-08 owner UI
+- Work items: M0.3 / E-08 (R-01, R-15; T-15 groundwork).
+- Changes: `evaluation/e08-ui.md`, ADR-0007 (evolve sanctum; replace its backend and approval cards; remove the phase picker). Desk + code review; facts verified by grep in `frontdoor/cmd/session` (no innerHTML, CSP, Remote-User/Origin/CSRF, SSE Last-Event-ID).
+- Verification: none executable (desk). Usability is an owner M1 exit item.
+- Next concrete action: E-01 when the owner has the scratch key (OD-4); meanwhile M0.4: CI harness proposal (OD-5), resource envelope from the measured footprints, migration/rollback plan, consolidated M0 exit summary for owner review.

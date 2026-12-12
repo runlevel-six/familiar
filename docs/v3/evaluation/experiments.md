@@ -111,7 +111,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-08 UI
 
-- Status: not-started
+- Status: implemented 2026-12-12 (desk + code review, [e08-ui.md](e08-ui.md), ADR-0007: evolve sanctum)
 - Baseline evidence: sanctum: Authelia owner auth, Origin + CSRF checks, strict CSP, inert Markdown
   rendering (DOM + textContent, links not clickable), SSE with Last-Event-ID replay, image uploads,
   approval cards, merge at the reviewed head SHA.
