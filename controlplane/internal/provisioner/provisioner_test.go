@@ -266,6 +266,11 @@ func TestKillAndTemplate(t *testing.T) {
 		t.Fatal("tag-only image accepted")
 	}
 	bad = tmpl()
+	bad.Mode = "debug-shell"
+	if bad.Validate() == nil {
+		t.Fatal("unknown worker mode accepted")
+	}
+	bad = tmpl()
 	bad.TokenTTL = 24 * time.Hour
 	if bad.Validate() == nil {
 		t.Fatal("token TTL over 12h accepted")
