@@ -55,7 +55,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
 | M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified; E-07, E-08 implemented (ADR-0006 proposed, ADR-0007 accepted); remaining: E-01 (OD-4), E-04 deferred to M3 |
-| M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
+| M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | implemented | `scripts/v3-check.sh`, `.github/workflows/v3-check.yml` (draft; OD-5), [resource-envelope](evaluation/resource-envelope.md) (OD-10), [migration-plan](migration-plan.md), amendments A1–A3, [m0-exit.md](m0-exit.md) | Owner decisions OD-3/5/9/10; E-01 |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
 trust-boundary diagram; T-01, T-02 and baseline security tests recorded; no autonomous effects enabled.
@@ -69,8 +69,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 
 | Case | Status | Evidence |
 |---|---|---|
-| T-01 | implemented | Baseline commands above; results in session note 2026-12-12; manual cluster tests listed in m0-baseline.md, not re-run |
-| T-02 | not-started | Needs E-01…E-08 measurements and an owner-approved envelope |
+| T-01 | verified | `scripts/v3-check.sh` (all suites pass, 2026-12-12); manual cluster tests listed in m0-baseline.md, not re-run |
+| T-02 | implemented | Footprints measured (E-02/03/05/06/07); envelope proposed (resource-envelope.md); needs OD-10 and E-01's worker footprint |
 | T-03 – T-36 | not-started | v2 coverage that may count later is mapped in [threat-model.md](threat-model.md) |
 
 ## Owner decisions
@@ -81,9 +81,10 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-2 | Policy condition backend (ADR-0002) | **decided 2026-12-12 (owner): Go predicates, under nine requirements** recorded verbatim in ADR-0002 (declarative owner-controlled policy deployable without images; generic typed parameterized composable primitives; ordinary authority changes are configuration; contract and parity tests kept; no central authorization service or extra dependencies for CEL's sake; representative future policies exercised; limitations and CEL reconsideration criteria documented) |
 | OD-3 | History for right-sizing: Prometheus keeps 15 days; recommended: collector stores daily aggregates in the control plane DB (ADR-0006 option c) | asked 2026-12-12 |
 | OD-4 | Scratch model key and spend ceiling for E-01 | proposed to owner 2026-12-12: separate Console workspace with a $15 limit; key stored by the owner in the keychain (service "familiar e01 scratch"); used only by a laptop model-gate with a $10/day budget; key deleted after E-01 |
-| OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
+| OD-5 | Enable CI: the drafted `.github/workflows/v3-check.yml` runs `scripts/v3-check.sh -race` on pushes to main/v3 and PRs (pinned actions, read-only token, no secrets) | asked 2026-12-12 |
 | OD-6 | Storage engine (ADR-0004) | **decided 2026-12-12 (owner): SQLite via ncruces, control plane only, local-nvme + host SQLite backup, requirements S1–S10** (recorded in ADR-0004); file store not retained as a backend |
 | OD-8 | Lifecycle amendments and retry of proven-not-applied effects (ADR-0005) | **decided 2026-12-12 (owner): all six transitions approved; automatic retry of eligible non-idempotent effects approved when trusted reconciliation proves the effect did not occur and no earlier attempt can still commit** — under 14 requirements recorded in ADR-0005 ("reliable autonomous recovery with bounded risk") |
+| OD-10 | Approve the M1 resource envelope (control plane 64Mi/256Mi; worker in the v2 session slot; one heavy execution at a time) | asked 2026-12-12 |
 | OD-9 | Endorse ADR-0006's initial right-sizing policy values (margin, max floor, step, thresholds, classes) | asked 2026-12-12 |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 
@@ -199,3 +200,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Changes: `evaluation/e08-ui.md`, ADR-0007 (evolve sanctum; replace its backend and approval cards; remove the phase picker). Desk + code review; facts verified by grep in `frontdoor/cmd/session` (no innerHTML, CSP, Remote-User/Origin/CSRF, SSE Last-Event-ID).
 - Verification: none executable (desk). Usability is an owner M1 exit item.
 - Next concrete action: E-01 when the owner has the scratch key (OD-4); meanwhile M0.4: CI harness proposal (OD-5), resource envelope from the measured footprints, migration/rollback plan, consolidated M0 exit summary for owner review.
+
+## Session 2026-12-12 (cont.) / M0.4
+- Changes: `scripts/v3-check.sh` (harness: v2 modules, v3 spikes, Python tests, private check; ~16 s, all pass), `.github/workflows/v3-check.yml` (draft, OD-5), `evaluation/resource-envelope.md` (OD-10), `migration-plan.md`, v3 target trust diagram in `threat-model.md`, `m0-exit.md`.
+- Verification: `scripts/v3-check.sh` → all passed.
+- Blockers: E-01 needs the scratch key (OD-4: owner stores it in the keychain service "familiar e01 scratch", account anthropic, in a Console workspace limited to $15).
+- Next concrete action: on the owner's answers, record OD-3/5/9/10; run E-01 when the key exists; then M0 exit review with the owner, and M1.1.

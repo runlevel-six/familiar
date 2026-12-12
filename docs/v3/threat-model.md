@@ -41,6 +41,31 @@ Every arrow is also constrained by default-deny Cilium policy with per-workload 
 (`deploy/familiar/02-default-deny.yaml` and each component's CNP). L7 rules are DNS-only; path and
 method control is in the brokers and model-gate.
 
+## Trust boundaries, v3 target (M1–M3)
+
+```mermaid
+flowchart TD
+ O[Owner browser] -->|Authelia 2FA, Remote-User, Origin, scoped CSRF| CP
+ subgraph CP[Control plane: one process, own service account, no cluster-admin]
+  UI[Owner UI / API] --- POL[Policy engine<br/>ADR-0002]
+  POL --- CTL[Assignment controller<br/>ADR-0005]
+  CTL --- DB[(SQLite on local NVMe<br/>ADR-0004)]
+ end
+ CTL -->|start pinned template via admission| W[Reasoning / builder workers<br/>Kata, no credentials]
+ W -->|execution token + fence| B[Brokers: read, forge, GitOps, research, package]
+ W -->|role port| MG[model-gate<br/>reservation, destinations]
+ B -->|decision request| POL
+ B --> X[(External systems)]
+ MG --> P[(Model providers)]
+ CP --> AS[Audit sink log-keeper]
+ B --> AS
+ MG --> AS
+```
+
+Workers never reach the control plane database, the owner UI or other workers. Brokers verify the
+execution token and fence with the control plane before effects; policy decisions name the policy
+version; audit comes from enforcement points.
+
 ## Invariant map
 
 | ID | Coverage | Enforced today by | Tests today | Gaps for v3 |
