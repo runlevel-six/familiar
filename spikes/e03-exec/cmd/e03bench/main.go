@@ -23,8 +23,8 @@ import (
 type broker struct{}
 
 func (broker) Execute(context.Context, ctrl.Op) (string, error) { return "ok", nil }
-func (broker) Inspect(context.Context, ctrl.Op) (bool, bool, string, error) {
-	return true, true, "", nil
+func (broker) Inspect(context.Context, ctrl.Op) (ctrl.Verdict, error) {
+	return ctrl.Verdict{Outcome: ctrl.Applied}, nil
 }
 
 func rssMiB() float64 {
@@ -45,7 +45,7 @@ func main() {
 	n := flag.Int("n", 1000, "lifecycles")
 	flag.Parse()
 	ctx := context.Background()
-	c, err := ctrl.Open(filepath.Join(*dir, "ctrl.db"), ctrl.Config{MaxHeavyRunning: 1})
+	c, err := ctrl.Open(filepath.Join(*dir, "ctrl.db"), ctrl.Config{MaxHeavyRunning: 1, Effects: map[string]ctrl.EffectPolicy{"forge.branch.push": {Retry: ctrl.RetryIdempotent, MaxAttempts: 3}, "forge.pull_request.create": {Retry: ctrl.RetryIfProvenNotApplied, MaxAttempts: 3}}})
 	if err != nil {
 		panic(err)
 	}
@@ -64,7 +64,7 @@ func main() {
 		f, _, err := c.Start(ctx, id, "w")
 		must(err)
 		must(c.Checkpoint(ctx, f, fmt.Sprintf("sha256:%064x", i)))
-		must(c.RecordEffect(ctx, f, ctrl.Effect{OpID: id + "-1", Kind: "forge.branch.push", Target: "repo:x", RetrySafe: true}))
+		must(c.RecordEffect(ctx, f, ctrl.Effect{OpID: id + "-1", Kind: "forge.branch.push", Target: "repo:x"}))
 		must(c.RecordEffect(ctx, f, ctrl.Effect{OpID: id + "-2", Kind: "forge.pull_request.create", Target: "repo:x"}))
 		_, err = c.Dispatch(ctx, broker{})
 		must(err)

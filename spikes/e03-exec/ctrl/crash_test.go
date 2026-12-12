@@ -30,7 +30,8 @@ func TestCrashWorker(t *testing.T) {
 	if dir == "" {
 		t.Skip("child process only")
 	}
-	c, err := Open(filepath.Join(dir, "ctrl.db"), Config{MaxHeavyRunning: 3, LeaseTTL: 150 * time.Millisecond, OriginLimit: 1000})
+	c, err := Open(filepath.Join(dir, "ctrl.db"), Config{MaxHeavyRunning: 3, LeaseTTL: 150 * time.Millisecond, OriginLimit: 1000,
+		RetryBase: 10 * time.Millisecond, RetryMax: 50 * time.Millisecond, Effects: testEffects})
 	if err != nil {
 		fmt.Println("ERR open", err)
 		os.Exit(2)
@@ -93,7 +94,7 @@ func TestCrashWorker(t *testing.T) {
 				}
 				push, merge := id+"-push", id+"-merge"
 				for _, e := range []Effect{
-					{OpID: push, Kind: "forge.branch.push", Target: "repo:" + id, RetrySafe: true},
+					{OpID: push, Kind: "forge.branch.push", Target: "repo:" + id},
 					{OpID: merge, Kind: "forge.pull_request.merge", Target: "repo:" + id},
 				} {
 					if err := c.RecordEffect(bg, f, e); err != nil && !errors.Is(err, ErrFenced) {
@@ -175,7 +176,7 @@ func TestCrashRecovery(t *testing.T) {
 	}
 
 	// Invariants, from a fresh process view.
-	c, err := Open(filepath.Join(dir, "ctrl.db"), Config{})
+	c, err := Open(filepath.Join(dir, "ctrl.db"), Config{Effects: testEffects})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,9 +213,11 @@ func TestCrashRecovery(t *testing.T) {
 		}
 	}
 	var open int
-	_ = c.db.QueryRow(`SELECT count(*) FROM operations WHERE status IN ('dispatched','uncertain','requested')`).Scan(&open)
+	_ = c.db.QueryRow(`SELECT count(*) FROM operations WHERE status IN ('dispatched','uncertain','requested','needs_owner','conflict')`).Scan(&open)
 	if open != 0 {
 		t.Errorf("%d operations left unsettled", open)
 	}
-	t.Logf("completed %d, failed %d (merge definitely not performed after a crash, not retried), effects performed %d", completed, failed, len(performed))
+	var retried int
+	_ = c.db.QueryRow(`SELECT count(*) FROM operations WHERE attempts>1`).Scan(&retried)
+	t.Logf("completed %d, failed %d, effects performed %d, operations needing more than one attempt %d", completed, failed, len(performed), retried)
 }

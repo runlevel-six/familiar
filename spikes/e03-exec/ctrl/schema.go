@@ -70,8 +70,10 @@ CREATE TABLE IF NOT EXISTS assignments(
   max_attempts INTEGER NOT NULL,
   corrections INTEGER NOT NULL DEFAULT 0,
   max_corrections INTEGER NOT NULL DEFAULT 2,
-  deadline_ns INTEGER NOT NULL,
-  wake_ns INTEGER NOT NULL DEFAULT 0,
+  deadline_ns INTEGER NOT NULL,         -- fixed at submit: retries never extend it
+  wake_ns INTEGER NOT NULL DEFAULT 0,   -- deferred: retry admission then
+  not_before_ns INTEGER NOT NULL DEFAULT 0, -- queued: backoff after a lost worker or failed start
+  start_failures INTEGER NOT NULL DEFAULT 0,
   budget_usd REAL NOT NULL,
   spent_usd REAL NOT NULL DEFAULT 0,
   children_reserved_usd REAL NOT NULL DEFAULT 0,
@@ -98,7 +100,7 @@ CREATE TABLE IF NOT EXISTS approvals(
   id TEXT PRIMARY KEY,
   assignment_id TEXT NOT NULL REFERENCES assignments(id),
   fingerprint TEXT NOT NULL,
-  status TEXT NOT NULL,                 -- pending | approved | rejected | expired | consumed | cancelled
+  status TEXT NOT NULL,                 -- pending | approved | rejected | expired | consumed | cancelled | revoked | invalidated
   expires_ns INTEGER NOT NULL,
   decided_by TEXT NOT NULL DEFAULT '',
   consumed_by TEXT NOT NULL DEFAULT '');
@@ -113,11 +115,24 @@ CREATE TABLE IF NOT EXISTS operations(
   retry_safe INTEGER NOT NULL,
   approval_id TEXT NOT NULL DEFAULT '',
   fingerprint TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL,                 -- requested | dispatched | done | failed | uncertain | cancelled | abandoned | needs_owner
+  status TEXT NOT NULL,                 -- requested | dispatched | done | failed | uncertain | cancelled | abandoned | needs_owner | conflict
   attempts INTEGER NOT NULL DEFAULT 0,
+  reconcile_tries INTEGER NOT NULL DEFAULT 0,
+  next_try_ns INTEGER NOT NULL DEFAULT 0,
   result TEXT NOT NULL DEFAULT '',
   created_ns INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS op_status ON operations(status, created_ns);
+-- Each attempt of a logical operation, with the evidence that settled it.
+CREATE TABLE IF NOT EXISTS op_attempts(
+  attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  op_id TEXT NOT NULL REFERENCES operations(id),
+  n INTEGER NOT NULL,
+  fence INTEGER NOT NULL,
+  started_ns INTEGER NOT NULL,
+  ended_ns INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL DEFAULT '',     -- applied | not_applied | indeterminate | conflict | unknown
+  evidence TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS opa_op ON op_attempts(op_id, n);
 CREATE TABLE IF NOT EXISTS triggers(
   fingerprint TEXT PRIMARY KEY,
   assignment_id TEXT NOT NULL,
