@@ -100,7 +100,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-07 Capacity and right-sizing method
 
-- Status: not-started
+- Status: implemented 2026-12-12 ([e07-rightsizing.md](e07-rightsizing.md), ADR-0006 proposed; policy values OD-9, history OD-3). VPA comparison not run (not installed)
 - Baseline evidence: node memory requests are the binding constraint (site record), physical usage far
   lower. Familiar has quotas per namespace and low non-preempting PriorityClasses; no dynamic admission.
 - Finding: the site's Prometheus retention is shorter than the design's 30/90-day windows. Options:

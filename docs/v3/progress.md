@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified (ADRs 0002–0005); remaining: E-01 (needs OD-4 key/spend), E-07, E-08, E-04 deferred to M3 |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified; E-07 implemented (ADR-0006 proposed); remaining: E-01 (OD-4), E-08, E-04 deferred to M3 |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -79,11 +79,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 |---|---|---|
 | OD-1 | What happens to the in-flight v2 work (M6 milestone 3: start-form fix built but not deployed; steps 5–7) now that v3 replaces chosen-per-session phases? | **decided 2026-12-12 (owner): stop v2 development and move to v3.** No further v2 feature work; the undeployed 0.9.1 start-form fix stays undeployed. v2 components stay running as the live system and its protections stay in place until each v3 replacement is verified (design §12 migration rule) |
 | OD-2 | Policy condition backend (ADR-0002) | **decided 2026-12-12 (owner): Go predicates, under nine requirements** recorded verbatim in ADR-0002 (declarative owner-controlled policy deployable without images; generic typed parameterized composable primitives; ordinary authority changes are configuration; contract and parity tests kept; no central authorization service or extra dependencies for CEL's sake; representative future policies exercised; limitations and CEL reconsideration criteria documented) |
-| OD-3 | Prometheus keeps less history than design §9.2's 30/90-day windows | to ask at E-07 |
-| OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
+| OD-3 | History for right-sizing: Prometheus keeps 15 days; recommended: collector stores daily aggregates in the control plane DB (ADR-0006 option c) | asked 2026-12-12 |
+| OD-4 | Scratch model key and spend ceiling for E-01 | proposed to owner 2026-12-12: separate Console workspace with a $15 limit; key stored by the owner in the keychain (service "familiar e01 scratch"); used only by a laptop model-gate with a $10/day budget; key deleted after E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
 | OD-6 | Storage engine (ADR-0004) | **decided 2026-12-12 (owner): SQLite via ncruces, control plane only, local-nvme + host SQLite backup, requirements S1–S10** (recorded in ADR-0004); file store not retained as a backend |
 | OD-8 | Lifecycle amendments and retry of proven-not-applied effects (ADR-0005) | **decided 2026-12-12 (owner): all six transitions approved; automatic retry of eligible non-idempotent effects approved when trusted reconciliation proves the effect did not occur and no earlier attempt can still commit** — under 14 requirements recorded in ADR-0005 ("reliable autonomous recovery with bounded risk") |
+| OD-9 | Endorse ADR-0006's initial right-sizing policy values (margin, max floor, step, thresholds, classes) | asked 2026-12-12 |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 
 ## Session notes
@@ -182,3 +183,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers: none.
 - Current state: committed on `v3`, not pushed.
 - Next concrete action: E-07 method (fixture right-sizing aggregation, T-19) or E-08 (sanctum evaluation); E-01 waits on OD-4; then M0.4.
+
+## Session 2026-12-12 (cont.) / E-07 right-sizing method
+- Starting revision / branch: `v3` at 20aa37e. Owner said "proceed" and asked how to provide the E-01 key (answered: OD-4 row).
+- Work items and requirements: M0.3 / E-07 (R-12, R-13; T-19 fixture; T-20/T-24 method halves).
+- Changes and paths: `spikes/e07-rightsizing/` (rightsize library + tests, fetch.py, cmd/e07report); `evaluation/e07-rightsizing.md`; ADR-0006 (proposed); private `local/docs/v3/e07/report-2026-12-12.md` (+ raw fetch on disk, not in git).
+- Verification: `cd spikes/e07-rightsizing && GOWORK=off go test ./...` → 11 pass. Real run: read-only kubeconfig, 91 sequential Prometheus queries (~37 s), 14 days, 103 workload-containers.
+- Findings: Kata pods have no container series (pod-level used, identified by runtime class); short-lived batch pods invisible to ownership metrics (skipped); working set ≈2× RSS for cache-heavy apps (M2.4 adds RSS); storage daemons need memory-target context; net right-sizing under the illustrative policy is about −0.9 GiB (undersized requests outweigh overallocation); the agent's own VM uses more than it reserves (excluded, reported); 15-day retention.
+- Decisions: ADR-0006 proposed; OD-3 (history) and OD-9 (policy values) asked.
+- Current state: committed on `v3`, not pushed; private report committed in `local/`.
+- Next concrete action: E-08 (sanctum evolution evaluation: conversation → assignment, approval objects, live updates, reconnect) — desk + code review, no cluster. E-01 once the owner has stored the scratch key (OD-4). Then M0.4.

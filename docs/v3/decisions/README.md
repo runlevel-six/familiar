@@ -24,6 +24,7 @@ in the design; an ADR that settles or changes one names it.
 | [0002](0002-application-policy-backend.md) | Application policy evaluator and its condition backend | accepted (owner, OD-2) | D-11, E-02 |
 | [0003](0003-model-gateway.md) | Keep model-gate as the model gateway, with spend reservation | accepted (implementer; deploy needs owner) | E-06 |
 | [0004](0004-durable-storage.md) | Durable storage for the control plane (SQLite, ncruces, local NVMe) | accepted (owner, OD-6, requirements S1–S10) | D-14, E-05 |
+| [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | proposed (method accepted; policy OD-9, history OD-3) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 
 ## Template
