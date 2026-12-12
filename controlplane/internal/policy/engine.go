@@ -363,3 +363,24 @@ func quoteOr(s, alt string) string {
 	}
 	return fmt.Sprintf("%q", s)
 }
+
+// Projects lists the projects that hold at least one grant in the active
+// document (the registry of what assignments may be created for).
+func (e *Engine) Projects() []string {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range c.doc.Grants {
+		if !seen[g.Project] {
+			seen[g.Project] = true
+			out = append(out, g.Project)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

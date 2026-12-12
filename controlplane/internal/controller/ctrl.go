@@ -1,0 +1,903 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package controller
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"github.com/runlevel-six/familiar/controlplane/internal/db"
+	"regexp"
+	"time"
+)
+
+var (
+	ErrNotFound    = errors.New("not found")
+	ErrTransition  = errors.New("transition not allowed")
+	ErrConflict    = errors.New("conflict")
+	ErrFenced      = errors.New("fenced: execution is no longer current")
+	ErrBudget      = errors.New("budget exceeded")
+	ErrRateLimited = errors.New("rate limited")
+	ErrPolicy      = errors.New("rejected by data policy")
+)
+
+type Config struct {
+	MaxHeavyRunning  int           // concurrent heavy assignments (admitted/running/verifying)
+	LeaseTTL         time.Duration // worker lease; renewed by Heartbeat
+	OriginWindow     time.Duration // per-origin rate window for triggered work
+	OriginLimit      int           // assignments per origin per window
+	RetryBase        time.Duration // backoff base (doubles per attempt)
+	RetryMax         time.Duration // backoff cap
+	MaxStartFailures int           // sandbox start failures before the assignment fails
+	// Effects is the trusted per-kind effect policy; unknown kinds are refused.
+	Effects map[string]EffectPolicy
+}
+
+type Controller struct {
+	db    *sql.DB
+	owned *db.DB
+	cfg   Config
+	Now   func() time.Time
+	// Crash, if set, is called at named points so tests can kill the
+	// process exactly there.
+	Crash func(point string)
+	// Revalidate is the trusted policy check run before every attempt of an
+	// effect: current policy, revocations, grant, exact effect, digest,
+	// preconditions, admission, budget. An error stops the operation.
+	Revalidate func(ctx context.Context, op Op) error
+	// Audit receives effect and recovery decisions for the independent sink.
+	Audit func(AuditEvent)
+}
+
+// Open opens a database at path with only the controller's schema (tests and
+// tools; the control plane uses New on its own database).
+func Open(path string, cfg Config) (*Controller, error) {
+	d, err := db.Open(path, db.Options{Migrations: []string{Schema}})
+	if err != nil {
+		return nil, err
+	}
+	c := New(d, cfg)
+	c.owned = d
+	return c, nil
+}
+
+func defaults(cfg Config) Config {
+	if cfg.MaxHeavyRunning == 0 {
+		cfg.MaxHeavyRunning = 1 // design §6.1: one heavy background execution initially
+	}
+	if cfg.LeaseTTL == 0 {
+		cfg.LeaseTTL = 2 * time.Minute
+	}
+	if cfg.OriginWindow == 0 {
+		cfg.OriginWindow = time.Hour
+	}
+	if cfg.OriginLimit == 0 {
+		cfg.OriginLimit = 10
+	}
+	if cfg.RetryBase == 0 {
+		cfg.RetryBase = 10 * time.Second
+	}
+	if cfg.RetryMax == 0 {
+		cfg.RetryMax = 10 * time.Minute
+	}
+	if cfg.MaxStartFailures == 0 {
+		cfg.MaxStartFailures = 3
+	}
+	if cfg.Effects == nil {
+		cfg.Effects = map[string]EffectPolicy{}
+	}
+	return cfg
+}
+
+// New uses an open control plane database (whose migrations include Schema).
+func New(d *db.DB, cfg Config) *Controller {
+	cfg = defaults(cfg)
+	return &Controller{db: d.W, cfg: cfg, Now: time.Now}
+}
+
+// Close closes the database if Open opened it.
+func (c *Controller) Close() error {
+	if c.owned != nil {
+		return c.owned.Close()
+	}
+	return nil
+}
+
+func (c *Controller) crash(p string) {
+	if c.Crash != nil {
+		c.Crash(p)
+	}
+}
+
+func (c *Controller) tx(ctx context.Context, f func(*sql.Tx) error) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := f(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// move transitions an assignment if the edge is allowed, recording an event.
+func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, reason string, set string, args ...any) error {
+	var from State
+	var v int64
+	if err := tx.QueryRowContext(ctx, `SELECT state, version FROM assignments WHERE id=?`, id).Scan(&from, &v); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if !allowed(from, to) {
+		return fmt.Errorf("%w: %s -> %s", ErrTransition, from, to)
+	}
+	now := c.Now().UnixNano()
+	q := `UPDATE assignments SET state=?, version=version+1, reason=?, updated_ns=?`
+	a := []any{to, reason, now}
+	if set != "" {
+		q += ", " + set
+		a = append(a, args...)
+	}
+	q += ` WHERE id=? AND version=?`
+	a = append(a, id, v)
+	res, err := tx.ExecContext(ctx, q, a...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`,
+		id, from, to, reason, now); err != nil {
+		return err
+	}
+	if to.Terminal() {
+		// Terminal: no further authority. Unused approvals end; effects not
+		// in flight are cancelled (requested retries were proven not applied
+		// or never attempted). Dispatched/uncertain effects stay for
+		// reconciliation, which continues after the assignment ends.
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE operations SET status='cancelled' WHERE assignment_id=? AND status IN ('requested','abandoned')`, id); err != nil {
+			return err
+		}
+		return c.settleWithParent(ctx, tx, id)
+	}
+	return nil
+}
+
+// --- submission, triggers, budgets ---
+
+type Spec struct {
+	ID          string
+	ParentID    string
+	Origin      string
+	DedupeKey   string
+	Priority    int
+	Light       bool   // no sandbox: not limited by MaxHeavyRunning
+	Objective   string // owner-written text (bounded); workers never set it
+	Project     string // policy project (grants are resolved for it)
+	MaxAttempts int
+	Deadline    time.Duration
+	BudgetUSD   float64
+}
+
+func (c *Controller) Submit(ctx context.Context, s Spec) error {
+	return c.tx(ctx, func(tx *sql.Tx) error { return c.submit(ctx, tx, s) })
+}
+
+func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
+	if s.ID == "" || s.Origin == "" || s.MaxAttempts < 1 || s.MaxAttempts > 10 || s.Deadline <= 0 || s.BudgetUSD <= 0 {
+		return fmt.Errorf("%w: invalid spec", ErrPolicy)
+	}
+	now := c.Now()
+	var parent any
+	if s.ParentID != "" {
+		// A child can't get more budget than the parent has left; the
+		// reservation happens in the same transaction (no double spend).
+		var st State
+		var budget, spent, reserved float64
+		err := tx.QueryRowContext(ctx, `SELECT state,budget_usd,spent_usd,children_reserved_usd FROM assignments WHERE id=?`, s.ParentID).
+			Scan(&st, &budget, &spent, &reserved)
+		if err != nil {
+			return fmt.Errorf("parent: %w", err)
+		}
+		if st.Terminal() {
+			return fmt.Errorf("%w: parent is %s", ErrConflict, st)
+		}
+		if spent+reserved+s.BudgetUSD > budget+1e-9 {
+			return fmt.Errorf("%w: parent has %.4f left, child asks %.4f", ErrBudget, budget-spent-reserved, s.BudgetUSD)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET children_reserved_usd=children_reserved_usd+? WHERE id=?`, s.BudgetUSD, s.ParentID); err != nil {
+			return err
+		}
+		parent = s.ParentID
+	}
+	heavy := 1
+	if s.Light {
+		heavy = 0
+	}
+	if len(s.Objective) > 8000 {
+		return fmt.Errorf("%w: objective over 8000 bytes", ErrPolicy)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
+		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano())
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`, s.ID, "", Queued, "submitted by "+s.Origin, now.UnixNano())
+	return err
+}
+
+// settleWithParent returns a finished child's unspent reservation to its
+// parent and charges what it spent.
+func (c *Controller) settleWithParent(ctx context.Context, tx *sql.Tx, id string) error {
+	var parent sql.NullString
+	var budget, spent float64
+	if err := tx.QueryRowContext(ctx, `SELECT parent_id,budget_usd,spent_usd FROM assignments WHERE id=?`, id).Scan(&parent, &budget, &spent); err != nil {
+		return err
+	}
+	if !parent.Valid {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE assignments SET children_reserved_usd=children_reserved_usd-?, spent_usd=spent_usd+? WHERE id=?`, budget, spent, parent.String)
+	return err
+}
+
+// Trigger turns an authenticated event (alert, schedule) into at most one
+// assignment per fingerprint: duplicates while it is live are counted, not
+// re-run; after it ends, a cooldown suppresses repeats; and each origin has
+// a rate limit (no self-triggered loops). Event content is evidence, not
+// instruction: only the fingerprint and the spec are used here.
+func (c *Controller) Trigger(ctx context.Context, fingerprint string, cooldown time.Duration, s Spec) (id string, created bool, err error) {
+	err = c.tx(ctx, func(tx *sql.Tx) error {
+		now := c.Now().UnixNano()
+		var aid string
+		var cd int64
+		e := tx.QueryRowContext(ctx, `SELECT assignment_id, cooldown_ns FROM triggers WHERE fingerprint=?`, fingerprint).Scan(&aid, &cd)
+		if e == nil {
+			var st State
+			var ended int64
+			if err := tx.QueryRowContext(ctx, `SELECT state, updated_ns FROM assignments WHERE id=?`, aid).Scan(&st, &ended); err != nil {
+				return err
+			}
+			if !st.Terminal() || now < ended+cd {
+				id = aid
+				_, err := tx.ExecContext(ctx, `UPDATE triggers SET last_ns=?, count=count+1 WHERE fingerprint=?`, now, fingerprint)
+				return err
+			}
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		var recent int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM assignments WHERE origin=? AND created_ns>?`,
+			s.Origin, now-c.cfg.OriginWindow.Nanoseconds()).Scan(&recent); err != nil {
+			return err
+		}
+		if recent >= c.cfg.OriginLimit {
+			return ErrRateLimited
+		}
+		s.DedupeKey = fingerprint
+		if err := c.submit(ctx, tx, s); err != nil {
+			return err
+		}
+		id, created = s.ID, true
+		_, err := tx.ExecContext(ctx, `INSERT INTO triggers(fingerprint,assignment_id,first_ns,last_ns,count,cooldown_ns) VALUES(?,?,?,?,1,?)
+			ON CONFLICT(fingerprint) DO UPDATE SET assignment_id=excluded.assignment_id, last_ns=excluded.last_ns, count=count+1, cooldown_ns=excluded.cooldown_ns`,
+			fingerprint, s.ID, now, now, cooldown.Nanoseconds())
+		return err
+	})
+	return id, created, err
+}
+
+// ReserveSpend charges usd against the running execution's assignment, before
+// the spend happens (e.g. a model call). Children's reservations count.
+func (c *Controller) ReserveSpend(ctx context.Context, fence int64, usd float64) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		id, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE assignments SET spent_usd=spent_usd+?
+			WHERE id=? AND spent_usd+children_reserved_usd+? <= budget_usd+1e-9`, usd, id, usd)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrBudget
+		}
+		return nil
+	})
+}
+
+// --- scheduling ---
+
+// AdmitFunc is the independent resource admission (design §9.1): it sees
+// current trusted state, never the agent's view. defer > 0 means retry then.
+type AdmitFunc func(id string, heavy bool) (admit bool, retryAfter time.Duration, reason string)
+
+type TickReport struct {
+	LeasesExpired, Retried, Failed, DeadlinesHit, Woken, ApprovalsExpired, Admitted, Deferred int
+	Kill                                                                                      []string // holders whose sandboxes must be terminated
+}
+
+// Tick runs one scheduler pass. Each step is its own transaction, so a crash
+// between steps leaves consistent state and the next Tick redoes the work.
+func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, error) {
+	var r TickReport
+	now := c.Now().UnixNano()
+
+	// 1. Lost workers: a running/verifying assignment whose lease expired.
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT e.fence, e.assignment_id, e.holder, a.attempt, a.max_attempts FROM executions e
+			JOIN assignments a ON a.id=e.assignment_id WHERE e.ended_ns=0 AND e.lease_expires_ns<=? AND a.state IN ('running','verifying')`, now)
+		if err != nil {
+			return err
+		}
+		type lost struct {
+			fence             int64
+			id, holder        string
+			attempt, maxTries int
+		}
+		var ls []lost
+		for rows.Next() {
+			var l lost
+			if err := rows.Scan(&l.fence, &l.id, &l.holder, &l.attempt, &l.maxTries); err != nil {
+				rows.Close()
+				return err
+			}
+			ls = append(ls, l)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, l := range ls {
+			if err := c.endExecution(ctx, tx, l.fence, "lease_expired"); err != nil {
+				return err
+			}
+			r.LeasesExpired++
+			r.Kill = append(r.Kill, l.holder)
+			if l.attempt < l.maxTries {
+				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", "not_before_ns=?", c.Now().Add(c.backoff(l.attempt)).UnixNano()); err != nil {
+					return err
+				}
+				r.Retried++
+			} else {
+				if err := c.move(ctx, tx, l.id, Failed, "lease expired; attempts exhausted", ""); err != nil {
+					return err
+				}
+				r.Failed++
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return r, err
+	}
+	c.crash("tick.after-leases")
+
+	// 2. Deadlines, 3. timers, 4. approval expiry, 5. cooldown starts.
+	err = c.tx(ctx, func(tx *sql.Tx) error {
+		ids, err := c.ids(ctx, tx, `SELECT id FROM assignments WHERE state NOT IN ('completed','failed','cancelled') AND deadline_ns<=?`, now)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			holders, err := c.closeOpen(ctx, tx, id, "deadline")
+			if err != nil {
+				return err
+			}
+			r.Kill = append(r.Kill, holders...)
+			if err := c.cancelOps(ctx, tx, id); err != nil {
+				return err
+			}
+			if err := c.move(ctx, tx, id, Failed, "deadline passed", ""); err != nil {
+				return err
+			}
+			r.DeadlinesHit++
+		}
+		if ids, err = c.ids(ctx, tx, `SELECT id FROM assignments WHERE state='deferred' AND wake_ns<=?`, now); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := c.move(ctx, tx, id, Queued, "retry admission", ""); err != nil {
+				return err
+			}
+			r.Woken++
+		}
+		if ids, err = c.ids(ctx, tx, `SELECT assignment_id FROM approvals WHERE status='pending' AND expires_ns<=?`, now); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='expired' WHERE assignment_id=? AND status='pending'`, id); err != nil {
+				return err
+			}
+			if err := c.move(ctx, tx, id, Blocked, "approval expired", ""); err != nil {
+				return err
+			}
+			r.ApprovalsExpired++
+		}
+		return nil
+	})
+	if err != nil {
+		return r, err
+	}
+
+	// 6. Admission, highest priority first, one transaction per decision.
+	for {
+		var id string
+		var heavy bool
+		var running int
+		err := c.db.QueryRowContext(ctx, `SELECT count(*) FROM assignments WHERE heavy=1 AND state IN ('admitted','running','verifying')`).Scan(&running)
+		if err != nil {
+			return r, err
+		}
+		q := fmt.Sprintf(`SELECT id, heavy FROM assignments WHERE state='queued' AND not_before_ns<=%d`, c.Now().UnixNano())
+		if running >= c.cfg.MaxHeavyRunning {
+			q += ` AND heavy=0` // backpressure: only light work while heavy slots are full
+		}
+		err = c.db.QueryRowContext(ctx, q+` ORDER BY priority DESC, created_ns LIMIT 1`).Scan(&id, &heavy)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return r, err
+		}
+		ok, after, why := admit(id, heavy)
+		err = c.tx(ctx, func(tx *sql.Tx) error {
+			if ok {
+				r.Admitted++
+				return c.move(ctx, tx, id, Admitted, "admitted", "")
+			}
+			r.Deferred++
+			return c.move(ctx, tx, id, Deferred, "deferred: "+why, "wake_ns=?", c.Now().Add(after).UnixNano())
+		})
+		if err != nil {
+			return r, err
+		}
+	}
+	return r, nil
+}
+
+func (c *Controller) ids(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// --- executions and fencing ---
+
+// Start begins an attempt of an admitted assignment and returns its fence.
+func (c *Controller) Start(ctx context.Context, id, holder string) (fence int64, checkpoint string, err error) {
+	err = c.tx(ctx, func(tx *sql.Tx) error {
+		if err := c.move(ctx, tx, id, Running, "started by "+holder, "attempt=attempt+1"); err != nil {
+			return err
+		}
+		var attempt int
+		if err := tx.QueryRowContext(ctx, `SELECT attempt, checkpoint FROM assignments WHERE id=?`, id).Scan(&attempt, &checkpoint); err != nil {
+			return err
+		}
+		now := c.Now()
+		res, err := tx.ExecContext(ctx, `INSERT INTO executions(assignment_id,attempt,holder,lease_expires_ns,started_ns) VALUES(?,?,?,?,?)`,
+			id, attempt, holder, now.Add(c.cfg.LeaseTTL).UnixNano(), now.UnixNano())
+		if err != nil {
+			return err
+		}
+		fence, err = res.LastInsertId()
+		return err
+	})
+	return fence, checkpoint, err
+}
+
+// liveFence returns the assignment of a fence that is open, unexpired and
+// belongs to a running or verifying, non-cancelled assignment.
+func (c *Controller) liveFence(ctx context.Context, tx *sql.Tx, fence int64) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT e.assignment_id FROM executions e JOIN assignments a ON a.id=e.assignment_id
+		WHERE e.fence=? AND e.ended_ns=0 AND e.lease_expires_ns>? AND a.state IN ('running','verifying') AND a.cancel_requested=0`,
+		fence, c.Now().UnixNano()).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrFenced
+	}
+	return id, err
+}
+
+func (c *Controller) endExecution(ctx context.Context, tx *sql.Tx, fence int64, outcome string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE executions SET ended_ns=?, outcome=? WHERE fence=? AND ended_ns=0`, c.Now().UnixNano(), outcome, fence)
+	return err
+}
+
+// closeOpen ends any open execution of an assignment and returns holders.
+func (c *Controller) closeOpen(ctx context.Context, tx *sql.Tx, id, outcome string) ([]string, error) {
+	holders, err := c.ids(ctx, tx, `SELECT holder FROM executions WHERE assignment_id=? AND ended_ns=0`, id)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE executions SET ended_ns=?, outcome=? WHERE assignment_id=? AND ended_ns=0`, c.Now().UnixNano(), outcome, id)
+	return holders, err
+}
+
+// Heartbeat renews the lease; cancel reports a pending cancellation.
+func (c *Controller) Heartbeat(ctx context.Context, fence int64) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := c.liveFence(ctx, tx, fence); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE executions SET lease_expires_ns=? WHERE fence=?`, c.Now().Add(c.cfg.LeaseTTL).UnixNano(), fence)
+		return err
+	})
+}
+
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// Checkpoint stores a reference to a checkpoint artifact (never content).
+func (c *Controller) Checkpoint(ctx context.Context, fence int64, artifact string) error {
+	if !digestRe.MatchString(artifact) {
+		return fmt.Errorf("%w: checkpoint must be an artifact digest", ErrPolicy)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		id, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE assignments SET checkpoint=? WHERE id=?`, artifact, id)
+		return err
+	})
+}
+
+// Finish moves the execution's assignment on and ends the execution:
+// to Verifying (work done, independent verification next), Blocked, or Failed.
+func (c *Controller) Finish(ctx context.Context, fence int64, to State, reason string) error {
+	if to != Verifying && to != Blocked && to != Failed {
+		return fmt.Errorf("%w: finish to %s", ErrTransition, to)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		id, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		if err := c.endExecution(ctx, tx, fence, string(to)); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, to, reason, "")
+	})
+}
+
+// Verified records the independent verifier's verdict (not the worker's).
+func (c *Controller) Verified(ctx context.Context, id string, passed bool, detail string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		if passed {
+			return c.move(ctx, tx, id, Completed, "verified: "+detail, "")
+		}
+		var n, max int
+		if err := tx.QueryRowContext(ctx, `SELECT corrections, max_corrections FROM assignments WHERE id=?`, id).Scan(&n, &max); err != nil {
+			return err
+		}
+		if n >= max {
+			return c.move(ctx, tx, id, Failed, "verification failed; corrections exhausted: "+detail, "")
+		}
+		// The correction changes the artifact: approvals not yet used are void.
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='invalidated' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, Queued, "verification failed; correction: "+detail, "corrections=corrections+1")
+	})
+}
+
+// --- approvals: durable waits with no live worker ---
+
+// RequestApproval parks the assignment: the execution ends (the sandbox can
+// go), the approval waits durably, and a new attempt resumes after a decision.
+func (c *Controller) RequestApproval(ctx context.Context, fence int64, approvalID, fingerprint string, ttl time.Duration) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		id, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		if err := c.endExecution(ctx, tx, fence, "parked_for_approval"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(id,assignment_id,fingerprint,status,expires_ns) VALUES(?,?,?,'pending',?)`,
+			approvalID, id, fingerprint, c.Now().Add(ttl).UnixNano()); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, AwaitingApproval, "approval "+approvalID, "")
+	})
+}
+
+// Decide records the owner's authenticated decision (authentication is the
+// API's job). Approved → queued for a new attempt, which revalidates.
+func (c *Controller) Decide(ctx context.Context, approvalID string, approve bool, approver string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT assignment_id FROM approvals WHERE id=? AND status='pending' AND expires_ns>?`,
+			approvalID, c.Now().UnixNano()).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		status, to := "rejected", Blocked
+		if approve {
+			status, to = "approved", Queued
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status=?, decided_by=? WHERE id=?`, status, approver, approvalID); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, to, "approval "+status+" by "+approver, "")
+	})
+}
+
+// --- cancellation, suspension ---
+
+// Cancel stops new effects at once: open executions are fenced, undispatched
+// operations cancelled. Dispatched or uncertain operations stay for
+// reconciliation (committed effects are recorded, not presumed undone).
+// Returns holders whose sandboxes must be terminated.
+func (c *Controller) Cancel(ctx context.Context, id, reason string) ([]string, error) {
+	var kill []string
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET cancel_requested=1 WHERE id=?`, id); err != nil {
+			return err
+		}
+		var err error
+		if kill, err = c.closeOpen(ctx, tx, id, "cancelled"); err != nil {
+			return err
+		}
+		if err := c.cancelOps(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, Cancelled, reason, "")
+	})
+	return kill, err
+}
+
+func (c *Controller) cancelOps(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE operations SET status='cancelled' WHERE assignment_id=? AND status='requested'`, id)
+	return err
+}
+
+// Suspend (safety condition or owner pause) fences the worker like Cancel
+// but keeps the assignment resumable.
+func (c *Controller) Suspend(ctx context.Context, id, reason string) ([]string, error) {
+	var kill []string
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if kill, err = c.closeOpen(ctx, tx, id, "suspended"); err != nil {
+			return err
+		}
+		if err := c.cancelOps(ctx, tx, id); err != nil {
+			return err
+		}
+		return c.move(ctx, tx, id, Suspended, reason, "")
+	})
+	return kill, err
+}
+
+// Resume returns a suspended or blocked assignment to the queue, only if its
+// blockers are resolved, its deadline hasn't passed, budget remains, and the
+// trusted check (current authorization) passes. Admission is revalidated when
+// it is next admitted. Nothing is reset: deadline, spend and attempts stand.
+func (c *Controller) Resume(ctx context.Context, id, reason string, check func(Assignment) error) error {
+	a, err := c.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if st := State(a.State); st != Blocked && st != Suspended {
+		return fmt.Errorf("%w: %s can't be resumed", ErrTransition, st)
+	}
+	if check == nil {
+		return fmt.Errorf("%w: resume needs a revalidation check", ErrPolicy)
+	}
+	if err := check(a); err != nil {
+		return fmt.Errorf("%w: %v", ErrPolicy, err)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var open, deadline int64
+		var spent, reserved, budget float64
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE assignment_id=? AND status IN ('needs_owner','conflict','dispatched','uncertain')),
+			deadline_ns, spent_usd, children_reserved_usd, budget_usd FROM assignments WHERE id=?`, id, id).Scan(&open, &deadline, &spent, &reserved, &budget); err != nil {
+			return err
+		}
+		switch {
+		case open > 0:
+			return fmt.Errorf("%w: %d effects still unresolved", ErrConflict, open)
+		case deadline <= c.Now().UnixNano():
+			return fmt.Errorf("%w: deadline passed", ErrConflict)
+		case spent+reserved >= budget:
+			return fmt.Errorf("%w: no budget left", ErrBudget)
+		}
+		return c.move(ctx, tx, id, Queued, reason, "")
+	})
+}
+
+// StartFailed reports that the sandbox for an admitted assignment never
+// started: back to the queue with backoff, or failed after too many. The
+// caller cleans up whatever partial resources the provisioner created.
+func (c *Controller) StartFailed(ctx context.Context, id, reason string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT start_failures FROM assignments WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		}
+		n++
+		if n >= c.cfg.MaxStartFailures {
+			return c.move(ctx, tx, id, Failed, "sandbox start failed "+fmt.Sprint(n)+" times: "+reason, "start_failures=?", n)
+		}
+		return c.move(ctx, tx, id, Queued, "sandbox start failed: "+reason, "start_failures=?, not_before_ns=?", n, c.Now().Add(c.backoff(n)).UnixNano())
+	})
+}
+
+// RevokeApproval revokes an approval, also one consumed by an operation that
+// may still be retried: further attempts then need fresh authorization.
+func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE approvals SET status='revoked', decided_by=? WHERE id=? AND status IN ('pending','approved','consumed')`, by, approvalID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
+}
+
+// --- reads ---
+
+type Assignment struct {
+	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project string
+	Attempt, MaxAttempts, Corrections                                 int
+	BudgetUSD, SpentUSD, ChildrenUSD                                  float64
+}
+
+func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
+	var a Assignment
+	var p sql.NullString
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
+		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Attempt, &a.MaxAttempts, &a.Corrections,
+		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	a.Parent = p.String
+	return a, err
+}
+
+// Events returns an assignment's transition history (states and reasons
+// only: no payloads, prompts or context).
+func (c *Controller) Events(ctx context.Context, id string) ([]string, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT from_state, to_state FROM events WHERE assignment_id=? ORDER BY seq`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var f, t string
+		if err := rows.Scan(&f, &t); err != nil {
+			return nil, err
+		}
+		out = append(out, f+">"+t)
+	}
+	return out, rows.Err()
+}
+
+// Live reports the assignment of a live fence (an open, unexpired execution
+// of a running or verifying, non-cancelled assignment), or ErrFenced. Token
+// holders are checked with it on every call: a dead fence is a revoked token.
+func (c *Controller) Live(ctx context.Context, fence int64) (string, error) {
+	var id string
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		id, err = c.liveFence(ctx, tx, fence)
+		return err
+	})
+	return id, err
+}
+
+// List returns assignments, newest first, optionally filtered by state.
+func (c *Controller) List(ctx context.Context, state string, limit int) ([]Assignment, error) {
+	q := `SELECT id FROM assignments`
+	args := []any{}
+	if state != "" {
+		q += ` WHERE state=?`
+		args = append(args, state)
+	}
+	q += ` ORDER BY created_ns DESC LIMIT ?`
+	args = append(args, min(max(limit, 1), 500))
+	rows, err := c.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	out := make([]Assignment, 0, len(ids))
+	for _, id := range ids {
+		a, err := c.Get(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+type ApprovalRecord struct {
+	ID, Assignment, Fingerprint, Status, DecidedBy string
+	Expires                                        time.Time
+}
+
+// Approvals lists approval records, optionally by status.
+func (c *Controller) Approvals(ctx context.Context, status string) ([]ApprovalRecord, error) {
+	q := `SELECT id, assignment_id, fingerprint, status, decided_by, expires_ns FROM approvals`
+	args := []any{}
+	if status != "" {
+		q += ` WHERE status=?`
+		args = append(args, status)
+	}
+	rows, err := c.db.QueryContext(ctx, q+` ORDER BY expires_ns`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ApprovalRecord
+	for rows.Next() {
+		var a ApprovalRecord
+		var ns int64
+		if err := rows.Scan(&a.ID, &a.Assignment, &a.Fingerprint, &a.Status, &a.DecidedBy, &ns); err != nil {
+			return nil, err
+		}
+		a.Expires = time.Unix(0, ns).UTC()
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// DecideExact records the owner's decision only if the approval still
+// carries the fingerprint the owner was shown (S-05): a changed effect can't
+// ride on an approval given for another.
+func (c *Controller) DecideExact(ctx context.Context, approvalID, fingerprint string, approve bool, approver string) error {
+	var fp string
+	err := c.db.QueryRowContext(ctx, `SELECT fingerprint FROM approvals WHERE id=?`, approvalID).Scan(&fp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if fp != fingerprint {
+		return fmt.Errorf("%w: approval is for a different effect", ErrConflict)
+	}
+	return c.Decide(ctx, approvalID, approve, approver)
+}
