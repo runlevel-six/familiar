@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,6 +125,8 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	}
 
 	var body []byte
+	var reserved, charge float64 // reservation and what Settle will charge
+	var settledFromUsage bool
 	if req.Method == http.MethodPost {
 		var err error
 		body, err = io.ReadAll(http.MaxBytesReader(w, req.Body, g.cfg.MaxRequestBytes))
@@ -159,6 +162,31 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			reject(*rj)
 			return
 		}
+		if isMessages {
+			reserved = g.cfg.reservationUSD(role, &info, body)
+			if reason := g.budgets.Reserve(role, rec.ID, reserved, start); reason != "" {
+				reject(rejection{http.StatusTooManyRequests, reason, "model-gate: " + strings.ReplaceAll(reason, "_", " ") + " for role " + role.Name})
+				return
+			}
+			rec.ReservedUSD = reserved
+			// Until something better is known, the outcome is uncertain and
+			// the reservation is what gets charged (S-12).
+			charge = reserved
+			defer func() {
+				hourUSD, dayUSD := g.budgets.Settle(role.Name, rec.ID, charge, g.now())
+				rec.CostUSD, rec.HourUSD, rec.DayUSD = charge, hourUSD, dayUSD
+				if charge > 0 {
+					g.metrics.Add("model_gate_cost_usd_total", charge, "role", role.Name)
+				}
+				if charge == reserved && !settledFromUsage && reserved > 0 {
+					rec.ChargedReservation = true
+					g.metrics.Add("model_gate_reservation_charged_total", 1, "role", role.Name)
+				}
+				if settledFromUsage && charge > reserved {
+					g.metrics.Add("model_gate_reservation_exceeded_total", 1, "role", role.Name)
+				}
+			}()
+		}
 	}
 
 	betas, rj := filterBetas(role, req.Header.Values("Anthropic-Beta"))
@@ -169,6 +197,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	up, err := http.NewRequestWithContext(req.Context(), req.Method, g.cfg.Upstream+req.URL.Path, bytes.NewReader(body))
 	if err != nil {
+		charge = 0 // nothing was sent
 		reject(rejection{http.StatusInternalServerError, "internal", "model-gate: internal error"})
 		return
 	}
@@ -191,6 +220,10 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	resp, err := g.client.Do(up)
 	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			charge = 0 // never connected, so never sent
+		}
 		rec.Status, rec.Error = http.StatusBadGateway, "upstream_unreachable"
 		g.metrics.Add("model_gate_requests_total", 1, "role", role.Name, "outcome", "upstream_error", "status", "5xx")
 		writeAPIError(w, http.StatusBadGateway, "model-gate: upstream unreachable")
@@ -272,20 +305,31 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	}
 	g.metrics.Add("model_gate_requests_total", 1, "role", role.Name, "outcome", outcome, "status", fmt.Sprintf("%dxx", resp.StatusCode/100))
 
-	if !isMessages || !haveUsage {
+	if !isMessages {
 		return
+	}
+	if resp.StatusCode >= 400 && !haveUsage {
+		charge = 0 // failed requests aren't billed
+	}
+	if !haveUsage {
+		return // uncertain: the deferred Settle charges the reservation
 	}
 	if model == "" {
 		model = rec.Model
 	}
 	cost, unpriced := g.cfg.totalCost(model, usage)
-	hourUSD, dayUSD := g.budgets.Add(role.Name, cost, g.now())
+	if rec.Error == "" {
+		charge, settledFromUsage = cost, true
+	} else {
+		// A cut or failed stream may have been billed for more than it
+		// reported: charge whichever is larger.
+		charge = max(cost, reserved)
+		settledFromUsage = cost >= reserved
+	}
 	rec.ResponseModel = model
 	rec.InputTokens, rec.OutputTokens = usage.InputTokens, usage.OutputTokens
 	rec.CacheReadTokens, rec.CacheWriteTokens = usage.CacheReadInputTokens, usage.CacheCreationInputTokens
 	rec.Iterations = len(usage.Iterations)
-	rec.CostUSD, rec.HourUSD, rec.DayUSD = cost, hourUSD, dayUSD
-	g.metrics.Add("model_gate_cost_usd_total", cost, "role", role.Name)
 	for kind, n := range map[string]int64{
 		"input": usage.InputTokens, "output": usage.OutputTokens,
 		"cache_read": usage.CacheReadInputTokens, "cache_write": usage.CacheCreationInputTokens,
@@ -412,6 +456,8 @@ type auditRecord struct {
 	CacheWriteTokens   int64   `json:"cache_write_tokens,omitempty"`
 	Iterations         int     `json:"iterations,omitempty"`
 	CostUSD            float64 `json:"cost_usd,omitempty"`
+	ReservedUSD        float64 `json:"reserved_usd,omitempty"`
+	ChargedReservation bool    `json:"charged_reservation,omitempty"`
 	HourUSD            float64 `json:"hour_usd,omitempty"`
 	DayUSD             float64 `json:"day_usd,omitempty"`
 	Unpriced           bool    `json:"unpriced,omitempty"`

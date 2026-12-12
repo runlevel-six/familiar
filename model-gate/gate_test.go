@@ -367,13 +367,16 @@ func TestStreamIncompleteIsFlagged(t *testing.T) {
 func TestBudgetExhaustionReturns429(t *testing.T) {
 	h := newHarness(t, jsonUpstream(okJSON), func(c *Config) { c.Roles[0].HourlyUSD = 0.03 })
 	body := `{"model":"claude-opus-5-5","max_tokens":1024}`
-	for i, want := range []int{200, 200, 429, 429} { // each costs 0.026
+	// Each reserves ~0.021 and costs 0.026. Before reservations (v2) the
+	// second also ran and the window overshot to 0.052; now it is refused
+	// because 0.026 spent + 0.021 reserved doesn't fit in 0.03.
+	for i, want := range []int{200, 429, 429} {
 		if rr := h.do(t, "POST", "/v1/messages", body, nil); rr.Code != want {
 			t.Fatalf("request %d: status %d, want %d", i, rr.Code, want)
 		}
 	}
-	if h.calls.Load() != 2 {
-		t.Fatalf("upstream calls = %d, want 2", h.calls.Load())
+	if h.calls.Load() != 1 {
+		t.Fatalf("upstream calls = %d, want 1", h.calls.Load())
 	}
 	if a := h.lastAudit(t); a["rejected"] != "hourly_budget_exhausted" {
 		t.Fatalf("audit = %v", a)
