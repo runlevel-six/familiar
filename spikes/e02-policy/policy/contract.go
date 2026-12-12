@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package policy is the E-02 spike: a typed, versioned authorization contract
-// (design §5.2) whose matching, precedence, approval validation and fail-closed
-// behaviour are trusted Go code, with rule conditions supplied by a pluggable
-// backend (CEL or plain Go). Not production code.
+// (design §5.2). Trusted Go owns the semantics: input validation, grant
+// resolution from owner policy, scope intersection, deny precedence, approval
+// validation, versioning and fail-closed behaviour. Rule conditions come from
+// a pluggable backend (generic predicates or CEL). Not production code.
 package policy
 
 import (
@@ -24,17 +25,23 @@ const (
 	Defer           Outcome = "defer"
 )
 
-// Request is built by a broker from authenticated identity and authoritative
-// records, never from caller-supplied privilege fields (S-02).
+// Request is built by a broker from the authenticated execution identity and
+// authoritative records, never from caller-supplied privilege fields (S-02).
+// Grants, destinations, skills and templates are NOT in the request: the
+// engine resolves them from the owner's policy document.
 type Request struct {
-	Principal    Principal         `json:"principal"`
-	Assignment   Assignment        `json:"assignment"`
-	Action       string            `json:"action"`
-	Resource     map[string]any    `json:"resource"`
-	Artifact     *Artifact         `json:"artifact,omitempty"`
-	Verification *Verification     `json:"verification,omitempty"`
-	Environment  Environment       `json:"environment"`
-	Approval     *Approval         `json:"approval,omitempty"` // looked up by the broker, not sent by the worker
+	Principal     Principal      `json:"principal"`
+	Assignment    Assignment     `json:"assignment"`
+	TemplateID    string         `json:"template_id"`
+	Skill         *SkillRef      `json:"skill,omitempty"`
+	Action        string         `json:"action"`
+	Resource      map[string]any `json:"resource"` // "id" (canonical) + declared attributes
+	Artifact      *Artifact      `json:"artifact,omitempty"`
+	Verification  *Verification  `json:"verification,omitempty"`
+	ContextClass  string         `json:"context_class,omitempty"`  // join of the context's labels
+	DestinationID string         `json:"destination_id,omitempty"` // for transfers
+	Environment   Environment    `json:"environment"`
+	Approval      *Approval      `json:"approval,omitempty"` // looked up by the broker, never sent by a worker
 }
 
 type Principal struct {
@@ -43,11 +50,18 @@ type Principal struct {
 	Authenticated bool   `json:"authenticated"`
 }
 
+// Assignment carries the assignment's own scope (authoritative record).
 type Assignment struct {
 	ID               string   `json:"id"`
 	ResponsibilityID string   `json:"responsibility_id"`
-	Repositories     []string `json:"repositories"`
+	Actions          []string `json:"actions"`   // scope patterns
+	Resources        []string `json:"resources"` // scope patterns
 	Namespaces       []string `json:"namespaces"`
+}
+
+type SkillRef struct {
+	ID     string `json:"id"`
+	Digest string `json:"digest"`
 }
 
 type Artifact struct {
@@ -59,8 +73,13 @@ type Verification struct {
 	ArtifactDigest string `json:"artifact_digest"`
 }
 
+// Environment is current state from trusted collectors; absent numbers are
+// absent facts (conditions naming them error and deny).
 type Environment struct {
-	Admission string `json:"admission"` // normal | pressure | stale | unknown
+	Admission           string   `json:"admission"` // normal | pressure | degraded | stale | "" (unknown)
+	MemoryRequestedFrac *float64 `json:"memory_requested_frac,omitempty"`
+	MemoryUsedFrac      *float64 `json:"memory_used_frac,omitempty"`
+	MetricsAgeSeconds   *float64 `json:"metrics_age_seconds,omitempty"`
 }
 
 // Approval is an owner decision bound to an effect fingerprint (S-05).
@@ -80,7 +99,8 @@ type Decision struct {
 	Outcome       Outcome `json:"outcome"`
 	Reason        string  `json:"reason"`
 	Rule          string  `json:"rule,omitempty"`
-	PolicyVersion string  `json:"policy_version"`
+	Grant         string  `json:"grant,omitempty"`
+	PolicyVersion string  `json:"policy_version"` // declared version + content digest
 	Fingerprint   string  `json:"fingerprint,omitempty"`
 }
 
@@ -93,17 +113,22 @@ func (r *Request) validate() error {
 		return errors.New("principal lacks execution or project")
 	case r.Assignment.ID == "":
 		return errors.New("no assignment")
+	case r.TemplateID == "":
+		return errors.New("no execution template")
 	case r.Action == "":
 		return errors.New("no action")
-	case r.Resource == nil || r.Resource["id"] == nil:
+	case r.Resource == nil:
+		return errors.New("no resource")
+	}
+	if id, ok := r.Resource["id"].(string); !ok || id == "" {
 		return errors.New("no canonical resource id")
 	}
 	return nil
 }
 
 // Fingerprint identifies the exact effect an approval covers: action,
-// canonical resource, artifact digest and policy version. Go's encoding/json
-// sorts map keys, so the encoding is canonical for these types.
+// canonical resource, artifact digest, project and policy version.
+// encoding/json sorts map keys, so the encoding is canonical for these types.
 func Fingerprint(r *Request, policyVersion string) string {
 	digest := ""
 	if r.Artifact != nil {
@@ -115,7 +140,8 @@ func Fingerprint(r *Request, policyVersion string) string {
 		Digest   string         `json:"digest"`
 		Policy   string         `json:"policy"`
 		Project  string         `json:"project"`
-	}{r.Action, r.Resource, digest, policyVersion, r.Principal.ProjectID})
+		Dest     string         `json:"destination"`
+	}{r.Action, r.Resource, digest, policyVersion, r.Principal.ProjectID, r.DestinationID})
 	s := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(s[:])
 }

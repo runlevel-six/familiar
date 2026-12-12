@@ -3,74 +3,44 @@
 package policy
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 )
 
-// Effect is what a matching rule asks for.
-type Effect string
-
-const (
-	EffAllow    Effect = "allow"
-	EffDeny     Effect = "deny"
-	EffApproval Effect = "require_approval"
-)
-
-// Document is the versioned policy source (owner-managed, in git).
-type Document struct {
-	Version string     `json:"version"`
-	Heavy   []string   `json:"heavy_actions"` // deferred unless admission is normal
-	Rules   []RuleSpec `json:"rules"`
-}
-
-type RuleSpec struct {
-	ID      string   `json:"id"`
-	Actions []string `json:"actions"` // exact action names; "*" matches any
-	Effect  Effect   `json:"effect"`
-	When    string   `json:"when"` // condition, interpreted by the backend
-}
-
-// Condition is a compiled rule condition. Eval must be pure and bounded.
+// Condition is a compiled rule condition. Eval must be pure and bounded; an
+// error denies.
 type Condition interface {
-	Eval(r *Request) (bool, error)
+	Eval(facts map[string]any) (bool, error)
 }
 
-// Backend compiles condition source; compile errors reject the whole document.
+// CompileEnv is what a backend may use to check a condition before
+// activation: the fact schema and the document's named conditions.
+type CompileEnv struct {
+	Schema Schema
+	Defs   map[string]json.RawMessage
+}
+
+// Backend compiles a rule's `when`. A compile error rejects the whole
+// document (nothing is activated).
 type Backend interface {
 	Name() string
-	Compile(src string) (Condition, error)
+	Compile(src json.RawMessage, env *CompileEnv) (Condition, error)
 }
 
-type rule struct {
-	RuleSpec
-	cond Condition
-}
-
-type compiled struct {
-	version string
-	heavy   []string
-	rules   []rule
-}
-
-// ReloadMode decides what an invalid reload leaves active.
+// ReloadMode decides what an invalid reload leaves active (ADR-0002: FailClosed).
 type ReloadMode int
 
 const (
-	// FailClosed: an invalid document replaces the active policy with none,
-	// so every request is denied until a valid one loads.
 	FailClosed ReloadMode = iota
-	// KeepLastValid: the previous valid policy stays active and the error is
-	// reported (to be audited and alerted on).
 	KeepLastValid
 )
 
-// Engine owns matching, precedence, approval validation and fail-closed
-// behaviour. Conditions come from the backend.
+// Engine is shared library code: every broker links the same package and
+// loads the same document, and every decision names the version it used.
 type Engine struct {
 	backend Backend
 	mode    ReloadMode
@@ -84,8 +54,11 @@ func NewEngine(b Backend, mode ReloadMode) *Engine {
 	return &Engine{backend: b, mode: mode, now: time.Now}
 }
 
-// Load parses and compiles a document. On error the active policy follows
-// the reload mode; the error is returned either way.
+// SetClock is for tests.
+func (e *Engine) SetClock(f func() time.Time) { e.now = f }
+
+// Load validates and compiles a document, then activates it. Errors follow
+// the reload mode and are returned for audit.
 func (e *Engine) Load(src []byte) error {
 	c, err := e.compile(src)
 	e.mu.Lock()
@@ -100,7 +73,7 @@ func (e *Engine) Load(src []byte) error {
 	return nil
 }
 
-// Version reports the active policy version ("" when none).
+// Version is the active declared version + content digest ("" when none).
 func (e *Engine) Version() string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -110,41 +83,7 @@ func (e *Engine) Version() string {
 	return e.active.version
 }
 
-func (e *Engine) compile(src []byte) (*compiled, error) {
-	var d Document
-	dec := json.NewDecoder(bytes.NewReader(src))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&d); err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
-	}
-	if d.Version == "" {
-		return nil, errors.New("policy has no version")
-	}
-	c := &compiled{version: d.Version, heavy: d.Heavy}
-	seen := map[string]bool{}
-	for _, rs := range d.Rules {
-		if rs.ID == "" || seen[rs.ID] {
-			return nil, fmt.Errorf("rule id %q empty or duplicate", rs.ID)
-		}
-		seen[rs.ID] = true
-		if len(rs.Actions) == 0 {
-			return nil, fmt.Errorf("rule %s: no actions", rs.ID)
-		}
-		switch rs.Effect {
-		case EffAllow, EffDeny, EffApproval:
-		default:
-			return nil, fmt.Errorf("rule %s: unknown effect %q", rs.ID, rs.Effect)
-		}
-		cond, err := e.backend.Compile(rs.When)
-		if err != nil {
-			return nil, fmt.Errorf("rule %s: %w", rs.ID, err)
-		}
-		c.rules = append(c.rules, rule{rs, cond})
-	}
-	return c, nil
-}
-
-// Evaluate is pure relative to its inputs: no side effects, no I/O.
+// Evaluate is pure relative to its inputs and the active document.
 func (e *Engine) Evaluate(r *Request) Decision {
 	e.mu.RLock()
 	c := e.active
@@ -153,24 +92,141 @@ func (e *Engine) Evaluate(r *Request) Decision {
 		return Decision{Outcome: Deny, Reason: "no active policy"}
 	}
 	d := Decision{PolicyVersion: c.version}
+	deny := func(reason string) Decision { d.Outcome, d.Reason = Deny, reason; return d }
+
 	if err := r.validate(); err != nil {
-		d.Outcome, d.Reason = Deny, "invalid request: "+err.Error()
-		return d
+		return deny("invalid request: " + err.Error())
 	}
-	if slices.Contains(c.heavy, r.Action) && r.Environment.Admission != "normal" {
-		d.Outcome, d.Reason = Defer, "admission state "+quoteOr(r.Environment.Admission, "missing")
+	res, err := e.resourceFacts(c, r)
+	if err != nil {
+		return deny("invalid resource: " + err.Error())
+	}
+	if matchAny(c.doc.HeavyActions, r.Action) && r.Environment.Admission != "normal" {
+		d.Outcome, d.Reason = Defer, "admission state "+quoteOr(r.Environment.Admission, "unknown")
 		return d
 	}
 
-	var allowBy, approvalBy string
-	for _, ru := range c.rules {
-		if !slices.Contains(ru.Actions, r.Action) && !slices.Contains(ru.Actions, "*") {
+	// Scope intersection (S-04): template ∩ skill ∩ assignment ∩ grant.
+	// Each layer can only narrow; a missing layer denies.
+	var tmpl *Template
+	for i := range c.doc.Templates {
+		if c.doc.Templates[i].ID == r.TemplateID {
+			tmpl = &c.doc.Templates[i]
+		}
+	}
+	if tmpl == nil {
+		return deny("unknown execution template")
+	}
+	if !matchAny(tmpl.Actions, r.Action) {
+		return deny("action outside execution template")
+	}
+	var skill *Skill
+	if r.Skill != nil {
+		for i := range c.doc.Skills {
+			s := &c.doc.Skills[i]
+			if s.ID == r.Skill.ID && s.Digest == r.Skill.Digest {
+				skill = s
+			}
+		}
+		switch {
+		case skill == nil:
+			return deny("skill version not approved")
+		case skill.Revoked:
+			return deny("skill version revoked")
+		case !matchAny(skill.Capabilities, r.Action):
+			return deny("action outside skill capabilities")
+		}
+	}
+	if !matchAny(r.Assignment.Actions, r.Action) || !matchAny(r.Assignment.Resources, res["id"].(string)) {
+		return deny("outside assignment scope")
+	}
+
+	// Information flow (S-07, S-16): a transfer needs an enabled destination
+	// whose ceiling is at least the context's class. Unknown class counts as
+	// restricted (S-20), which no destination accepts.
+	var dest *Destination
+	if r.DestinationID != "" {
+		for i := range c.doc.Destinations {
+			if c.doc.Destinations[i].ID == r.DestinationID {
+				dest = &c.doc.Destinations[i]
+			}
+		}
+		if dest == nil || !dest.Enabled {
+			return deny("destination not approved")
+		}
+		cls := r.ContextClass
+		if ClassRank(cls) < 0 {
+			cls = "restricted"
+		}
+		if ClassRank(cls) > ClassRank(dest.MaxClass) {
+			return deny(fmt.Sprintf("context class %s exceeds destination %s ceiling %s", cls, dest.ID, dest.MaxClass))
+		}
+	}
+
+	grants := e.matchingGrants(c, r, res["id"].(string))
+	if len(grants) == 0 {
+		return deny("no grant covers this action and resource")
+	}
+
+	// Rules, per matching grant; grants are independent authorities, so the
+	// most permissive per-grant outcome wins. Grant-independent deny rules
+	// deny under every grant.
+	best := Decision{Outcome: Deny, Reason: "no rule allows"}
+	for _, g := range grants {
+		facts := buildFacts(c, r, res, g, dest, skill)
+		gd := e.applyRules(c, r, facts)
+		gd.Grant = g.ID
+		if rank(gd.Outcome) > rank(best.Outcome) || best.Grant == "" && gd.Outcome == best.Outcome {
+			best = gd
+		}
+	}
+	best.PolicyVersion = c.version
+	return best
+}
+
+func rank(o Outcome) int {
+	switch o {
+	case Allow:
+		return 3
+	case RequireApproval:
+		return 2
+	case Defer:
+		return 1
+	}
+	return 0
+}
+
+func (e *Engine) matchingGrants(c *compiled, r *Request, resID string) []*Grant {
+	var out []*Grant
+	now := e.now()
+	for i := range c.doc.Grants {
+		g := &c.doc.Grants[i]
+		switch {
+		case g.Project != r.Principal.ProjectID,
+			g.Responsibility != "*" && g.Responsibility != r.Assignment.ResponsibilityID,
+			g.Suspended,
+			g.ExpiresAt != nil && !now.Before(*g.ExpiresAt),
+			!matchAny(g.Actions, r.Action),
+			!matchAny(g.Resources, resID):
 			continue
 		}
-		ok, err := ru.cond.Eval(r)
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (e *Engine) applyRules(c *compiled, r *Request, facts map[string]any) Decision {
+	d := Decision{}
+	var allowBy, approvalBy, deferBy string
+	for _, ru := range c.rules {
+		if !matchAny(ru.Actions, r.Action) {
+			continue
+		}
+		ok, err := ru.cond.Eval(facts)
 		if err != nil {
-			// An error in any applicable rule denies: a deny rule that can't
-			// be evaluated must not be skipped (S-01).
+			// An applicable rule that can't be evaluated denies, even an
+			// allow rule: a deny must never be skipped by accident (S-01).
 			d.Outcome, d.Rule, d.Reason = Deny, ru.ID, "condition error: "+err.Error()
 			return d
 		}
@@ -181,6 +237,10 @@ func (e *Engine) Evaluate(r *Request) Decision {
 		case EffDeny:
 			d.Outcome, d.Rule, d.Reason = Deny, ru.ID, "denied by rule"
 			return d
+		case EffDefer:
+			if deferBy == "" {
+				deferBy = ru.ID
+			}
 		case EffApproval:
 			if approvalBy == "" {
 				approvalBy = ru.ID
@@ -192,6 +252,8 @@ func (e *Engine) Evaluate(r *Request) Decision {
 		}
 	}
 	switch {
+	case deferBy != "":
+		d.Outcome, d.Rule, d.Reason = Defer, deferBy, "deferred by rule"
 	case approvalBy != "":
 		// require_approval outranks allow: a standing allow can't waive an
 		// approval another rule demands.
@@ -226,6 +288,73 @@ func (e *Engine) checkApproval(a *Approval, fp, version string) string {
 		return "approval expired"
 	}
 	return ""
+}
+
+// resourceFacts checks the resource's attributes against the declared types.
+// Undeclared attributes are refused: a broker can't smuggle facts in.
+func (e *Engine) resourceFacts(c *compiled, r *Request) (map[string]any, error) {
+	out := map[string]any{"id": r.Resource["id"]}
+	for k, v := range r.Resource {
+		if k == "id" {
+			continue
+		}
+		t, ok := c.doc.ResourceAttributes[k]
+		if !ok {
+			return nil, fmt.Errorf("undeclared attribute %q", k)
+		}
+		f, err := toFact(t, v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", k, err)
+		}
+		out[k] = f
+	}
+	return out, nil
+}
+
+func buildFacts(c *compiled, r *Request, res map[string]any, g *Grant, dest *Destination, skill *Skill) map[string]any {
+	env := map[string]any{"admission": r.Environment.Admission}
+	if v := r.Environment.MemoryRequestedFrac; v != nil {
+		env["memory_requested_frac"] = *v
+	}
+	if v := r.Environment.MemoryUsedFrac; v != nil {
+		env["memory_used_frac"] = *v
+	}
+	if v := r.Environment.MetricsAgeSeconds; v != nil {
+		env["metrics_age_seconds"] = *v
+	}
+	params := map[string]any{}
+	for k, v := range g.Params {
+		params[k], _ = toFact(c.doc.GrantParams[k], v) // checked at load
+	}
+	f := map[string]any{
+		"principal": map[string]any{"execution_id": r.Principal.ExecutionID, "project_id": r.Principal.ProjectID},
+		"assignment": map[string]any{
+			"id": r.Assignment.ID, "responsibility_id": r.Assignment.ResponsibilityID,
+			"namespaces": slices.Clone(r.Assignment.Namespaces),
+		},
+		"action":      r.Action,
+		"resource":    res,
+		"environment": env,
+		"grant":       map[string]any{"id": g.ID, "authority": g.Authority, "params": params},
+		"template":    map[string]any{"id": r.TemplateID},
+		"data":        c.data,
+	}
+	if r.Artifact != nil {
+		f["artifact"] = map[string]any{"digest": r.Artifact.Digest}
+	}
+	if r.Verification != nil {
+		f["verification"] = map[string]any{"status": r.Verification.Status, "artifact_digest": r.Verification.ArtifactDigest}
+	}
+	if ClassRank(r.ContextClass) >= 0 {
+		f["context"] = map[string]any{"class": r.ContextClass}
+	}
+	if dest != nil {
+		f["destination"] = map[string]any{"id": dest.ID, "kind": dest.Kind, "max_class": dest.MaxClass}
+	}
+	if skill != nil {
+		f["skill"] = map[string]any{"id": skill.ID, "digest": skill.Digest}
+	}
+	return f
 }
 
 func quoteOr(s, alt string) string {
