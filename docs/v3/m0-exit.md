@@ -1,6 +1,6 @@
 # M0 exit summary (for owner review)
 
-Status: **in-progress** — remaining: OD-11 (runtime), then owner review of this summary.
+Status: **accepted by the owner 2026-12-12** (OD-11 decided; design rev 1.1 and ADRs 0001–0009 are the implementation baseline).
 Design §13 M0 exit: reproducible baseline, explicit selected stack and unresolved gates, known resource
 budget and trust-boundary diagram; T-01, T-02 and baseline security tests recorded; no autonomous effects.
 
