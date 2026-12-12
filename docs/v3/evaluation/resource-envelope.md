@@ -56,3 +56,9 @@ Memory is the binding resource: the node is ~93% reserved by requests while ~57%
    weakens authorization, loses durable state or replays effects.
 10. Record measured utilization, RSS, peaks and overlap costs in the ledger; revisit after M2's assessment.
     A materially larger need comes back to the owner.
+
+## Measured in cluster (2026-12-12)
+
+v3 control plane (`familiar-control`, deny-all policy, idle): working set **5 Mi** (`kubectl top`), CPU 1m, against the
+provisional 64 Mi request / 256 Mi limit. Linux container RSS before deployment: 14.6 MB. Re-measure under real load
+(M1.2 workers, model calls).

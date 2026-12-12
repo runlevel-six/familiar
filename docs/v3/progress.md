@@ -315,3 +315,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Host: `/srv/familiar-v3` and `/srv/familiar-v3-witness` created (65532, 0700). `SQLITE_DBS` entry **deferred until the database exists** (a listed missing database is reported as a backup failure).
 - Applied with `deploy.sh` (admin kubeconfig): 23 objects. Checks: VAP type checking clean and a dry-run foreign pod mounting the data PVC is refused; CNPs Valid; SealedSecrets unsealed; PVCs bound; pod `ErrImagePull` (private package), as expected.
 - Next: owner makes the package public and merges PR #5 + syncs authelia; then verify ready, metrics/RSS in cluster, the tile, owner access through Authelia and 403 for others; add the SQLITE_DBS line; export the namespace.
+
+## Session 2026-12-12 (cont.) / control plane running
+- Owner made the image package public and merged + synced the identity-provider rule. Pod running on the deny-all policy (`policy.activated`).
+- Found in the cluster: admission facts stale — the egress DNS rule allowed only Prometheus's name, so Cilium refused the API server's (`server misbehaving`). Fixed in the base (`5fd7911`), deploy repo PR #1 (pin bump), deployed from its branch. Admission now `pressure` (node memory requests above the 92% threshold): correct, heavy work deferred.
+- Verified: unauthenticated request → identity-provider redirect; a spoofed `Remote-User` from outside is not honoured; `/healthz` not routed externally (404); status-board tile up via its in-cluster probe; **in-cluster working set 5 Mi** (OD-10: 64 Mi request; RSS gauge in `/metrics`).
+- Backup: database added to the host's SQLite backup list (prior script kept as a dated `.bak`); the step was run by hand into a scratch dir: copy passes `integrity_check`; witness directory deliberately excluded. Namespace exported to the private export repo.
+- Owner to do: merge deploy repo PR #1 (main lags the cluster by the DNS fix until then); confirm owner access in a browser (`GET /api/assignments` → `{"assignments":[]}`).
+- Next concrete action: M1.2 planning (provisioner + worker namespace, kill lists, assignment spend, model-gate v3 role, admission without cluster-wide pod list).
