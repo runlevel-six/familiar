@@ -7,3 +7,4 @@ record (`local/docs/v3/`), referenced here by file name only.
 - [experiments.md](experiments.md): E-01 – E-08 status, baseline evidence, order
 - [e02-policy.md](e02-policy.md): E-02 results (policy contract, CEL vs Go predicates)
 - [e06-model-gateway.md](e06-model-gateway.md): E-06 results (keep model-gate; spend reservation, concurrency)
+- [e05-storage.md](e05-storage.md): E-05 results (SQLite drivers vs file store vs PostgreSQL; crash, migration, backup)

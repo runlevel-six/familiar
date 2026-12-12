@@ -75,7 +75,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-05 Storage
 
-- Status: not-started
+- Status: verified 2026-12-12 ([e05-storage.md](e05-storage.md): laptop, Linux container, cluster Job); ADR-0004 accepted by the owner (SQLite/ncruces on local NVMe, S1–S10). Remaining validation is M1 work, listed in the ADR
 - Baseline evidence: JSON/JSONL files on ceph-block PVCs, written by tmp+rename. No database.
 - Candidates: SQLite on the owner-provisioned NVMe (a static local PV exists for the builder's
   workspace), or on ceph-block; existing PostgreSQL: there is no shared instance, only app-owned ones,

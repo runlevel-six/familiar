@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-05 storage then E-03 durable execution: laptop prototypes (see latest session note) |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-05 verified (ADR-0004 accepted); next E-03 durable execution on the SQLite store |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -82,6 +82,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-3 | Prometheus keeps less history than design §9.2's 30/90-day windows | to ask at E-07 |
 | OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
+| OD-6 | Storage engine (ADR-0004) | **decided 2026-12-12 (owner): SQLite via ncruces, control plane only, local-nvme + host SQLite backup, requirements S1–S10** (recorded in ADR-0004); file store not retained as a backend |
+| OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 
 ## Session notes
 
@@ -132,3 +134,28 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers: none.
 - Current state: committed on `v3`, not pushed.
 - Next concrete action: E-05 storage — a laptop prototype comparing SQLite (pure-Go driver: a new dependency → owner decision under OD-2's spirit; cgo driver complicates static builds) against an append-only JSON/JSONL file store with fsync + rename (v2's pattern) for the domain records in design §6 (assignments, approvals with atomic consume, executions with leases, audit refs): concurrent transactions, migration, crash/interrupted-write recovery, consistent backup/restore. Record which backups reach the volume (private record). Then E-03 on the chosen store.
+
+## Session 2026-12-12 (cont.) / E-05 durable storage
+- Starting revision / branch: `v3` at 962e7d1. Owner said "go ahead with E-05".
+- Work items and requirements: M0.3 / E-05 (D-14; R-09; S-12, S-13, S-17, S-19; T-11/T-22/T-25 store halves).
+- Changes and paths: `spikes/e05-storage/` (store contract, sqlitestore with ncruces and modernc drivers, dependency-free filestore, shared storetest suite with SIGKILL crash test, `cmd/e05bench`); `evaluation/e05-storage.md`; ADR-0004 (proposed).
+- Verification: `cd spikes/e05-storage && GOWORK=off go test -count=1 -race ./...` → 47 tests/subtests pass (filestore 22, sqlitestore 25). Crash tests: 300 acknowledged iterations recovered on each store. Benchmarks on the laptop in the evaluation record; like-for-like (full device flush) all ~4 ms/commit.
+- Cluster facts read (read-only kubeconfig): no object store; app Postgres pods use 80–324 MiB, request 256–512 MiB; site backups already handle SQLite on local NVMe (private runbook).
+- Security cases exercised: store halves of T-11 (crash/restart, lease fencing), T-12 (single-use approval consume under concurrency), T-22 (backup during writes, restore, integrity), T-25 (idempotent operation record, fenced completion). Not power loss.
+- Resource measurements: laptop only. Cluster commit latency unmeasured (OD-7).
+- Decisions: ADR-0004 proposed — SQLite (ncruces) in the control plane only, local-nvme PV + host SQLite backup, content-addressed artifact files, no PostgreSQL. Driver acceptance is OD-6.
+- Blockers / owner decisions: OD-6, OD-7 asked.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-03 durable execution — a narrow persisted controller in Go on the `store.Store` contract (assignment lifecycle of design §6.1 with transition validation, attempts, deadlines, approval wait with no live worker, cancellation that fences, timers, trigger dedupe, child-budget bound), crash/restart tests, against the SQLite store if OD-6 is accepted (file store otherwise); Temporal/Restate compared by desk + footprint only unless the narrow controller fails a case.
+
+## Session 2026-12-12 (cont.) / E-05 hardening and cluster benchmark (OD-6, OD-7)
+- Starting revision / branch: `v3` with E-05 run 1 uncommitted (committed together with this).
+- Owner decisions: OD-6 SQLite/ncruces with requirements S1–S10; OD-7 bounded cluster benchmark authorized (constraints: admin kubeconfig from the laptop only, restricted pod, scratch storage only, pre-checks, bounded limits, tail latencies, full cleanup, evidence in the ledger, no standing access).
+- Changes and paths: `spikes/e05-storage/sqlitestore/` (pool 1 writer + 2 readers; pragmas incl. auto_vacuum first, temp_store, WAL cap; owner-only files; journal + restore recovery `RecoverIfRestored`/`ResolveUncertain`; epoch fences; retention `PruneAudit`; `Stats`/`Checkpoint`; inventory schema with FKs + queries), `hardening_test.go`, `cmd/e05bench` (commit/memory/inventory modes), `cluster/bench.yaml`; `evaluation/e05-storage.md` (runs 1–4); ADR-0004 accepted.
+- Verification: `GOWORK=off go test -count=1 -race ./...` (macOS) pass; Linux container (distroless, tmpfs 24m): all sqlitestore tests incl. real ENOSPC and filestore tests pass. Three defects found by the new tests and fixed (journal sequence reuse in restore recovery; ncruces ignoring auto_vacuum after WAL; ncruces WAL/SHM file modes).
+- Cluster (OD-7), 18:54–18:58 UTC: pre-checks (no builds/sessions, no node pressure, Ceph HEALTH_WARN sticky slow-op alert but 33/33 PGs active+clean, SMART long test running — recorded; Ceph part kept light), namespace `e05-bench` (PSA restricted, deny-all), local PV on a new 0700 scratch dir + 1 Gi Ceph PVC, restricted runc Job (96Mi req / 256Mi lim, no token). Results: NVMe ncruces p50 0.93 ms / p99 1.8 ms / max 3.5 ms (two runs agree); modernc 1.9 / 3.7 ms; Ceph RBD p99 193 ms, max 598 ms, checkpoint 441 ms. Node load unchanged. Cleanup verified: namespace, both PVs (Ceph image deleted by reclaim policy), scratch dir gone. Kubeconfig never left the laptop.
+- Security cases exercised: store halves of T-11, T-12, T-22 (restore drill on synthetic state), T-25; S-05/S-12/S-17 restore semantics.
+- Decisions: ADR-0004 accepted. Remaining validation (M1): witness exchange with the audit sink, real-state restore drill, cache_size bound, storage metrics/alerts, retention values, owner-created PV + SQLITE_DBS entry.
+- Blockers: none.
+- Current state: committed on `v3`, not pushed; private record committed in `local/`.
+- Next concrete action: E-03 durable execution — a narrow persisted controller on the SQLite store (assignment lifecycle of design §6.1 with transition table, attempts, deadlines/timers, approval wait with no live worker, cancellation that fences, outbox dispatch with reconciliation, trigger dedupe, child-budget bound), crash/restart tests; Temporal/Restate by desk + footprint unless the narrow controller fails a case.

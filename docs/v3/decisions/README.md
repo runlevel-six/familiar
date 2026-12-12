@@ -23,6 +23,7 @@ in the design; an ADR that settles or changes one names it.
 | [0001](0001-v3-records-and-v2-relationship.md) | Where v3's records live, and how they relate to v2's | accepted | §0.1, M0.2 |
 | [0002](0002-application-policy-backend.md) | Application policy evaluator and its condition backend | accepted (owner, OD-2) | D-11, E-02 |
 | [0003](0003-model-gateway.md) | Keep model-gate as the model gateway, with spend reservation | accepted (implementer; deploy needs owner) | E-06 |
+| [0004](0004-durable-storage.md) | Durable storage for the control plane (SQLite, ncruces, local NVMe) | accepted (owner, OD-6, requirements S1–S10) | D-14, E-05 |
 
 ## Template
 
