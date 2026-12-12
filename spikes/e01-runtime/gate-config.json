@@ -1,0 +1,66 @@
+{
+ "upstream": "https://api.anthropic.com",
+ "metrics_listen": ":9100",
+ "state_file": "/out/gate-state.json",
+ "prices": {
+  "claude-opus-5-5": {
+   "input": 4.0,
+   "output": 20.0,
+   "cache_read": 0.2,
+   "cache_write_5m": 5.0,
+   "cache_write_1h": 8.0
+  },
+  "claude-sonnet-5-5": {
+   "input": 2.0,
+   "output": 10.0,
+   "cache_read": 0.1,
+   "cache_write_5m": 2.5,
+   "cache_write_1h": 4.0
+  },
+  "claude-haiku-5-5": {
+   "input": 0.1,
+   "output": 0.5,
+   "cache_read": 0.01,
+   "cache_write_5m": 0.125,
+   "cache_write_1h": 0.2,
+   "long_context": {
+    "over_prompt_tokens": 100000,
+    "input": 0.5,
+    "output": 2.5,
+    "cache_read": 0.05,
+    "cache_write_5m": 0.625,
+    "cache_write_1h": 1.0
+   }
+  }
+ },
+ "roles": [
+  {
+   "name": "e01",
+   "listen": ":8080",
+   "key_file": "/keys/e01",
+   "models": [
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-opus-5-5"
+   ],
+   "max_tokens_per_request": 32000,
+   "clamp_max_tokens": true,
+   "hourly_usd": 5,
+   "daily_usd": 10,
+   "allowed_betas": [
+    "advanced-tool-use-2025-11-20",
+    "claude-code-20250219",
+    "context-management-2025-06-27",
+    "effort-2025-11-24",
+    "fine-grained-tool-streaming-2025-05-14",
+    "interleaved-thinking-2025-05-14",
+    "mid-conversation-tool-changes-2026-07-01",
+    "per-turn-control-2026-07-01",
+    "thinking-binding-controls-2026-08-01",
+    "thinking-display-updates-2026-08-18",
+    "thinking-token-count-2026-05-13"
+   ],
+   "max_concurrent_requests": 4
+  }
+ ]
+}

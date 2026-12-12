@@ -27,7 +27,7 @@ for m in tools model-gate frontdoor; do
 		echo "  $m: none"
 	fi
 done
-for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsizing; do
+for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsizing spikes/e01-runtime; do
 	step "spike: $s"
 	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1
 done

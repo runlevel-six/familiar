@@ -225,6 +225,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			charge = 0 // never connected, so never sent
 		}
 		rec.Status, rec.Error = http.StatusBadGateway, "upstream_unreachable"
+		rec.Detail = err.Error() // transport error: URL and cause only, never headers
 		g.metrics.Add("model_gate_requests_total", 1, "role", role.Name, "outcome", "upstream_error", "status", "5xx")
 		writeAPIError(w, http.StatusBadGateway, "model-gate: upstream unreachable")
 		return
@@ -457,6 +458,7 @@ type auditRecord struct {
 	Iterations         int     `json:"iterations,omitempty"`
 	CostUSD            float64 `json:"cost_usd,omitempty"`
 	ReservedUSD        float64 `json:"reserved_usd,omitempty"`
+	Detail             string  `json:"detail,omitempty"`
 	ChargedReservation bool    `json:"charged_reservation,omitempty"`
 	HourUSD            float64 `json:"hour_usd,omitempty"`
 	DayUSD             float64 `json:"day_usd,omitempty"`
