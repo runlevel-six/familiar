@@ -48,6 +48,8 @@ type Service struct {
 	Environment func() policy.Environment
 	// ArtifactLimits bound artifact storage; zero means DefaultArtifactLimits.
 	ArtifactLimits controller.ArtifactLimits
+	// HistoryLimits bound history; zero means controller.DefaultHistoryLimits.
+	HistoryLimits controller.HistoryLimits
 
 	// Terminate stops the named workers at once (the provisioner); nil when
 	// no workers run here. Revocation never depends on it: tokens die with
@@ -75,7 +77,13 @@ func fail(w http.ResponseWriter, status int, msg string) {
 
 // decode reads a bounded JSON body with no unknown fields and nothing after it.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	b, err := readBody(w, r)
+	return decodeLimit(w, r, v, maxBody)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	var buf bytes.Buffer
+	_, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, limit))
+	b := buf.Bytes()
 	if err != nil {
 		fail(w, http.StatusRequestEntityTooLarge, "body too large")
 		return false
@@ -196,6 +204,7 @@ func (s *Service) OwnerHandler() http.Handler {
 		}
 	}))
 	s.ownerArtifacts(mux)
+	s.ownerHistory(mux)
 	mux.HandleFunc("GET /api/approvals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.Approvals(r.Context(), r.URL.Query().Get("status"))
 		if err != nil {
@@ -381,6 +390,8 @@ func (s *Service) WorkerHandler() http.Handler {
 			writeJSON(w, 200, map[string]bool{"ok": true})
 		}
 	}))
+	mux.HandleFunc("GET /w/context", s.worker(s.workerContext))
+	mux.HandleFunc("POST /w/history", s.worker(s.workerHistory))
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
