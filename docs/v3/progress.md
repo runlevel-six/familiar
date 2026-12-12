@@ -39,7 +39,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 
 | Milestone | Dependencies | Status | Evidence / next action |
 |---|---|---|---|
-| M0 | None | in-progress | M0.1, M0.2 implemented 2026-12-12; M0.3 planned ([experiments.md](evaluation/experiments.md)); owner decisions open (below) |
+| M0 | None | in-progress | M0.1, M0.2 implemented 2026-12-12; M0.3 in progress (E-02 done, [experiments.md](evaluation/experiments.md)); owner decisions open (below) |
 | M1 | M0 selected foundation | not-started | — |
 | M2 | M1 minimum policy/model/broker foundation | not-started | — |
 | M3 | M1, M2 assignment foundation | not-started | — |
@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | not-started | plan: [evaluation/experiments.md](evaluation/experiments.md) | Start E-02 (policy) in `spikes/e02-policy/` and E-06 (budget reservation) — no cluster, no spend |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 done (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 proposed) | E-06: model-gate spend reservation + per-role concurrency (fixture tests, no spend); then E-05/E-03 laptop prototypes |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -78,7 +78,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | # | Question | Status |
 |---|---|---|
 | OD-1 | What happens to the in-flight v2 work (M6 milestone 3: start-form fix built but not deployed; steps 5–7) now that v3 replaces chosen-per-session phases? | asked 2026-12-12 |
-| OD-2 | Trusted modules have no third-party dependencies (v2 T8). Does v3 keep that rule (it weighs against `cel-go`, a SQLite driver), or relax it per accepted ADR? | to ask with E-02/E-05 evidence |
+| OD-2 | Policy condition backend: A embedded CEL everywhere, B Go predicates (zero deps; recommended), C CEL only in the control plane (ADR-0002). Same question shapes the SQLite-driver choice in E-05 | asked 2026-12-12 |
 | OD-3 | Prometheus keeps less history than design §9.2's 30/90-day windows | to ask at E-07 |
 | OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
@@ -95,4 +95,16 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Decisions: ADR-0001 (record locations, v2 relationship, branch).
 - Blockers / owner decisions: OD-1 asked.
 - Current state: committed on `v3` (not pushed); private record committed in `local/`.
-- Next concrete action: E-02 policy spike in `spikes/e02-policy/` (typed contract, cel-go vs plain Go, deny/missing/approval-digest/defer/version cases) and E-06 reservation design for model-gate; prerequisite: none.
+- Next concrete action (superseded by the E-02 note below).
+
+## Session 2026-12-12 (cont.) / E-02 policy spike
+- Starting revision / branch: `v3` at 9e7704c.
+- Work items and requirements: M0.3 / E-02 (D-11; S-01, S-02, S-05).
+- Changes and paths: `spikes/e02-policy/` (own module, not in go.work), `docs/v3/evaluation/e02-policy.md`, ADR-0002 (proposed).
+- Verification: `cd spikes/e02-policy && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./...` → ok, 64 subtests (22 cases × 2 backends, 20 reload cases) + CEL type/cost tests. Benchmarks and sizes in the results file.
+- Security cases exercised: fixture versions of T-03 (forged/missing facts, evaluator failure closed) and T-12's evaluator half (digest/expiry/revocation/version binding). Replay/consumption unverified (needs the approval store, E-03).
+- Resource measurements: binary size only (CEL 10.3 MB vs 2.7 MB); no cluster measurement.
+- Decisions: ADR-0002 — contract + fail-closed reload accepted by implementer; backend = OD-2 (owner).
+- Blockers / owner decisions: OD-1, OD-2 asked.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-06 — add spend reservation (estimate from max_tokens × output price + input bytes bound) and a per-role concurrency limit to model-gate with a concurrent-overspend test; record in `evaluation/e06-model-gateway.md`. Prerequisite: none (model-gate is dependency-free; no deploy without owner OK).

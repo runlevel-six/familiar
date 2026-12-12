@@ -40,7 +40,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-02 Application policy
 
-- Status: not-started
+- Status: implemented (spike + results 2026-12-12: [e02-policy.md](e02-policy.md), ADR-0002 proposed; backend awaits OD-2)
 - Baseline evidence: no policy engine. Each broker hard-codes its rules in Go tables (e.g. work-repo's
   per-profile path table, repo-read's allowlist, web-read's approval file). Decisions are pure-ish
   and fail closed, but there is no shared typed decision contract, no `require_approval`/`defer`

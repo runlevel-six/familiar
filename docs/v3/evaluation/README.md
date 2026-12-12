@@ -5,3 +5,4 @@ record (`local/docs/v3/`), referenced here by file name only.
 
 - [m0-baseline.md](m0-baseline.md): M0.1 inventory of v2, reuse map, baseline test results (T-01)
 - [experiments.md](experiments.md): E-01 – E-08 status, baseline evidence, order
+- [e02-policy.md](e02-policy.md): E-02 results (policy contract, CEL vs Go predicates)
