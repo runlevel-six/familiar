@@ -157,4 +157,4 @@ CREATE TABLE IF NOT EXISTS verifications(
   verifier TEXT NOT NULL,
   recorded_ns INTEGER NOT NULL,
   PRIMARY KEY(assignment_id, artifact_digest));
-` + ArtifactsSchema
+` + ArtifactsSchema + JournalSchema

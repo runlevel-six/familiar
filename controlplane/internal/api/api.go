@@ -318,6 +318,9 @@ func (s *Service) worker(next func(http.ResponseWriter, *http.Request, workerCtx
 			return
 		}
 		live, err := s.Ctl.Live(r.Context(), c.Fence)
+		if err == nil && !s.currentEpoch(r, c) {
+			err = controller.ErrFenced
+		}
 		if err != nil || live != c.Assignment {
 			// Cancelled, suspended, finished or lease lost: the token is dead.
 			s.refuse(audit.Event{Kind: "worker.refused", Execution: c.Fence, Assignment: c.Assignment, Reason: "execution not live"})
@@ -404,9 +407,13 @@ func (s *Service) StartExecution(ctx context.Context, assignmentID, holder, temp
 	if err != nil {
 		return out, 0, err
 	}
+	epoch, err := s.Ctl.Epoch(ctx)
+	if err != nil {
+		return out, 0, err
+	}
 	for aud, dst := range map[string]*string{identity.AudControl: &out.Worker, identity.AudBroker: &out.Broker} {
 		tok, err := s.Tokens.Sign(identity.Claims{Fence: fence, Assignment: assignmentID, Project: a.Project, Template: template,
-			Audience: aud, Expires: s.now().Add(ttl).Unix()}, s.now())
+			Audience: aud, Expires: s.now().Add(ttl).Unix(), Epoch: epoch}, s.now())
 		if err != nil {
 			return out, 0, err
 		}
@@ -414,4 +421,11 @@ func (s *Service) StartExecution(ctx context.Context, assignmentID, holder, temp
 	}
 	s.Audit.Emit(audit.Event{Kind: "execution.started", Actor: "control-plane", Assignment: assignmentID, Execution: fence, Resource: "template:" + template})
 	return out, fence, nil
+}
+
+// currentEpoch: a token issued before a restore (an older epoch) names a
+// fence number the restored database may reuse; refuse it.
+func (s *Service) currentEpoch(r *http.Request, c identity.Claims) bool {
+	e, err := s.Ctl.Epoch(r.Context())
+	return err == nil && c.Epoch == e
 }
