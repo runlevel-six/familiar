@@ -16,6 +16,17 @@ for m in tools model-gate frontdoor; do
 	step "go: $m"
 	(cd "$m" && go vet ./... && go test -count=1 "${race[@]}" ./...) || fail=1
 done
+step "dependency boundary: credential-holding modules have no third-party modules"
+for m in tools model-gate frontdoor; do
+	n=$(cd "$m" && GOWORK=off go list -m all | wc -l | tr -d ' ')
+	if [ "$n" != "1" ]; then
+		echo "  $m depends on third-party modules:" >&2
+		(cd "$m" && GOWORK=off go list -m all | tail -n +2 | sed 's/^/    /') >&2
+		fail=1
+	else
+		echo "  $m: none"
+	fi
+done
 for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsizing; do
 	step "spike: $s"
 	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1
