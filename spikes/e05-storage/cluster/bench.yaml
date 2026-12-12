@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# E-05 cluster benchmark (OD-7): one restricted pod, no network, no token,
+# scratch volumes only. NODE_NAME and SCRATCH_PATH are filled in at apply
+# time (the applied copy is kept in the private record). Everything here is
+# deleted afterwards: the namespace (Job, pod, PVCs) and the PV, and the
+# scratch directory is removed on the node.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e05-bench
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  namespace: e05-bench
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: e05-bench-nvme
+spec:
+  capacity: {storage: 2Gi}
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-nvme
+  claimRef: {namespace: e05-bench, name: nvme}
+  local: {path: SCRATCH_PATH}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/hostname, operator: In, values: [NODE_NAME]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: nvme, namespace: e05-bench}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-nvme
+  volumeName: e05-bench-nvme
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ceph, namespace: e05-bench}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: bench, namespace: e05-bench}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: familiar-low
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: bench
+          # busybox 1.37.0, linux/amd64 manifest: tar for kubectl cp, sleep.
+          image: docker.io/library/busybox@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4
+          command: ["sleep", "1700"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 96Mi, ephemeral-storage: 64Mi}
+            limits: {cpu: "1", memory: 256Mi, ephemeral-storage: 128Mi}
+          volumeMounts:
+            - {name: work, mountPath: /work}
+            - {name: nvme, mountPath: /nvme}
+            - {name: ceph, mountPath: /ceph}
+      volumes:
+        - name: work
+          emptyDir: {sizeLimit: 64Mi}
+        - name: nvme
+          persistentVolumeClaim: {claimName: nvme}
+        - name: ceph
+          persistentVolumeClaim: {claimName: ceph}
