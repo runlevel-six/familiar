@@ -46,6 +46,8 @@ type Service struct {
 	// Environment reports admission state for decisions (S5); nil means
 	// unknown, under which heavy actions are deferred.
 	Environment func() policy.Environment
+	// ArtifactLimits bound artifact storage; zero means DefaultArtifactLimits.
+	ArtifactLimits controller.ArtifactLimits
 }
 
 const maxBody = 64 << 10
@@ -176,6 +178,7 @@ func (s *Service) OwnerHandler() http.Handler {
 			writeJSON(w, 200, map[string]any{"cancelled": id, "terminate": kill})
 		}
 	}))
+	s.ownerArtifacts(mux)
 	mux.HandleFunc("GET /api/approvals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.Approvals(r.Context(), r.URL.Query().Get("status"))
 		if err != nil {
@@ -351,13 +354,15 @@ func (s *Service) WorkerHandler() http.Handler {
 		}
 		switch err := s.Ctl.Checkpoint(r.Context(), wc.claims.Fence, in.Artifact); {
 		case errors.Is(err, controller.ErrPolicy):
-			fail(w, 400, "checkpoint must be an artifact digest")
+			fail(w, 400, "checkpoint must name a stored artifact of this assignment")
 		case err != nil:
 			fail(w, 409, "execution no longer live")
 		default:
 			writeJSON(w, 200, map[string]bool{"ok": true})
 		}
 	}))
+	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
+	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {
 			Code string `json:"code"`

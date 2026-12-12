@@ -196,6 +196,18 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "internal error")
 		return
 	}
+	if in.ContextClass != "" {
+		// The broker saw data of this class in the context: the assignment's
+		// label rises and stays risen (S-07).
+		before := a.ContextClass
+		if a.ContextClass, err = s.Ctl.RaiseClass(r.Context(), a.ID, in.ContextClass); err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		if a.ContextClass != before {
+			s.Audit.Emit(audit.Event{Kind: "assignment.class_raised", Actor: actor, Assignment: a.ID, Execution: c.Fence, Outcome: before + "->" + a.ContextClass})
+		}
+	}
 	req := &policy.Request{
 		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: a.Project, Authenticated: true},
 		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},

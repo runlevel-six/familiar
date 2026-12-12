@@ -70,6 +70,7 @@ func main() {
 	heavyMiB := flag.Int64("heavy-request-mib", 2048, "memory one heavy execution adds to node requests, incl. pod overhead")
 	admitEvery := flag.Duration("admission-interval", 30*time.Second, "resource facts refresh interval")
 	tickEvery := flag.Duration("tick", 5*time.Second, "scheduler pass interval")
+	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	au := audit.New(os.Stdout)
@@ -141,6 +142,20 @@ func main() {
 		}
 	}()
 	ctl := controller.New(d, controller.Config{})
+	go func() {
+		for {
+			if n, err := ctl.ExpireArtifacts(ctx, time.Now().Add(-*retention)); err != nil && ctx.Err() == nil {
+				log.Error("artifact retention", "err", err)
+			} else if n > 0 {
+				au.Emit(audit.Event{Kind: "artifact.expired", Actor: "control-plane", Outcome: fmt.Sprintf("%d artifacts", n)})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Hour):
+			}
+		}
+	}()
 	go func() {
 		for {
 			rep, err := ctl.Tick(ctx, adm.Admit)

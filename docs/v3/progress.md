@@ -74,7 +74,7 @@ in `scripts/v3-check.sh` + ledger + reviewed push. No cluster changes without th
 | M1.1-S4 Model gateway | destination/class enforcement from control-plane-signed execution claims; partial charging of client-cancelled streams (E-01 finding) | S-16, S-11; T-05, T-06, T-10 | implemented |
 | M1.1-S5 Resource admission minimum | read-only node/pod facts + thresholds from policy data; admit/defer/heavy-slot accounting for the controller; envelope measurement | R-13, S-11; T-17, T-18 | implemented |
 
-| M1.1-S6 Scoped artifact storage | content-addressed artifacts with labels (class, provenance) in the control plane database; workers put/get only their own assignment's; labels only rise (S-07); checkpoints must name a stored artifact; quotas and retention | S-07, S-19, R-08; T-05 (artifact path), T-36 | not-started |
+| M1.1-S6 Scoped artifact storage | content-addressed artifacts with labels (class, provenance) in the control plane database; workers put/get only their own assignment's; labels only rise (S-07); checkpoints must name a stored artifact; quotas and retention | S-07, S-19, R-08; T-05 (artifact path), T-36 | implemented |
 
 M1.2–M1.5 as in design §13; detailed when M1.1 closes.
 
@@ -273,3 +273,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Deployment needs (owner approval, not done): service account with `get nodes` + `list pods` (read-only ClusterRole), network policy to Prometheus, the local-NVMe PV and SQLITE_DBS entry already listed as M1 prerequisites.
 - Scope check against design §13 M1.1: "scoped context/artifact storage" was not in S1–S5; added as S6. 
 - Next concrete action: M1.1-S6.
+
+## Session 2026-12-12 (cont.) / M1.1-S6
+- Changes: `controlplane/internal/controller/artifacts.go` (artifacts table in the controller schema: per-assignment, content-addressed, labelled with class + producer + media type; `PutArtifact` (class = max(assignment, requested), higher raises the assignment; re-store keeps the higher label; size/byte/count quotas), `GetArtifact`, `ListArtifacts`, `RaiseClass`, `ExpireArtifacts` (finished assignments only, then incremental vacuum)); `Checkpoint` requires a stored artifact of the same assignment; API: worker `POST /w/artifacts`, `GET /w/artifacts/{digest}`, owner list + download (octet-stream attachment, nosniff, sandbox CSP); broker-reported class persists on the assignment; binary: hourly retention (`-artifact-retention`, 30 d).
+- Verification: `go test -race ./...` pass. New: store/read with label and media type, cross-assignment read = 404 like missing, lower requested class ignored, higher raises artifact + assignment, re-store keeps the higher label, invented class/bad media type/oversize/count quota/byte quota/no token/forged token refused, checkpoint of another assignment's artifact refused, owner download headers, non-owner refused, list, audit of store/read, cancelled execution can't store, retention deletes only finished assignments' artifacts; broker class raise persists across decisions. Found and fixed by the suite: an absent class header labelled artifacts `restricted` (now: no change).
+- Schema note: migration 2 (controller schema) has grown across S2–S6; nothing is deployed, so it is amended in place. It freezes at the first deployment; later changes are new migrations.
+- M1.1 slices S1–S6 implemented. Next concrete action: M1.1 exit review (`docs/v3/m1.1-exit.md`), then plan M1.2.

@@ -25,6 +25,7 @@ describes what exists.
 | `-heavy-request-mib` | 2048 | Memory one heavy execution adds to node requests, incl. pod overhead |
 | `-admission-interval` | 30s | Resource facts refresh |
 | `-tick` | 5s | Scheduler pass interval |
+| `-artifact-retention` | 720h | Artifacts of completed, failed or cancelled assignments are deleted this long after they finished (checked hourly, audited `artifact.expired`) |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
 
 The process sets umask 077: the database, its WAL and SHM files and backups are owner-only.
@@ -70,6 +71,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
 | `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
+| `GET /api/assignments/{id}/artifacts` | The assignment's artifacts: digest, class, producer, media type, size, time |
+| `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
 ## Worker API (`-worker-listen`)
@@ -82,7 +85,9 @@ assignment comes from the token; request bodies can't name one.
 | Endpoint | |
 |---|---|
 | `POST /w/heartbeat` | `{}`; renews the lease |
-| `POST /w/checkpoint` | `{artifact}`: a `sha256:` digest only |
+| `POST /w/artifacts` | Raw body (≤ 8 MiB; ≤ 64 MiB and 1000 artifacts per assignment, else 413/507), `Content-Type` = media type, optional `X-Artifact-Class`. Returns `{digest, class, size}`. The class is the higher of the assignment's and the requested one; a higher one raises the assignment's class too. Labels never go down |
+| `GET /w/artifacts/{digest}` | Only the worker's own assignment's artifacts (another assignment's is a 404, like a missing one) |
+| `POST /w/checkpoint` | `{artifact}`: the digest of a stored artifact of this assignment |
 | `POST /w/finish` | `{code}`: `done` (→ verifying), `needs_owner` (→ blocked) or `cannot_complete` (→ failed); no free text |
 
 ## Broker decision API (`-broker-listen`)
@@ -101,7 +106,9 @@ assignment comes from the token; request bodies can't name one.
   `allow`; the same operation retried is allowed again, any other operation needs a new approval. Otherwise
   the execution is parked (its token dies), a pending approval is created (expires after 72 h) and its id
   returned. A policy change invalidates every approval given under the old version.
-- Heavy actions are deferred while admission is unknown (until S5 supplies it).
+- A `context_class` from the broker raises the assignment's class for good (audited `assignment.class_raised`);
+  decisions use the assignment's class, so a lower reported class changes nothing.
+- Heavy actions need admission state `normal` (see [Resource admission](#resource-admission)).
 - A decision authorizes nothing by itself: the broker still enforces its own credential's scope. Every
   decision is audited (`policy.decision`, with the operation id as correlation).
 

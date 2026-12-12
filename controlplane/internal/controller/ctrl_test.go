@@ -202,6 +202,18 @@ func (b *fakeBroker) Inspect(_ context.Context, op Op) (Verdict, error) {
 
 func digest(n int) string { return fmt.Sprintf("sha256:%064x", n) }
 
+var testLimits = ArtifactLimits{MaxBytes: 1 << 20, QuotaBytes: 4 << 20, MaxCount: 100}
+
+// stored puts an artifact for the execution and returns its digest.
+func stored(t *testing.T, c *Controller, fence int64, content string) string {
+	t.Helper()
+	a, err := c.PutArtifact(bg, fence, []byte(content), "text/plain", "", testLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Digest
+}
+
 func startOne(t *testing.T, c *Controller, id, holder string) int64 {
 	t.Helper()
 	if _, err := c.Tick(bg, admitAll); err != nil {
@@ -223,7 +235,7 @@ func TestHappyPathWithIndependentVerification(t *testing.T) {
 	b := newBroker(filepath.Join(t.TempDir(), "ext"))
 	_ = c.Submit(bg, spec("a1"))
 	f := startOne(t, c, "a1", "sandbox-1")
-	if err := c.Checkpoint(bg, f, digest(1)); err != nil {
+	if err := c.Checkpoint(bg, f, stored(t, c, f, "notes 1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.RecordEffect(bg, f, eff("op-pr", "forge.pull_request.create")); err != nil {
@@ -832,7 +844,13 @@ func TestApprovalWaitHoldsNoWorker(t *testing.T) {
 	b := newBroker(filepath.Join(t.TempDir(), "ext"))
 	_ = c.Submit(bg, spec("a1"))
 	f1 := startOne(t, c, "a1", "sandbox-1")
-	_ = c.Checkpoint(bg, f1, digest(7))
+	cp := stored(t, c, f1, "notes 7")
+	if err := c.Checkpoint(bg, f1, cp); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Checkpoint(bg, f1, digest(8)); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("checkpoint of an artifact never stored: %v", err)
+	}
 	if err := c.RequestApproval(bg, f1, "apr-1", "fp-merge-abc", time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -849,7 +867,7 @@ func TestApprovalWaitHoldsNoWorker(t *testing.T) {
 	_ = c.Decide(bg, "apr-1", true, "owner")
 	f2 := startOne(t, c, "a1", "sandbox-3")
 	a, _ := c.Get(bg, "a1")
-	if f2 <= f1 || a.Attempt != 2 || a.Checkpoint != digest(7) {
+	if f2 <= f1 || a.Attempt != 2 || a.Checkpoint != cp {
 		t.Fatalf("resume: %d %d %+v", f2, f1, a)
 	}
 	if err := c.RecordEffect(bg, f2, Effect{OpID: "op-merge", Kind: "forge.pull_request.merge", Target: "repo:app-a", ApprovalID: "apr-1", Fingerprint: "fp-other"}); !errors.Is(err, ErrConflict) {

@@ -562,6 +562,13 @@ func (c *Controller) Checkpoint(ctx context.Context, fence int64, artifact strin
 		if err != nil {
 			return err
 		}
+		var one int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM artifacts WHERE assignment_id=? AND digest=?`, id, artifact).Scan(&one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: checkpoint must name a stored artifact of this assignment", ErrPolicy)
+			}
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE assignments SET checkpoint=? WHERE id=?`, artifact, id)
 		return err
 	})
