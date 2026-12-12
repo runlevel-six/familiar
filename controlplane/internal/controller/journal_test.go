@@ -14,7 +14,7 @@ import (
 
 func openWith(t *testing.T, path string, w Witness) *Controller {
 	t.Helper()
-	d, err := db.Open(path, db.Options{Migrations: []string{Schema}})
+	d, err := db.Open(path, db.Options{Migrations: Migrations})
 	if err != nil {
 		t.Fatal(err)
 	}

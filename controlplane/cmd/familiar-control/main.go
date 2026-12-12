@@ -33,13 +33,11 @@ import (
 )
 
 // Migrations of the control plane database; the list only ever grows. (The
-// fencing epoch lives in the controller's journal_state.) Nothing is
-// deployed yet, so migration 2 still changes in place; it freezes at the
-// first deployment.
-var migrations = []string{
+// fencing epoch lives in the controller's journal_state.) Migration 2 is
+// frozen since the first deployment (controller.Migrations).
+var migrations = append([]string{
 	`CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);`,
-	controller.Schema,
-}
+}, controller.Migrations...)
 
 func readKey(path string) []byte {
 	b, err := os.ReadFile(path)
@@ -81,7 +79,9 @@ func main() {
 	workerPriority := flag.String("worker-priority-class", "familiar-low", "worker PriorityClass")
 	workerMemory := flag.String("worker-memory", "512Mi", "worker memory request and limit (OD-10)")
 	workerCPU := flag.String("worker-cpu", "100m", "worker CPU request")
-	workerControlURL := flag.String("worker-control-url", "http://familiar-control-worker.familiar-v3.svc:8082", "the worker API as workers reach it")
+	// Fully qualified: with ndots:1 a shorter name is tried with search
+	// suffixes first, which the workers' DNS policy refuses.
+	workerControlURL := flag.String("worker-control-url", "http://familiar-control-worker.familiar-v3.svc.cluster.local:8082", "the worker API as workers reach it (fully qualified name)")
 	modelGateURL := flag.String("model-gate-url", "", "the v3 model gateway as workers reach it")
 	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
