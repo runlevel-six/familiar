@@ -107,9 +107,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 | OD-12 | M0 exit / M1.1 start | **decided 2026-12-12 (owner): M0 accepted, M1.1 started** with 12 points of guidance (session note "OD-11, M0 accepted") |
 | OD-13 | ADR-0004 amendment P1: artifacts as database rows, not files | **decided 2026-12-12 (owner): approved**; owner also asked for the deployment manifests to be prepared (not applied) |
-| OD-14 | Release from private to public context (research briefs) | **open** — proposal in m1.2-plan.md |
-| OD-15 | v3 model gateway: separate instance vs shared redeploy; frontier data ceiling; prompt caching | **open** — m1.2-plan.md (recommend separate instance) |
-| OD-16 | Node capacity for v3 workers (requests above the 92% admission threshold) | **open** — m1.2-plan.md (recommend Ceph right-sizing, v2 scale-down as stopgap) |
+| OD-14 | Release from private to public context (research briefs) | **decided 2026-12-12 (owner): approved with R1–R7** — ADR-0010 |
+| OD-15 | v3 model gateway: separate instance vs shared redeploy; frontier data ceiling; prompt caching | **decided 2026-12-12 (owner): separate v3 instance, own credential/workspace; Anthropic ≤ internal-private; restricted never to any model; caching on; internal budgets mandatory; architecture only, no spend limit or deployment** — ADR-0003 amendment |
+| OD-16 | Node capacity for v3 workers (requests above the 92% admission threshold) | **decided 2026-12-12 (owner): investigate and prepare a separate owner-reviewed right-sizing plan; no Ceph change, v2 scale-down or threshold raise yet** — m1.2-plan.md |
 
 ## Session notes
 
@@ -331,3 +331,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Owner merged deploy repo PR #1 (main matches the cluster) and tested the owner URL with two accounts: correct (owner served, the other refused).
 - M1.2 planned: `docs/v3/m1.2-plan.md` (S1 provisioner + worker namespace, S2 worker protocol + context, S3 reasoning worker, S4 v3 model gateway + assignment spend, S5 research + release, S6 owner path + site policy, S7 verification). Capacity measured (site figures in private records): node requests above the ceiling, mostly the storage system; kube-state-metrics has `kube_pod_container_resource_requests` and `kube_pod_overhead_memory_bytes` (admission can drop the cluster-wide pod list).
 - Next concrete action: owner decisions OD-14/15/16; S1 and S2 code can start meanwhile (local, no cluster change).
+
+## Session 2026-12-12 (cont.) / M1.2 approved; decisions recorded
+- Owner approved the M1.2 plan, OD-14 (ADR-0010, R1–R7), OD-15 (ADR-0003 amendment), OD-16 (capacity investigation only) and requirements A1–A8 (m1.2-plan.md). S1/S2 local work proceeds; cluster changes need approval.
+- Figure correction: the plan mixed MiB and GiB in one capacity figure; corrected (site figures in private records).
+- A1 groundwork: kube-scheduler's `kube_pod_resource_request` is not scraped. The scheduler-rule computation from the API (native sidecars added, regular init max, overhead) matched the scheduler exactly; the plain max-of-init formula (used by M1.1's API reader) under-counted one native sidecar (fix in S1). kube-state-metrics has `restart_policy` on init containers but no init order, so the metrics computation will be an upper bound (containers + all sidecars vs largest regular init + all sidecars). No pods use pod-level resources today.

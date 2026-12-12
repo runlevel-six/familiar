@@ -40,3 +40,19 @@ Two disk writes per request (reserve, settle) on the state file. Default concurr
 Reverting the commit restores check-then-add. The state file gains an optional `pending` map, which the
 old binary ignores on read (it does not reject unknown fields in the state file) and drops on its next
 write, so a downgrade loses only in-flight reservations.
+
+## Amendment (owner, 2026-12-12, OD-15): a separate v3 instance
+
+- v3 gets its **own model-gate instance** (same codebase), its own Anthropic API credential, preferably a
+  dedicated provider workspace and spend limit. v2's gateway, its roles and billing behaviour stay unchanged
+  through the migration; redundant instances retire with v2.
+- Anthropic API processing approved up to `internal-private`. `confidential` needs a separately authorized
+  provider/category or a future local model. `restricted` material (credentials) is never supplied to any
+  general-purpose model, local ones included.
+- Prompt caching approved, initially standard retention where practical, within the provider's approved data
+  handling.
+- Internal assignment budgets, pre-request reservations, concurrency accounting, cancellation and conservative
+  reconciliation of incomplete usage stay mandatory; provider-side spend limits are a backstop only.
+- Provider-hosted tools, alternate endpoints and unauthorized fallback stay denied.
+- The instance's footprint counts in resource admission like any other allocation.
+- This approves the architecture, not a spending limit or a deployment (both come back to the owner).
