@@ -17,6 +17,8 @@ describes what exists.
 | `-owner` | (required) | The owner identity the ingress asserts in `Remote-User` |
 | `-origin` | (required) | The owner UI's origin; state-changing owner requests must carry it |
 | `-exec-key-file` | `/etc/familiar/keys/execution` | Execution token key, ≥ 32 bytes |
+| `-broker-listen` | `:8083` | Broker decision API; reached only by brokers |
+| `-brokers-file` | `/etc/familiar/brokers.json` | `{"brokers":[{name, token_sha256, actions}]}`: hashed keys only, each broker limited to a bounded action list |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
 
 The process sets umask 077: the database, its WAL and SHM files and backups are owner-only.
@@ -36,10 +38,10 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | Endpoint | |
 |---|---|
 | `GET /api/csrf` | The owner's CSRF token |
-| `POST /api/assignments` | `{id, project, objective, deadline_hours, budget_usd, max_attempts?, light?}`; the project must hold a grant in the active policy; 201, 409 if the id exists |
+| `POST /api/assignments` | `{id, project, responsibility?, objective, deadline_hours, budget_usd, max_attempts?, light?, scope: {actions, resources, namespaces}}`; the project must hold a grant in the active policy; the scope can only narrow what grants allow (empty scope: every action denied); 201, 409 if the id exists |
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
-| `GET /api/approvals[?status=]` | Approval records |
+| `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
 ## Worker API (`-worker-listen`)
@@ -55,6 +57,26 @@ assignment comes from the token; request bodies can't name one.
 | `POST /w/checkpoint` | `{artifact}`: a `sha256:` digest only |
 | `POST /w/finish` | `{code}`: `done` (→ verifying), `needs_owner` (→ blocked) or `cannot_complete` (→ failed); no free text |
 
+## Broker decision API (`-broker-listen`)
+
+`POST /b/decide` with `Authorization: Bearer <broker key>` and
+`{execution_token, operation_id, action, resource: {id, ...declared attributes}, artifact_digest?, destination_id?, context_class?, skill?: {id, digest}}`.
+
+- The broker must be listed and the action inside its domain (else 401/403, audited `broker.refused`).
+- The principal (execution, assignment, project, responsibility, scope, template) comes from the verified
+  execution token and the control plane's records; a body naming a principal, approval or verification is
+  refused. Verification facts come only from the trusted verifier's records.
+- 200 with `{outcome, reason, rule, grant, policy_version, fingerprint, approval, assignment, project, execution}`;
+  `outcome` is `allow`, `require_approval`, `deny` or `defer`. A dead or invalid token is `deny`.
+- `require_approval`: if the owner approved this exact effect (fingerprint over action, resource, artifact,
+  destination, project and policy version) the approval is consumed by `operation_id` and the outcome is
+  `allow`; the same operation retried is allowed again, any other operation needs a new approval. Otherwise
+  the execution is parked (its token dies), a pending approval is created (expires after 72 h) and its id
+  returned. A policy change invalidates every approval given under the old version.
+- Heavy actions are deferred while admission is unknown (until S5 supplies it).
+- A decision authorizes nothing by itself: the broker still enforces its own credential's scope. Every
+  decision is audited (`policy.decision`, with the operation id as correlation).
+
 ## Policy activation
 
 The document is validated before activation; an invalid, missing or unreadable document leaves **no**
@@ -67,7 +89,8 @@ version.
 One JSON line per event on stdout (`"audit": true`, `seq`, `time`, `kind`, typed fields), for log-keeper.
 Values from outside trusted code are reduced to printable text without control or bidi characters and
 bounded in length, so they cannot forge lines. Current kinds: `policy.activated`, `policy.rejected`, `assignment.created`, `assignment.cancelled`,
-`approval.decided`, `execution.started`, `worker.finished`, `worker.refused`.
+`approval.decided`, `execution.started`, `worker.finished`, `worker.refused`, `broker.refused`,
+`policy.decision`, `approval.requested`, `approval.consumed`.
 
 ## Database
 

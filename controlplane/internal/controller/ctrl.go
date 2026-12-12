@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/runlevel-six/familiar/controlplane/internal/db"
@@ -174,17 +175,19 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 // --- submission, triggers, budgets ---
 
 type Spec struct {
-	ID          string
-	ParentID    string
-	Origin      string
-	DedupeKey   string
-	Priority    int
-	Light       bool   // no sandbox: not limited by MaxHeavyRunning
-	Objective   string // owner-written text (bounded); workers never set it
-	Project     string // policy project (grants are resolved for it)
-	MaxAttempts int
-	Deadline    time.Duration
-	BudgetUSD   float64
+	ID             string
+	ParentID       string
+	Origin         string
+	DedupeKey      string
+	Priority       int
+	Light          bool   // no sandbox: not limited by MaxHeavyRunning
+	Objective      string // owner-written text (bounded); workers never set it
+	Project        string // policy project (grants are resolved for it)
+	Responsibility string
+	Scope          Scope // owner-set task scope (ADR-0002 assignment layer)
+	MaxAttempts    int
+	Deadline       time.Duration
+	BudgetUSD      float64
 }
 
 func (c *Controller) Submit(ctx context.Context, s Spec) error {
@@ -225,8 +228,8 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 	if len(s.Objective) > 8000 {
 		return fmt.Errorf("%w: objective over 8000 bytes", ErrPolicy)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
+	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
 		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano())
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
@@ -607,6 +610,10 @@ func (c *Controller) Verified(ctx context.Context, id string, passed bool, detai
 // RequestApproval parks the assignment: the execution ends (the sandbox can
 // go), the approval waits durably, and a new attempt resumes after a decision.
 func (c *Controller) RequestApproval(ctx context.Context, fence int64, approvalID, fingerprint string, ttl time.Duration) error {
+	return c.requestApproval(ctx, fence, approvalID, fingerprint, "", "", ttl)
+}
+
+func (c *Controller) requestApproval(ctx context.Context, fence int64, approvalID, fingerprint, policyVersion, summary string, ttl time.Duration) error {
 	return c.tx(ctx, func(tx *sql.Tx) error {
 		id, err := c.liveFence(ctx, tx, fence)
 		if err != nil {
@@ -615,8 +622,8 @@ func (c *Controller) RequestApproval(ctx context.Context, fence int64, approvalI
 		if err := c.endExecution(ctx, tx, fence, "parked_for_approval"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(id,assignment_id,fingerprint,status,expires_ns) VALUES(?,?,?,'pending',?)`,
-			approvalID, id, fingerprint, c.Now().Add(ttl).UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals(id,assignment_id,fingerprint,status,expires_ns,policy_version,summary) VALUES(?,?,?,'pending',?,?,?)`,
+			approvalID, id, fingerprint, c.Now().Add(ttl).UnixNano(), policyVersion, summary); err != nil {
 			return err
 		}
 		return c.move(ctx, tx, id, AwaitingApproval, "approval "+approvalID, "")
@@ -768,21 +775,24 @@ func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) 
 // --- reads ---
 
 type Assignment struct {
-	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project string
-	Attempt, MaxAttempts, Corrections                                 int
-	BudgetUSD, SpentUSD, ChildrenUSD                                  float64
+	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project, Responsibility string
+	Scope                                                                             Scope
+	Attempt, MaxAttempts, Corrections                                                 int
+	BudgetUSD, SpentUSD, ChildrenUSD                                                  float64
 }
 
 func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
-		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Attempt, &a.MaxAttempts, &a.Corrections,
+	var scope string
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,scope,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
+		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &scope, &a.Attempt, &a.MaxAttempts, &a.Corrections,
 		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
 	a.Parent = p.String
+	_ = json.Unmarshal([]byte(scope), &a.Scope)
 	return a, err
 }
 
@@ -854,13 +864,13 @@ func (c *Controller) List(ctx context.Context, state string, limit int) ([]Assig
 }
 
 type ApprovalRecord struct {
-	ID, Assignment, Fingerprint, Status, DecidedBy string
-	Expires                                        time.Time
+	ID, Assignment, Fingerprint, Status, DecidedBy, PolicyVersion, Summary string
+	Expires                                                                time.Time
 }
 
 // Approvals lists approval records, optionally by status.
 func (c *Controller) Approvals(ctx context.Context, status string) ([]ApprovalRecord, error) {
-	q := `SELECT id, assignment_id, fingerprint, status, decided_by, expires_ns FROM approvals`
+	q := `SELECT id, assignment_id, fingerprint, status, decided_by, policy_version, summary, expires_ns FROM approvals`
 	args := []any{}
 	if status != "" {
 		q += ` WHERE status=?`
@@ -875,7 +885,7 @@ func (c *Controller) Approvals(ctx context.Context, status string) ([]ApprovalRe
 	for rows.Next() {
 		var a ApprovalRecord
 		var ns int64
-		if err := rows.Scan(&a.ID, &a.Assignment, &a.Fingerprint, &a.Status, &a.DecidedBy, &ns); err != nil {
+		if err := rows.Scan(&a.ID, &a.Assignment, &a.Fingerprint, &a.Status, &a.DecidedBy, &a.PolicyVersion, &a.Summary, &ns); err != nil {
 			return nil, err
 		}
 		a.Expires = time.Unix(0, ns).UTC()
@@ -900,4 +910,76 @@ func (c *Controller) DecideExact(ctx context.Context, approvalID, fingerprint st
 		return fmt.Errorf("%w: approval is for a different effect", ErrConflict)
 	}
 	return c.Decide(ctx, approvalID, approve, approver)
+}
+
+// Scope is the owner-set scope of one assignment: action and resource
+// patterns and namespaces. It can only narrow what grants allow.
+type Scope struct {
+	Actions    []string `json:"actions"`
+	Resources  []string `json:"resources"`
+	Namespaces []string `json:"namespaces"`
+}
+
+func (s Scope) json() string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// ApprovalFor finds an approval for an assignment's exact effect that is
+// approved, or consumed by this very operation (an idempotent retry), and
+// unexpired. ok=false when none.
+func (c *Controller) ApprovalFor(ctx context.Context, assignment, fingerprint, opID string) (rec ApprovalRecord, ok bool, err error) {
+	var ns int64
+	err = c.db.QueryRowContext(ctx, `SELECT id, assignment_id, fingerprint, status, decided_by, expires_ns, policy_version FROM approvals
+		WHERE assignment_id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=?))
+		ORDER BY expires_ns DESC LIMIT 1`, assignment, fingerprint, c.Now().UnixNano(), opID).
+		Scan(&rec.ID, &rec.Assignment, &rec.Fingerprint, &rec.Status, &rec.DecidedBy, &ns, &rec.PolicyVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return rec, false, nil
+	}
+	rec.Expires = time.Unix(0, ns).UTC()
+	return rec, err == nil, err
+}
+
+// ConsumeApproval marks an approval consumed by an operation, atomically;
+// repeating it for the same operation is a no-op, for another one a conflict.
+func (c *Controller) ConsumeApproval(ctx context.Context, approvalID, fingerprint, opID string) error {
+	res, err := c.db.ExecContext(ctx, `UPDATE approvals SET status='consumed', consumed_by=?
+		WHERE id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=?))`,
+		opID, approvalID, fingerprint, c.Now().UnixNano(), opID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// ParkForApproval ends the live execution and creates a pending approval
+// for the exact effect (ADR-0005: the wait holds no worker), recording the
+// policy version the fingerprint was computed under.
+// summary is the exact effect as the owner will see it (S-05).
+func (c *Controller) ParkForApproval(ctx context.Context, fence int64, approvalID, fingerprint, policyVersion, summary string, ttl time.Duration) error {
+	return c.requestApproval(ctx, fence, approvalID, fingerprint, policyVersion, summary, ttl)
+}
+
+// RecordVerification stores the trusted verifier's result for an artifact
+// of an assignment; a later result for the same artifact replaces it.
+func (c *Controller) RecordVerification(ctx context.Context, assignment, digest, status, verifier string) error {
+	_, err := c.db.ExecContext(ctx, `INSERT INTO verifications(assignment_id,artifact_digest,status,verifier,recorded_ns) VALUES(?,?,?,?,?)
+		ON CONFLICT(assignment_id,artifact_digest) DO UPDATE SET status=excluded.status, verifier=excluded.verifier, recorded_ns=excluded.recorded_ns`,
+		assignment, digest, status, verifier, c.Now().UnixNano())
+	return err
+}
+
+// VerificationOf returns the recorded status of an assignment's artifact
+// ("" when none).
+func (c *Controller) VerificationOf(ctx context.Context, assignment, digest string) (string, error) {
+	var st string
+	err := c.db.QueryRowContext(ctx, `SELECT status FROM verifications WHERE assignment_id=? AND artifact_digest=?`, assignment, digest).Scan(&st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return st, err
 }

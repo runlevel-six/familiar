@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/identity"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
+)
+
+const forgeKey = "forge-broker-key-0123456789abcdef"
+const modelKey = "model-broker-key-0123456789abcdef"
+
+func hashKey(k string) string { s := sha256.Sum256([]byte(k)); return hex.EncodeToString(s[:]) }
+
+func brokerEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	bs, err := NewBrokerSet([]Broker{
+		{Name: "forge", TokenSHA256: hashKey(forgeKey), Actions: []string{"forge.*", "sandbox.start"}},
+		{Name: "model", TokenSHA256: hashKey(modelKey), Actions: []string{"model.invoke"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Brokers = bs
+	return e
+}
+
+const depsAssignment = `{"id":"deps-1","project":"app-a","responsibility":"dependency-maintenance","objective":"bump deps",
+ "deadline_hours":24,"budget_usd":2,"scope":{"actions":["forge.*","sandbox.start"],"resources":["repo:app-a","sandbox:*"]}}`
+
+func (e *env) startTemplate(t *testing.T, id, template string) string {
+	t.Helper()
+	if _, err := e.svc.Ctl.Tick(context.Background(), func(string, bool) (bool, time.Duration, string) { return true, 0, "" }); err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := e.svc.StartExecution(context.Background(), id, "sandbox-1", template, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func (e *env) decide(t *testing.T, key string, body map[string]any) (int, decideResp) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	code, m := e.do(e.svc.BrokerHandler(), req{"POST", "/b/decide", string(b), map[string]string{"Authorization": "Bearer " + key}})
+	var d decideResp
+	raw, _ := json.Marshal(m)
+	_ = json.Unmarshal(raw, &d)
+	return code, d
+}
+
+var (
+	artifact = "sha256:" + strings.Repeat("ab", 32)
+	repoRes  = map[string]any{"id": "repo:app-a", "kind": "repository", "criticality": "high", "changed_paths": []string{"main.go"}}
+)
+
+func call(tok, op, action string, res map[string]any, extra ...any) map[string]any {
+	m := map[string]any{"execution_token": tok, "operation_id": op, "action": action, "resource": res}
+	for i := 0; i+1 < len(extra); i += 2 {
+		m[extra[i].(string)] = extra[i+1]
+	}
+	return m
+}
+
+func TestBrokerDecisions(t *testing.T) {
+	e := brokerEnv(t)
+	ctx := context.Background()
+	if code, b := e.do(e.owner, req{"POST", "/api/assignments", depsAssignment, e.ownerHdr()}); code != 201 {
+		t.Fatalf("%d %v", code, b)
+	}
+	if code, b := e.do(e.owner, req{"POST", "/api/assignments", strings.Replace(strings.Replace(depsAssignment, "deps-1", "other-1", 1), `"project":"app-a"`, `"project":"site"`, 1), e.ownerHdr()}); code != 201 {
+		t.Fatalf("%d %v", code, b)
+	}
+	tok := e.startTemplate(t, "deps-1", "tmpl-builder")
+	mismatch, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "other-1", Project: "site", Template: "tmpl-builder", Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
+	gateTok, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "deps-1", Project: "app-a", Template: "tmpl-builder", Audience: identity.AudModelGate, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
+
+	type want struct {
+		code    int
+		outcome policy.Outcome
+		reason  string
+	}
+	cases := []struct {
+		name string
+		key  string
+		body map[string]any
+		want want
+	}{
+		{"no broker key", "", call(tok, "op-1", "forge.pull_request.create", repoRes), want{401, "", ""}},
+		{"worker token as broker key", tok, call(tok, "op-1", "forge.pull_request.create", repoRes), want{401, "", ""}},
+		{"model broker asks about forge", modelKey, call(tok, "op-1", "forge.pull_request.create", repoRes), want{403, "", ""}},
+		{"principal in body", forgeKey, call(tok, "op-1", "forge.pull_request.create", repoRes, "principal", map[string]any{"project_id": "site"}), want{400, "", ""}},
+		{"verification claimed in body", forgeKey, call(tok, "op-1", "forge.pull_request.merge", repoRes, "verification", map[string]any{"status": "passed"}), want{400, "", ""}},
+		{"no operation id", forgeKey, call(tok, "", "forge.pull_request.create", repoRes), want{400, "", ""}},
+		{"malformed action", forgeKey, call(tok, "op-1", "forge.*", repoRes), want{400, "", ""}},
+		{"malformed digest", forgeKey, call(tok, "op-1", "forge.pull_request.merge", repoRes, "artifact_digest", "abc"), want{400, "", ""}},
+		{"forged execution token", forgeKey, call(tok[:len(tok)-3]+"AAA", "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "invalid execution token"}},
+		{"gateway token", forgeKey, call(gateTok, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "invalid execution token"}},
+		{"token naming another assignment", forgeKey, call(mismatch, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "execution not live"}},
+		{"undeclared resource attribute", forgeKey, call(tok, "op-1", "forge.pull_request.create", map[string]any{"id": "repo:app-a", "owner_approved": true}), want{200, policy.Deny, "invalid resource"}},
+		{"outside assignment scope", forgeKey, call(tok, "op-1", "forge.pull_request.create", map[string]any{"id": "repo:app-b"}), want{200, policy.Deny, "outside assignment scope"}},
+		{"create allowed", forgeKey, call(tok, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Allow, "allowed by rule"}},
+		{"heavy action with admission unknown", forgeKey, call(tok, "op-2", "sandbox.start", map[string]any{"id": "sandbox:x"}), want{200, policy.Defer, "admission"}},
+		{"merge without verification", forgeKey, call(tok, "op-3", "forge.pull_request.merge", repoRes, "artifact_digest", artifact), want{200, policy.Deny, "denied by rule"}},
+	}
+	for _, c := range cases {
+		code, d := e.decide(t, c.key, c.body)
+		if code != c.want.code || d.Outcome != c.want.outcome || !strings.Contains(d.Reason, c.want.reason) {
+			t.Errorf("%s: %d %+v, want %+v", c.name, code, d, c.want)
+		}
+	}
+
+	// The trusted verifier records a pass; the merge now needs the owner.
+	if err := e.svc.Ctl.RecordVerification(ctx, "deps-1", artifact, "passed", "verifier"); err != nil {
+		t.Fatal(err)
+	}
+	merge := call(tok, "merge-1", "forge.pull_request.merge", repoRes, "artifact_digest", artifact)
+	_, d := e.decide(t, forgeKey, merge)
+	if d.Outcome != policy.RequireApproval || d.Approval == "" || d.Fingerprint == "" {
+		t.Fatalf("merge: %+v", d)
+	}
+	apr := d.Approval
+	// Parked: the execution's token is dead for brokers and for the worker API.
+	if _, d := e.decide(t, forgeKey, call(tok, "op-9", "forge.pull_request.create", repoRes)); d.Outcome != policy.Deny || d.Reason != "execution not live" {
+		t.Fatalf("parked execution still decides: %+v", d)
+	}
+	code, body := e.do(e.owner, req{"GET", "/api/approvals?status=pending", "", map[string]string{"Remote-User": "owner1"}})
+	list, _ := body["approvals"].([]any)
+	if code != 200 || len(list) != 1 || !strings.Contains(list[0].(map[string]any)["Summary"].(string), `"action":"forge.pull_request.merge"`) {
+		t.Fatalf("owner can't see the exact effect: %d %v", code, body)
+	}
+	if code, _ := e.do(e.owner, req{"POST", "/api/approvals/" + apr + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()}); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+
+	// A new attempt (new token) performs the approved operation.
+	tok2 := e.startTemplate(t, "deps-1", "tmpl-builder")
+	merge["execution_token"] = tok2
+	if _, d := e.decide(t, forgeKey, merge); d.Outcome != policy.Allow || d.Approval != apr {
+		t.Fatalf("approved merge: %+v", d)
+	}
+	// The same logical operation retried (e.g. after an uncertain outcome): still allowed.
+	if _, d := e.decide(t, forgeKey, merge); d.Outcome != policy.Allow {
+		t.Fatalf("retry of the same operation: %+v", d)
+	}
+	// The old (parked) execution's token can't use the approval.
+	merge["execution_token"] = tok
+	if _, d := e.decide(t, forgeKey, merge); d.Outcome != policy.Deny {
+		t.Fatalf("old token used the approval: %+v", d)
+	}
+	// A different operation with the same effect needs a new approval.
+	merge["execution_token"], merge["operation_id"] = tok2, "merge-2"
+	if _, d := e.decide(t, forgeKey, merge); d.Outcome != policy.RequireApproval || d.Approval == apr {
+		t.Fatalf("approval reused by another operation: %+v", d)
+	}
+	if !strings.Contains(e.auditW.String(), `"kind":"approval.consumed"`) || !strings.Contains(e.auditW.String(), `"actor":"broker:forge"`) {
+		t.Fatal("decisions or consumption not audited")
+	}
+}
+
+func TestApprovalDoesNotSurvivePolicyChange(t *testing.T) {
+	e := brokerEnv(t)
+	ctx := context.Background()
+	e.do(e.owner, req{"POST", "/api/assignments", depsAssignment, e.ownerHdr()})
+	tok := e.startTemplate(t, "deps-1", "tmpl-builder")
+	_ = e.svc.Ctl.RecordVerification(ctx, "deps-1", artifact, "passed", "verifier")
+	merge := call(tok, "merge-1", "forge.pull_request.merge", repoRes, "artifact_digest", artifact)
+	_, d := e.decide(t, forgeKey, merge)
+	if d.Outcome != policy.RequireApproval {
+		t.Fatalf("%+v", d)
+	}
+	e.do(e.owner, req{"POST", "/api/approvals/" + d.Approval + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
+
+	// The owner edits the policy (any change is a new version).
+	doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	if err := e.svc.Policy.Load([]byte(strings.Replace(string(doc), `"v3-example-1"`, `"v3-example-2"`, 1))); err != nil {
+		t.Fatal(err)
+	}
+	merge["execution_token"] = e.startTemplate(t, "deps-1", "tmpl-builder")
+	if _, d2 := e.decide(t, forgeKey, merge); d2.Outcome != policy.RequireApproval || d2.Approval == d.Approval {
+		t.Fatalf("approval survived a policy change: %+v", d2)
+	}
+}
+
+func TestBrokerSetValidation(t *testing.T) {
+	for name, bs := range map[string][]Broker{
+		"unbounded actions": {{Name: "x1", TokenSHA256: hashKey("a"), Actions: []string{"*"}}},
+		"no actions":        {{Name: "x1", TokenSHA256: hashKey("a")}},
+		"plaintext key":     {{Name: "x1", TokenSHA256: "secret", Actions: []string{"forge.*"}}},
+		"duplicate key":     {{Name: "x1", TokenSHA256: hashKey("a"), Actions: []string{"forge.*"}}, {Name: "x2", TokenSHA256: hashKey("a"), Actions: []string{"model.invoke"}}},
+		"bad name":          {{Name: "X 1", TokenSHA256: hashKey("a"), Actions: []string{"forge.*"}}},
+	} {
+		if _, err := NewBrokerSet(bs); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

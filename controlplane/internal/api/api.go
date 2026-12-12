@@ -42,6 +42,10 @@ type Service struct {
 	Origin  string // e.g. https://familiar.example.org
 	CSRFKey []byte
 	Now     func() time.Time
+	Brokers *BrokerSet
+	// Environment reports admission state for decisions (S5); nil means
+	// unknown, under which heavy actions are deferred.
+	Environment func() policy.Environment
 }
 
 const maxBody = 64 << 10
@@ -217,6 +221,25 @@ type createReq struct {
 	BudgetUSD      float64 `json:"budget_usd"`
 	MaxAttempts    int     `json:"max_attempts"`
 	Light          bool    `json:"light"`
+	Scope          struct {
+		Actions    []string `json:"actions"`
+		Resources  []string `json:"resources"`
+		Namespaces []string `json:"namespaces"`
+	} `json:"scope"`
+}
+
+var respRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+func validPatterns(ps []string) bool {
+	if len(ps) > 64 {
+		return false
+	}
+	for _, p := range ps {
+		if p == "" || len(p) > 200 || strings.ContainsAny(p, "\x00\n\r") {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user string) {
@@ -233,6 +256,12 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 		// implicit authority (S-20).
 		fail(w, 400, "unknown project")
 		return
+	case in.Responsibility != "" && !respRe.MatchString(in.Responsibility):
+		fail(w, 400, "invalid responsibility")
+		return
+	case !validPatterns(in.Scope.Actions) || !validPatterns(in.Scope.Resources) || !validPatterns(in.Scope.Namespaces):
+		fail(w, 400, "invalid scope")
+		return
 	case in.DeadlineHours <= 0 || in.DeadlineHours > 24*30, in.BudgetUSD <= 0 || in.BudgetUSD > 100:
 		fail(w, 400, "deadline_hours must be in (0, 720] and budget_usd in (0, 100]")
 		return
@@ -240,7 +269,8 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
 	}
-	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project, MaxAttempts: in.MaxAttempts,
+	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
+		Responsibility: in.Responsibility, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
 		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light})
 	switch {
 	case errors.Is(err, controller.ErrConflict):

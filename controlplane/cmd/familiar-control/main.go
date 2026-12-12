@@ -2,8 +2,8 @@
 
 // familiar-control is the v3 control plane (M1.1). It opens the database,
 // activates the owner's policy document (fail-closed, audited), and serves
-// the owner API and the worker API on separate listeners, plus health. The
-// broker decision API arrives in S3, admission in S5.
+// the owner API and the worker API and the broker decision API on separate
+// listeners, plus health. Admission arrives in S5.
 package main
 
 import (
@@ -54,6 +54,8 @@ func main() {
 	owner := flag.String("owner", "", "the owner identity the ingress asserts in Remote-User")
 	origin := flag.String("origin", "", "the owner UI's origin, e.g. https://familiar.example.org")
 	execKey := flag.String("exec-key-file", "/etc/familiar/keys/execution", "execution token key (32+ bytes)")
+	brokerListen := flag.String("broker-listen", ":8083", "broker decision API (reached only by brokers)")
+	brokersFile := flag.String("brokers-file", "/etc/familiar/brokers.json", "brokers, hashed keys and action domains")
 	csrfKey := flag.String("csrf-key-file", "/etc/familiar/keys/csrf", "CSRF key (32+ bytes)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -91,11 +93,17 @@ func main() {
 		log.Error("execution key", "err", err)
 		os.Exit(1)
 	}
-	svc := &api.Service{Ctl: controller.New(d, controller.Config{}), Policy: engine, Tokens: signer, Audit: au,
+	brokers, err := api.LoadBrokers(*brokersFile)
+	if err != nil {
+		log.Error("brokers", "err", err)
+		os.Exit(1)
+	}
+	svc := &api.Service{Brokers: brokers, Ctl: controller.New(d, controller.Config{}), Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	servers := []*http.Server{
 		{Addr: *ownerListen, Handler: svc.OwnerHandler(), ReadHeaderTimeout: 10 * time.Second},
 		{Addr: *workerListen, Handler: svc.WorkerHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: *brokerListen, Handler: svc.BrokerHandler(), ReadHeaderTimeout: 10 * time.Second},
 	}
 	for _, s := range servers {
 		go func() {
@@ -129,7 +137,7 @@ func main() {
 			_ = s.Shutdown(shut)
 		}
 	}()
-	log.Info("familiar-control", "health", *health, "owner_api", *ownerListen, "worker_api", *workerListen, "policy", engine.Version())
+	log.Info("familiar-control", "health", *health, "owner_api", *ownerListen, "worker_api", *workerListen, "broker_api", *brokerListen, "policy", engine.Version())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("serve", "err", err)
 		os.Exit(1)

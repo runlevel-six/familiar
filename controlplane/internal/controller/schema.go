@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS assignments(
   origin TEXT NOT NULL,                 -- owner | responsibility:<id> | parent
   objective TEXT NOT NULL DEFAULT '',   -- owner-written; never from a worker
   project TEXT NOT NULL DEFAULT '',     -- the policy project it runs under
+  responsibility TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT '{}',     -- owner-set task scope: {"actions":[],"resources":[],"namespaces":[]}
   dedupe_key TEXT NOT NULL DEFAULT '',
   priority INTEGER NOT NULL DEFAULT 0,
   heavy INTEGER NOT NULL DEFAULT 1,     -- needs a sandbox (admission-limited)
@@ -96,7 +98,10 @@ CREATE TABLE IF NOT EXISTS approvals(
   status TEXT NOT NULL,                 -- pending | approved | rejected | expired | consumed | cancelled | revoked | invalidated
   expires_ns INTEGER NOT NULL,
   decided_by TEXT NOT NULL DEFAULT '',
-  consumed_by TEXT NOT NULL DEFAULT '');
+  consumed_by TEXT NOT NULL DEFAULT '',
+  policy_version TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '');      -- the exact effect, as shown to the owner
+CREATE INDEX IF NOT EXISTS ap_lookup ON approvals(assignment_id, fingerprint, status);
 -- Outbox: an effect is recorded before it is attempted (design §6.2).
 CREATE TABLE IF NOT EXISTS operations(
   id TEXT PRIMARY KEY,                  -- also the broker idempotency key
@@ -141,4 +146,13 @@ CREATE TABLE IF NOT EXISTS events(
   reason TEXT NOT NULL,
   at_ns INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ev_assignment ON events(assignment_id, seq);
+-- Verification results recorded by the trusted verifier (never by a worker
+-- or broker); decisions read them as facts.
+CREATE TABLE IF NOT EXISTS verifications(
+  assignment_id TEXT NOT NULL REFERENCES assignments(id),
+  artifact_digest TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('passed','failed')),
+  verifier TEXT NOT NULL,
+  recorded_ns INTEGER NOT NULL,
+  PRIMARY KEY(assignment_id, artifact_digest));
 `
