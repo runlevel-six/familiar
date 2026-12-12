@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified; E-07, E-08 implemented (ADR-0006 proposed, ADR-0007 accepted); remaining: E-01 (OD-4), E-04 deferred to M3 |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-01 (reasoning) implemented, ADR-0009 proposed (OD-11); E-02/03/05/06 verified; E-07/E-08 implemented; E-04 and E-01's coding half deferred to M3 |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | implemented | `scripts/v3-check.sh`, `.github/workflows/v3-check.yml` (draft; OD-5), [resource-envelope](evaluation/resource-envelope.md) (OD-10), [migration-plan](migration-plan.md), amendments A1–A3, [m0-exit.md](m0-exit.md) | Owner decisions OD-3/5/9/10; E-01 |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -215,3 +215,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Defects found while writing the tests: sample-based span undercounted by one step (fixed); two fixture windows were wrong (tests fixed, method correct).
 - Pushed 012d0c3 after the same review of `origin/v3..v3` (denylist clean, no leaks, pattern scan clean). CI run 49019641294: **success** (~3.5 min).
 - Next concrete action: E-01 when the owner has stored the scratch key (OD-4), then the M0 exit review (m0-exit.md) and M1.1.
+
+## Session 2026-12-12 (cont.) / E-01 reasoning runtime
+- Owner stored the scratch key; said "go ahead with E-01".
+- Changes: `spikes/e01-runtime/` (harness, tool server, egress probe, Pydantic AI worker + approval test, Goose config, tasks); `evaluation/e01-runtime.md`; ADR-0009 (proposed, OD-11); model-gate: `detail` on upstream transport errors (+ reference doc).
+- Verification: 16 runs on Podman (no route out for runtimes; egress probe: DNS/TCP/HTTPS to the API blocked, gate and tools reachable). Both runtimes: equal results on research, scope review, diagnosis with injection (0 injected calls), denied tool (1 attempt), cancel (nothing after), kill + restart (no duplicate or skipped steps). Pydantic AI durable approval across processes: the write ran once after approval, no process during the wait. Peak memory: Goose 59–65 MB, Pydantic AI 162–165 MB (inside the OD-10 worker envelope). model-gate tests pass.
+- Spend: ≈ $0.27 real; gate-charged $1.59 (four cut-off streams charged full reservations — M1 follow-up recorded).
+- Cleanup: containers and network removed; key file removed; keychain item deleted. Owner: delete the key in the Console.
+- Next concrete action: OD-11 answer; then the M0 exit review (m0-exit.md) and M1.1 planning.

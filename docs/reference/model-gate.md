@@ -146,6 +146,7 @@ One JSON line per request on stdout: request ID, role, method, path, model,
 response model, stream, `max_tokens` (and `max_tokens_requested` if clamped),
 status, rejection reason or error, the upstream request ID, token counts, the
 reservation (`reserved_usd`), cost (`charged_reservation` when the reservation was charged),
+and for an unreachable upstream the transport error (`detail`: URL and cause, never headers),
 the hour and day totals, latency. Never prompt or response bodies.
 [log-keeper](log-keeper.md) keeps the lines after the pod is gone.
 

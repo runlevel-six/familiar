@@ -1,0 +1,15 @@
+# E-01: same split as the v2 plan profile: reads run, changes ask (the
+# harness's client answers "allow"; enforcement is the tool server's).
+user:
+  always_allow:
+    - e01__search
+    - e01__read_doc
+    - e01__pod_status
+    - e01__cluster_events
+    - e01__metric
+  ask_before:
+    - e01__write_artifact
+    - e01__delete_namespace
+    - e01__long_step
+  never_allow:
+    - load_skill

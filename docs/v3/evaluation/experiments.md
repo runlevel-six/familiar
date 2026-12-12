@@ -24,7 +24,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-01 Runtime
 
-- Status: not-started
+- Status: implemented 2026-12-12 for the reasoning path ([e01-runtime.md](e01-runtime.md), ADR-0009 proposed: OD-11); coding path (OpenHands vs builder) deferred to M3
 - Baseline evidence: three engines are in production today, against v3's non-goal of "multiple
   production coding runtimes": Hermes (GIDEON, the watch officer), Goose behind our ACP supervisor
   (sanctum sessions; v2 D52, spike `docs/spikes/engine-hands-on.md`), Claude Code (the builder Jobs).
