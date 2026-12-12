@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# v3-check.sh: the regression harness (v3 M0.4). Runs every fixture test the
+# repository has, offline: the v2 modules, the v3 spikes, the Python unit
+# tests, and the private-data check. Cluster tests (deploy/tests) are manual.
+# Usage: scripts/v3-check.sh [-race]
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+race=()
+[ "${1:-}" = "-race" ] && race=(-race)
+fail=0
+step() { printf '\n== %s\n' "$*"; }
+
+for m in tools model-gate frontdoor; do
+	step "go: $m"
+	(cd "$m" && go vet ./... && go test -count=1 "${race[@]}" ./...) || fail=1
+done
+for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsizing; do
+	step "spike: $s"
+	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1
+done
+step "python unit tests"
+for f in deploy/familiar/argus/argus_test.py deploy/familiar/log-keeper/log_keeper_test.py \
+	deploy/familiar/hermes/memory_auditor_test.py deploy/familiar/hermes/memory_pending_test.py; do
+	(cd "$(dirname "$f")" && python3 -I "$(basename "$f")") || fail=1
+done
+step "private-data check (denylist if present, else local/ untracked only)"
+scripts/check-private.sh --all || fail=1
+
+if [ "$fail" -ne 0 ]; then
+	printf '\nv3-check: FAILED\n' >&2
+	exit 1
+fi
+printf '\nv3-check: all passed\n'
