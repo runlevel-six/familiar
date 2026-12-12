@@ -782,6 +782,42 @@ func (c *Controller) StartFailed(ctx context.Context, id, reason string) error {
 	})
 }
 
+// StartAborted undoes a Start whose sandbox could not be created: the
+// execution ends (its tokens die with the fence) and the assignment goes back
+// to the queue with backoff, or fails after MaxStartFailures (ADR-0005).
+func (c *Controller) StartAborted(ctx context.Context, fence int64, reason string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		id, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		if err := c.endExecution(ctx, tx, fence, "start_failed"); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT start_failures FROM assignments WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		}
+		n++
+		if n >= c.cfg.MaxStartFailures {
+			return c.move(ctx, tx, id, Failed, "sandbox start failed "+fmt.Sprint(n)+" times: "+reason, "start_failures=?", n)
+		}
+		return c.move(ctx, tx, id, Queued, "sandbox start failed: "+reason, "start_failures=?, not_before_ns=?", n, c.Now().Add(c.backoff(n)).UnixNano())
+	})
+}
+
+// HeavyCommitted counts heavy work resource facts may not show yet: heavy
+// assignments admitted but not started, and heavy executions started at or
+// after since (metrics lag behind new pods).
+func (c *Controller) HeavyCommitted(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := c.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM assignments WHERE heavy=1 AND state='admitted') +
+		(SELECT count(*) FROM executions e JOIN assignments a ON a.id=e.assignment_id
+		 WHERE a.heavy=1 AND e.ended_ns=0 AND e.started_ns>=?)`, since.UnixNano()).Scan(&n)
+	return n, err
+}
+
 // RevokeApproval revokes an approval, also one consumed by an operation that
 // may still be retried: further attempts then need fresh authorization.
 func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) error {
@@ -804,14 +840,15 @@ type Assignment struct {
 	Scope                                                                                           Scope
 	Attempt, MaxAttempts, Corrections                                                               int
 	BudgetUSD, SpentUSD, ChildrenUSD                                                                float64
+	Heavy                                                                                           bool // runs in a sandbox (a worker pod)
 }
 
 func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
 	var scope string
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
-		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Attempt, &a.MaxAttempts, &a.Corrections,
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
+		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
 		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound

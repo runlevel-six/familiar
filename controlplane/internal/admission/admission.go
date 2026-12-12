@@ -71,6 +71,10 @@ type Admitter struct {
 	HeavyRequestBytes int64
 	RetryAfter        time.Duration
 	Now               func() time.Time
+	// Pending returns memory the control plane has committed that the facts
+	// may not show yet: heavy work admitted, or started since `since` (the
+	// facts' sample time), which metrics lag behind. Nil means none.
+	Pending func(since time.Time) int64
 
 	mu      sync.Mutex
 	last    Facts
@@ -156,7 +160,11 @@ func (a *Admitter) Admit(_ string, heavy bool) (bool, time.Duration, string) {
 	if a.HeavyRequestBytes <= 0 {
 		return false, retry, "heavy execution size unknown"
 	}
-	after := float64(f.RequestedBytes+a.HeavyRequestBytes) / float64(f.AllocatableBytes)
+	var pending int64
+	if a.Pending != nil {
+		pending = a.Pending(f.At.Add(-f.SampleAge))
+	}
+	after := float64(f.RequestedBytes+pending+a.HeavyRequestBytes) / float64(f.AllocatableBytes)
 	if after > t.MaxRequestedFrac {
 		return false, retry, fmt.Sprintf("would raise memory requested to %.1f%% (max %.1f%%)", 100*after, 100*t.MaxRequestedFrac)
 	}

@@ -25,6 +25,11 @@ describes what exists.
 | `-heavy-request-mib` | 2048 | Memory one heavy execution adds to node requests, incl. pod overhead |
 | `-admission-interval` | 30s | Resource facts refresh |
 | `-tick` | 5s | Scheduler pass interval |
+| `-worker-image` | (empty) | Worker image pinned by digest; empty: the provisioner is off and no worker pods start |
+| `-worker-namespace`, `-worker-runtime-class`, `-worker-service-account`, `-worker-priority-class` | `familiar-v3-workers`, `kata`, `familiar-worker`, `familiar-low` | Where and how workers run |
+| `-worker-memory`, `-worker-cpu` | `512Mi`, `100m` | Worker request (memory is also the limit; OD-10) |
+| `-worker-control-url`, `-model-gate-url` | | The worker API and the v3 model gateway as workers reach them |
+| `-worker-policy-template`, `-worker-token-ttl` | `tmpl-reasoning`, `2h` | Execution template in the owner's policy; token lifetime and pod deadline |
 | `-artifact-retention` | 720h | Artifacts of completed, failed or cancelled assignments are deleted this long after they finished (checked hourly, audited `artifact.expired`) |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
 
@@ -41,9 +46,13 @@ The process sets umask 077: the database, its WAL and SHM files and backups are 
 
 ## Resource admission
 
-Every `-admission-interval` the control plane reads, with GET requests only, the node's allocatable memory and
-conditions and its non-terminal pods' effective memory requests (max of containers' sum and largest init container,
-plus pod overhead such as Kata's) from the Kubernetes API, and memory used and the sample's age from Prometheus.
+Every `-admission-interval` the control plane reads from Prometheus only (kube-state-metrics, node-exporter; no
+Kubernetes API permission): the node's allocatable memory and conditions, and the effective memory requests of its
+running and pending pods (and of pods pending without a node), computed as the scheduler does and erring high:
+max(containers + native sidecars, largest regular init + sidecars) + pod overhead (Kata: 320 Mi). The exporter must
+be up; freshness is the older of the kube-state-metrics and memory-use samples. Heavy work admitted or started since
+the sample is added on top (it isn't in the metrics yet). `admission-check` (cmd/) compares this with the
+scheduler's rule over the API: equal on the site (2026-12-12).
 Thresholds come from the active policy's `data.admission` (`max_memory_requested_frac`, `max_memory_used_frac`,
 `max_metrics_age_seconds`).
 
@@ -143,3 +152,15 @@ bounded in length, so they cannot forge lines. Current kinds: `policy.activated`
 WAL, `synchronous=FULL`, foreign keys on every connection, temp files in memory, incremental auto-vacuum,
 WAL capped at 4 MiB after checkpoints; one writer connection (`BEGIN IMMEDIATE`) and two query-only readers;
 numbered migrations, each in one transaction; a schema newer than the binary is refused.
+
+## Worker provisioner (M1.2)
+
+With `-worker-image`, each pass after the scheduler: an admitted heavy assignment gets an execution (fence), its
+two tokens go into a Secret `<pod>-tokens` (keys `worker`, `broker`) and a pod `w-<12 hex>` is created from the
+one approved template (Kata, the token-less worker ServiceAccount, read-only root, non-root, no capabilities, the
+token Secret at `/run/familiar` and a 64 Mi `/tmp`, memory request = limit, active deadline = token lifetime;
+labels `familiar/fence`, `familiar/epoch`, `familiar/assignment`). If the pod can't be created the Secret is
+deleted and the start aborted (`worker.start_failed`; back to the queue with backoff, failed after three). Every
+pass deletes any worker-labelled pod (and its Secret) whose fence isn't live in the current epoch for the
+assignment it names (`worker.reaped`); cancel, lease loss and restore also kill at once. Tokens die with the fence
+whether or not the pod is gone.

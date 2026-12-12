@@ -23,29 +23,8 @@ kind: ServiceAccount
 metadata: {name: familiar-control, namespace: familiar-v3}
 automountServiceAccountToken: false
 ---
-# Resource admission (S5) reads, with GET only: the node (allocatable,
-# conditions) and the pods on it (memory requests). Note for review: `list
-# pods` cannot be narrowed by RBAC to resources only; it returns whole pod
-# specs of every namespace (including any env values written inline). The
-# control plane reads only requests and phase, logs nothing of it, and no
-# agent reaches this token. Alternative if this is too broad: compute
-# requests from kube-state-metrics in Prometheus and drop this ClusterRole.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: familiar-control-admission}
-rules:
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [get]
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [list]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: familiar-control-admission}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: familiar-control-admission}
-subjects: [{kind: ServiceAccount, name: familiar-control, namespace: familiar-v3}]
+# Resource admission reads Prometheus only (kube-state-metrics, M1.2 A1): no
+# cluster-wide permission. The provisioner's Role is in ../workers.
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -79,7 +58,7 @@ spec:
     metadata: {labels: *cplabels}
     spec:
       serviceAccountName: familiar-control
-      automountServiceAccountToken: true # admission reads (ClusterRole above)
+      automountServiceAccountToken: true # the provisioner's Role (above)
       # Control plane before workers (OD-10); never preempts other workloads.
       priorityClassName: familiar-control
       enableServiceLinks: false

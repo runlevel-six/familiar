@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Workers reach only: the control plane's worker API, the v3 model gateway
+# and (M1.2-S5) the research brokers, plus DNS for those names. No ingress:
+# nothing calls a worker. Owner and broker listeners of the control plane are
+# not reachable from here (M1.2 A3).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: worker-egress, namespace: familiar-v3-workers}
+spec:
+  endpointSelector: {matchLabels: {familiar/v3-role: worker}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: familiar-control-worker.familiar-v3.svc
+              - matchName: familiar-control-worker.familiar-v3.svc.cluster.local
+              - matchName: model-gate.familiar-v3.svc
+              - matchName: model-gate.familiar-v3.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]

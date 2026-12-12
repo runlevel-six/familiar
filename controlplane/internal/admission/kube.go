@@ -89,8 +89,11 @@ type podList struct {
 	Items []struct {
 		Spec struct {
 			Containers     []struct{ Resources resources } `json:"containers"`
-			InitContainers []struct{ Resources resources } `json:"initContainers"`
-			Overhead       map[string]string               `json:"overhead"`
+			InitContainers []struct {
+				Resources     resources `json:"resources"`
+				RestartPolicy string    `json:"restartPolicy"`
+			} `json:"initContainers"`
+			Overhead map[string]string `json:"overhead"`
 		} `json:"spec"`
 		Status struct {
 			Phase string `json:"phase"`
@@ -103,11 +106,15 @@ type podList struct {
 
 func (k *KubeProm) Read(ctx context.Context) (Facts, error) {
 	var f Facts
-	tok, err := os.ReadFile(k.TokenFile)
-	if err != nil {
-		return f, err
+	var err error
+	bearer := ""
+	if k.TokenFile != "" { // empty: an authenticating proxy in front (site check tool)
+		tok, err := os.ReadFile(k.TokenFile)
+		if err != nil {
+			return f, err
+		}
+		bearer = strings.TrimSpace(string(tok))
 	}
-	bearer := strings.TrimSpace(string(tok))
 	var n node
 	if err := k.getJSON(ctx, k.Client, k.APIServer+"/api/v1/nodes/"+url.PathEscape(k.Node), bearer, &n); err != nil {
 		return f, err
@@ -135,9 +142,11 @@ func (k *KubeProm) Read(ctx context.Context) (Facts, error) {
 			if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
 				continue
 			}
-			// Effective request: max(sum of containers, largest init
-			// container) plus pod overhead (Kata).
-			var sum, initMax int64
+			// The scheduler's effective request (KEP-753): native sidecars
+			// (init containers with restartPolicy Always) run beside the
+			// containers and beside every regular init container started
+			// after them; plus pod overhead (Kata).
+			var sum, sidecars, initMax int64
 			for _, c := range p.Spec.Containers {
 				b, err := ParseBytes(c.Resources.Requests["memory"])
 				if err != nil {
@@ -150,8 +159,13 @@ func (k *KubeProm) Read(ctx context.Context) (Facts, error) {
 				if err != nil {
 					return f, err
 				}
-				initMax = max(initMax, b)
+				if c.RestartPolicy == "Always" {
+					sidecars += b
+					continue
+				}
+				initMax = max(initMax, sidecars+b)
 			}
+			sum += sidecars
 			oh, err := ParseBytes(p.Spec.Overhead["memory"])
 			if err != nil {
 				return f, err
