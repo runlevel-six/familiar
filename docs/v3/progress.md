@@ -83,7 +83,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
 | OD-6 | Storage engine (ADR-0004) | **decided 2026-12-12 (owner): SQLite via ncruces, control plane only, local-nvme + host SQLite backup, requirements S1–S10** (recorded in ADR-0004); file store not retained as a backend |
-| OD-8 | Approve ADR-0005's §6.1 state-diagram amendments (deadline from any non-terminal state, lease-loss retry, start failure, wider cancellation, owner resume of blocked, correction re-queue); and may a non-retry-safe effect proven not performed be retried automatically? | asked 2026-12-12 |
+| OD-8 | Lifecycle amendments and retry of proven-not-applied effects (ADR-0005) | **decided 2026-12-12 (owner): all six transitions approved; automatic retry of eligible non-idempotent effects approved when trusted reconciliation proves the effect did not occur and no earlier attempt can still commit** — under 14 requirements recorded in ADR-0005 ("reliable autonomous recovery with bounded risk") |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 
 ## Session notes
@@ -172,3 +172,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers: none for M0 progress; OD-8 needed before M1 implements the lifecycle.
 - Current state: committed on `v3`, not pushed.
 - Next concrete action: E-07 method (fixture-level right-sizing aggregation, T-19) or E-08 (sanctum evolution evaluation) — both need no cluster changes; E-01 waits for OD-4 (scratch model key + spend ceiling). Then M0.4 (CI harness proposal OD-5, resource envelope, migration/rollback plan, consolidated design amendments).
+
+## Session 2026-12-12 (cont.) / OD-8 implemented: recovery and retry requirements
+- Starting revision / branch: `v3` at af56233.
+- Owner decision: OD-8 approved (six transitions; automatic retry of eligible effects proven not applied and unable to commit later) with requirements L1–L14 (ADR-0005).
+- Changes and paths: `spikes/e03-exec/ctrl` (schema: not_before, start_failures, op_attempts, reconcile_tries, next_try; outbox rewritten: effect policy, verdicts with proof, settle, revalidation, CAS claim, approval continuation, OwnerResolve, audit; ctrl: backoff, StartFailed, Resume revalidation, RevokeApproval, verification voids approvals, terminal cleanup); tests rewritten/extended; `docs/v3/design.md` rev 1.1 (§6.1 diagram + recovery rules A1, §6.2 reconciliation/retry A2, T-11/T-25 extended, T-37/T-38 added, D-11/D-12/D-14 statuses A3, §17 amendment log); ADR-0005; evaluation run 2.
+- Verification: `GOWORK=off go test -count=1 -race ./...` → 45 pass; crash test ×6: 30/30 completed each run, no duplicate effects.
+- Security cases exercised (controller halves): T-11, T-12, T-25, T-37, T-38; S-05, S-12, S-17 preserved.
+- Blockers: none.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-07 method (fixture right-sizing aggregation, T-19) or E-08 (sanctum evaluation); E-01 waits on OD-4; then M0.4.

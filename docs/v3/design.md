@@ -1,7 +1,7 @@
 # Familiar v3 — Design and implementation specification
 
 **Status:** Proposed implementation baseline; product and security direction agreed; technology choices subject to the evaluation gates below.  
-**Revision:** 1.0 — 2026-12-12  
+**Revision:** 1.1 — 2026-12-12 (owner-approved amendments: see §17)  
 **Audience:** Owner, coding agents, maintainers, security reviewers.  
 **Companion input:** Owner-maintained private site profile (`site-profile.md`, maintained separately).  
 **Terminology:** Familiar is the platform; GIDEON is the persistent logical assistant (Generally Intelligent Daemon, Exceptionally Organized & Nosy); Sanctum is the user-facing interface.
@@ -100,10 +100,10 @@ Non-goals for initial v3: general-purpose multi-agent marketplace, generalized w
 | D-08 | Learn facts autonomously; human approval before adopting persistent skills or installing persistent integrations; separate grants from approval. | Agreed |
 | D-09 | GitOps is the deployment path, preserving site conventions and protections; direct writes only through explicitly approved narrowly scoped remediation operations. | Leading design; owner review of concrete scopes |
 | D-10 | Modular Go control plane, existing brokers, Kata, Cilium, Sanctum and model-gate as reuse candidates. | Leading implementation |
-| D-11 | CEL as preferred common expression language; embedded `cel-go` leading application authorization candidate; native admission CEL plus Kyverno where justified; no default OPA + Kyverno duplication. | Provisional, E-02 |
-| D-12 | Evaluate durable execution and sandbox management before choosing; preserve existing Jobs as baseline. | Provisional, E-03/E-04 |
+| D-11 | CEL as preferred common expression language; embedded `cel-go` leading application authorization candidate; native admission CEL plus Kyverno where justified; no default OPA + Kyverno duplication. | Resolved by ADR-0002 (owner, 2026-12-12): declarative policy document with generic Go predicates; CEL kept as a tested alternative; native admission CEL unchanged |
+| D-12 | Evaluate durable execution and sandbox management before choosing; preserve existing Jobs as baseline. | Durable execution resolved by ADR-0005 (narrow persisted controller); sandbox management still E-04 |
 | D-13 | Reuse agent runtimes; Pydantic AI reasoning candidate, Goose baseline, OpenHands challenger; ACP where useful, not internal authority. | Provisional, E-01 |
-| D-14 | Lightweight durable storage; SQLite on owner-provisioned NVMe or existing PostgreSQL; filesystem artifacts initially; no new storage service without need. | Provisional, E-05 |
+| D-14 | Lightweight durable storage; SQLite on owner-provisioned NVMe or existing PostgreSQL; filesystem artifacts initially; no new storage service without need. | Resolved by ADR-0004 (owner, 2026-12-12): SQLite (ncruces) in the control plane on local NVMe |
 | D-15 | Default to conservative initial authority; promotion is human-controlled per operation and resource. Safety rules may automatically suspend authority. | Agreed |
 
 Technology names in provisional decisions are candidates, not mandatory implementation dependencies. Resolve experiments into ADRs with version, evidence, failure modes, resource cost and migration implications. Do not assume earlier Familiar design documents describe the current implementation.
@@ -270,30 +270,57 @@ stateDiagram-v2
  Queued --> Deferred
  Deferred --> Queued
  Admitted --> Running
+ Admitted --> Queued: sandbox start failed / backoff
  Running --> AwaitingApproval
  AwaitingApproval --> Queued: approved / revalidate
  AwaitingApproval --> Blocked: rejected / expired
  Running --> Suspended: safety or owner pause
  Suspended --> Queued: eligible again
+ Running --> Queued: worker lost / backoff
  Running --> Verifying
  Verifying --> Running: bounded correction
+ Verifying --> Queued: correction needs a new execution
  Verifying --> Completed
  Running --> Blocked
+ Blocked --> Queued: blocker resolved / revalidate
  Running --> Failed
  Verifying --> Failed
- Queued --> Cancelled
- Running --> Cancelled
- AwaitingApproval --> Cancelled
- Suspended --> Cancelled
+ Completed --> [*]
+ Failed --> [*]
+ Cancelled --> [*]
+ note right of Blocked: Every non-terminal state (Queued, Deferred, Admitted,<br/>Running, AwaitingApproval, Suspended, Verifying, Blocked)<br/>may also move to Cancelled (owner) or Failed<br/>(deadline, exhausted attempts).
 ```
 
-Implement transition validation, attempt counters, leases/fencing, retry limits, deadlines, cancellation, persisted checkpoints and recovery. Terminal outcomes include completed, failed, cancelled, and blocked pending a human decision (explicitly distinguish blocked from terminal closure). Deferred work does not run an idle model loop. Approval waits hold durable state, not a live Kata worker. Save workspace/checkpoint references if resuming is supported; otherwise restart from durable artifacts with bounded retries. Never grant a new attempt access to another project's stale workspace. Child assignments cannot acquire more authority, data access or budget than parent plus independently approved grants; budget reservations must not be double spent.
+Implement transition validation, attempt counters, leases/fencing, retry limits, deadlines, cancellation, persisted checkpoints and recovery. Terminal outcomes are Completed, Failed and Cancelled; Blocked is resumable and not terminal. Deferred work does not run an idle model loop. Approval waits hold durable state, not a live Kata worker. Save workspace/checkpoint references if resuming is supported; otherwise restart from durable artifacts with bounded retries. Never grant a new attempt access to another project's stale workspace. Child assignments cannot acquire more authority, data access or budget than parent plus independently approved grants; budget reservations must not be double spent.
+
+Recovery rules (amendment A1, §17):
+
+- **Deadlines and cancellation apply to every non-terminal state.** Termination fences any outstanding execution, revokes further execution authority, releases resources when safe and leaves outstanding external effects to reconciliation. Neither cancellation nor deadline expiry is assumed to undo an already committed effect.
+- **Lost workers and failed sandbox starts** may return the assignment to Queued with bounded, backed-off retries. The previous worker is fenced, its outstanding operations reconciled, and orphaned resources cleaned up or accounted for.
+- **Blocked** resumes to Queued only after the blocker is resolved and current authorization, resource admission, deadline and budget are revalidated.
+- **Failed verification** may return the assignment to Queued for bounded correction attempts; corrected artifacts are independently verified again, and approvals bound to changed artifacts or preconditions become invalid.
+- **Retries and resumes never reset** the deadline, replenish consumed budget, expand authority or resurrect expired or revoked grants.
+- **Terminal states are final.** More work after Completed, Failed or Cancelled is a new assignment. Reconciliation of outstanding effects and cleanup may continue after the assignment ends.
 
 Trigger ingestion: accept authenticated Alertmanager/collector events, schedules and owner requests. Deduplicate incidents by trusted fingerprint and time window, apply cooldowns and rate limits, correlate repeated alerts, and prevent self-trigger loops. Alert content is evidence, not an instruction. A responsibility grants eligibility to create an assignment, not blanket execution permission. Maintain fair queueing, priority separation, admission and backpressure. Prefer one heavy background execution initially. Limit retries and model escalations.
 
 ### 6.2 Side effects and recovery
 
-Use a durable operation ID and outbox or equivalent crash-safe dispatch; record requested effect and preconditions before attempting it. Brokers reconcile uncertain effects (PR already created, commit already merged, Argo already synced) using canonical identity and current state. Use compare-and-set, expected Git head/digest, idempotency keys where supported, and execution fencing. Do not automatically retry a destructive or ambiguous operation. An approval is consumed atomically with effect reservation, not a broad reusable permission. Revocation/expiry prevents future actions even in a resumed worker. Cancellation is cooperative plus enforced by broker and sandbox termination. Do not persist unrestricted secrets or private raw context in workflow histories; use access-controlled artifact references and scoped payloads.
+Use a durable operation ID and outbox or equivalent crash-safe dispatch; record requested effect and preconditions before attempting it. Brokers reconcile uncertain effects (PR already created, commit already merged, Argo already synced) using canonical identity and current state. Use compare-and-set, expected Git head/digest, idempotency keys where supported, and execution fencing. An approval is consumed atomically with effect reservation, not a broad reusable permission. Revocation/expiry prevents future actions even in a resumed worker. Cancellation is cooperative plus enforced by broker and sandbox termination. Do not persist unrestricted secrets or private raw context in workflow histories; use access-controlled artifact references and scoped payloads.
+
+Reconciliation and retry (amendment A2, §17). The governing principle: recover autonomously from ordinary transient failures without unnecessary human intervention, while never weakening authorization, duplicating consequential effects or exceeding budgets.
+
+- **Logical operations and attempts are distinct.** A logical operation has one ID, one authorized effect and immutable inputs; each try is a separate, recorded attempt. A retry continues the same logical operation; it never creates a new one. Requeueing an assignment does not lose completed effects or replay the whole assignment.
+- **Reconciliation outcomes** come from trusted, operation-specific broker logic, never from a model's interpretation or an agent's assertion:
+  - *Applied*: record the effect; no retry.
+  - *Proven not applied*: eligible for retry if every other condition permits.
+  - *Indeterminate*: bounded further reconciliation; if uncertainty remains, block the assignment and ask the owner.
+  - *Conflict*: no retry; reassess, with new authorization where applicable.
+- **"Proven not applied" needs proof,** not just absence: the broker must establish that no earlier attempt can still commit, or that an external idempotency key or atomic precondition prevents a duplicate. An effect that is merely not visible yet is indeterminate.
+- **Retry eligibility is defined deterministically per effect kind** by capability and effect policy (trusted configuration), not by the worker. Destructive, irreversible or insufficiently reconcilable operations are not retried automatically by default.
+- **Before every retry, revalidate** current policy, revocations, approval expiry, exact effect identity, artifact digest, external preconditions, resource admission and remaining budget.
+- **Approvals:** a retry continues the original approved and reserved logical operation; a consumed approval never authorizes another operation. Changed inputs, expired or revoked authorization, or materially changed preconditions require fresh authorization.
+- **Audit:** operation identity, attempts, reconciliation evidence, authorization decisions and final outcomes are persisted and sent to the independent audit sink.
 
 ## 7. Component architecture and interfaces
 
@@ -535,7 +562,7 @@ Run functional tests and deliberate malicious-client tests that invoke brokers d
 | T-08 | Public fetch SSRF, redirect/DNS rebinding, metadata/internal addresses, prohibited methods and rate abuse blocked. | R-14, S-03, S-15 |
 | T-09 | Owner conversation and scoped knowledge persist after restart; unrelated project memory inaccessible; poisoned memory cannot grant permission. | R-01, R-09, S-14, S-19 |
 | T-10 | Provider and concurrent spend reservations enforced; no unauthorized escalation; external method/auth scopes honored. | R-07, R-14, S-11, S-15 |
-| T-11 | Assignment survives worker/controller restart; durable waiting approval no live heavy worker; cancellation fences effects. | R-06, R-09, S-12, S-17 |
+| T-11 | Assignment survives worker/controller restart; durable waiting approval no live heavy worker; cancellation fences effects. Lost worker and failed sandbox start requeue with bounded backoff; blocked work resumes only after revalidation; failed verification requeues with bounded corrections and voids approvals for changed artifacts (A1). | R-06, R-09, S-12, S-17 |
 | T-12 | Exact approval digest/target/expiry/revocation tested; changed PR head, stale approval, replay and spoofed owner denied. | R-08, R-15, S-05, S-12 |
 | T-13 | Scoped inventory builds accurate entity relations; unknowns conservative, stale facts marked; no inferred management grants. | R-11, S-20 |
 | T-14 | Adversarial worker cannot reach forbidden services, mount host/secret, spawn privileged workload, write enforcement/audit state or access another workspace. | R-08, S-03, S-06, S-09, S-13 |
@@ -549,7 +576,7 @@ Run functional tests and deliberate malicious-client tests that invoke brokers d
 | T-22 | Backup/restore of state and artifact references tested; no claims of node HA; sensitive data remains scoped. | R-09, S-19 |
 | T-23 | Optimizer cannot modify admission, own budget or protected requests; reclaimed request headroom does not auto-expand Familiar. | R-12, R-13, S-06, S-11 |
 | T-24 | Query/time/range/cardinality limits prevent expensive Prometheus/diagnostic operations; logs and output projections preserve classification. | R-04, R-13, S-07, S-11 |
-| T-25 | Retry after ambiguous PR creation/merge or worker failure reconciles existing effect; no duplicate irreversible effect; child task budget/authority bounded. | R-03, R-06, S-04, S-12 |
+| T-25 | Retry after ambiguous PR creation/merge or worker failure reconciles existing effect; no duplicate irreversible effect; child task budget/authority bounded. Retries continue the same logical operation; delayed effects and concurrent dispatchers never duplicate (A2). | R-03, R-06, S-04, S-12 |
 | T-26 | Agent-generated CI/dependency/script cannot reach privileged runner or publish/steal credentials; verifier consumes immutable digest. | R-03, R-08, S-09–10, S-18 |
 | T-27 | Duplicate alerts and recurring triggers deduplicate; scheduled work survives restart and does not create unbounded loops. | R-06, R-13 |
 | T-28 | Ceph incident or synthetic equivalent produces evidence-based diagnosis; no unauthorized remediation. | R-04, R-06 |
@@ -561,6 +588,8 @@ Run functional tests and deliberate malicious-client tests that invoke brokers d
 | T-34 | Missing capability triggers proposal/blocked state; approved constrained adapter resumes task; credential and trust-plane access denied. | R-10, S-03, S-06 |
 | T-35 | Promotion requires owner; narrow A3 grant allows specified effect only; failed safety condition suspends; arbitrary self-promotion denied. | R-06, R-10, S-04–06 |
 | T-36 | Audit shows authoritative policy, approval, execution and effect evidence; worker cannot modify it; sensitive audit output scoped. | R-15, S-13 |
+| T-37 | Cancellation and deadline from every non-terminal state fence execution, cancel undispatched effects, end unused approvals and leave in-flight effects to reconciliation; terminal states cannot be reopened (A1). | R-06, S-12, S-17 |
+| T-38 | Reconciliation outcomes: applied recorded without retry; proven-not-applied retried only for eligible kinds within attempt limits after revalidation; not-visible-without-proof treated as indeterminate; indeterminate bounded then owner; conflict never retried; destructive kinds never retried automatically; revocation or approval expiry between attempts stops the retry (A2). | R-03, R-06, S-05, S-12, S-16 |
 
 ### 13.3 Progress ledger template
 
@@ -608,3 +637,13 @@ Track baseline and improvement for median human interventions per assignment, co
 ## 16. Starting instruction for the laptop coding agent
 
 > Read this design and the existing repository. Begin M0, not a broad rewrite. Establish the durable progress ledger and security-test mapping, inventory the current v2 architecture and working controls, identify what can be reused, and run bounded evaluation of the provisional technology choices. Preserve current protections and private site information. Record actual evidence, make small changes, and advance through dependency-ready work items across sessions. Ask the owner only for material decisions or permissions; do not request approval for ordinary implementation steps. Treat the first operational target as environment onboarding and evidence-based resource right-sizing, with proposals only until approved. Do not claim completion without acceptance evidence. The end state is an engineering employee the owner wants to use daily, not merely a technically impressive agent platform.
+
+## 17. Amendment log
+
+Owner-approved changes to this specification. IDs are never renumbered.
+
+| ID | Date | Change | Source |
+|---|---|---|---|
+| A1 | 2026-12-12 | §6.1 state diagram completed (sandbox start failure, lost worker, correction requeue, blocked resume; cancellation and deadline from every non-terminal state) and recovery rules added; T-11 extended; T-37 added | OD-8, ADR-0005, E-03 |
+| A2 | 2026-12-12 | §6.2: logical operations vs attempts; reconciliation outcomes; proof requirement for "not applied"; per-kind retry eligibility; revalidation before retry; approval continuation; audit. T-25 extended; T-38 added | OD-8, ADR-0005, E-03 |
+| A3 | 2026-12-12 | Decision table statuses for D-11, D-12, D-14 updated to the accepted ADRs | ADR-0002, ADR-0004, ADR-0005 |

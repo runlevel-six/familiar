@@ -89,9 +89,7 @@ about 15 commits, so on the node's NVMe (~1 ms per commit, E-05) roughly 15 ms: 
 3. **Design gaps the spike surfaced** (proposed in ADR-0005): the §6.1 diagram lacks edges for deadlines
    from non-running states, lease loss (running → queued for retry), start failure (admitted → queued),
    cancellation of admitted/verifying/blocked work, owner resume of blocked work, and verification
-   corrections that need a new execution (verifying → queued). A non-retry-safe effect that reconciliation
-   proves was *not* performed currently fails its assignment; whether it may be retried (it can't
-   duplicate) is a policy question for M3/M4.
+   corrections that need a new execution (verifying → queued). (Approved by the owner as OD-8; see run 2.)
 4. **Restore safety carries over:** fences are `executions` row ids; on restore recovery (ADR-0004) the
    `executions` sequence must be raised above the witness like the journal, so pre-restore fences can't
    match. M1 work.
@@ -100,3 +98,30 @@ about 15 commits, so on the node's NVMe (~1 ms per commit, E-05) roughly 15 ms: 
 
 Behaviour with a real sandbox provisioner and real brokers (M1/M3); many concurrent controllers (by design,
 one process, one writer); clock skew (single node, one clock); large queues (thousands of live assignments).
+
+## Run 2 (after OD-8): reconciliation, retry and recovery requirements
+
+The owner approved the lifecycle amendments and automatic retry of eligible effects proven not applied,
+under fourteen requirements (ADR-0005 L1–L14). Changes: per-kind effect policy in trusted configuration
+(retry never / if proven not applied / idempotent; attempt limit), unknown kinds refused; logical
+operations with per-attempt rows and evidence; verdicts applied / not applied (with proof: fenced or
+atomic precondition) / indeterminate / conflict, where not-applied without proof counts as indeterminate;
+bounded inspection with backoff, then the owner; a revalidation hook before every attempt; retries
+continue the consumed approval and stop if it is revoked or expired; compare-and-set claims; backoff for
+lost workers and failed starts; `StartFailed`; `Resume` that requires a resolved blocker, live deadline,
+remaining budget and a trusted check; approvals voided by a failed verification; terminal cleanup with
+reconciliation continuing after the end; an audit hook.
+
+`cd spikes/e03-exec && GOWORK=off go test -count=1 -race ./...` → 45 tests/subtests pass, including
+`TestCancelAndDeadlineFromEveryState` (16 cases), `TestDelayedEffectIsNotRetried`,
+`TestConcurrentDispatchersAttemptOnce`, `TestRevocationBetweenAttempts` (approval revoked, approval
+expired, grant revoked), `TestRetryBudgetExhausted`, `TestDestructiveNeverRetriedAutomatically`.
+
+Defects caught while writing the new tests: the dispatcher's claim was not compare-and-set (two
+dispatchers could send one effect); the dispatcher could starve due operations behind one waiting for a
+live execution; the first inspection after an ambiguous reply waited a full backoff; `Resume` on a
+terminal assignment reported the wrong error. All fixed.
+
+Crash test, 6 runs (10–31 restarts each): **30/30 completed in every run** (run 1: 28–30, because
+merges proven not applied failed instead of retrying), 2–12 operations per run completed by retry, **no
+effect performed twice**, nothing left unsettled.

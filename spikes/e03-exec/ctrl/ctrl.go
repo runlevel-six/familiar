@@ -22,10 +22,15 @@ var (
 )
 
 type Config struct {
-	MaxHeavyRunning int           // concurrent heavy assignments (admitted/running/verifying)
-	LeaseTTL        time.Duration // worker lease; renewed by Heartbeat
-	OriginWindow    time.Duration // per-origin rate window for triggered work
-	OriginLimit     int           // assignments per origin per window
+	MaxHeavyRunning  int           // concurrent heavy assignments (admitted/running/verifying)
+	LeaseTTL         time.Duration // worker lease; renewed by Heartbeat
+	OriginWindow     time.Duration // per-origin rate window for triggered work
+	OriginLimit      int           // assignments per origin per window
+	RetryBase        time.Duration // backoff base (doubles per attempt)
+	RetryMax         time.Duration // backoff cap
+	MaxStartFailures int           // sandbox start failures before the assignment fails
+	// Effects is the trusted per-kind effect policy; unknown kinds are refused.
+	Effects map[string]EffectPolicy
 }
 
 type Controller struct {
@@ -35,6 +40,12 @@ type Controller struct {
 	// Crash, if set, is called at named points so tests can kill the
 	// process exactly there.
 	Crash func(point string)
+	// Revalidate is the trusted policy check run before every attempt of an
+	// effect: current policy, revocations, grant, exact effect, digest,
+	// preconditions, admission, budget. An error stops the operation.
+	Revalidate func(ctx context.Context, op Op) error
+	// Audit receives effect and recovery decisions for the independent sink.
+	Audit func(AuditEvent)
 }
 
 func Open(path string, cfg Config) (*Controller, error) {
@@ -49,6 +60,18 @@ func Open(path string, cfg Config) (*Controller, error) {
 	}
 	if cfg.OriginLimit == 0 {
 		cfg.OriginLimit = 10
+	}
+	if cfg.RetryBase == 0 {
+		cfg.RetryBase = 10 * time.Second
+	}
+	if cfg.RetryMax == 0 {
+		cfg.RetryMax = 10 * time.Minute
+	}
+	if cfg.MaxStartFailures == 0 {
+		cfg.MaxStartFailures = 3
+	}
+	if cfg.Effects == nil {
+		cfg.Effects = map[string]EffectPolicy{}
 	}
 	db, err := openDB(path)
 	if err != nil {
@@ -111,6 +134,16 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 		return err
 	}
 	if to.Terminal() {
+		// Terminal: no further authority. Unused approvals end; effects not
+		// in flight are cancelled (requested retries were proven not applied
+		// or never attempted). Dispatched/uncertain effects stay for
+		// reconciliation, which continues after the assignment ends.
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE operations SET status='cancelled' WHERE assignment_id=? AND status IN ('requested','abandoned')`, id); err != nil {
+			return err
+		}
 		return c.settleWithParent(ctx, tx, id)
 	}
 	return nil
@@ -305,7 +338,7 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			r.LeasesExpired++
 			r.Kill = append(r.Kill, l.holder)
 			if l.attempt < l.maxTries {
-				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", ""); err != nil {
+				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", "not_before_ns=?", c.Now().Add(c.backoff(l.attempt)).UnixNano()); err != nil {
 					return err
 				}
 				r.Retried++
@@ -379,7 +412,7 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 		if err != nil {
 			return r, err
 		}
-		q := `SELECT id, heavy FROM assignments WHERE state='queued'`
+		q := fmt.Sprintf(`SELECT id, heavy FROM assignments WHERE state='queued' AND not_before_ns<=%d`, c.Now().UnixNano())
 		if running >= c.cfg.MaxHeavyRunning {
 			q += ` AND heavy=0` // backpressure: only light work while heavy slots are full
 		}
@@ -534,6 +567,10 @@ func (c *Controller) Verified(ctx context.Context, id string, passed bool, detai
 		if n >= max {
 			return c.move(ctx, tx, id, Failed, "verification failed; corrections exhausted: "+detail, "")
 		}
+		// The correction changes the artifact: approvals not yet used are void.
+		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='invalidated' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+			return err
+		}
 		return c.move(ctx, tx, id, Queued, "verification failed; correction: "+detail, "corrections=corrections+1")
 	})
 }
@@ -632,9 +669,73 @@ func (c *Controller) Suspend(ctx context.Context, id, reason string) ([]string, 
 	return kill, err
 }
 
-// Resume returns a suspended or blocked assignment to the queue (owner).
-func (c *Controller) Resume(ctx context.Context, id, reason string) error {
-	return c.tx(ctx, func(tx *sql.Tx) error { return c.move(ctx, tx, id, Queued, reason, "") })
+// Resume returns a suspended or blocked assignment to the queue, only if its
+// blockers are resolved, its deadline hasn't passed, budget remains, and the
+// trusted check (current authorization) passes. Admission is revalidated when
+// it is next admitted. Nothing is reset: deadline, spend and attempts stand.
+func (c *Controller) Resume(ctx context.Context, id, reason string, check func(Assignment) error) error {
+	a, err := c.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if st := State(a.State); st != Blocked && st != Suspended {
+		return fmt.Errorf("%w: %s can't be resumed", ErrTransition, st)
+	}
+	if check == nil {
+		return fmt.Errorf("%w: resume needs a revalidation check", ErrPolicy)
+	}
+	if err := check(a); err != nil {
+		return fmt.Errorf("%w: %v", ErrPolicy, err)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var open, deadline int64
+		var spent, reserved, budget float64
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE assignment_id=? AND status IN ('needs_owner','conflict','dispatched','uncertain')),
+			deadline_ns, spent_usd, children_reserved_usd, budget_usd FROM assignments WHERE id=?`, id, id).Scan(&open, &deadline, &spent, &reserved, &budget); err != nil {
+			return err
+		}
+		switch {
+		case open > 0:
+			return fmt.Errorf("%w: %d effects still unresolved", ErrConflict, open)
+		case deadline <= c.Now().UnixNano():
+			return fmt.Errorf("%w: deadline passed", ErrConflict)
+		case spent+reserved >= budget:
+			return fmt.Errorf("%w: no budget left", ErrBudget)
+		}
+		return c.move(ctx, tx, id, Queued, reason, "")
+	})
+}
+
+// StartFailed reports that the sandbox for an admitted assignment never
+// started: back to the queue with backoff, or failed after too many. The
+// caller cleans up whatever partial resources the provisioner created.
+func (c *Controller) StartFailed(ctx context.Context, id, reason string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT start_failures FROM assignments WHERE id=?`, id).Scan(&n); err != nil {
+			return err
+		}
+		n++
+		if n >= c.cfg.MaxStartFailures {
+			return c.move(ctx, tx, id, Failed, "sandbox start failed "+fmt.Sprint(n)+" times: "+reason, "start_failures=?", n)
+		}
+		return c.move(ctx, tx, id, Queued, "sandbox start failed: "+reason, "start_failures=?, not_before_ns=?", n, c.Now().Add(c.backoff(n)).UnixNano())
+	})
+}
+
+// RevokeApproval revokes an approval, also one consumed by an operation that
+// may still be retried: further attempts then need fresh authorization.
+func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE approvals SET status='revoked', decided_by=? WHERE id=? AND status IN ('pending','approved','consumed')`, by, approvalID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
 }
 
 // --- reads ---
