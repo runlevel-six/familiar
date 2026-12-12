@@ -157,4 +157,13 @@ CREATE TABLE IF NOT EXISTS verifications(
   verifier TEXT NOT NULL,
   recorded_ns INTEGER NOT NULL,
   PRIMARY KEY(assignment_id, artifact_digest));
-` + ArtifactsSchema + JournalSchema + HistorySchema
+` + ArtifactsSchema + JournalSchema
+
+// Migrations are the controller's schema changes in order, after the control
+// plane's own migration 1. Schema (migration 2) is what the first deployment
+// (2026-12-12) created: it is frozen, and TestMigration2Frozen pins it. Every
+// later change is a new entry here, never an edit to an earlier one.
+var Migrations = []string{
+	Schema,        // 2: deployed 2026-12-12 (v3-m1.1)
+	HistorySchema, // 3: M1.2-S2 history
+}

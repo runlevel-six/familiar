@@ -57,7 +57,7 @@ type Controller struct {
 // Open opens a database at path with only the controller's schema (tests and
 // tools; the control plane uses New on its own database).
 func Open(path string, cfg Config) (*Controller, error) {
-	d, err := db.Open(path, db.Options{Migrations: []string{Schema}})
+	d, err := db.Open(path, db.Options{Migrations: Migrations})
 	if err != nil {
 		return nil, err
 	}
