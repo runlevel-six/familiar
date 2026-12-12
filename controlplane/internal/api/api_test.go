@@ -129,6 +129,8 @@ func TestOwnerAuthentication(t *testing.T) {
 		{"created", req{"POST", "/api/assignments", create, h}, 201},
 		{"duplicate", req{"POST", "/api/assignments", create, h}, 409},
 		{"worker path on owner listener", req{"POST", "/w/heartbeat", "{}", h}, 404},
+		{"health without identity", req{"GET", "/healthz", "", nil}, 200},
+		{"health is GET only", req{"POST", "/healthz", "{}", h}, 405},
 	}
 	for _, c := range cases {
 		if code, body := e.do(e.owner, c.r); code != c.want {

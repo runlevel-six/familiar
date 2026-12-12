@@ -137,6 +137,13 @@ func (s *Service) owner(next func(http.ResponseWriter, *http.Request, string)) h
 
 func (s *Service) OwnerHandler() http.Handler {
 	mux := http.NewServeMux()
+	// Liveness for the site's status board (Scryglass): answered before the
+	// owner check, says nothing. The ingress routes only /api/, so it is
+	// reachable in-cluster only, and network policy admits only the board.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("ok\n"))
+	})
 	mux.HandleFunc("GET /api/csrf", s.owner(func(w http.ResponseWriter, _ *http.Request, user string) {
 		writeJSON(w, 200, map[string]string{"token": s.csrf(user)})
 	}))
