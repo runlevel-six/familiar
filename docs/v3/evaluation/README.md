@@ -1,0 +1,7 @@
+# Familiar v3 — evaluation records
+
+Test plans, experiments and sanitized results. Site-specific measurements live in the private
+record (`local/docs/v3/`), referenced here by file name only.
+
+- [m0-baseline.md](m0-baseline.md): M0.1 inventory of v2, reuse map, baseline test results (T-01)
+- [experiments.md](experiments.md): E-01 – E-08 status, baseline evidence, order

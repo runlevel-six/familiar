@@ -1,0 +1,53 @@
+# Familiar v3 — architecture decision records
+
+ADRs record the material v3 decisions: experiment outcomes (E-01–E-08), deviations from
+[design.md](../design.md), and owner decisions. The design's own decision table (D-01–D-15) stays
+in the design; an ADR that settles or changes one names it.
+
+## Numbering and naming
+
+- Files are `NNNN-short-title.md`, numbered in order and never renumbered.
+- v3 IDs keep the design's hyphenated form (`D-01`, `S-05`, `E-02`, `T-12`, `M0.3`).
+- v2's decision log (`docs/DESIGN.md` §11, `D1`–`D71`) stays where it is. Refer to it as "v2 D57" so
+  it can't be confused with v3's `D-57`-style IDs.
+- Status is one of `proposed`, `accepted`, `superseded` (by ADR-NNNN). `accepted` needs the owner when
+  the decision is one the design reserves for the owner (new dependency, new privilege, security
+  boundary, resource envelope); otherwise the implementer may accept it and record why.
+- Site-specific evidence (real hostnames, sizes, logs) stays in the private record (see
+  [progress.md](../progress.md#where-things-are)) and is referenced by an opaque name.
+
+## Index
+
+| ADR | Title | Status | Settles |
+|---|---|---|---|
+| [0001](0001-v3-records-and-v2-relationship.md) | Where v3's records live, and how they relate to v2's | accepted | §0.1, M0.2 |
+
+## Template
+
+```markdown
+# ADR-NNNN: <title>
+
+- Status: proposed | accepted (by <who>, YYYY-MM-DD) | superseded by ADR-NNNN
+- Date: YYYY-MM-DD
+- Settles / affects: <D-xx, E-xx, R-xx, S-xx, M-items>
+
+## Context
+What forces the decision; what the design says; what exists today (v2 component, evidence).
+
+## Decision
+The choice, stated so a later session can apply it without this chat.
+
+## Alternatives considered
+Each with why it lost. Include "keep v2 as is" where it applies.
+
+## Evidence
+Versions, dates, commands, measurements (idle/request/peak CPU and memory incl. Kata overhead,
+startup, recovery), links to official docs, and evaluation records in ../evaluation/.
+Private results by opaque reference only.
+
+## Trade-offs and security / operational impact
+Invariants (S-xx) affected; new dependencies, credentials or privileges; resource cost; operator burden.
+
+## Rollback / migration
+How to undo it, and what a migration to or from it involves.
+```
