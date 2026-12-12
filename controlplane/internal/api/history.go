@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/audit"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+)
+
+// The worker protocol (M1.2-S2, ADR-0009 decision 4): a worker reads its
+// assignment's context here and writes its steps back; it keeps nothing
+// itself. Everything returned belongs to the token's assignment and was
+// labelled no lower than the assignment's class when written; the class only
+// rises, so the context as a whole is at the assignment's current class.
+
+func (s *Service) historyLimits() controller.HistoryLimits {
+	if s.HistoryLimits.MaxEntryBytes > 0 {
+		return s.HistoryLimits
+	}
+	return controller.DefaultHistoryLimits
+}
+
+func after(r *http.Request) int64 {
+	n, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	return max(n, 0)
+}
+
+type contextResp struct {
+	Assignment struct {
+		ID         string `json:"id"`
+		Objective  string `json:"objective"`
+		Class      string `json:"class"`
+		Template   string `json:"template"`
+		Checkpoint string `json:"checkpoint,omitempty"`
+		Attempt    int    `json:"attempt"`
+	} `json:"assignment"`
+	History   []controller.HistoryEntry `json:"history"`
+	Artifacts []controller.Artifact     `json:"artifacts"`
+	NextAfter int64                     `json:"next_after"`
+	More      bool                      `json:"more"`
+}
+
+func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+	a, err := s.Ctl.Get(r.Context(), wc.claims.Assignment)
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	const page = 200
+	h, err := s.Ctl.History(r.Context(), a.ID, after(r), page+1)
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	var out contextResp
+	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
+	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
+	if len(h) > page {
+		h, out.More = h[:page], true
+	}
+	out.History = h
+	if out.History == nil {
+		out.History = []controller.HistoryEntry{}
+	}
+	out.NextAfter = after(r)
+	if len(h) > 0 {
+		out.NextAfter = h[len(h)-1].Seq
+	}
+	if out.Artifacts, err = s.Ctl.ListArtifacts(r.Context(), a.ID); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	if out.Artifacts == nil {
+		out.Artifacts = []controller.Artifact{}
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Service) workerHistory(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+	var in struct {
+		Entries []struct {
+			Kind    string          `json:"kind"`
+			Content json.RawMessage `json:"content"`
+			OpID    string          `json:"op_id"`
+			Class   string          `json:"class"`
+		} `json:"entries"`
+	}
+	if !decodeLimit(w, r, &in, 1<<20) {
+		return
+	}
+	entries := make([]controller.HistoryEntry, 0, len(in.Entries))
+	for _, e := range in.Entries {
+		entries = append(entries, controller.HistoryEntry{Kind: e.Kind, Content: e.Content, OpID: e.OpID, Class: e.Class})
+	}
+	seqs, err := s.Ctl.AppendWorkerHistory(r.Context(), wc.claims.Fence, entries, s.historyLimits())
+	switch {
+	case errors.Is(err, controller.ErrPolicy):
+		fail(w, 400, err.Error())
+	case errors.Is(err, controller.ErrQuota):
+		fail(w, http.StatusInsufficientStorage, "history quota for this assignment exceeded")
+	case errors.Is(err, controller.ErrFenced):
+		fail(w, 409, "execution no longer live")
+	case err != nil:
+		fail(w, 500, "internal error")
+	default:
+		writeJSON(w, 201, map[string]any{"seqs": seqs})
+	}
+}
+
+func (s *Service) ownerHistory(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/assignments/{id}/history", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		h, err := s.Ctl.History(r.Context(), r.PathValue("id"), after(r), 500)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		if h == nil {
+			h = []controller.HistoryEntry{}
+		}
+		writeJSON(w, 200, map[string]any{"history": h})
+	}))
+	mux.HandleFunc("POST /api/assignments/{id}/messages", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in struct {
+			Text string `json:"text"`
+		}
+		if !decodeLimit(w, r, &in, 64<<10) {
+			return
+		}
+		if in.Text == "" {
+			fail(w, 400, "text required")
+			return
+		}
+		content, _ := json.Marshal(map[string]string{"text": in.Text})
+		id := r.PathValue("id")
+		seq, err := s.Ctl.OwnerMessage(r.Context(), id, user, content, s.historyLimits())
+		switch {
+		case errors.Is(err, controller.ErrNotFound):
+			fail(w, 404, "no such assignment")
+		case errors.Is(err, controller.ErrTransition):
+			fail(w, 409, "assignment already finished")
+		case errors.Is(err, controller.ErrPolicy), errors.Is(err, controller.ErrQuota):
+			fail(w, 400, err.Error())
+		case err != nil:
+			fail(w, 500, "internal error")
+		default:
+			s.Audit.Emit(audit.Event{Kind: "owner.message", Actor: "owner:" + user, Assignment: id, Outcome: fmt.Sprintf("seq=%d", seq)})
+			writeJSON(w, 201, map[string]int64{"seq": seq})
+		}
+	}))
+}

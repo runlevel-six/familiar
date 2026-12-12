@@ -108,7 +108,12 @@ type decideReq struct {
 	ArtifactDigest string         `json:"artifact_digest,omitempty"`
 	DestinationID  string         `json:"destination_id,omitempty"`
 	ContextClass   string         `json:"context_class,omitempty"`
-	Skill          *struct {
+	// ResultClass: the class of what this call will return into the
+	// worker's context (a repository read: its class; public research:
+	// public). On allow the assignment rises to it before the broker
+	// delivers anything (M1.2 A4). Unknown counts as restricted.
+	ResultClass string `json:"result_class,omitempty"`
+	Skill       *struct {
 		ID     string `json:"id"`
 		Digest string `json:"digest"`
 	} `json:"skill,omitempty"`
@@ -242,6 +247,17 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Outcome, resp.Reason, resp.Rule, resp.Grant, resp.PolicyVersion, resp.Fingerprint =
 		d.Outcome, d.Reason, d.Rule, d.Grant, d.PolicyVersion, d.Fingerprint
+	if d.Outcome == policy.Allow && in.ResultClass != "" {
+		before := a.ContextClass
+		after, err := s.Ctl.RaiseClass(r.Context(), a.ID, in.ResultClass)
+		if err != nil {
+			// The result can't be labelled: don't let it in.
+			d = policy.Decision{Outcome: policy.Deny, Reason: "could not label the result", PolicyVersion: d.PolicyVersion}
+		} else if after != before {
+			s.Audit.Emit(audit.Event{Kind: "assignment.class_raised", Actor: actor, Assignment: a.ID, Execution: c.Fence, Outcome: before + "->" + after, Reason: "result of " + in.Action})
+		}
+		resp.Outcome, resp.Reason = d.Outcome, d.Reason
+	}
 	resID, _ := in.Resource["id"].(string)
 	s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: c.Fence, Action: in.Action,
 		Resource: resID, Decision: string(d.Outcome), PolicyVersion: d.PolicyVersion, Approval: resp.Approval,

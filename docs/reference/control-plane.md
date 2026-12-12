@@ -80,6 +80,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `POST /api/assignments` | `{id, project, responsibility?, objective, deadline_hours, budget_usd, max_attempts?, light?, scope: {actions, resources, namespaces}}`; the project must hold a grant in the active policy; the scope can only narrow what grants allow (empty scope: every action denied); 201, 409 if the id exists |
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
+| `GET /api/assignments/{id}/history[?after=seq]` | The assignment's history (500 per call) |
+| `POST /api/assignments/{id}/messages` | `{text}`: the owner's message, stored as a `user` entry at the assignment's class; an assignment waiting for the owner (`blocked`, e.g. a worker finished with `needs_owner`) is queued again so a new execution takes the turn; 409 once finished |
 | `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
 | `GET /api/assignments/{id}/artifacts` | The assignment's artifacts: digest, class, producer, media type, size, time |
 | `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
@@ -98,6 +100,8 @@ assignment comes from the token; request bodies can't name one.
 | Endpoint | |
 |---|---|
 | `POST /w/heartbeat` | `{}`; renews the lease |
+| `GET /w/context[?after=seq]` | The assignment's objective, class, template, checkpoint and attempt; its history after `seq` (200 per page, `more`, `next_after`), each entry with kind, content, class and source; its artifacts' metadata. Only the token's assignment, ever |
+| `POST /w/history` | `{entries: [{kind, content, op_id?, class?}]}` (≤ 64 entries, ≤ 64 KiB JSON content each, ≤ 8 MiB per assignment, else 400/507). Kinds a worker may write: `assistant`, `tool_call`, `tool_result`, `summary` (never `user`: the owner's words come only from the owner API). Each entry is labelled the higher of the assignment's class and the declared one; a higher one raises the assignment |
 | `POST /w/artifacts` | Raw body (≤ 8 MiB; ≤ 64 MiB and 1000 artifacts per assignment, else 413/507), `Content-Type` = media type, optional `X-Artifact-Class`. Returns `{digest, class, size}`. The class is the higher of the assignment's and the requested one; a higher one raises the assignment's class too. Labels never go down |
 | `GET /w/artifacts/{digest}` | Only the worker's own assignment's artifacts (another assignment's is a 404, like a missing one) |
 | `POST /w/checkpoint` | `{artifact}`: the digest of a stored artifact of this assignment |
@@ -122,6 +126,9 @@ assignment comes from the token; request bodies can't name one.
   version invalidates approved, unused approvals (audited `approval.invalidated`), so a revert can't revive them. Otherwise
   the execution is parked (its token dies), a pending approval is created (expires after 72 h) and its id
   returned. A policy change invalidates every approval given under the old version.
+- `result_class`: the class of what the call will return into the worker's context; on `allow` the assignment
+  rises to it before the answer is sent, so the broker never delivers a result into a context labelled lower
+  (unknown: restricted; a denied call raises nothing).
 - A `context_class` from the broker raises the assignment's class for good (audited `assignment.class_raised`);
   decisions use the assignment's class, so a lower reported class changes nothing.
 - Heavy actions need admission state `normal` (see [Resource admission](#resource-admission)).
