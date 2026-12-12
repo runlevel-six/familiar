@@ -49,6 +49,11 @@ type Service struct {
 	// ArtifactLimits bound artifact storage; zero means DefaultArtifactLimits.
 	ArtifactLimits controller.ArtifactLimits
 
+	// Terminate stops the named workers at once (the provisioner); nil when
+	// no workers run here. Revocation never depends on it: tokens die with
+	// the fence.
+	Terminate func(holders []string)
+
 	refusals refusals
 }
 
@@ -184,6 +189,9 @@ func (s *Service) OwnerHandler() http.Handler {
 			fail(w, 500, "internal error")
 		default:
 			s.Audit.Emit(audit.Event{Kind: "assignment.cancelled", Actor: "owner:" + user, Assignment: id, Outcome: fmt.Sprintf("%d executions fenced", len(kill))})
+			if s.Terminate != nil {
+				s.Terminate(kill)
+			}
 			writeJSON(w, 200, map[string]any{"cancelled": id, "terminate": kill})
 		}
 	}))

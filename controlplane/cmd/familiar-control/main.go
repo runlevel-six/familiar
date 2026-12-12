@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/runlevel-six/familiar/controlplane/internal/provisioner"
 	"log/slog"
 	"net/http"
 	"os"
@@ -73,6 +74,17 @@ func main() {
 	heavyMiB := flag.Int64("heavy-request-mib", 2048, "memory one heavy execution adds to node requests, incl. pod overhead")
 	admitEvery := flag.Duration("admission-interval", 30*time.Second, "resource facts refresh interval")
 	tickEvery := flag.Duration("tick", 5*time.Second, "scheduler pass interval")
+	workerImage := flag.String("worker-image", "", "worker image pinned by digest (empty: no worker pods are started)")
+	workerNS := flag.String("worker-namespace", "familiar-v3-workers", "namespace for worker pods and their token Secrets")
+	workerRuntime := flag.String("worker-runtime-class", "kata", "worker RuntimeClass")
+	workerSA := flag.String("worker-service-account", "familiar-worker", "worker ServiceAccount (no token is mounted)")
+	workerPriority := flag.String("worker-priority-class", "familiar-low", "worker PriorityClass")
+	workerMemory := flag.String("worker-memory", "512Mi", "worker memory request and limit (OD-10)")
+	workerCPU := flag.String("worker-cpu", "100m", "worker CPU request")
+	workerControlURL := flag.String("worker-control-url", "http://familiar-control-worker.familiar-v3.svc:8082", "the worker API as workers reach it")
+	modelGateURL := flag.String("model-gate-url", "", "the v3 model gateway as workers reach it")
+	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
+	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
 	flag.Parse()
@@ -102,6 +114,7 @@ func main() {
 		log.Error("restore witness unreadable: not starting", "err", err)
 		os.Exit(1)
 	}
+	restoreKill := rep.TerminateHolders
 	if rep.Restored {
 		au.Emit(audit.Event{Kind: "store.restore_recovered", Actor: "control-plane", Reason: rep.Reason, Outcome: fmt.Sprintf(
 			"epoch=%d approvals_invalidated=%d executions_ended=%d operations_uncertain=%d assignments_suspended=%d terminate=%d",
@@ -147,14 +160,41 @@ func main() {
 	adm := &admission.Admitter{Source: unknownSource{}, HeavyRequestBytes: *heavyMiB << 20,
 		Thresholds: func() (admission.Thresholds, bool) { return admission.ThresholdsFrom(engine) }}
 	if *node != "" {
+		// Metrics only (kube-state-metrics, node-exporter): admission needs no
+		// Kubernetes API permission (M1.2 A1; validated by cmd/admission-check).
+		adm.Source = &admission.KSMSource{PromURL: *promURL, Node: *node, UsedQuery: *usedQuery, AgeQuery: *ageQuery,
+			Client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}}
+	}
+	// Heavy work admitted or started since the facts were sampled isn't in
+	// them yet; count it (an error counts as no room: fail closed).
+	adm.Pending = func(since time.Time) int64 {
+		n, err := ctl.HeavyCommitted(ctx, since)
+		if err != nil {
+			return 1 << 50
+		}
+		return int64(n) * (*heavyMiB << 20)
+	}
+	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
+		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
+	var prov *provisioner.Provisioner
+	if *workerImage != "" {
 		kc, err := admission.NewKubeClient(*kubeCA)
 		if err != nil {
 			log.Error("kubernetes CA", "err", err)
 			os.Exit(1)
 		}
-		adm.Source = &admission.KubeProm{APIServer: *kubeAPI, TokenFile: *kubeToken, Node: *node, PromURL: *promURL,
-			UsedQuery: *usedQuery, AgeQuery: *ageQuery, Client: kc,
-			PromClient: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}}
+		t := provisioner.Template{Image: *workerImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
+			MemoryRequest: *workerMemory, MemoryLimit: *workerMemory, CPURequest: *workerCPU, ControlURL: *workerControlURL,
+			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL}
+		if err := t.Validate(); err != nil {
+			log.Error("worker template", "err", err)
+			os.Exit(2)
+		}
+		prov = &provisioner.Provisioner{Svc: svc, Ctl: ctl, T: t, Audit: au,
+			Kube: &provisioner.HTTPKube{APIServer: *kubeAPI, Namespace: *workerNS, TokenFile: *kubeToken, Client: kc}}
+		prov.Kill(ctx, restoreKill) // executions ended by restore recovery
+		svc.Terminate = func(holders []string) { prov.Kill(context.Background(), holders) }
+		log.Info("worker provisioner", "namespace", *workerNS, "template", t.Describe())
 	}
 	go func() {
 		lastState := ""
@@ -193,6 +233,12 @@ func main() {
 			if err != nil && ctx.Err() == nil {
 				log.Error("scheduler", "err", err)
 			}
+			if prov != nil {
+				prov.Kill(ctx, rep.Kill)
+				if err := prov.Pass(ctx); err != nil && ctx.Err() == nil {
+					log.Error("provisioner", "err", err)
+				}
+			}
 			if rep.Admitted+rep.Deferred+rep.LeasesExpired+rep.Failed+rep.DeadlinesHit+rep.ApprovalsExpired > 0 {
 				au.Emit(audit.Event{Kind: "scheduler.pass", Actor: "control-plane", Outcome: fmt.Sprintf(
 					"admitted=%d deferred=%d leases_expired=%d failed=%d deadlines=%d approvals_expired=%d terminate=%d",
@@ -205,8 +251,6 @@ func main() {
 			}
 		}
 	}()
-	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
-		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	servers := []*http.Server{
 		// Bounded reads and writes: a slow client can't hold a connection
 		// (artifacts are ≤ 8 MiB, decisions small).

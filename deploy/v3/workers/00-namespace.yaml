@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# v3 workers (M1.2): one Kata pod per execution, made only by the control
+# plane's provisioner. DRAFT for owner review: not applied.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-v3-workers
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-v3-workers}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+# The workers' identity: no Kubernetes token is ever mounted (the pod spec
+# says so and the admission policy requires it).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: familiar-worker, namespace: familiar-v3-workers}
+automountServiceAccountToken: false
