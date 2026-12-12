@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// familiar-control is the v3 control plane (M1.1). This slice (S1) opens the
-// database, activates the owner's policy document (fail-closed, audited) and
-// serves health. Owner, worker and broker APIs arrive in S2/S3.
+// familiar-control is the v3 control plane (M1.1). It opens the database,
+// activates the owner's policy document (fail-closed, audited), and serves
+// the owner API and the worker API on separate listeners, plus health. The
+// broker decision API arrives in S3, admission in S5.
 package main
 
 import (
@@ -16,8 +17,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/runlevel-six/familiar/controlplane/internal/api"
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"github.com/runlevel-six/familiar/controlplane/internal/db"
+	"github.com/runlevel-six/familiar/controlplane/internal/identity"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy/pred"
 )
@@ -27,6 +31,16 @@ import (
 var migrations = []string{
 	`CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 	 INSERT INTO meta(key,value) VALUES('epoch',1);`,
+	controller.Schema,
+}
+
+func readKey(path string) []byte {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 32 {
+		slog.Error("key file missing or shorter than 32 bytes", "path", path)
+		os.Exit(1)
+	}
+	return b
 }
 
 func main() {
@@ -35,6 +49,12 @@ func main() {
 	policyPath := flag.String("policy", "/etc/familiar/policy.json", "owner policy document (read-only mount)")
 	health := flag.String("health", ":8081", "health listener")
 	reload := flag.Duration("policy-reload", 10*time.Second, "policy file check interval")
+	ownerListen := flag.String("owner-listen", ":8080", "owner API (reached only through the authenticating ingress)")
+	workerListen := flag.String("worker-listen", ":8082", "worker API (reached only by worker pods)")
+	owner := flag.String("owner", "", "the owner identity the ingress asserts in Remote-User")
+	origin := flag.String("origin", "", "the owner UI's origin, e.g. https://familiar.example.org")
+	execKey := flag.String("exec-key-file", "/etc/familiar/keys/execution", "execution token key (32+ bytes)")
+	csrfKey := flag.String("csrf-key-file", "/etc/familiar/keys/csrf", "CSRF key (32+ bytes)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	au := audit.New(os.Stdout)
@@ -62,6 +82,30 @@ func main() {
 	defer stop()
 	go loader.Watch(*reload, ctx.Done())
 
+	if *owner == "" || *origin == "" {
+		log.Error("-owner and -origin are required")
+		os.Exit(2)
+	}
+	signer, err := identity.NewSigner(readKey(*execKey))
+	if err != nil {
+		log.Error("execution key", "err", err)
+		os.Exit(1)
+	}
+	svc := &api.Service{Ctl: controller.New(d, controller.Config{}), Policy: engine, Tokens: signer, Audit: au,
+		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
+	servers := []*http.Server{
+		{Addr: *ownerListen, Handler: svc.OwnerHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: *workerListen, Handler: svc.WorkerHandler(), ReadHeaderTimeout: 10 * time.Second},
+	}
+	for _, s := range servers {
+		go func() {
+			if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error("serve", "addr", s.Addr, "err", err)
+				os.Exit(1)
+			}
+		}()
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
@@ -81,8 +125,11 @@ func main() {
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shut)
+		for _, s := range servers {
+			_ = s.Shutdown(shut)
+		}
 	}()
-	log.Info("familiar-control", "health", *health, "policy", engine.Version())
+	log.Info("familiar-control", "health", *health, "owner_api", *ownerListen, "worker_api", *workerListen, "policy", engine.Version())
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("serve", "err", err)
 		os.Exit(1)
