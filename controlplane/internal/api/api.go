@@ -48,6 +48,8 @@ type Service struct {
 	Environment func() policy.Environment
 	// ArtifactLimits bound artifact storage; zero means DefaultArtifactLimits.
 	ArtifactLimits controller.ArtifactLimits
+
+	refusals refusals
 }
 
 const maxBody = 64 << 10
@@ -311,14 +313,14 @@ func (s *Service) worker(next func(http.ResponseWriter, *http.Request, workerCtx
 		}
 		c, err := s.Tokens.Verify(tok, identity.AudControl, s.now())
 		if err != nil {
-			s.Audit.Emit(audit.Event{Kind: "worker.refused", Reason: "token: " + err.Error()})
+			s.refuse(audit.Event{Kind: "worker.refused", Reason: "token: " + err.Error()})
 			fail(w, http.StatusUnauthorized, "invalid execution token")
 			return
 		}
 		live, err := s.Ctl.Live(r.Context(), c.Fence)
 		if err != nil || live != c.Assignment {
 			// Cancelled, suspended, finished or lease lost: the token is dead.
-			s.Audit.Emit(audit.Event{Kind: "worker.refused", Execution: c.Fence, Assignment: c.Assignment, Reason: "execution not live"})
+			s.refuse(audit.Event{Kind: "worker.refused", Execution: c.Fence, Assignment: c.Assignment, Reason: "execution not live"})
 			fail(w, http.StatusUnauthorized, "execution no longer live")
 			return
 		}
@@ -388,20 +390,28 @@ func (s *Service) WorkerHandler() http.Handler {
 // StartExecution admits nothing by itself: it starts an attempt of an
 // already admitted assignment (the provisioner calls it when the sandbox is
 // up) and returns the worker's token, bound to the new fence.
-func (s *Service) StartExecution(ctx context.Context, assignmentID, holder, template string, ttl time.Duration) (string, int64, error) {
+// ExecTokens are an execution's two credentials: Worker for the worker API,
+// Broker for brokers. Each is refused where the other belongs.
+type ExecTokens struct{ Worker, Broker string }
+
+func (s *Service) StartExecution(ctx context.Context, assignmentID, holder, template string, ttl time.Duration) (ExecTokens, int64, error) {
+	var out ExecTokens
 	a, err := s.Ctl.Get(ctx, assignmentID)
 	if err != nil {
-		return "", 0, err
+		return out, 0, err
 	}
 	fence, _, err := s.Ctl.Start(ctx, assignmentID, holder)
 	if err != nil {
-		return "", 0, err
+		return out, 0, err
 	}
-	tok, err := s.Tokens.Sign(identity.Claims{Fence: fence, Assignment: assignmentID, Project: a.Project, Template: template,
-		Audience: identity.AudControl, Expires: s.now().Add(ttl).Unix()}, s.now())
-	if err != nil {
-		return "", 0, err
+	for aud, dst := range map[string]*string{identity.AudControl: &out.Worker, identity.AudBroker: &out.Broker} {
+		tok, err := s.Tokens.Sign(identity.Claims{Fence: fence, Assignment: assignmentID, Project: a.Project, Template: template,
+			Audience: aud, Expires: s.now().Add(ttl).Unix()}, s.now())
+		if err != nil {
+			return out, 0, err
+		}
+		*dst = tok
 	}
 	s.Audit.Emit(audit.Event{Kind: "execution.started", Actor: "control-plane", Assignment: assignmentID, Execution: fence, Resource: "template:" + template})
-	return tok, fence, nil
+	return out, fence, nil
 }

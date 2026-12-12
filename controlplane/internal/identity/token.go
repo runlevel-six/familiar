@@ -28,8 +28,11 @@ const (
 
 // Audiences: a token for one service is refused by the others.
 const (
-	AudControl   = "control"    // the control plane's worker API
-	AudModelGate = "model-gate" // the model gateway (S4)
+	AudControl = "control" // the control plane's worker API
+	// AudBroker: the token a worker hands to brokers (model-gate included),
+	// which forward it to the broker decision API. It is no worker-API
+	// credential, so a broker can't act as the worker.
+	AudBroker = "broker"
 )
 
 var (
@@ -45,7 +48,8 @@ type Claims struct {
 	Project    string `json:"project"`
 	Template   string `json:"template"`
 	Audience   string `json:"aud"`
-	Expires    int64  `json:"exp"` // unix seconds
+	Expires    int64  `json:"exp"`   // unix seconds
+	Epoch      int64  `json:"epoch"` // the database's fencing epoch at issue (ADR-0004 restore safety)
 }
 
 type Signer struct{ key []byte }

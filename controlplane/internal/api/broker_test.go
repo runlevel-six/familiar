@@ -39,16 +39,22 @@ func brokerEnv(t *testing.T) *env {
 const depsAssignment = `{"id":"deps-1","project":"app-a","responsibility":"dependency-maintenance","context_class":"internal-private","objective":"bump deps",
  "deadline_hours":24,"budget_usd":2,"scope":{"actions":["forge.*","sandbox.start"],"resources":["repo:app-a","sandbox:*"]}}`
 
+// startTemplate starts an execution and returns its broker token.
 func (e *env) startTemplate(t *testing.T, id, template string) string {
+	t.Helper()
+	return e.startBoth(t, id, template).Broker
+}
+
+func (e *env) startBoth(t *testing.T, id, template string) ExecTokens {
 	t.Helper()
 	if _, err := e.svc.Ctl.Tick(context.Background(), func(string, bool) (bool, time.Duration, string) { return true, 0, "" }); err != nil {
 		t.Fatal(err)
 	}
-	tok, _, err := e.svc.StartExecution(context.Background(), id, "sandbox-1", template, time.Hour)
+	toks, _, err := e.svc.StartExecution(context.Background(), id, "sandbox-1", template, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tok
+	return toks
 }
 
 func (e *env) decide(t *testing.T, key string, body map[string]any) (int, decideResp) {
@@ -84,8 +90,8 @@ func TestBrokerDecisions(t *testing.T) {
 		t.Fatalf("%d %v", code, b)
 	}
 	tok := e.startTemplate(t, "deps-1", "tmpl-builder")
-	mismatch, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "other-1", Project: "site", Template: "tmpl-builder", Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
-	gateTok, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "deps-1", Project: "app-a", Template: "tmpl-builder", Audience: identity.AudModelGate, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
+	mismatch, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "other-1", Project: "site", Template: "tmpl-builder", Audience: identity.AudBroker, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
+	gateTok, _ := e.svc.Tokens.Sign(identity.Claims{Fence: 1, Assignment: "deps-1", Project: "app-a", Template: "tmpl-builder", Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
 
 	type want struct {
 		code    int
@@ -107,7 +113,7 @@ func TestBrokerDecisions(t *testing.T) {
 		{"malformed action", forgeKey, call(tok, "op-1", "forge.*", repoRes), want{400, "", ""}},
 		{"malformed digest", forgeKey, call(tok, "op-1", "forge.pull_request.merge", repoRes, "artifact_digest", "abc"), want{400, "", ""}},
 		{"forged execution token", forgeKey, call(tok[:len(tok)-3]+"AAA", "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "invalid execution token"}},
-		{"gateway token", forgeKey, call(gateTok, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "invalid execution token"}},
+		{"worker-API token presented to a broker", forgeKey, call(gateTok, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "invalid execution token"}},
 		{"token naming another assignment", forgeKey, call(mismatch, "op-1", "forge.pull_request.create", repoRes), want{200, policy.Deny, "execution not live"}},
 		{"undeclared resource attribute", forgeKey, call(tok, "op-1", "forge.pull_request.create", map[string]any{"id": "repo:app-a", "owner_approved": true}), want{200, policy.Deny, "invalid resource"}},
 		{"outside assignment scope", forgeKey, call(tok, "op-1", "forge.pull_request.create", map[string]any{"id": "repo:app-b"}), want{200, policy.Deny, "outside assignment scope"}},
@@ -235,7 +241,7 @@ func TestModelDestinationAndClass(t *testing.T) {
 		{"invented class from a broker", "public", func(tok string) map[string]any { return gate(tok, "claude-opus-5-5", "context_class", "harmless") }, policy.Deny, "exceeds destination"},
 		{"no destination", "public", func(tok string) map[string]any {
 			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:claude-opus-5-5"})
-		}, policy.Deny, "denied by rule"},
+		}, policy.Deny, "transfer action without a destination"},
 		{"non-model destination", "public", func(tok string) map[string]any {
 			return call(tok, "req-1", "model.invoke", map[string]any{"id": "model:claude-opus-5-5"}, "destination_id", "public-search")
 		}, policy.Deny, "denied by rule"},
@@ -261,4 +267,68 @@ func TestModelDestinationAndClass(t *testing.T) {
 			t.Errorf("%s: %d %+v, want %s (%s)", c.name, code, d, c.want, c.reason)
 		}
 	}
+}
+
+// Review findings 2, 3, 9: an approval is not replayed by a later
+// execution under the same operation id, doesn't survive a rise in the
+// context's class, and isn't revived by reverting the policy.
+func TestApprovalReplayAndRevival(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, id string) (*env, map[string]any, decideResp) {
+		e := brokerEnv(t)
+		e.do(e.owner, req{"POST", "/api/assignments", strings.Replace(depsAssignment, "deps-1", id, 1), e.ownerHdr()})
+		_ = e.svc.Ctl.RecordVerification(ctx, id, artifact, "passed", "verifier")
+		merge := call(e.startTemplate(t, id, "tmpl-builder"), "merge-1", "forge.pull_request.merge", repoRes, "artifact_digest", artifact)
+		_, d := e.decide(t, forgeKey, merge)
+		if d.Outcome != policy.RequireApproval {
+			t.Fatalf("%+v", d)
+		}
+		if c, _ := e.do(e.owner, req{"POST", "/api/approvals/" + d.Approval + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()}); c != 200 {
+			t.Fatal(c)
+		}
+		merge["execution_token"] = e.startTemplate(t, id, "tmpl-builder")
+		return e, merge, d
+	}
+
+	t.Run("replay across executions of one assignment", func(t *testing.T) {
+		e, merge, _ := setup(t, "rep-3")
+		if _, d2 := e.decide(t, forgeKey, merge); d2.Outcome != policy.Allow {
+			t.Fatalf("%+v", d2)
+		}
+		// Park the execution through another approval, approve, resume: the
+		// new execution replays merge-1.
+		other := call(merge["execution_token"].(string), "merge-x", "forge.pull_request.merge", map[string]any{"id": "repo:app-a", "kind": "repository", "criticality": "high", "changed_paths": []string{"other.go"}}, "artifact_digest", artifact)
+		_, d3 := e.decide(t, forgeKey, other)
+		if d3.Outcome != policy.RequireApproval {
+			t.Fatalf("%+v", d3)
+		}
+		e.do(e.owner, req{"POST", "/api/approvals/" + d3.Approval + "/decide", `{"approve":true,"fingerprint":"` + d3.Fingerprint + `"}`, e.ownerHdr()})
+		merge["execution_token"] = e.startTemplate(t, "rep-3", "tmpl-builder")
+		if _, d4 := e.decide(t, forgeKey, merge); d4.Outcome == policy.Allow {
+			t.Fatalf("consumed approval replayed by a later execution: %+v", d4)
+		}
+	})
+
+	t.Run("class rise", func(t *testing.T) {
+		e, merge, d := setup(t, "rep-4")
+		if _, err := e.svc.Ctl.RaiseClass(ctx, "rep-4", "confidential"); err != nil {
+			t.Fatal(err)
+		}
+		if _, d2 := e.decide(t, forgeKey, merge); d2.Outcome != policy.RequireApproval || d2.Approval == d.Approval {
+			t.Fatalf("approval survived a class rise: %+v", d2)
+		}
+	})
+
+	t.Run("policy revert", func(t *testing.T) {
+		e, merge, d := setup(t, "rep-5")
+		doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+		_ = e.svc.Policy.Load([]byte(strings.Replace(string(doc), `"v3-example-1"`, `"v3-example-2"`, 1)))
+		if n, err := e.svc.Ctl.InvalidatePolicyApprovals(ctx, e.svc.Policy.Version()); err != nil || n != 1 {
+			t.Fatalf("invalidated %d %v", n, err)
+		}
+		_ = e.svc.Policy.Load(doc) // byte-identical revert
+		if _, d2 := e.decide(t, forgeKey, merge); d2.Outcome != policy.RequireApproval || d2.Approval == d.Approval {
+			t.Fatalf("approval revived by a policy revert: %+v", d2)
+		}
+	})
 }

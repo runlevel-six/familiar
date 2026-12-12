@@ -68,7 +68,7 @@ destination or class rule of its own.
 | Control plane says | Client gets |
 |---|---|
 | `allow` (for every model) | The request proceeds under the role's other checks and budgets |
-| `deny`, or anything unrecognised | 403 `policy_deny` |
+| `deny`, or anything unrecognised | 403 `policy_deny` (the client gets no policy reason; it is in the audit line's `detail`) |
 | `require_approval` | 403 `policy_require_approval` (the control plane has parked the execution for the owner) |
 | `defer` | 503 `policy_defer` |
 | No answer, an error status or a timeout | 503 `control_plane_unavailable`: fail closed |
@@ -154,9 +154,11 @@ rate. Prompt tokens are the body's bytes (without base64 image data) divided by
 On completion the reservation is replaced by the priced usage. Error responses
 without usage are charged nothing, and so is a request whose connection to the API
 was never made. When the client cancels a stream after `message_start` reported the input usage, the
-gate closes the upstream at once and charges the usage seen so far plus
-`cancel_output_slack_tokens` output tokens (no more than `max_tokens` allows) for what the
-API may have generated before it noticed; the audit line records them as
+gate closes the upstream at once and charges the input plus an output estimate: the larger of
+any reported output count and the generated content relayed so far (text, tool input and
+thinking bytes ÷ `bytes_per_token_estimate`; the API reports output usage only at the end of a
+stream), plus `cancel_output_slack_tokens` for what the API may have generated before it
+noticed, never beyond `max_tokens`. The audit line records `estimated_output_tokens` and
 `charged_slack_output_tokens`. When the outcome is uncertain (a client cancel before any usage,
 an upstream cut, a response without usage, a transport error after sending, or a cancel during
 server-side fallbacks) the reservation is charged,

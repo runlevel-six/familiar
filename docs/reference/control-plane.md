@@ -77,7 +77,10 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 
 ## Worker API (`-worker-listen`)
 
-`Authorization: Bearer <execution token>`. The token must be signed by the control plane, for audience
+Each execution gets two tokens: one for the worker API (audience `control`) and one it hands to brokers
+(audience `broker`); each is refused where the other belongs, so no broker can act as the worker.
+
+`Authorization: Bearer <worker token>`. The token must be signed by the control plane, for audience
 `control`, unexpired (≤ 12 h lifetime), and its execution (fence) must be live for the assignment it names:
 cancellation, suspension, finishing, an approval wait or a lost lease revoke it immediately. The worker's
 assignment comes from the token; request bodies can't name one.
@@ -93,7 +96,7 @@ assignment comes from the token; request bodies can't name one.
 ## Broker decision API (`-broker-listen`)
 
 `POST /b/decide` with `Authorization: Bearer <broker key>` and
-`{execution_token, operation_id, action, resource: {id, ...declared attributes}, artifact_digest?, destination_id?, context_class?, skill?: {id, digest}}`.
+`{execution_token (the execution's broker token), operation_id, action, resource: {id, ...declared attributes}, artifact_digest?, destination_id?, context_class?, skill?: {id, digest}}`.
 
 - The broker must be listed and the action inside its domain (else 401/403, audited `broker.refused`).
 - The principal (execution, assignment, project, responsibility, scope, template) comes from the verified
@@ -102,13 +105,20 @@ assignment comes from the token; request bodies can't name one.
 - 200 with `{outcome, reason, rule, grant, policy_version, fingerprint, approval, assignment, project, execution}`;
   `outcome` is `allow`, `require_approval`, `deny` or `defer`. A dead or invalid token is `deny`.
 - `require_approval`: if the owner approved this exact effect (fingerprint over action, resource, artifact,
-  destination, project and policy version) the approval is consumed by `operation_id` and the outcome is
-  `allow`; the same operation retried is allowed again, any other operation needs a new approval. Otherwise
+  destination, project, the context's data class, template, skill and policy version) the approval is consumed
+  by `operation_id` in this execution and the outcome is `allow`; the same operation retried by the same
+  execution is allowed again, anything else (another operation, or a later execution) needs a new approval.
+  Brokers must derive `operation_id` themselves, never from worker input. Activating a different policy
+  version invalidates approved, unused approvals (audited `approval.invalidated`), so a revert can't revive them. Otherwise
   the execution is parked (its token dies), a pending approval is created (expires after 72 h) and its id
   returned. A policy change invalidates every approval given under the old version.
 - A `context_class` from the broker raises the assignment's class for good (audited `assignment.class_raised`);
   decisions use the assignment's class, so a lower reported class changes nothing.
 - Heavy actions need admission state `normal` (see [Resource admission](#resource-admission)).
+- Actions the policy lists in `transfer_actions` are denied without a `destination_id`.
+- Listener limits: worker API 16 and broker API 32 concurrent requests (more get 503), read/write timeouts;
+  refusal audit lines (`worker.refused`, `broker.refused`) are capped at 60 a minute, the next line reporting
+  how many were not written.
 - A decision authorizes nothing by itself: the broker still enforces its own credential's scope. Every
   decision is audited (`policy.decision`, with the operation id as correlation).
 

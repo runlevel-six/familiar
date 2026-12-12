@@ -99,3 +99,22 @@ or data beyond what one node's NVMe and the nightly backup handle comfortably.
 
 Records export through the store interface; moving engines is an export/import, which design §6
 requires to be possible anyway.
+
+## Proposed amendment P1 (2026-12-12, M1.1-S6): artifacts as database rows — **awaiting owner decision (OD-13)**
+
+Decision item 7 says artifacts are content-addressed files on the same volume. M1.1-S6 stores them as
+rows (BLOBs, ≤ 8 MiB each, ≤ 64 MiB and 1000 per assignment) in the control plane database instead:
+
+- **Backup:** the host script backs up the database file (`SQLITE_DBS`) only; files beside it would need a
+  second backup path, or be lost on restore while the database still references them.
+- **Consistency:** an artifact, its label (class, producer) and the checkpoint naming it commit in one
+  transaction, so no orphans or dangling digests after a crash, and no separate cleanup.
+- **Scope checks:** every read is a keyed lookup by (assignment, digest) in the same store that holds the
+  assignment, so the API can't serve another assignment's file through a path mistake.
+- **Cost:** the database grows with artifacts (bounded by the quotas and `-artifact-retention`, 30 days after
+  the assignment finishes, then incremental vacuum); backups grow by the same amount. At the quotas, a
+  dozen live assignments stay under 1 GiB.
+
+Reconsider (move to files, keeping the same API) if artifacts larger than 8 MiB are needed (build outputs,
+images), if the database passes ~2 GiB, or if backup duration becomes a problem. If the owner declines P1,
+S6 switches to files under the same directory with a separate backup entry; the API doesn't change.

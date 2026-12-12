@@ -117,7 +117,12 @@ type sseUsage struct {
 	Seen     bool // at least one usage-bearing event parsed
 	Complete bool // message_stop seen
 	Started  bool // message_start with usage seen: input is known
-	Error    string
+	// DeltaBytes counts generated content relayed in content_block_delta
+	// events (text, tool input JSON, thinking). The API reports output
+	// usage only in message_delta, normally at the end of the stream, so a
+	// cancelled stream's output must be estimated from these.
+	DeltaBytes int64
+	Error      string
 }
 
 func (s *sseUsage) Write(p []byte) (int, error) {
@@ -147,6 +152,11 @@ func (s *sseUsage) line(l []byte) {
 			Usage *Usage `json:"usage"`
 		} `json:"message"`
 		Usage *Usage `json:"usage"`
+		Delta *struct {
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"`
+			Thinking    string `json:"thinking"`
+		} `json:"delta"`
 		Error *struct {
 			Type string `json:"type"`
 		} `json:"error"`
@@ -168,6 +178,10 @@ func (s *sseUsage) line(l []byte) {
 		if ev.Usage != nil {
 			s.Usage.merge(*ev.Usage)
 			s.Seen = true
+		}
+	case "content_block_delta":
+		if ev.Delta != nil {
+			s.DeltaBytes += int64(len(ev.Delta.Text) + len(ev.Delta.PartialJSON) + len(ev.Delta.Thinking))
 		}
 	case "message_stop":
 		s.Complete = true

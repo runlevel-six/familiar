@@ -105,6 +105,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-10 | M1 resource envelope | **decided 2026-12-12 (owner): approved** — control plane 64Mi/256Mi and worker ≤512Mi + Kata overhead as provisional allocations to measure; E-01 must show the runtime fits; scheduling vs physical accounting; migration overlap without double-counted capacity; heavy concurrency 1 (configurable owner policy), exclusive with builds; light work allowed; build headroom preserved; control plane and enforcement prioritized over workers, interactive over background; safe recovery from worker OOM/eviction; evidence in the ledger; a larger need comes back to the owner (resource-envelope.md) |
 | OD-9 | Right-sizing policy values | **decided 2026-12-12 (owner): endorsed for M2's first assessment, revisit after the first cycle**, with 11 qualifications (configurable policy, memory-request reductions only, limits preserved unless justified, 7d/90% are minimums, histogram-based statistics, increases never suppressed, aggregate risk incl. rollout capacity/Kata/Familiar budget, post-change health + coverage before further cuts, criticality rules, full initial report contents, outcome tracking). Recorded in ADR-0006 |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
+| OD-12 | M0 exit / M1.1 start | **decided 2026-12-12 (owner): M0 accepted, M1.1 started** with 12 points of guidance (session note "OD-11, M0 accepted") |
+| OD-13 | ADR-0004 amendment P1: artifacts as database rows, not files | **open** — asked with the M1.1 exit (decisions/0004 "Proposed amendment P1") |
 
 ## Session notes
 
@@ -279,3 +281,17 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Verification: `go test -race ./...` pass. New: store/read with label and media type, cross-assignment read = 404 like missing, lower requested class ignored, higher raises artifact + assignment, re-store keeps the higher label, invented class/bad media type/oversize/count quota/byte quota/no token/forged token refused, checkpoint of another assignment's artifact refused, owner download headers, non-owner refused, list, audit of store/read, cancelled execution can't store, retention deletes only finished assignments' artifacts; broker class raise persists across decisions. Found and fixed by the suite: an absent class header labelled artifacts `restricted` (now: no change).
 - Schema note: migration 2 (controller schema) has grown across S2–S6; nothing is deployed, so it is amended in place. It freezes at the first deployment; later changes are new migrations.
 - M1.1 slices S1–S6 implemented. Next concrete action: M1.1 exit review (`docs/v3/m1.1-exit.md`), then plan M1.2.
+
+## Session 2026-12-12 (cont.) / independent review of M1.1 code
+- An independent reviewer read `controlplane/` and the model-gate v3 changes cold. Findings and dispositions:
+  1. HIGH model-gate: a cancel before `message_delta` (the real API sends output usage only at the end) charged ~1 output token + slack, so a worker could stream near `max_tokens`, cut, and pay little (reviewer reproduced it); my test had a mid-stream `message_delta` the API doesn't send. **Fixed**: output estimated from relayed content bytes (÷ `bytes_per_token_estimate`), max with reported, + slack, capped at `max_tokens`; realistic-stream tests; mutation-checked.
+  2. MEDIUM approval replay under one `operation_id` across executions. **Fixed**: consumption bound to the execution (`consumed_fence`) and requires a live fence; test across executions; mutation-checked.
+  3. MEDIUM fingerprint omitted the context class (and template, skill). **Fixed**: all in the fingerprint and the owner's summary; class-rise test; mutation-checked.
+  4. MEDIUM-LOW class ceiling skipped when a broker omits the destination. **Fixed**: policy `transfer_actions` (fixture: `model.invoke`, `research.*`) denied without a destination.
+  5. LOW-MEDIUM worker-reachable exhaustion. **Fixed**: read/write/idle timeouts, header caps, concurrency caps (worker 16, broker 32), refusal audit capped at 60/min with suppressed counts. Not changed: `Live` uses the writer connection (single writer is the ADR-0004 design; revisit if measurements show contention).
+  6. LOW no audience separation. **Fixed**: per-execution worker token (`control`) and broker token (`broker`).
+  7. LOW cancellation doesn't reach work in flight (`Kill`/`terminate` lists unused; allow not rechecked at effect time; authorized streams continue). **Open, M1.2**: the provisioner terminates sandboxes; brokers execute through the outbox, which rechecks the fence at dispatch; model-gate stream cut on cancel is an M1.2 item.
+  8. LOW model-gate returned policy reasons to the worker. **Fixed**: generic messages; reason in audit `detail`.
+  9. LOW policy revert revived approvals. **Fixed**: activation invalidates approved, unused approvals of other versions; test.
+  10. MINOR `require_approval` without parking when a found approval no longer applied. **Fixed**: parks for a new approval.
+- Verification: model-gate and controlplane `go test -race` pass; `scripts/v3-check.sh` (below).

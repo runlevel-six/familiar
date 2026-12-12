@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS approvals(
   expires_ns INTEGER NOT NULL,
   decided_by TEXT NOT NULL DEFAULT '',
   consumed_by TEXT NOT NULL DEFAULT '',
+  consumed_fence INTEGER NOT NULL DEFAULT 0, -- the execution that consumed it
   policy_version TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '');      -- the exact effect, as shown to the owner
 CREATE INDEX IF NOT EXISTS ap_lookup ON approvals(assignment_id, fingerprint, status);

@@ -123,12 +123,17 @@ func (g *Gate) authorize(ctx context.Context, token, opID string, models []strin
 		case "allow":
 			continue
 		case "defer":
-			return &rejection{http.StatusServiceUnavailable, "policy_defer", "model-gate: deferred by policy: " + d.Reason}
+			rec.Detail = "policy: " + d.Reason
+			return &rejection{http.StatusServiceUnavailable, "policy_defer", "model-gate: deferred by policy, try later"}
 		case "require_approval":
 			// The control plane has parked the execution for the owner.
+			rec.Detail = "policy: " + d.Reason
 			return &rejection{http.StatusForbidden, "policy_require_approval", "model-gate: owner approval required"}
 		default:
-			return &rejection{http.StatusForbidden, "policy_deny", fmt.Sprintf("model-gate: model %q denied by policy: %s", m, d.Reason)}
+			// The reason stays in the audit: an injected agent shouldn't get
+			// to probe the policy through error messages.
+			rec.Detail = "policy: " + d.Reason
+			return &rejection{http.StatusForbidden, "policy_deny", fmt.Sprintf("model-gate: model %q not permitted for this execution", m)}
 		}
 	}
 	return nil
