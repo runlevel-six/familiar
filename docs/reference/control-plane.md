@@ -36,6 +36,7 @@ The process sets umask 077: the database, its WAL and SHM files and backups are 
 |---|---|
 | `GET /livez` | The process is up |
 | `GET /readyz` | 200 with the active policy version while a valid policy is active and the database answers; 503 otherwise |
+| `GET /healthz` (owner listener) | Unauthenticated liveness for the site status board; reveals nothing; the ingress routes only `/api/`, so in-cluster only |
 | `GET /metrics` | Own footprint (RSS on Linux, Go memory, goroutines, database and WAL bytes) and admission state, node memory requested/used ratios |
 
 ## Resource admission
