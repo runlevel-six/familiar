@@ -19,6 +19,12 @@ describes what exists.
 | `-exec-key-file` | `/etc/familiar/keys/execution` | Execution token key, ≥ 32 bytes |
 | `-broker-listen` | `:8083` | Broker decision API; reached only by brokers |
 | `-brokers-file` | `/etc/familiar/brokers.json` | `{"brokers":[{name, token_sha256, actions}]}`: hashed keys only, each broker limited to a bounded action list |
+| `-node` | (empty) | Node whose capacity [admission](#resource-admission) checks. Empty: no facts, heavy work stays deferred |
+| `-kube-api`, `-kube-token-file`, `-kube-ca-file` | in-cluster defaults | Kubernetes API, read-only use (`get nodes`, `list pods`) |
+| `-prom-url`, `-prom-used-query`, `-prom-age-query` | | Prometheus and the instant queries for memory used fraction and sample age |
+| `-heavy-request-mib` | 2048 | Memory one heavy execution adds to node requests, incl. pod overhead |
+| `-admission-interval` | 30s | Resource facts refresh |
+| `-tick` | 5s | Scheduler pass interval |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
 
 The process sets umask 077: the database, its WAL and SHM files and backups are owner-only.
@@ -29,6 +35,28 @@ The process sets umask 077: the database, its WAL and SHM files and backups are 
 |---|---|
 | `GET /livez` | The process is up |
 | `GET /readyz` | 200 with the active policy version while a valid policy is active and the database answers; 503 otherwise |
+| `GET /metrics` | Own footprint (RSS on Linux, Go memory, goroutines, database and WAL bytes) and admission state, node memory requested/used ratios |
+
+## Resource admission
+
+Every `-admission-interval` the control plane reads, with GET requests only, the node's allocatable memory and
+conditions and its non-terminal pods' effective memory requests (max of containers' sum and largest init container,
+plus pod overhead such as Kata's) from the Kubernetes API, and memory used and the sample's age from Prometheus.
+Thresholds come from the active policy's `data.admission` (`max_memory_requested_frac`, `max_memory_used_frac`,
+`max_metrics_age_seconds`).
+
+| State | When |
+|---|---|
+| `stale` | No thresholds in the policy, no facts yet, or facts (incl. the Prometheus sample) older than the maximum age; failed reads keep the last facts until they age out |
+| `degraded` | Node `Ready` not True, or memory/PID/disk pressure |
+| `pressure` | Requested or used memory over its threshold |
+| `normal` | Otherwise |
+
+The scheduler (every `-tick`) admits light work always and heavy work only in `normal` and only if one more heavy
+execution (`-heavy-request-mib`) keeps requests under the threshold; otherwise the assignment is deferred and
+retried a minute later. Policy decisions see the same state as `environment.admission` (heavy actions need
+`normal`). State changes are audited (`admission.state`), as are scheduler passes that changed something
+(`scheduler.pass`). Nothing here changes quotas, priorities or other workloads.
 
 ## Owner API (`-owner-listen`)
 
