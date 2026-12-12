@@ -934,13 +934,15 @@ func (s Scope) json() string {
 }
 
 // ApprovalFor finds an approval for an assignment's exact effect that is
-// approved, or consumed by this very operation (an idempotent retry), and
-// unexpired. ok=false when none.
-func (c *Controller) ApprovalFor(ctx context.Context, assignment, fingerprint, opID string) (rec ApprovalRecord, ok bool, err error) {
+// approved, or consumed by this very operation in this very execution (a
+// retry of the same call), and unexpired. A consumed approval never carries
+// over to another execution: retries across executions go through the
+// outbox's reconciliation. ok=false when none.
+func (c *Controller) ApprovalFor(ctx context.Context, assignment, fingerprint, opID string, fence int64) (rec ApprovalRecord, ok bool, err error) {
 	var ns int64
 	err = c.db.QueryRowContext(ctx, `SELECT id, assignment_id, fingerprint, status, decided_by, expires_ns, policy_version FROM approvals
-		WHERE assignment_id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=?))
-		ORDER BY expires_ns DESC LIMIT 1`, assignment, fingerprint, c.Now().UnixNano(), opID).
+		WHERE assignment_id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=? AND consumed_fence=?))
+		ORDER BY expires_ns DESC LIMIT 1`, assignment, fingerprint, c.Now().UnixNano(), opID, fence).
 		Scan(&rec.ID, &rec.Assignment, &rec.Fingerprint, &rec.Status, &rec.DecidedBy, &ns, &rec.PolicyVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rec, false, nil
@@ -951,17 +953,38 @@ func (c *Controller) ApprovalFor(ctx context.Context, assignment, fingerprint, o
 
 // ConsumeApproval marks an approval consumed by an operation, atomically;
 // repeating it for the same operation is a no-op, for another one a conflict.
-func (c *Controller) ConsumeApproval(ctx context.Context, approvalID, fingerprint, opID string) error {
-	res, err := c.db.ExecContext(ctx, `UPDATE approvals SET status='consumed', consumed_by=?
-		WHERE id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=?))`,
-		opID, approvalID, fingerprint, c.Now().UnixNano(), opID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrConflict
-	}
-	return nil
+func (c *Controller) ConsumeApproval(ctx context.Context, approvalID, fingerprint, opID string, fence int64) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := c.liveFence(ctx, tx, fence); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE approvals SET status='consumed', consumed_by=?, consumed_fence=?
+			WHERE id=? AND fingerprint=? AND expires_ns>? AND (status='approved' OR (status='consumed' AND consumed_by=? AND consumed_fence=?))`,
+			opID, fence, approvalID, fingerprint, c.Now().UnixNano(), opID, fence)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		return nil
+	})
+}
+
+// InvalidatePolicyApprovals voids approved, unused approvals given under any
+// policy version but the active one, so reverting the policy can't revive
+// them. Returns how many.
+func (c *Controller) InvalidatePolicyApprovals(ctx context.Context, activeVersion string) (int64, error) {
+	var n int64
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE approvals SET status='invalidated' WHERE status='approved' AND policy_version<>?`, activeVersion)
+		if err != nil {
+			return err
+		}
+		n, _ = res.RowsAffected()
+		return nil
+	})
+	return n, err
 }
 
 // ParkForApproval ends the live execution and creates a pending approval

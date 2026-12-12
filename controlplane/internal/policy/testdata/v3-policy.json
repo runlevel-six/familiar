@@ -14,6 +14,7 @@
     "max_step_up": "number"
   },
   "heavy_actions": ["sandbox.start", "build.*"],
+  "transfer_actions": ["model.invoke", "research.*"],
   "data": {
     "low_criticality": ["low"],
     "dependency_files": ["go.mod", "go.sum", "package.json", "package-lock.json"],

@@ -82,6 +82,7 @@ func main() {
 	}
 	defer d.Close()
 
+	ctl := controller.New(d, controller.Config{})
 	engine := policy.NewEngine(pred.New(), policy.FailClosed)
 	loader := &policy.Loader{Path: *policyPath, Engine: engine, Notify: func(v string, err error) {
 		if err != nil {
@@ -89,6 +90,13 @@ func main() {
 			return
 		}
 		au.Emit(audit.Event{Kind: "policy.activated", Actor: "control-plane", PolicyVersion: v})
+		// Approvals given under another version can't be revived by a
+		// later revert to it.
+		if n, err := ctl.InvalidatePolicyApprovals(context.Background(), v); err != nil {
+			log.Error("invalidating approvals", "err", err)
+		} else if n > 0 {
+			au.Emit(audit.Event{Kind: "approval.invalidated", Actor: "control-plane", PolicyVersion: v, Outcome: fmt.Sprintf("%d approvals", n)})
+		}
 	}}
 	if err := loader.Reload(); err != nil {
 		log.Warn("no active policy: every decision is deny until a valid document loads", "err", err)
@@ -141,7 +149,6 @@ func main() {
 			}
 		}
 	}()
-	ctl := controller.New(d, controller.Config{})
 	go func() {
 		for {
 			if n, err := ctl.ExpireArtifacts(ctx, time.Now().Add(-*retention)); err != nil && ctx.Err() == nil {
@@ -177,9 +184,11 @@ func main() {
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	servers := []*http.Server{
-		{Addr: *ownerListen, Handler: svc.OwnerHandler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: *workerListen, Handler: svc.WorkerHandler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: *brokerListen, Handler: svc.BrokerHandler(), ReadHeaderTimeout: 10 * time.Second},
+		// Bounded reads and writes: a slow client can't hold a connection
+		// (artifacts are ≤ 8 MiB, decisions small).
+		{Addr: *ownerListen, Handler: svc.OwnerHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute},
+		{Addr: *workerListen, Handler: api.Limit(svc.WorkerHandler(), 16), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10},
+		{Addr: *brokerListen, Handler: api.Limit(svc.BrokerHandler(), 32), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10},
 	}
 	for _, s := range servers {
 		go func() {

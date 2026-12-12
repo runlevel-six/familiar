@@ -151,11 +151,11 @@ func (e *env) start(t *testing.T, id string) (string, int64) {
 	if _, err := e.svc.Ctl.Tick(context.Background(), func(string, bool) (bool, time.Duration, string) { return true, 0, "" }); err != nil {
 		t.Fatal(err)
 	}
-	tok, fence, err := e.svc.StartExecution(context.Background(), id, "sandbox-1", "reasoning", time.Hour)
+	toks, fence, err := e.svc.StartExecution(context.Background(), id, "sandbox-1", "reasoning", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tok, fence
+	return toks.Worker, fence
 }
 
 func TestWorkerAuthentication(t *testing.T) {
@@ -166,7 +166,7 @@ func TestWorkerAuthentication(t *testing.T) {
 	bearer := func(t string) map[string]string { return map[string]string{"Authorization": "Bearer " + t} }
 
 	otherKey, _ := e.signer2.Sign(identity.Claims{Fence: fence, Assignment: "deps-1", Project: "app-a", Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
-	wrongAud, _ := e.svc.Tokens.Sign(identity.Claims{Fence: fence, Assignment: "deps-1", Project: "app-a", Audience: identity.AudModelGate, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
+	wrongAud, _ := e.svc.Tokens.Sign(identity.Claims{Fence: fence, Assignment: "deps-1", Project: "app-a", Audience: identity.AudBroker, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
 	// A correctly signed token naming another assignment with this fence: the
 	// fence's live assignment doesn't match, so it is refused.
 	mismatch, _ := e.svc.Tokens.Sign(identity.Claims{Fence: fence, Assignment: "other-1", Project: "app-a", Audience: identity.AudControl, Expires: e.clk.Add(time.Hour).Unix()}, e.clk)
@@ -178,7 +178,7 @@ func TestWorkerAuthentication(t *testing.T) {
 		{"no token", req{"POST", "/w/heartbeat", "{}", nil}, 401},
 		{"owner headers on the worker listener", req{"POST", "/w/heartbeat", "{}", e.ownerHdr()}, 401},
 		{"token signed with another key", req{"POST", "/w/heartbeat", "{}", bearer(otherKey)}, 401},
-		{"token for the model gateway", req{"POST", "/w/heartbeat", "{}", bearer(wrongAud)}, 401},
+		{"broker token on the worker API", req{"POST", "/w/heartbeat", "{}", bearer(wrongAud)}, 401},
 		{"token naming another assignment", req{"POST", "/w/heartbeat", "{}", bearer(mismatch)}, 401},
 		{"tampered token", req{"POST", "/w/heartbeat", "{}", bearer(tok[:len(tok)-2] + "AA")}, 401},
 		{"valid heartbeat", req{"POST", "/w/heartbeat", "{}", bearer(tok)}, 200},
@@ -266,4 +266,36 @@ func TestFinishAndApprovalBinding(t *testing.T) {
 		t.Fatal("finished execution's token still works")
 	}
 	_ = io.Discard
+}
+
+func TestRefusalAuditIsRateLimited(t *testing.T) {
+	e := newEnv(t)
+	for range 500 {
+		e.do(e.worker, req{"POST", "/w/heartbeat", "{}", map[string]string{"Authorization": "Bearer e1.junk.junk"}})
+	}
+	if n := strings.Count(e.auditW.String(), `"kind":"worker.refused"`); n != refusalBurst {
+		t.Fatalf("%d refusal lines for 500 refusals", n)
+	}
+	e.clk = e.clk.Add(time.Minute)
+	e.do(e.worker, req{"POST", "/w/heartbeat", "{}", map[string]string{"Authorization": "Bearer e1.junk.junk"}})
+	if !strings.Contains(e.auditW.String(), "after 440 unlogged refusals") {
+		t.Fatal("suppressed refusals not reported")
+	}
+}
+
+func TestLimit(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	h := Limit(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { started <- struct{}{}; <-release }), 2)
+	for range 2 {
+		go h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	}
+	<-started
+	<-started
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
+	close(release)
+	if rr.Code != 503 {
+		t.Fatalf("third concurrent request: %d", rr.Code)
+	}
 }

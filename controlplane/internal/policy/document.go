@@ -19,17 +19,20 @@ import (
 // authority levels, scopes, destinations, skills, templates, thresholds,
 // approval requirements — is data here.
 type Document struct {
-	Version            string                     `json:"version"`
-	ResourceAttributes map[string]Type            `json:"resource_attributes"`
-	GrantParams        map[string]Type            `json:"grant_params"`
-	HeavyActions       []string                   `json:"heavy_actions"`
-	Data               map[string]any             `json:"data"`
-	Grants             []Grant                    `json:"grants"`
-	Destinations       []Destination              `json:"destinations"`
-	Skills             []Skill                    `json:"skills"`
-	Templates          []Template                 `json:"templates"`
-	Conditions         map[string]json.RawMessage `json:"conditions"` // named, reusable
-	Rules              []RuleSpec                 `json:"rules"`
+	Version            string          `json:"version"`
+	ResourceAttributes map[string]Type `json:"resource_attributes"`
+	GrantParams        map[string]Type `json:"grant_params"`
+	HeavyActions       []string        `json:"heavy_actions"`
+	// TransferActions send context somewhere: each needs a destination,
+	// so a request without one can't skip the class ceiling (S-07, S-16).
+	TransferActions []string                   `json:"transfer_actions"`
+	Data            map[string]any             `json:"data"`
+	Grants          []Grant                    `json:"grants"`
+	Destinations    []Destination              `json:"destinations"`
+	Skills          []Skill                    `json:"skills"`
+	Templates       []Template                 `json:"templates"`
+	Conditions      map[string]json.RawMessage `json:"conditions"` // named, reusable
+	Rules           []RuleSpec                 `json:"rules"`
 }
 
 // Grant is a human-managed standing or task-scoped grant (design §5.1).
@@ -134,6 +137,9 @@ func (e *Engine) compile(src []byte) (*compiled, error) {
 			return nil, err
 		}
 		c.data = normalize(d.Data).(map[string]any)
+	}
+	if err := checkPatterns("transfer_actions", d.TransferActions); err != nil {
+		return nil, err
 	}
 	if err := checkPatterns("heavy_actions", d.HeavyActions); err != nil {
 		return nil, err

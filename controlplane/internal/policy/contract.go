@@ -128,12 +128,18 @@ func (r *Request) validate() error {
 }
 
 // Fingerprint identifies the exact effect an approval covers: action,
-// canonical resource, artifact digest, project and policy version.
+// canonical resource, artifact digest, project, destination, the context's
+// data class, the execution template, the skill version and the policy
+// version. A rise in the context's class (or any other change) makes an
+// earlier approval inapplicable.
 // encoding/json sorts map keys, so the encoding is canonical for these types.
 func Fingerprint(r *Request, policyVersion string) string {
-	digest := ""
+	digest, skill := "", ""
 	if r.Artifact != nil {
 		digest = r.Artifact.Digest
+	}
+	if r.Skill != nil {
+		skill = r.Skill.ID + "@" + r.Skill.Digest
 	}
 	b, _ := json.Marshal(struct {
 		Action   string         `json:"action"`
@@ -142,7 +148,10 @@ func Fingerprint(r *Request, policyVersion string) string {
 		Policy   string         `json:"policy"`
 		Project  string         `json:"project"`
 		Dest     string         `json:"destination"`
-	}{r.Action, r.Resource, digest, policyVersion, r.Principal.ProjectID, r.DestinationID})
+		Class    string         `json:"class"`
+		Template string         `json:"template"`
+		Skill    string         `json:"skill"`
+	}{r.Action, r.Resource, digest, policyVersion, r.Principal.ProjectID, r.DestinationID, r.ContextClass, r.TemplateID, skill})
 	s := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(s[:])
 }

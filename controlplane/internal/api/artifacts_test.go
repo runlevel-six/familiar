@@ -36,7 +36,7 @@ func TestArtifacts(t *testing.T) {
 		if code, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); code != 201 {
 			t.Fatalf("%d %v", code, b)
 		}
-		return e.startTemplate(t, id, "tmpl-builder")
+		return e.startBoth(t, id, "tmpl-builder").Worker
 	}
 	tokA := mk("art-a", "internal-shareable")
 	tokB := mk("art-b", "internal-shareable")

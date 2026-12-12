@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -254,6 +255,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	var usage Usage
 	var model string
 	var haveUsage, sawStart bool
+	var deltaBytes int64
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		w.WriteHeader(resp.StatusCode)
 		sse := &sseUsage{}
@@ -290,7 +292,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			_ = capture.Close()
 		}
 		usage, model, haveUsage = sse.Usage, sse.Model, sse.Seen
-		sawStart = sse.Started
+		sawStart, deltaBytes = sse.Started, sse.DeltaBytes
 		if sse.Error != "" {
 			rec.Error = "stream_error:" + sse.Error
 		} else if !sse.Complete && rec.Error == "" && resp.StatusCode == http.StatusOK {
@@ -337,11 +339,17 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 		charge, settledFromUsage = cost, true
 	case rec.Error == errClientGone && sawStart && len(usage.Iterations) == 0:
 		// The client cancelled; the gate closed the upstream at once. Input
-		// is known from message_start and output up to the last event; add
-		// bounded slack for output generated before the upstream noticed.
-		slack := min(g.cfg.CancelOutputSlackTokens, max(rec.MaxTokens-usage.OutputTokens, 0))
+		// is known from message_start. Output usage normally arrives only at
+		// the end, so estimate what was relayed from the content bytes (as
+		// conservatively as reservations do), take the larger of that and
+		// any reported count, and add bounded slack for output generated
+		// before the upstream noticed; never beyond max_tokens.
+		est := int64(math.Ceil(float64(deltaBytes) / g.cfg.BytesPerToken))
+		out := max(usage.OutputTokens, est)
+		slack := min(g.cfg.CancelOutputSlackTokens, max(rec.MaxTokens-out, 0))
 		u := usage
-		u.OutputTokens += slack
+		u.OutputTokens = out + slack
+		rec.EstimatedOutputTokens = est
 		charge, _ = g.cfg.totalCost(model, u)
 		settledFromUsage = true
 		rec.ChargedSlack = slack
@@ -493,6 +501,9 @@ type auditRecord struct {
 	Execution     int64  `json:"execution,omitempty"`
 	PolicyVersion string `json:"policy_version,omitempty"`
 	ChargedSlack  int64  `json:"charged_slack_output_tokens,omitempty"`
+	// EstimatedOutputTokens: on a client cancel, output estimated from the
+	// relayed content bytes.
+	EstimatedOutputTokens int64 `json:"estimated_output_tokens,omitempty"`
 }
 
 func (g *Gate) audit(r auditRecord) {

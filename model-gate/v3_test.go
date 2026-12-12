@@ -153,17 +153,25 @@ func TestExecutionTokenConfig(t *testing.T) {
 // A client that cancels a stream after usage was seen is charged that usage
 // plus bounded output slack, not the whole reservation (E-01 finding).
 func TestClientCancelChargesObservedUsage(t *testing.T) {
+	start := `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n"
+	// 300 deltas of 20 text bytes: 6000 bytes, which is 2400 tokens at the
+	// default 2.5 bytes per token. As in the real API, no message_delta
+	// arrives before the cut.
+	var deltas strings.Builder
+	for range 300 {
+		deltas.WriteString(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + strings.Repeat("y", 20) + `"}}` + "\n\n")
+	}
 	for _, tc := range []struct {
 		name      string
 		events    string
 		wantSlack bool
 		maxTokens int
+		wantOut   int // output tokens charged (estimate + slack, capped)
 	}{
-		{"after message_start and a delta", `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n" +
-			`data: {"type":"message_delta","usage":{"output_tokens":50}}` + "\n\n", true, 8000},
-		{"slack capped by max_tokens", `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n" +
-			`data: {"type":"message_delta","usage":{"output_tokens":50}}` + "\n\n", true, 300},
-		{"before any usage", `event: ping` + "\n\n" + `data: {"type":"ping"}` + "\n\n", false, 8000},
+		{"long output cut before message_delta", start + deltas.String(), true, 8000, 2400 + 1024},
+		{"capped by max_tokens", start + deltas.String(), true, 3000, 3000},
+		{"reported usage above the estimate", start + `data: {"type":"message_delta","usage":{"output_tokens":4000}}` + "\n\n", true, 8000, 4000 + 1024},
+		{"before any usage", `event: ping` + "\n\n" + `data: {"type":"ping"}` + "\n\n", false, 8000, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			release := make(chan struct{})
@@ -221,9 +229,8 @@ func TestClientCancelChargesObservedUsage(t *testing.T) {
 				}
 				return
 			}
-			slack := min(1024, tc.maxTokens-50)
-			wantCost := (1000*4 + float64(50+slack)*20) / 1e6
-			if a["charged_slack_output_tokens"] != float64(slack) || !near(cost, wantCost) || (tc.maxTokens == 8000 && cost >= reserved) || a["charged_reservation"] != nil {
+			wantCost := (1000*4 + float64(tc.wantOut)*20) / 1e6
+			if !near(cost, wantCost) || a["charged_reservation"] != nil {
 				t.Fatalf("cost %v want %v (reserved %v), audit = %v", cost, wantCost, reserved, a)
 			}
 			if s := h.gate.budgets.Snapshot("watch-officer", time.Now()); !near(s.HourUSD, wantCost) {

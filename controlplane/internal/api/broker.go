@@ -146,7 +146,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	br := s.Brokers.identify(key)
 	if br == nil {
-		s.Audit.Emit(audit.Event{Kind: "broker.refused", Reason: "unknown broker key"})
+		s.refuse(audit.Event{Kind: "broker.refused", Reason: "unknown broker key"})
 		fail(w, http.StatusUnauthorized, "unknown broker")
 		return
 	}
@@ -173,7 +173,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 
 	// The principal comes from the execution token and the controller's
 	// records, never from the broker's or the worker's request.
-	c, err := s.Tokens.Verify(in.ExecutionToken, identity.AudControl, s.now())
+	c, err := s.Tokens.Verify(in.ExecutionToken, identity.AudBroker, s.now())
 	if err != nil {
 		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Action: in.Action, Decision: string(policy.Deny), Reason: "execution token: " + err.Error()})
 		writeJSON(w, 200, decideResp{Outcome: policy.Deny, Reason: "invalid execution token", PolicyVersion: s.Policy.Version()})
@@ -252,28 +252,36 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 // the execution parks and a pending approval is created for the owner.
 func (s *Service) resolveApproval(r *http.Request, req *policy.Request, d policy.Decision, assignment string, fence int64, opID string) (policy.Decision, string) {
 	ctx := r.Context()
-	rec, ok, err := s.Ctl.ApprovalFor(ctx, assignment, d.Fingerprint, opID)
+	rec, ok, err := s.Ctl.ApprovalFor(ctx, assignment, d.Fingerprint, opID, fence)
 	if err != nil {
 		return policy.Decision{Outcome: policy.Deny, Reason: "approval lookup failed", PolicyVersion: d.PolicyVersion}, ""
 	}
 	if ok {
 		req.Approval = &policy.Approval{ID: rec.ID, Fingerprint: rec.Fingerprint, PolicyVersion: rec.PolicyVersion, Approver: rec.DecidedBy, ExpiresAt: rec.Expires}
 		d2 := s.Policy.Evaluate(req)
-		if d2.Outcome != policy.Allow {
+		req.Approval = nil
+		switch d2.Outcome {
+		case policy.Allow:
+			if err := s.Ctl.ConsumeApproval(ctx, rec.ID, rec.Fingerprint, opID, fence); err != nil {
+				if !errors.Is(err, controller.ErrConflict) {
+					return policy.Decision{Outcome: policy.Deny, Reason: "approval consumption failed", PolicyVersion: d.PolicyVersion}, rec.ID
+				}
+				return policy.Decision{Outcome: policy.Deny, Reason: "approval already used by another operation", PolicyVersion: d.PolicyVersion, Fingerprint: d.Fingerprint}, rec.ID
+			}
+			s.Audit.Emit(audit.Event{Kind: "approval.consumed", Assignment: assignment, Execution: fence, Approval: rec.ID, Correlation: opID})
+			return d2, rec.ID
+		case policy.RequireApproval:
+			// The record no longer applies (approver, expiry or version):
+			// ask the owner again below rather than answering
+			// require_approval without parking.
+		default:
 			return d2, rec.ID
 		}
-		if err := s.Ctl.ConsumeApproval(ctx, rec.ID, rec.Fingerprint, opID); err != nil {
-			if !errors.Is(err, controller.ErrConflict) {
-				return policy.Decision{Outcome: policy.Deny, Reason: "approval consumption failed", PolicyVersion: d.PolicyVersion}, rec.ID
-			}
-			return policy.Decision{Outcome: policy.Deny, Reason: "approval already used by another operation", PolicyVersion: d.PolicyVersion, Fingerprint: d.Fingerprint}, rec.ID
-		}
-		s.Audit.Emit(audit.Event{Kind: "approval.consumed", Assignment: assignment, Execution: fence, Approval: rec.ID, Correlation: opID})
-		return d2, rec.ID
 	}
 	id := newID("apr")
 	summary, _ := json.Marshal(map[string]any{"action": req.Action, "resource": req.Resource, "artifact": req.Artifact,
-		"destination": req.DestinationID, "rule": d.Rule, "grant": d.Grant, "operation": opID})
+		"destination": req.DestinationID, "context_class": req.ContextClass, "template": req.TemplateID, "skill": req.Skill,
+		"rule": d.Rule, "grant": d.Grant, "operation": opID})
 	if err := s.Ctl.ParkForApproval(ctx, fence, id, d.Fingerprint, d.PolicyVersion, string(summary), ApprovalTTL); err != nil {
 		return policy.Decision{Outcome: policy.Deny, Reason: "could not park for approval", PolicyVersion: d.PolicyVersion}, ""
 	}

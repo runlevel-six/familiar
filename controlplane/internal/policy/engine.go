@@ -146,6 +146,9 @@ func (e *Engine) Evaluate(r *Request) Decision {
 	// whose ceiling is at least the context's class. Unknown class counts as
 	// restricted (S-20), which no destination accepts.
 	var dest *Destination
+	if r.DestinationID == "" && matchAny(c.doc.TransferActions, r.Action) {
+		return deny("transfer action without a destination")
+	}
 	if r.DestinationID != "" {
 		for i := range c.doc.Destinations {
 			if c.doc.Destinations[i].ID == r.DestinationID {

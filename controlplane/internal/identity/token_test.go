@@ -41,7 +41,7 @@ func TestTokens(t *testing.T) {
 	}{
 		"forged claims":  {forged, AudControl, now, ErrSignature},
 		"other key":      {other2, AudControl, now, ErrSignature},
-		"other audience": {tok, AudModelGate, now, ErrAudience},
+		"other audience": {tok, AudBroker, now, ErrAudience},
 		"expired":        {tok, AudControl, now.Add(2 * time.Hour), ErrExpired},
 		"no prefix":      {strings.TrimPrefix(tok, prefix), AudControl, now, ErrMalformed},
 		"empty":          {"", AudControl, now, ErrMalformed},
