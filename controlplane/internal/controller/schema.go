@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS assignments(
   objective TEXT NOT NULL DEFAULT '',   -- owner-written; never from a worker
   project TEXT NOT NULL DEFAULT '',     -- the policy project it runs under
   responsibility TEXT NOT NULL DEFAULT '',
+  context_class TEXT NOT NULL DEFAULT 'restricted', -- owner-set floor of the data the assignment carries
   scope TEXT NOT NULL DEFAULT '{}',     -- owner-set task scope: {"actions":[],"resources":[],"namespaces":[]}
   dedupe_key TEXT NOT NULL DEFAULT '',
   priority INTEGER NOT NULL DEFAULT 0,

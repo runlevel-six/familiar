@@ -89,6 +89,9 @@
     {"id": "gitops-merge-supervised", "actions": ["gitops.pull_request.merge"], "effect": "require_approval",
      "when": {"in": {"path": "grant.authority", "set": "data.approval_authorities"}}},
 
+    {"id": "model-needs-model-destination", "actions": ["model.invoke"], "effect": "deny",
+     "when": {"not": {"all": [{"exists": "destination.id"}, {"eq": {"path": "destination.kind", "value": "model"}}]}}},
+
     {"id": "observe", "actions": ["k8s.read", "metrics.query"], "effect": "allow"},
     {"id": "research-and-models", "actions": ["research.*", "model.invoke"], "effect": "allow"},
     {"id": "approved-skills", "actions": ["skill.run"], "effect": "allow"},

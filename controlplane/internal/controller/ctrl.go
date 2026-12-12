@@ -184,7 +184,8 @@ type Spec struct {
 	Objective      string // owner-written text (bounded); workers never set it
 	Project        string // policy project (grants are resolved for it)
 	Responsibility string
-	Scope          Scope // owner-set task scope (ADR-0002 assignment layer)
+	ContextClass   string // owner-set data class floor (design §4.1)
+	Scope          Scope  // owner-set task scope (ADR-0002 assignment layer)
 	MaxAttempts    int
 	Deadline       time.Duration
 	BudgetUSD      float64
@@ -228,8 +229,8 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 	if len(s.Objective) > 8000 {
 		return fmt.Errorf("%w: objective over 8000 bytes", ErrPolicy)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
+	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,context_class,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, contextClass(s.ContextClass), s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
 		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano())
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
@@ -775,18 +776,18 @@ func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) 
 // --- reads ---
 
 type Assignment struct {
-	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project, Responsibility string
-	Scope                                                                             Scope
-	Attempt, MaxAttempts, Corrections                                                 int
-	BudgetUSD, SpentUSD, ChildrenUSD                                                  float64
+	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project, Responsibility, ContextClass string
+	Scope                                                                                           Scope
+	Attempt, MaxAttempts, Corrections                                                               int
+	BudgetUSD, SpentUSD, ChildrenUSD                                                                float64
 }
 
 func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
 	var scope string
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,scope,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
-		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &scope, &a.Attempt, &a.MaxAttempts, &a.Corrections,
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
+		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Attempt, &a.MaxAttempts, &a.Corrections,
 		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
@@ -982,4 +983,13 @@ func (c *Controller) VerificationOf(ctx context.Context, assignment, digest stri
 		return "", nil
 	}
 	return st, err
+}
+
+// contextClass stores an unset class as restricted: an assignment whose
+// data nobody classified can't be sent anywhere (S-20).
+func contextClass(c string) string {
+	if c == "" {
+		return "restricted"
+	}
+	return c
 }

@@ -30,6 +30,8 @@ A JSON file; unknown fields are errors. Example:
 | `max_response_bytes` | 64 MiB | Largest buffered non-streaming response |
 | `prices` | | Rates per model ID; see [Prices](#prices). Every model a role allows needs one |
 | `roles` | | One or more [roles](#roles) |
+| `control_plane` | | v3: `{decide_url, broker_key_file, destination, timeout_ms (3000)}`, required by roles with `execution_tokens`; see [Execution tokens](#execution-tokens-v3) |
+| `cancel_output_slack_tokens` | 1024 | Output tokens charged beyond the last seen usage when a client cancels a stream; see [Spend reservations](#spend-reservations) |
 
 ### Roles
 
@@ -51,6 +53,28 @@ decides which pods can reach which port, so a caller can't claim another role.
 | `no_tools` | | Refuse any request that declares tools, custom or not: 403 `tools_not_allowed`. For roles that must only answer, like the Phase 3 `reader` |
 | `allow_default_fallbacks` | | Allow `fallbacks: "default"`, where the API picks the fallback model, possibly outside `models` |
 | `debug_capture_dir` | | Write request and response bodies here. Off by default: bodies are prompts and may contain cluster data |
+| `execution_tokens` | | v3: callers authenticate each request with a worker execution token, checked by the control plane per model. Can't be combined with `allow_default_fallbacks` |
+
+### Execution tokens (v3)
+
+For a role with `execution_tokens`, the listener alone is not the identity. Each request carries the worker's
+execution token in `x-api-key` (or `Authorization: Bearer`), and before the request is sent the gate asks the
+[control plane](control-plane.md#broker-decision-api--broker-listen) about every model it names (the primary and each
+fallback): action `model.invoke`, resource `model:<id>`, `destination_id` from `control_plane.destination`. The gate
+authenticates with its own broker key. The control plane verifies the token, identifies the execution and
+compares the assignment's data class with the destination's ceiling under the owner's policy. The gate keeps no
+destination or class rule of its own.
+
+| Control plane says | Client gets |
+|---|---|
+| `allow` (for every model) | The request proceeds under the role's other checks and budgets |
+| `deny`, or anything unrecognised | 403 `policy_deny` |
+| `require_approval` | 403 `policy_require_approval` (the control plane has parked the execution for the owner) |
+| `defer` | 503 `policy_defer` |
+| No answer, an error status or a timeout | 503 `control_plane_unavailable`: fail closed |
+| (no token) | 401 `execution_token_required` |
+
+The token is never forwarded upstream. The audit line adds `assignment`, `execution` and `policy_version`.
 
 ### Prices
 
@@ -129,8 +153,13 @@ rate. Prompt tokens are the body's bytes (without base64 image data) divided by
 
 On completion the reservation is replaced by the priced usage. Error responses
 without usage are charged nothing, and so is a request whose connection to the API
-was never made. When the outcome is uncertain (a stream cut before it finished, a
-response without usage, a transport error after sending) the reservation is charged,
+was never made. When the client cancels a stream after `message_start` reported the input usage, the
+gate closes the upstream at once and charges the usage seen so far plus
+`cancel_output_slack_tokens` output tokens (no more than `max_tokens` allows) for what the
+API may have generated before it noticed; the audit line records them as
+`charged_slack_output_tokens`. When the outcome is uncertain (a client cancel before any usage,
+an upstream cut, a response without usage, a transport error after sending, or a cancel during
+server-side fallbacks) the reservation is charged,
 or the priced usage if larger; reservations still pending when model-gate stops are
 persisted in `state_file` and charged at the next start (logged as
 `charged leftover reservations`).

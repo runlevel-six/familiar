@@ -30,6 +30,14 @@ type Config struct {
 	// Prices in USD per million tokens, by model ID.
 	Prices map[string]Price `json:"prices"`
 	Roles  []Role           `json:"roles"`
+	// ControlPlane authorizes requests of roles with execution_tokens (v3).
+	ControlPlane *ControlPlane `json:"control_plane,omitempty"`
+	// CancelOutputSlackTokens: when the client cancels a stream whose usage
+	// was seen up to the cut, the gate charges that usage plus this many
+	// output tokens (capped at max_tokens) for what the upstream may have
+	// generated before it noticed, instead of the whole reservation
+	// (default 1024; the gate closes the upstream at once).
+	CancelOutputSlackTokens int64 `json:"cancel_output_slack_tokens"`
 }
 
 // Price is USD per million tokens.
@@ -106,6 +114,10 @@ type Role struct {
 	// DebugCaptureDir, if set, stores request and response bodies there.
 	// Off by default: bodies are prompts and may contain cluster data.
 	DebugCaptureDir string `json:"debug_capture_dir"`
+	// ExecutionTokens (v3): clients authenticate each request with a worker
+	// execution token, and the control plane decides per model (see
+	// ControlPlane). Without it the listener itself is the role's identity.
+	ExecutionTokens bool `json:"execution_tokens"`
 
 	key string // loaded from KeyFile
 }
@@ -152,6 +164,12 @@ func (c *Config) validate() error {
 			return fmt.Errorf("price %q: long_context.over_prompt_tokens must be positive", m)
 		}
 	}
+	if c.CancelOutputSlackTokens == 0 {
+		c.CancelOutputSlackTokens = 1024
+	}
+	if c.CancelOutputSlackTokens < 0 {
+		return errors.New("cancel_output_slack_tokens must not be negative")
+	}
 	if len(c.Roles) == 0 {
 		return errors.New("no roles configured")
 	}
@@ -179,6 +197,15 @@ func (c *Config) validate() error {
 		case r.MaxConcurrent < 0:
 			return fmt.Errorf("role %q: max_concurrent_requests must not be negative", r.Name)
 		}
+		if r.ExecutionTokens {
+			if err := c.ControlPlane.validate(); err != nil {
+				return fmt.Errorf("role %q: %w", r.Name, err)
+			}
+			if r.AllowDefaultFallbacks {
+				// The server would pick a model the control plane never saw (S-16).
+				return fmt.Errorf("role %q: allow_default_fallbacks can't be combined with execution_tokens", r.Name)
+			}
+		}
 		for _, m := range r.Models {
 			if _, ok := c.Prices[m]; !ok {
 				return fmt.Errorf("role %q: model %q has no price", r.Name, m)
@@ -189,8 +216,18 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// loadKeys reads each role's API key file. Keys never come from env vars.
+// loadKeys reads each role's API key file, and the control plane broker
+// key. Keys never come from env vars.
 func (c *Config) loadKeys() error {
+	if cp := c.ControlPlane; cp != nil {
+		b, err := os.ReadFile(cp.BrokerKeyFile)
+		if err != nil {
+			return fmt.Errorf("control_plane: %w", err)
+		}
+		if cp.key = strings.TrimSpace(string(b)); cp.key == "" {
+			return errors.New("control_plane: broker key file is empty")
+		}
+	}
 	for i := range c.Roles {
 		r := &c.Roles[i]
 		if r.KeyFile == "" {
