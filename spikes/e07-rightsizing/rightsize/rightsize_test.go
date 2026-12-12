@@ -247,3 +247,78 @@ func TestCounterRateHandlesResetsAndGaps(t *testing.T) {
 	}
 	_ = fmt.Sprint
 }
+
+// --- OD-9 behaviours ---
+
+func TestIncreaseNotSuppressedByReductionThreshold(t *testing.T) {
+	// Needs +12% (below the 15% "worth a rollout" threshold for reductions).
+	r := rec(t, wl("tight", 100*Mi, series("p1", t0, end, flat(90*Mi))))
+	if r.Action != Increase || r.ProposedBytes < 104*Mi {
+		t.Fatalf("necessary increase suppressed: %+v", r)
+	}
+}
+
+func TestTargetAndNextStep(t *testing.T) {
+	r := rec(t, wl("big", 1024*Mi, series("p1", t0, end, flat(100*Mi))))
+	if r.TargetBytes != 128*Mi || r.ProposedBytes != 512*Mi {
+		t.Fatalf("target %s next %s", mib(r.TargetBytes), mib(r.ProposedBytes))
+	}
+}
+
+func TestShortHistoryGetsExtraMargin(t *testing.T) {
+	p := policy()
+	p.CycleDays, p.ShortHistoryMargin = 7, 0.1
+	w := wl("young", 512*Mi, series("p1", t0, end, flat(100*Mi))) // 14 days = two 7-day cycles
+	if r := Recommend(w, p, t0, end); strings.Contains(strings.Join(r.Reasons, " "), "fewer than two") {
+		t.Fatalf("two cycles treated as short: %v", r.Reasons)
+	}
+	// A workload that has existed for 10 days, analysed over its lifetime.
+	start := end.Add(-10 * 24 * time.Hour)
+	w = wl("younger", 512*Mi, series("p1", start, end, flat(100*Mi)))
+	r := Recommend(w, p, start, end)
+	if !strings.Contains(strings.Join(r.Reasons, " "), "fewer than two") || r.TargetBytes < 100*Mi*1.25 {
+		t.Fatalf("short history not more conservative: %+v", r)
+	}
+}
+
+func TestPostChangeObservationAndRollback(t *testing.T) {
+	p := policy()
+	p.ObservationPeriod, p.MinPostCoverage = 7*24*time.Hour, 0.9
+	base := wl("changed", 512*Mi, series("p1", t0, end, flat(100*Mi)))
+	yes, no := true, false
+
+	recent := base
+	recent.LastChangeAt, recent.PostChangeCoverage, recent.PostChangeHealthy = time.Now().Add(-2*24*time.Hour), 1, &yes
+	if r := Recommend(recent, p, t0, end); r.Action != Keep {
+		t.Fatalf("cut again during observation: %+v", r)
+	}
+	thin := base
+	thin.LastChangeAt, thin.PostChangeCoverage, thin.PostChangeHealthy = time.Now().Add(-10*24*time.Hour), 0.5, &yes
+	if r := Recommend(thin, p, t0, end); r.Action != Keep {
+		t.Fatalf("cut again on thin post-change evidence: %+v", r)
+	}
+	unknown := base
+	unknown.LastChangeAt, unknown.PostChangeCoverage = time.Now().Add(-10*24*time.Hour), 1
+	if r := Recommend(unknown, p, t0, end); r.Action != Keep {
+		t.Fatalf("cut again without a health assessment: %+v", r)
+	}
+	ok := base
+	ok.LastChangeAt, ok.PostChangeCoverage, ok.PostChangeHealthy = time.Now().Add(-10*24*time.Hour), 1, &yes
+	if r := Recommend(ok, p, t0, end); r.Action != Decrease {
+		t.Fatalf("healthy, observed change blocked the next step: %+v", r)
+	}
+	bad := base
+	bad.LastChangeAt, bad.PostChangeCoverage, bad.PostChangeHealthy, bad.PreviousRequest = time.Now().Add(-3*24*time.Hour), 1, &no, 768*Mi
+	if r := Recommend(bad, p, t0, end); r.Action != Increase || r.ProposedBytes != 768*Mi {
+		t.Fatalf("regression not rolled back: %+v", r)
+	}
+}
+
+func TestLimitsAreNotSizedHere(t *testing.T) {
+	w := wl("limited", 128*Mi, series("p1", t0, end, flat(200*Mi)))
+	w.LimitBytes = 192 * Mi
+	r := rec(t, w)
+	if r.Action != Increase || !r.LimitReview || !r.OwnerReview {
+		t.Fatalf("%+v", r)
+	}
+}

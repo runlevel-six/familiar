@@ -16,7 +16,7 @@ Memory is the binding resource: the node is ~93% reserved by requests while ~57%
 | A Kata worker/sandbox pod | request + 320 Mi runtime overhead; v2 session pod limit 512 Mi | baseline |
 | Temporal / Restate (not adopted) | 116–123 / ~210 MiB idle | E-03 |
 
-## Proposed envelope for M1 (owner approval: OD-10)
+## Envelope for M1 (approved by the owner, OD-10, 2026-12-12)
 
 | Item | Request / limit | Note |
 |---|---|---|
@@ -36,3 +36,23 @@ Memory is the binding resource: the node is ~93% reserved by requests while ~57%
   is an owner decision outside Familiar.
 - **Kata overhead** (320 Mi per pod) dominates any small worker; warm pools stay off (design §7.2).
 - **Low priority isn't a guarantee** (design §9.1): v3's dynamic admission defers heavy work under pressure.
+
+## Owner conditions (OD-10, condensed) — validation owed before and during M1
+
+1. Control plane 64Mi/256Mi is provisional: measure idle, active and peak (SQLite connections, concurrent API,
+   inventory processing, startup, recovery).
+2. Worker ≤ 512Mi plus measured Kata overhead; E-01 must show the chosen runtime does representative work
+   within it; request, limit and RuntimeClass overhead stated separately.
+3. Validate scheduling capacity and physical availability separately; +64Mi resident is a hypothesis to verify.
+4. Account for every coexisting v2/v3 component; the v3 worker must replace the v2 session slot, never add to it.
+5. One heavy execution at a time, exclusive with builds, as configurable owner policy (controller
+   `MaxHeavyRunning` is configuration already).
+6. Light control-plane work allowed where safe; approval waits hold no worker (ADR-0005).
+7. Preserve build headroom; no double-counted reservations; health and pressure preconditions; never modify
+   unrelated workloads or relax admission to get capacity.
+8. Control plane and enforcement preferred over disposable workers; interactive over background, without
+   disrupting running work.
+9. Worker OOM/eviction recovers or defers safely (ADR-0005 lease loss/backoff); control plane exhaustion never
+   weakens authorization, loses durable state or replays effects.
+10. Record measured utilization, RSS, peaks and overlap costs in the ledger; revisit after M2's assessment.
+    A materially larger need comes back to the owner.

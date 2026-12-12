@@ -13,3 +13,7 @@ cd spikes/e07-rightsizing && GOWORK=off go test ./...
 python3 -I fetch.py <readonly-kubeconfig> /api/v1/namespaces/<ns>/services/<prometheus>:9090/proxy <private>/fetch.json 14
 GOWORK=off go run ./cmd/e07report -data <private>/fetch.json -overhead <private>/overhead.json > <private>/report.md
 ```
+
+- `history/`: OD-3's narrow history (ADR-0008): versioned mergeable histograms, daily per-workload rows with
+  provenance and coverage bitmaps, 15-minute cluster aggregates, bounded idempotent collector with gap
+  records, retention, outcomes. Uses the SQLite driver accepted for the control plane (ADR-0004).
