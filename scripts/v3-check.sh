@@ -48,6 +48,15 @@ for f in deploy/familiar/argus/argus_test.py deploy/familiar/log-keeper/log_keep
 	deploy/familiar/hermes/memory_auditor_test.py deploy/familiar/hermes/memory_pending_test.py; do
 	(cd "$(dirname "$f")" && python3 -I "$(basename "$f")") || fail=1
 done
+step "worker (python 3.13, hash-locked deps)"
+wv=$(mktemp -d)
+if command -v uv >/dev/null 2>&1; then
+	uv venv -q --python 3.13 "$wv" && uv pip sync -q --python "$wv/bin/python" --require-hashes worker/requirements.lock || fail=1
+else
+	python3 -m venv "$wv" && "$wv/bin/pip" install -q --require-hashes --no-deps -r worker/requirements.lock || fail=1
+fi
+(cd worker && "$wv/bin/python" -I -m unittest discover -s tests -t . >/dev/null 2>&1) || { echo "worker tests failed"; fail=1; }
+rm -rf "$wv"
 step "private-data check (denylist if present, else local/ untracked only)"
 scripts/check-private.sh --all || fail=1
 
