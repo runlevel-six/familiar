@@ -100,7 +100,7 @@ or data beyond what one node's NVMe and the nightly backup handle comfortably.
 Records export through the store interface; moving engines is an export/import, which design §6
 requires to be possible anyway.
 
-## Proposed amendment P1 (2026-12-12, M1.1-S6): artifacts as database rows — **awaiting owner decision (OD-13)**
+## Amendment P1 (2026-12-12, M1.1-S6): artifacts as database rows — **accepted (owner, 2026-12-12, OD-13)**
 
 Decision item 7 says artifacts are content-addressed files on the same volume. M1.1-S6 stores them as
 rows (BLOBs, ≤ 8 MiB each, ≤ 64 MiB and 1000 per assignment) in the control plane database instead:

@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: Apache-2.0
+# ---------- familiar-control: the v3 control plane (M1.1) ----------
+# controlplane/cmd/familiar-control; reference: docs/reference/control-plane.md.
+# One replica, one writer (ADR-0004): the database and the restore witness are
+# local-NVMe volumes on separate host directories (the site overlay makes the
+# PVs). The witness must never be in the database's backup or restore path.
+#
+# Secrets, created by hand (or sealed), never in git:
+#   familiar-control-keys  keys execution, csrf: 32+ random bytes each
+#                          (e.g. head -c 48 /dev/urandom). Rotating execution
+#                          invalidates every live execution token.
+#   familiar-brokers       key brokers.json: {"brokers":[{name, token_sha256,
+#                          actions}]}: hashes only; each broker holds its own
+#                          key in its own Secret, never here.
+# ConfigMap (site overlay): familiar-policy, key policy.json: the owner's
+#   policy document. Until one is valid every decision is deny and /readyz is
+#   503.
+# Site values (overlay): -owner, -origin, the Ingress host and its Authelia
+#   middleware, the image digest.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: familiar-control, namespace: familiar-v3}
+automountServiceAccountToken: false
+---
+# Resource admission (S5) reads, with GET only: the node (allocatable,
+# conditions) and the pods on it (memory requests). Note for review: `list
+# pods` cannot be narrowed by RBAC to resources only; it returns whole pod
+# specs of every namespace (including any env values written inline). The
+# control plane reads only requests and phase, logs nothing of it, and no
+# agent reaches this token. Alternative if this is too broad: compute
+# requests from kube-state-metrics in Prometheus and drop this ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: familiar-control-admission}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: familiar-control-admission}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: familiar-control-admission}
+subjects: [{kind: ServiceAccount, name: familiar-control, namespace: familiar-v3}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: control-data, namespace: familiar-v3}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-nvme
+  volumeName: familiar-v3-data # site overlay's PV
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: control-witness, namespace: familiar-v3}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-nvme
+  volumeName: familiar-v3-witness # site overlay's PV
+  resources: {requests: {storage: 16Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: familiar-control
+  namespace: familiar-v3
+  labels: &cplabels {app.kubernetes.io/name: familiar-control, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # one writer for the database
+  selector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  template:
+    metadata: {labels: *cplabels}
+    spec:
+      serviceAccountName: familiar-control
+      automountServiceAccountToken: true # admission reads (ClusterRole above)
+      # Control plane before workers (OD-10); never preempts other workloads.
+      priorityClassName: familiar-control
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, fsGroupChangePolicy: OnRootMismatch, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: familiar-control
+          image: ghcr.io/runlevel-six/familiar-control:unbuilt # site overlay pins the digest
+          args:
+            - -owner=owner # site overlay: the owner's Authelia user
+            - -origin=https://familiar.example.org # site overlay
+            - -db=/var/lib/familiar/control.db
+            - -witness-file=/var/lib/familiar-witness/witness
+            - -policy=/etc/familiar/policy/policy.json
+            - -brokers-file=/etc/familiar/brokers/brokers.json
+            - -exec-key-file=/etc/familiar/keys/execution
+            - -csrf-key-file=/etc/familiar/keys/csrf
+            - -node=$(NODE_NAME)
+            - -prom-url=http://kps-prometheus.monitoring.svc.cluster.local:9090
+            - -heavy-request-mib=2048
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          ports:
+            - {name: owner, containerPort: 8080}
+            - {name: health, containerPort: 8081}
+            - {name: worker, containerPort: 8082}
+            - {name: broker, containerPort: 8083}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          # OD-10 provisional envelope; measured idle ≈ 18 MB, peak ≈ 31 MB (macOS).
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          livenessProbe: {httpGet: {path: /livez, port: health}, periodSeconds: 20, failureThreshold: 3}
+          readinessProbe: {httpGet: {path: /readyz, port: health}, periodSeconds: 10}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/familiar}
+            - {name: witness, mountPath: /var/lib/familiar-witness}
+            - {name: policy, mountPath: /etc/familiar/policy, readOnly: true}
+            - {name: brokers, mountPath: /etc/familiar/brokers, readOnly: true}
+            - {name: keys, mountPath: /etc/familiar/keys, readOnly: true}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: control-data}}
+        - {name: witness, persistentVolumeClaim: {claimName: control-witness}}
+        - name: policy
+          configMap: {name: familiar-policy, items: [{key: policy.json, path: policy.json}]}
+        - name: brokers
+          secret: {secretName: familiar-brokers, defaultMode: 0440, items: [{key: brokers.json, path: brokers.json}]}
+        - name: keys
+          secret: {secretName: familiar-control-keys, defaultMode: 0440, items: [{key: execution, path: execution}, {key: csrf, path: csrf}]}
+---
+# One Service per listener, so each network policy and client names exactly
+# the port it may use.
+apiVersion: v1
+kind: Service
+metadata: {name: familiar-control-owner, namespace: familiar-v3, labels: {app.kubernetes.io/name: familiar-control}}
+spec:
+  selector: {app.kubernetes.io/name: familiar-control}
+  ports: [{name: owner, port: 8080, targetPort: owner}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: familiar-control-worker, namespace: familiar-v3, labels: {app.kubernetes.io/name: familiar-control}}
+spec:
+  selector: {app.kubernetes.io/name: familiar-control}
+  ports: [{name: worker, port: 8082, targetPort: worker}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: familiar-control-broker, namespace: familiar-v3, labels: {app.kubernetes.io/name: familiar-control}}
+spec:
+  selector: {app.kubernetes.io/name: familiar-control}
+  ports: [{name: broker, port: 8083, targetPort: broker}]
+---
+# Metrics (envelope, admission state) for Prometheus; not exposed elsewhere.
+apiVersion: v1
+kind: Service
+metadata: {name: familiar-control-metrics, namespace: familiar-v3, labels: {app.kubernetes.io/name: familiar-control, familiar/metrics: "true"}}
+spec:
+  selector: {app.kubernetes.io/name: familiar-control}
+  ports: [{name: health, port: 8081, targetPort: health}]
+---
+# The owner's way in: Traefik's provider behind a forwardAuth Middleware to
+# Authelia, whose rule for this host must be two_factor for the owner alone.
+# Authelia's response header Remote-User replaces any the client sent; the
+# control plane serves only -owner. Host and middleware: site overlay.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: familiar-control
+  namespace: familiar-v3
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: example_authelia@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: familiar.example.org
+      http:
+        paths:
+          - {path: /api/, pathType: Prefix, backend: {service: {name: familiar-control-owner, port: {name: owner}}}}

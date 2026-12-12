@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Who may reach which listener (design §7.1: owner and worker endpoints have
+# distinct permissions). Health (8081) is the kubelet's and Prometheus's.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-ingress, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  ingress:
+    # Owner API: only through the ingress controller (Authelia in front).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    # Worker API: only v3 worker pods (M1.2 creates them with this label in
+    # their own namespace; until then nothing matches).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+      toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
+    # Broker API: credential-holding brokers only (each also needs its key in
+    # familiar-brokers). model-gate's v3 role first.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-system
+            app.kubernetes.io/name: model-gate
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+    # Metrics: Prometheus.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8081", protocol: TCP}]}]
+---
+# Out: the API server (admission reads), Prometheus (memory used), DNS for
+# Prometheus. Nothing else: no internet, no other services.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-egress, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: kps-prometheus.monitoring.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]

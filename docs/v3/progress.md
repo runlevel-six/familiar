@@ -106,7 +106,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-9 | Right-sizing policy values | **decided 2026-12-12 (owner): endorsed for M2's first assessment, revisit after the first cycle**, with 11 qualifications (configurable policy, memory-request reductions only, limits preserved unless justified, 7d/90% are minimums, histogram-based statistics, increases never suppressed, aggregate risk incl. rollout capacity/Kata/Familiar budget, post-change health + coverage before further cuts, criticality rules, full initial report contents, outcome tracking). Recorded in ADR-0006 |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 | OD-12 | M0 exit / M1.1 start | **decided 2026-12-12 (owner): M0 accepted, M1.1 started** with 12 points of guidance (session note "OD-11, M0 accepted") |
-| OD-13 | ADR-0004 amendment P1: artifacts as database rows, not files | **open** — asked with the M1.1 exit (decisions/0004 "Proposed amendment P1") |
+| OD-13 | ADR-0004 amendment P1: artifacts as database rows, not files | **decided 2026-12-12 (owner): approved**; owner also asked for the deployment manifests to be prepared (not applied) |
 
 ## Session notes
 
@@ -299,3 +299,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 ## Session 2026-12-12 (cont.) / M1.1 exit summary
 - `docs/v3/m1.1-exit.md` written: M1.1 implemented (S1–S7 + review fixes), awaiting owner review. Open to the owner: OD-13, deployment approval (incl. witness location), then in-cluster envelope and T-22.
 - Next concrete action: owner review of m1.1-exit.md; meanwhile no cluster changes. If accepted: prepare deployment manifests for review (deploy repo, not applied) and plan M1.2.
+
+## Session 2026-12-12 (cont.) / OD-13, deployment manifests prepared
+- Owner: OD-13 approved (artifacts as rows; ADR-0004 amendment P1 accepted); prepare the deployment manifests.
+- Prepared, **not applied**: `deploy/v3/control-plane/` (public base: namespace `familiar-v3` restricted, PriorityClass `familiar-control` 100 never-preempt, default deny, Deployment with data + witness PVCs on `local-nvme`, Services per listener, owner Ingress behind the site middleware (`/api/`), read-only admission ClusterRole (get nodes, list pods — breadth flagged for the owner), Cilium ingress per listener (owner←traefik, worker←`familiar-v3-workers` label, broker←model-gate, metrics←Prometheus) and egress (API server, Prometheus, DNS), ValidatingAdmissionPolicy: only the pinned control plane image/SA/labels in the namespace, no host paths, no extra containers); `controlplane/Dockerfile` (pinned bases as model-gate, GOWORK off, `go mod verify`, vet + tests in build); private overlay `local/deploy/familiar-v3/` (PVs on separate host dirs, deny-all starter policy, proposed host, image digest placeholder) with `APPLY.md` (host dirs, SQLITE_DBS line, restore-runbook additions incl. never restoring the witness, image build/push, Secrets, Authelia rule, apply, verification, rollback).
+- Verification: both kustomizations render (base 18 objects, overlay 21); starter policy validated by the binary (ready, deny-all); image built locally for arm64 (not pushed): 15.7 MB, non-root, tests ran in the build; container run with read-only root, no capabilities, separate mounts: ready, **Linux idle RSS 14.6 MB**, database and witness files 0600. Not checked (needs the cluster): VAP type checking, CNP validity, real admission facts.
+- Next concrete action: owner reviews the base and APPLY.md and decides host + RBAC breadth; then applies (owner) or M1.2 planning continues meanwhile.
