@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The worker's side of the control plane's worker API (M1.2-S2).
+
+Standard library only. The worker holds two tokens (mounted by the
+provisioner): `worker` for this API, `broker` for model-gate and brokers.
+"""
+import json
+import os
+import urllib.error
+import urllib.request
+
+
+class Fenced(Exception):
+    """The execution is no longer live: stop at once, write nothing more."""
+
+
+class ProtocolError(Exception):
+    pass
+
+
+class ControlPlane:
+    def __init__(self, base_url, worker_token, timeout=30):
+        self.base = base_url.rstrip("/")
+        self.token = worker_token
+        self.timeout = timeout
+
+    def _call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        req.add_header("Authorization", "Bearer " + self.token)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 409):
+                raise Fenced(f"{method} {path}: {e.code}") from None
+            raise ProtocolError(f"{method} {path}: {e.code} {e.read()[:300]!r}") from None
+
+    def context(self):
+        """The whole context, all pages."""
+        out, after = None, 0
+        while True:
+            page = self._call("GET", f"/w/context?after={after}")
+            if out is None:
+                out = page
+            else:
+                out["history"].extend(page["history"])
+            after = page["next_after"]
+            if not page.get("more"):
+                return out
+
+    def append(self, entries):
+        return self._call("POST", "/w/history", {"entries": entries})["seqs"]
+
+    def heartbeat(self):
+        self._call("POST", "/w/heartbeat", {})
+
+    def finish(self, code):
+        return self._call("POST", "/w/finish", {"code": code})
+
+
+def read_tokens(directory):
+    def one(name):
+        with open(os.path.join(directory, name)) as f:
+            return f.read().strip()
+    return one("worker"), one("broker")

@@ -178,8 +178,12 @@ func main() {
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	var prov *provisioner.Provisioner
 	if *workerImage != "" {
-		kc, err := admission.NewKubeClient(*kubeCA)
-		if err != nil {
+		var kc *http.Client
+		if strings.HasPrefix(*kubeAPI, "http://") {
+			// Only for local end-to-end runs against a fake API (worker/e2e).
+			log.Warn("Kubernetes API over plain HTTP: test setups only", "url", *kubeAPI)
+			kc = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		} else if kc, err = admission.NewKubeClient(*kubeCA); err != nil {
 			log.Error("kubernetes CA", "err", err)
 			os.Exit(1)
 		}
