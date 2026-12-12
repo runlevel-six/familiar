@@ -46,11 +46,26 @@ type Template struct {
 	ModelGateURL   string // the v3 model gateway
 	PolicyTemplate string // execution template id in the owner's policy
 	TokenTTL       time.Duration
+	// Mode is the worker's FAMILIAR_WORKER_MODE: normal, or a test mode
+	// (synthetic, synthetic-measure) with a stand-in model.
+	Mode string
 }
 
 var digestImage = regexp.MustCompile(`^[a-z0-9.\-/:]+@sha256:[0-9a-f]{64}$`)
 
+func (t Template) mode() string {
+	if t.Mode == "" {
+		return "normal"
+	}
+	return t.Mode
+}
+
 func (t Template) Validate() error {
+	switch t.mode() {
+	case "normal", "synthetic", "synthetic-measure":
+	default:
+		return errors.New("worker mode must be normal, synthetic or synthetic-measure")
+	}
 	switch {
 	case !digestImage.MatchString(t.Image):
 		return errors.New("worker image must be pinned by digest")
@@ -161,6 +176,7 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 		{"name": "FAMILIAR_CONTROL_URL", "value": t.ControlURL},
 		{"name": "FAMILIAR_MODEL_GATE_URL", "value": t.ModelGateURL},
 		{"name": "FAMILIAR_TOKENS_DIR", "value": TokensDir},
+		{"name": "FAMILIAR_WORKER_MODE", "value": t.mode()},
 	}
 	return map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
@@ -263,5 +279,5 @@ func (p *Provisioner) kill(ctx context.Context, name string) {
 
 // Describe is for logs.
 func (t Template) Describe() string {
-	return fmt.Sprintf("image=%s runtime=%s memory=%s/%s", t.Image, t.RuntimeClass, t.MemoryRequest, t.MemoryLimit)
+	return fmt.Sprintf("image=%s runtime=%s memory=%s/%s mode=%s", t.Image, t.RuntimeClass, t.MemoryRequest, t.MemoryLimit, t.mode())
 }

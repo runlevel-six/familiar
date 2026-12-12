@@ -84,6 +84,7 @@ func main() {
 	workerControlURL := flag.String("worker-control-url", "http://familiar-control-worker.familiar-v3.svc:8082", "the worker API as workers reach it")
 	modelGateURL := flag.String("model-gate-url", "", "the v3 model gateway as workers reach it")
 	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
+	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
@@ -189,7 +190,7 @@ func main() {
 		}
 		t := provisioner.Template{Image: *workerImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
 			MemoryRequest: *workerMemory, MemoryLimit: *workerMemory, CPURequest: *workerCPU, ControlURL: *workerControlURL,
-			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL}
+			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL, Mode: *workerMode}
 		if err := t.Validate(); err != nil {
 			log.Error("worker template", "err", err)
 			os.Exit(2)

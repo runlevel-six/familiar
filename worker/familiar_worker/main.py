@@ -188,10 +188,6 @@ def measure():
     context_chars = len(prompt) + sum(len(str(p.content)) for m in msgs for p in m.parts)
     log("measure_done", turns=turns, context_chars=context_chars,
         tool_bytes=len(big), messages=len(r2.all_messages()), seconds=round(time.time() - t0, 2), max_rss_kib=rss)
-    hold = int(os.environ.get("FAMILIAR_MEASURE_HOLD_SECONDS", "0"))
-    if hold:
-        log("holding", seconds=hold)
-        time.sleep(hold)
 
 
 def main():
@@ -201,7 +197,7 @@ def main():
         return 0
     worker_tok, broker_tok = read_tokens(os.environ.get("FAMILIAR_TOKENS_DIR", "/run/familiar"))
     cp = ControlPlane(os.environ["FAMILIAR_CONTROL_URL"], worker_tok)
-    if mode == "synthetic":
+    if mode in ("synthetic", "synthetic-measure"):
         model, settings = stand_in_model(), None
     elif mode == "normal":
         gate = os.environ.get("FAMILIAR_MODEL_GATE_URL", "")
@@ -216,6 +212,13 @@ def main():
     hb = Heartbeat(cp)
     hb.start()
     try:
+        if mode == "synthetic-measure":
+            # In-cluster test: the envelope workload under Kata, then a hold
+            # (heartbeats keep the lease) for network probes, then a turn.
+            measure()
+            hold = int(os.environ.get("FAMILIAR_MEASURE_HOLD_SECONDS", "90"))
+            log("holding", seconds=hold)
+            time.sleep(hold)
         run_turn(cp, model, settings)
         return 0
     except Fenced as e:
