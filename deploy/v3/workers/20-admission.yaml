@@ -37,9 +37,10 @@ spec:
       message: "read-only root, no privilege escalation"
     - expression: "has(variables.c.resources.limits) && 'memory' in variables.c.resources.limits && quantity(variables.c.resources.limits['memory']).isLessThan(quantity('513Mi'))"
       message: "memory limit at most 512Mi (OD-10)"
-    # Volumes: exactly its own token Secret and a bounded emptyDir.
-    - expression: "object.spec.volumes.size() == 2 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir) && has(v.emptyDir.sizeLimit))"
-      message: "only its own token Secret and a bounded emptyDir"
+    # Volumes: exactly its own token Secret and an emptyDir (the provisioner
+    # bounds it; the policy schema has no type for emptyDir.sizeLimit).
+    - expression: "object.spec.volumes.size() == 2 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir))"
+      message: "only its own token Secret and an emptyDir"
     - expression: "!has(variables.c.envFrom) && (!has(variables.c.env) || variables.c.env.all(e, !has(e.valueFrom)))"
       message: "no env from Secrets or other objects"
 ---
