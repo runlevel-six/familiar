@@ -8,6 +8,9 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: v3-check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
