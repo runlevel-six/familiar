@@ -22,6 +22,9 @@ type Config struct {
 	StateFile string `json:"state_file"`
 	// MaxRequestBytes caps request bodies (default 32 MiB).
 	MaxRequestBytes int64 `json:"max_request_bytes"`
+	// BytesPerToken converts request size to an input-token estimate for
+	// spend reservations (default 2.5; lower is more conservative).
+	BytesPerToken float64 `json:"bytes_per_token_estimate"`
 	// MaxResponseBytes caps buffered non-streaming responses (default 64 MiB).
 	MaxResponseBytes int64 `json:"max_response_bytes"`
 	// Prices in USD per million tokens, by model ID.
@@ -80,6 +83,9 @@ type Role struct {
 	// Budgets in USD; 0 disables that window (not recommended).
 	HourlyUSD float64 `json:"hourly_usd"`
 	DailyUSD  float64 `json:"daily_usd"`
+	// MaxConcurrent caps the role's in-flight /v1/messages requests (default
+	// 4). It bounds how far reservations can be outrun at once.
+	MaxConcurrent int `json:"max_concurrent_requests"`
 	// AllowedBetas is the exact set of anthropic-beta values passed; any
 	// other value is rejected. Required: [] means none. A beta can switch on
 	// server-side behaviour the body checks don't know about (T2, T9).
@@ -129,6 +135,12 @@ func (c *Config) validate() error {
 		return errors.New("upstream must be https")
 	}
 	c.Upstream = strings.TrimRight(c.Upstream, "/")
+	if c.BytesPerToken == 0 {
+		c.BytesPerToken = defaultBytesPerToken
+	}
+	if c.BytesPerToken < 1 || c.BytesPerToken > 8 {
+		return fmt.Errorf("bytes_per_token_estimate must be 1..8")
+	}
 	if c.MaxRequestBytes == 0 {
 		c.MaxRequestBytes = 32 << 20
 	}
@@ -146,6 +158,9 @@ func (c *Config) validate() error {
 	seenName, seenListen := map[string]bool{}, map[string]bool{}
 	for i := range c.Roles {
 		r := &c.Roles[i]
+		if r.MaxConcurrent == 0 {
+			r.MaxConcurrent = defaultMaxConcurrent
+		}
 		switch {
 		case r.Name == "":
 			return fmt.Errorf("role %d: name required", i)
@@ -161,6 +176,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("role %q: max_tokens_per_request required", r.Name)
 		case r.AllowedBetas == nil:
 			return fmt.Errorf("role %q: allowed_betas required ([] for none)", r.Name)
+		case r.MaxConcurrent < 0:
+			return fmt.Errorf("role %q: max_concurrent_requests must not be negative", r.Name)
 		}
 		for _, m := range r.Models {
 			if _, ok := c.Prices[m]; !ok {

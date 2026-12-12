@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9) | E-06: model-gate spend reservation + per-role concurrency (fixture tests, no spend); then E-05/E-03 laptop prototypes |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-05 storage then E-03 durable execution: laptop prototypes (see latest session note) |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -120,3 +120,15 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers: none.
 - Current state: committed on `v3`, not pushed.
 - Next concrete action: E-06 — model-gate spend reservation (reserve worst-case cost from max_tokens × output price + input bound before forwarding; reconcile on completion; release on error) and per-role concurrency limit, with a concurrent-overspend test and `count_tokens` budget check; results in `evaluation/e06-model-gateway.md`. Change stays in the working tree/branch; no deploy (v2 model-gate is live; deploying needs owner OK).
+
+## Session 2026-12-12 (cont.) / E-06 model gateway
+- Starting revision / branch: `v3` at 7b05538.
+- Work items and requirements: M0.3 / E-06 (R-07, R-14; S-11, S-12, S-16; T-10).
+- Changes and paths: `model-gate/reserve.go` (new), `budget.go`, `config.go` (`bytes_per_token_estimate`, `max_concurrent_requests`), `proxy.go` (reserve after body checks, settle on every exit), `main.go` (log recovered reservations), `metrics.go`, `gate_test.go` (one expectation changed: the documented overshoot is gone), `reserve_test.go` (new); `docs/reference/model-gate.md`; `evaluation/e06-model-gateway.md`; ADR-0003.
+- Verification: `cd model-gate && go vet ./... && go test -count=1 -race ./...` → ok (12 new tests listed in the evaluation record).
+- Security cases exercised: T-10 gateway half (concurrent spend bounded, concurrency cap, uncertain outcomes charged, restart). Not against the real provider (no spend authorized).
+- Resource measurements: none new; real-role reservation sizes computed from the base config's prices and caps (all fit their hourly budgets; largest Opus design $1.94 of $5).
+- Decisions: ADR-0003 (keep model-gate; reservation). **Deploy needs the owner**: the live v2 model-gate serves GIDEON, sessions and builds; the change alters 429 behaviour near window ends. Not requested yet: v3 will deploy it with M1 unless the owner wants it earlier.
+- Blockers: none.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-05 storage — a laptop prototype comparing SQLite (pure-Go driver: a new dependency → owner decision under OD-2's spirit; cgo driver complicates static builds) against an append-only JSON/JSONL file store with fsync + rename (v2's pattern) for the domain records in design §6 (assignments, approvals with atomic consume, executions with leases, audit refs): concurrent transactions, migration, crash/interrupted-write recovery, consistent backup/restore. Record which backups reach the volume (private record). Then E-03 on the chosen store.

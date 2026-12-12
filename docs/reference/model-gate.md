@@ -26,6 +26,7 @@ A JSON file; unknown fields are errors. Example:
 | `metrics_listen` | | Address for `/metrics` and `/healthz`. Keep agents away from it with network policy |
 | `state_file` | | Where spend is persisted, so a restart doesn't reset the budget windows. Optional, recommended |
 | `max_request_bytes` | 32 MiB | Largest accepted request body |
+| `bytes_per_token_estimate` | 2.5 | Request bytes per estimated input token, for [spend reservations](#spend-reservations). 1–8; lower is more conservative |
 | `max_response_bytes` | 64 MiB | Largest buffered non-streaming response |
 | `prices` | | Rates per model ID; see [Prices](#prices). Every model a role allows needs one |
 | `roles` | | One or more [roles](#roles) |
@@ -44,6 +45,7 @@ decides which pods can reach which port, so a caller can't claim another role.
 | `max_tokens_per_request` | yes | Highest `max_tokens` allowed |
 | `clamp_max_tokens` | | Lower an over-cap `max_tokens` to the cap instead of rejecting the request. The original value is logged as `max_tokens_requested` |
 | `hourly_usd`, `daily_usd` | | Budgets per fixed UTC hour and day. `0` disables a window |
+| `max_concurrent_requests` | 4 | In-flight `/v1/messages` requests allowed for the role; more get 429 `concurrency_limit` |
 | `allowed_betas` | yes | Exact `anthropic-beta` values passed through; anything else is rejected. `[]` allows none |
 | `allowed_tool_types` | | Tool `type` prefixes allowed besides custom tools, e.g. `"bash_"`. Empty means custom tools only |
 | `no_tools` | | Refuse any request that declares tools, custom or not: 403 `tools_not_allowed`. For roles that must only answer, like the Phase 3 `reader` |
@@ -78,6 +80,7 @@ and carry an `X-Model-Gate: rejected` header.
 | Every image and document block in `system` and `messages` (including inside `tool_result` content and content documents) has an inline source: `base64`, `text` or `content`. A `url` source makes the API fetch the URL from Anthropic's network; `file` reads the Files API. Other types are refused until allowed. `tool_use` input isn't inspected | 403 `source_not_allowed` |
 | `model` is in `models` (also for `count_tokens`) | 403 `model_not_allowed` |
 | `max_tokens` between 1 and the cap (after clamping, if on) | 400 `max_tokens_over_cap` |
+| (`/v1/messages`, after the other body checks) Under `max_concurrent_requests`, and the request's [reservation](#spend-reservations) fits in both windows beside spend and other reservations | 429 `concurrency_limit`, `request_exceeds_budget` (the reservation alone is over a window), `hourly_budget_exhausted` / `daily_budget_exhausted` |
 | Tools are custom, or their `type` matches `allowed_tool_types` | 403 `server_tool_not_allowed` for tools that reach the network from Anthropic's side (`web_search*`, `web_fetch*`, `code_execution*`, `mcp_toolset`), otherwise `tool_type_not_allowed` |
 | No tools at all, for a role with `no_tools` | 403 `tools_not_allowed` |
 | No `mcp_servers` | 403 `mcp_servers_not_allowed` |
@@ -113,14 +116,36 @@ The gate ignores `HTTP(S)_PROXY` and doesn't follow redirects.
   and counted in `model_gate_unpriced_total`.
 - **Error responses** aren't charged.
 
-Budgets are checked before forwarding, so a window can overshoot by at most one
-request, which `max_tokens_per_request` bounds.
+### Spend reservations
+
+Before forwarding a `/v1/messages` request, model-gate reserves an estimate of its
+cost and admits the request only if the hour and day windows can hold it on top of
+what is spent and every reservation still in flight. The estimate, per attempt (the
+model, each listed fallback, or every role model for `fallbacks: "default"`):
+estimated prompt tokens × the model's highest input-side rate (input or cache write,
+long-context tier when the estimate is over its threshold) + `max_tokens` × the output
+rate. Prompt tokens are the body's bytes (without base64 image data) divided by
+`bytes_per_token_estimate`, plus 5,000 per image.
+
+On completion the reservation is replaced by the priced usage. Error responses
+without usage are charged nothing, and so is a request whose connection to the API
+was never made. When the outcome is uncertain (a stream cut before it finished, a
+response without usage, a transport error after sending) the reservation is charged,
+or the priced usage if larger; reservations still pending when model-gate stops are
+persisted in `state_file` and charged at the next start (logged as
+`charged leftover reservations`).
+
+The estimate is not a strict bound: a prompt that tokenizes more densely than the
+estimate assumes can cost more than reserved (counted in
+`model_gate_reservation_exceeded_total`). `max_concurrent_requests` bounds how many
+such requests can be outstanding at once.
 
 ## Audit log
 
 One JSON line per request on stdout: request ID, role, method, path, model,
 response model, stream, `max_tokens` (and `max_tokens_requested` if clamped),
-status, rejection reason or error, the upstream request ID, token counts, cost,
+status, rejection reason or error, the upstream request ID, token counts, the
+reservation (`reserved_usd`), cost (`charged_reservation` when the reservation was charged),
 the hour and day totals, latency. Never prompt or response bodies.
 [log-keeper](log-keeper.md) keeps the lines after the pod is gone.
 
@@ -135,6 +160,8 @@ On `metrics_listen`:
 | `model_gate_tokens_total` | `role`, `model`, `kind` |
 | `model_gate_cost_usd_total` | `role` |
 | `model_gate_unpriced_total` | `role`, `model` |
+| `model_gate_reservation_charged_total` | `role` |
+| `model_gate_reservation_exceeded_total` | `role` |
 | `model_gate_budget_spent_usd` | `role`, `window` |
 | `model_gate_budget_limit_usd` | `role`, `window` |
 

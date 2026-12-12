@@ -49,6 +49,11 @@ func run(configPath string, checkOnly bool, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("budget state: %w", err)
 	}
+	if budgets.Recovered > 0 {
+		// Requests in flight when the last process stopped: outcome unknown,
+		// so their reservations were charged.
+		log.Warn("charged leftover reservations", "count", budgets.Recovered)
+	}
 	g := &Gate{
 		cfg: cfg, budgets: budgets, metrics: newMetrics(), log: log, now: time.Now,
 		client: &http.Client{

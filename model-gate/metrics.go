@@ -19,11 +19,13 @@ type Metrics struct {
 
 func newMetrics() *Metrics {
 	return &Metrics{counters: map[string]float64{}, help: map[string]string{
-		"model_gate_requests_total":   "Requests handled, by role, outcome and upstream status class.",
-		"model_gate_rejections_total": "Requests rejected by model-gate before reaching the API, by reason.",
-		"model_gate_tokens_total":     "Tokens reported by the API, by role, model and kind.",
-		"model_gate_cost_usd_total":   "Estimated spend in USD, by role.",
-		"model_gate_unpriced_total":   "Responses that named a model with no configured price (cost overestimated).",
+		"model_gate_requests_total":             "Requests handled, by role, outcome and upstream status class.",
+		"model_gate_rejections_total":           "Requests rejected by model-gate before reaching the API, by reason.",
+		"model_gate_tokens_total":               "Tokens reported by the API, by role, model and kind.",
+		"model_gate_cost_usd_total":             "Estimated spend in USD, by role.",
+		"model_gate_unpriced_total":             "Responses that named a model with no configured price (cost overestimated).",
+		"model_gate_reservation_charged_total":  "Requests whose outcome was uncertain, charged their spend reservation.",
+		"model_gate_reservation_exceeded_total": "Requests whose priced usage exceeded their spend reservation (estimate missed).",
 	}}
 }
 

@@ -87,7 +87,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-06 Model gateway
 
-- Status: not-started
+- Status: verified on the laptop 2026-12-12 ([e06-model-gateway.md](e06-model-gateway.md), ADR-0003); reservation code on `v3`, not deployed
 - Baseline evidence (code-verified): model-gate holds keys from files, strips client auth headers,
   per-role listeners, exact model and beta allowlists, `max_tokens` cap/clamp, hosted/server tools and
   URL/file sources refused, strict JSON, no cross-provider fallback, per-role USD hour/day budgets.

@@ -1,0 +1,42 @@
+# ADR-0003: Keep model-gate as the model gateway, with spend reservation
+
+- Status: accepted (implementer, 2026-12-12; no new dependency or privilege. Deploying the change to the
+  live gateway needs the owner)
+- Date: 2026-12-12
+- Settles / affects: E-06, R-07, R-14, S-03, S-11, S-16, T-06, T-10
+
+## Context
+
+Design §4.1/§4.3 and E-06 ask whether to keep the existing gateway or add an adapter (LiteLLM or
+equivalent), and require spend reservation before concurrent requests, token/request limits,
+reconciliation and bounded overrun, with no unauthorized fallback. The v2 model-gate meets every item
+except reservation/concurrency and a destination/data-class input. Evidence:
+[../evaluation/e06-model-gateway.md](../evaluation/e06-model-gateway.md).
+
+## Decision
+
+1. Keep model-gate (Go, standard library only) as the only path to model providers.
+2. Add spend reservation with settlement and a per-role concurrency limit (done on branch `v3`,
+   documented in `docs/reference/model-gate.md`). Uncertain outcomes charge the reservation; pending
+   reservations survive restarts and are charged once.
+3. In M1, model-gate enforces the policy engine's destination decision (ADR-0002): a role maps to a
+   destination with a class ceiling; the request's context class comes from the trusted context service.
+4. A second provider or a local model is added as another upstream per role, not as a fallback chain
+   across providers; no request silently moves to another destination (S-16).
+
+## Alternatives considered
+
+- LiteLLM (or similar) adapter: broad provider support, but a large, twice-compromised dependency in the
+  key-holding process; its budget features would not replace the reservation semantics here.
+- Envoy with credential injection: budget enforcement is the hard part and would still be custom.
+
+## Trade-offs and security / operational impact
+
+Large requests are refused near a window's end instead of overshooting (impact table in the evaluation).
+Two disk writes per request (reserve, settle) on the state file. Default concurrency 4 per role.
+
+## Rollback / migration
+
+Reverting the commit restores check-then-add. The state file gains an optional `pending` map, which the
+old binary ignores on read (it does not reject unknown fields in the state file) and drops on its next
+write, so a downgrade loses only in-flight reservations.

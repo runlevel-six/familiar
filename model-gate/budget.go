@@ -11,13 +11,16 @@ import (
 )
 
 // Budgets tracks USD spend per role in fixed UTC hour and day windows.
-// Enforcement happens before a request is forwarded (reject when the window
-// is already spent); the request's own cost is added afterwards, so a window
-// can overshoot by at most one request, which max_tokens_per_request bounds.
+// Check rejects early when a window is already spent; Reserve (reserve.go)
+// then admits a request only if its estimated cost fits beside spend and
+// every other in-flight reservation, and Settle charges the actual cost.
 type Budgets struct {
-	mu    sync.Mutex
-	path  string
-	State map[string]*RoleSpend `json:"roles"`
+	mu      sync.Mutex
+	path    string
+	State   map[string]*RoleSpend `json:"roles"`
+	Pending map[string]Pending    `json:"pending,omitempty"` // reservations in flight (reserve.go)
+	// Recovered counts leftover reservations charged at load.
+	Recovered int `json:"-"`
 }
 
 type RoleSpend struct {
@@ -47,6 +50,9 @@ func newBudgets(path string) (*Budgets, error) {
 	if b.State == nil {
 		b.State = map[string]*RoleSpend{}
 	}
+	b.mu.Lock()
+	b.Recovered = b.chargeLeftoversLocked(time.Now())
+	b.mu.Unlock()
 	return b, nil
 }
 
