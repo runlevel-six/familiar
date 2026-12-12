@@ -35,7 +35,7 @@ spec:
       toPorts: [{ports: [{port: "8081", protocol: TCP}]}]
 ---
 # Out: the API server (admission reads), Prometheus (memory used), DNS for
-# Prometheus. Nothing else: no internet, no other services.
+# both. Nothing else: no internet, no other services.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: familiar-control-egress, namespace: familiar-v3}
@@ -52,6 +52,9 @@ spec:
         - ports: [{port: "53", protocol: ANY}]
           rules:
             dns:
+              # The API server's name (admission reads; -kube-api) and Prometheus.
+              - matchName: kubernetes.default.svc
+              - matchName: kubernetes.default.svc.cluster.local
               - matchName: kps-prometheus.monitoring.svc.cluster.local
     - toEndpoints:
         - matchLabels:
