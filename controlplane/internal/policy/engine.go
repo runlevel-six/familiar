@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -383,4 +384,28 @@ func (e *Engine) Projects() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// DataNumber reads a number from the active document's data registry by
+// dotted path (e.g. "admission.max_memory_used_frac"). ok=false when there
+// is no active policy or the value is missing or not a number.
+func (e *Engine) DataNumber(path string) (float64, bool) {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return 0, false
+	}
+	var v any = c.data
+	for _, k := range strings.Split(path, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return 0, false
+		}
+		if v, ok = m[k]; !ok {
+			return 0, false
+		}
+	}
+	f, ok := v.(float64)
+	return f, ok
 }

@@ -3,13 +3,15 @@
 // familiar-control is the v3 control plane (M1.1). It opens the database,
 // activates the owner's policy document (fail-closed, audited), and serves
 // the owner API and the worker API and the broker decision API on separate
-// listeners, plus health. Admission arrives in S5.
+// listeners, plus health and metrics, and runs the scheduler with
+// resource admission.
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/runlevel-six/familiar/controlplane/internal/admission"
 	"github.com/runlevel-six/familiar/controlplane/internal/api"
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
@@ -57,6 +60,16 @@ func main() {
 	brokerListen := flag.String("broker-listen", ":8083", "broker decision API (reached only by brokers)")
 	brokersFile := flag.String("brokers-file", "/etc/familiar/brokers.json", "brokers, hashed keys and action domains")
 	csrfKey := flag.String("csrf-key-file", "/etc/familiar/keys/csrf", "CSRF key (32+ bytes)")
+	node := flag.String("node", "", "node whose capacity admission checks (empty: admission facts unknown, heavy work deferred)")
+	kubeAPI := flag.String("kube-api", "https://kubernetes.default.svc", "Kubernetes API (read-only use)")
+	kubeToken := flag.String("kube-token-file", "/var/run/secrets/kubernetes.io/serviceaccount/token", "service account token")
+	kubeCA := flag.String("kube-ca-file", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt", "API server CA bundle")
+	promURL := flag.String("prom-url", "", "Prometheus base URL")
+	usedQuery := flag.String("prom-used-query", "1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes)", "instant query: node memory used fraction")
+	ageQuery := flag.String("prom-age-query", "time() - max(timestamp(node_memory_MemAvailable_bytes))", "instant query: age in seconds of the memory sample")
+	heavyMiB := flag.Int64("heavy-request-mib", 2048, "memory one heavy execution adds to node requests, incl. pod overhead")
+	admitEvery := flag.Duration("admission-interval", 30*time.Second, "resource facts refresh interval")
+	tickEvery := flag.Duration("tick", 5*time.Second, "scheduler pass interval")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	au := audit.New(os.Stdout)
@@ -98,7 +111,55 @@ func main() {
 		log.Error("brokers", "err", err)
 		os.Exit(1)
 	}
-	svc := &api.Service{Brokers: brokers, Ctl: controller.New(d, controller.Config{}), Policy: engine, Tokens: signer, Audit: au,
+	adm := &admission.Admitter{Source: unknownSource{}, HeavyRequestBytes: *heavyMiB << 20,
+		Thresholds: func() (admission.Thresholds, bool) { return admission.ThresholdsFrom(engine) }}
+	if *node != "" {
+		kc, err := admission.NewKubeClient(*kubeCA)
+		if err != nil {
+			log.Error("kubernetes CA", "err", err)
+			os.Exit(1)
+		}
+		adm.Source = &admission.KubeProm{APIServer: *kubeAPI, TokenFile: *kubeToken, Node: *node, PromURL: *promURL,
+			UsedQuery: *usedQuery, AgeQuery: *ageQuery, Client: kc,
+			PromClient: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}}
+	}
+	go func() {
+		lastState := ""
+		for {
+			if err := adm.Refresh(ctx); err != nil && *node != "" {
+				log.Warn("resource facts", "err", err)
+			}
+			if st, why, _ := adm.State(); st != lastState {
+				au.Emit(audit.Event{Kind: "admission.state", Actor: "control-plane", Outcome: st, Reason: why})
+				lastState = st
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(*admitEvery):
+			}
+		}
+	}()
+	ctl := controller.New(d, controller.Config{})
+	go func() {
+		for {
+			rep, err := ctl.Tick(ctx, adm.Admit)
+			if err != nil && ctx.Err() == nil {
+				log.Error("scheduler", "err", err)
+			}
+			if rep.Admitted+rep.Deferred+rep.LeasesExpired+rep.Failed+rep.DeadlinesHit+rep.ApprovalsExpired > 0 {
+				au.Emit(audit.Event{Kind: "scheduler.pass", Actor: "control-plane", Outcome: fmt.Sprintf(
+					"admitted=%d deferred=%d leases_expired=%d failed=%d deadlines=%d approvals_expired=%d terminate=%d",
+					rep.Admitted, rep.Deferred, rep.LeasesExpired, rep.Failed, rep.DeadlinesHit, rep.ApprovalsExpired, len(rep.Kill))})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(*tickEvery):
+			}
+		}
+	}()
+	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	servers := []*http.Server{
 		{Addr: *ownerListen, Handler: svc.OwnerHandler(), ReadHeaderTimeout: 10 * time.Second},
@@ -115,6 +176,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) { writeMetrics(w, adm, d) })
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if engine.Version() == "" {
