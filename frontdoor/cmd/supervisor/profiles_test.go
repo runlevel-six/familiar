@@ -24,6 +24,9 @@ func TestShippedProfiles(t *testing.T) {
 	}
 	for _, dir := range dirs {
 		name := filepath.Base(dir)
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			continue // e.g. a Finder .DS_Store on the laptop
+		}
 		servers, err := loadServers(filepath.Join(dir, "mcp.json"), "http://broker:8080/mcp")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
