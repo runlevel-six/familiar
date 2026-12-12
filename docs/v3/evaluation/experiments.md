@@ -57,7 +57,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-03 Durable execution
 
-- Status: not-started
+- Status: verified 2026-12-12 ([e03-durable-execution.md](e03-durable-execution.md), ADR-0005: narrow persisted controller; §6.1 amendments proposed)
 - Baseline evidence: no workflow engine. State is files on PVCs (sanctum sessions: meta.json +
   events.jsonl) and Gitea issue labels (the build dispatcher). The supervisor's crash recovery and the
   dispatcher's Job deadlines are the nearest equivalents. No leases/fencing tokens, no outbox.

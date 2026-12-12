@@ -54,7 +54,7 @@ Cluster-side tests (`deploy/tests/*`) are manual and need the owner's approval f
 |---|---|---|---|---|
 | M0.1 Inventory, reuse map, S-ID coverage | R-16, T-01 | implemented | [evaluation/m0-baseline.md](evaluation/m0-baseline.md), [threat-model.md](threat-model.md); private `baseline-2026-12-12.md` | Owner review at M0 exit |
 | M0.2 Ledger, ADR template, threat-model map, private locations, baseline commands | R-16 | implemented | this file; ADR-0001; baseline run 2026-12-12 (all pass after one test fix) | — |
-| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-05 verified (ADR-0004 accepted); next E-03 durable execution on the SQLite store |
+| M0.3 E-01 … E-08 | R-07, R-13, R-16, T-02 | in-progress | plan: [evaluation/experiments.md](evaluation/experiments.md); E-02 verified (spike `spikes/e02-policy/`, [results](evaluation/e02-policy.md), ADR-0002 accepted: Go predicates under owner requirements R1–R9); E-06 verified on laptop (model-gate reservation, ADR-0003; not deployed) | E-02, E-03, E-05, E-06 verified (ADRs 0002–0005); remaining: E-01 (needs OD-4 key/spend), E-07, E-08, E-04 deferred to M3 |
 | M0.4 CI/security regression harness, deployment envelope, migration/rollback plan, amendments | R-13, R-16, T-02 | not-started | — | Propose CI (none exists) and a resource envelope from the private baseline |
 
 M0 exit (design §13): reproducible baseline, selected stack and unresolved gates, known resource budget,
@@ -83,6 +83,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-4 | Scratch model key and spend ceiling for E-01 | to ask before E-01 |
 | OD-5 | CI: add a GitHub Actions workflow (fixture tests + check-private without the denylist) to the repository? | to ask at M0.4 |
 | OD-6 | Storage engine (ADR-0004) | **decided 2026-12-12 (owner): SQLite via ncruces, control plane only, local-nvme + host SQLite backup, requirements S1–S10** (recorded in ADR-0004); file store not retained as a backend |
+| OD-8 | Approve ADR-0005's §6.1 state-diagram amendments (deadline from any non-terminal state, lease-loss retry, start failure, wider cancellation, owner resume of blocked, correction re-queue); and may a non-retry-safe effect proven not performed be retried automatically? | asked 2026-12-12 |
 | OD-7 | Cluster storage benchmark | **authorized 2026-12-12 for that experiment only; done and cleaned up** (session note below; private `e05-cluster-bench-2026-12-12.md`). Grants no standing admin access |
 
 ## Session notes
@@ -159,3 +160,15 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Blockers: none.
 - Current state: committed on `v3`, not pushed; private record committed in `local/`.
 - Next concrete action: E-03 durable execution — a narrow persisted controller on the SQLite store (assignment lifecycle of design §6.1 with transition table, attempts, deadlines/timers, approval wait with no live worker, cancellation that fences, outbox dispatch with reconciliation, trigger dedupe, child-budget bound), crash/restart tests; Temporal/Restate by desk + footprint unless the narrow controller fails a case.
+
+## Session 2026-12-12 (cont.) / E-03 durable execution
+- Starting revision / branch: `v3` at 8e8d0bd. Owner said "go ahead with E-03".
+- Work items and requirements: M0.3 / E-03 (D-12; R-06, R-09; S-04, S-05, S-11, S-12, S-17; T-11, T-25, T-27 controller halves).
+- Changes and paths: `spikes/e03-exec/` (controller on SQLite: transition table, executions as fences, Tick scheduler, approvals as durable waits, outbox + reconcile, triggers, child budgets, data policy; tests; `cmd/e03bench`); `evaluation/e03-durable-execution.md`; ADR-0005.
+- Verification: `cd spikes/e03-exec && GOWORK=off go test -count=1 -race ./...` → ok; `TestCrashRecovery` run 6× (~160 SIGKILL restarts incl. kills between dispatch mark and broker call, and between broker effect and result record): no effect performed twice, all assignments terminal, no unsettled operations.
+- Measurements: controller process ~16 MiB RSS, 0.42 ms CPU per lifecycle (~15 commits); Temporal dev all-in-one 116–123 MiB idle, Restate 1.8.1 ~210 MiB idle (Podman, laptop); SDKs add 25 / 14 modules. No cluster use.
+- Security cases exercised: controller halves of T-11 (restart, approval wait without worker, cancellation fencing), T-12 (approval bound + consumed once), T-25 (ambiguous effect reconciled, child budget bounded), T-27 (dedupe, cooldown, loop guard).
+- Decisions: ADR-0005 accepted (narrow controller); §6.1 amendments proposed → OD-8.
+- Blockers: none for M0 progress; OD-8 needed before M1 implements the lifecycle.
+- Current state: committed on `v3`, not pushed.
+- Next concrete action: E-07 method (fixture-level right-sizing aggregation, T-19) or E-08 (sanctum evolution evaluation) — both need no cluster changes; E-01 waits for OD-4 (scratch model key + spend ceiling). Then M0.4 (CI harness proposal OD-5, resource envelope, migration/rollback plan, consolidated design amendments).
