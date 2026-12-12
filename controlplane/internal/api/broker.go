@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/audit"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+	"github.com/runlevel-six/familiar/controlplane/internal/identity"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
+)
+
+// Broker is one credential-holding broker allowed to ask for decisions. It
+// may ask only about its own actions: a broker for forge actions can't
+// obtain (or probe) decisions for model or cluster actions. A decision
+// authorizes nothing by itself; the broker still enforces its own
+// credential scope (design §7.1: brokers enforce independently).
+type Broker struct {
+	Name        string   `json:"name"`
+	TokenSHA256 string   `json:"token_sha256"` // hex SHA-256 of the broker's bearer key
+	Actions     []string `json:"actions"`      // policy patterns
+}
+
+type BrokerSet struct{ brokers []Broker }
+
+var brokerNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+
+// LoadBrokers reads {"brokers":[...]} with hashed keys only.
+func LoadBrokers(path string) (*BrokerSet, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f struct {
+		Brokers []Broker `json:"brokers"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		return nil, fmt.Errorf("brokers file: %w", err)
+	}
+	return NewBrokerSet(f.Brokers)
+}
+
+func NewBrokerSet(bs []Broker) (*BrokerSet, error) {
+	seen := map[string]bool{}
+	for _, b := range bs {
+		h, err := hex.DecodeString(b.TokenSHA256)
+		switch {
+		case !brokerNameRe.MatchString(b.Name):
+			return nil, fmt.Errorf("broker name %q invalid", b.Name)
+		case seen[b.Name] || seen["h:"+b.TokenSHA256]:
+			return nil, fmt.Errorf("broker %q: duplicate name or key", b.Name)
+		case err != nil || len(h) != sha256.Size:
+			return nil, fmt.Errorf("broker %q: token_sha256 must be 64 hex characters", b.Name)
+		case len(b.Actions) == 0 || slicesContains(b.Actions, "*"):
+			return nil, fmt.Errorf("broker %q: needs a bounded action list", b.Name)
+		}
+		seen[b.Name], seen["h:"+b.TokenSHA256] = true, true
+	}
+	return &BrokerSet{brokers: bs}, nil
+}
+
+func slicesContains(ss []string, s string) bool {
+	for _, x := range ss {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// identify compares the presented key's hash with every broker's, in
+// constant time, without stopping early.
+func (s *BrokerSet) identify(key string) *Broker {
+	if s == nil || key == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(key))
+	got := hex.EncodeToString(sum[:])
+	var found *Broker
+	for i := range s.brokers {
+		if subtle.ConstantTimeCompare([]byte(got), []byte(strings.ToLower(s.brokers[i].TokenSHA256))) == 1 {
+			found = &s.brokers[i]
+		}
+	}
+	return found
+}
+
+type decideReq struct {
+	ExecutionToken string         `json:"execution_token"` // the worker's, as presented to the broker
+	OperationID    string         `json:"operation_id"`    // the logical operation (stable across attempts)
+	Action         string         `json:"action"`
+	Resource       map[string]any `json:"resource"`
+	ArtifactDigest string         `json:"artifact_digest,omitempty"`
+	DestinationID  string         `json:"destination_id,omitempty"`
+	ContextClass   string         `json:"context_class,omitempty"`
+	Skill          *struct {
+		ID     string `json:"id"`
+		Digest string `json:"digest"`
+	} `json:"skill,omitempty"`
+}
+
+type decideResp struct {
+	Outcome       policy.Outcome `json:"outcome"`
+	Reason        string         `json:"reason"`
+	Rule          string         `json:"rule,omitempty"`
+	Grant         string         `json:"grant,omitempty"`
+	PolicyVersion string         `json:"policy_version"`
+	Fingerprint   string         `json:"fingerprint,omitempty"`
+	Approval      string         `json:"approval,omitempty"`
+	Assignment    string         `json:"assignment"`
+	Project       string         `json:"project"`
+	Execution     int64          `json:"execution"`
+}
+
+var (
+	opIDRe   = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	actionRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,4}$`)
+	digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// ApprovalTTL bounds how long a pending approval waits for the owner.
+const ApprovalTTL = 72 * time.Hour
+
+func (s *Service) BrokerHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /b/decide", s.decide)
+	return mux
+}
+
+func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
+	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	br := s.Brokers.identify(key)
+	if br == nil {
+		s.Audit.Emit(audit.Event{Kind: "broker.refused", Reason: "unknown broker key"})
+		fail(w, http.StatusUnauthorized, "unknown broker")
+		return
+	}
+	actor := "broker:" + br.Name
+	var in decideReq
+	if !decode(w, r, &in) {
+		return
+	}
+	switch {
+	case !actionRe.MatchString(in.Action):
+		fail(w, 400, "invalid action")
+		return
+	case !opIDRe.MatchString(in.OperationID):
+		fail(w, 400, "operation_id required: 1-128 of [A-Za-z0-9._:-]")
+		return
+	case in.ArtifactDigest != "" && !digestRe.MatchString(in.ArtifactDigest):
+		fail(w, 400, "artifact_digest must be sha256:<64 hex>")
+		return
+	case !policy.MatchAny(br.Actions, in.Action):
+		s.Audit.Emit(audit.Event{Kind: "broker.refused", Actor: actor, Action: in.Action, Reason: "action outside broker's domain"})
+		fail(w, http.StatusForbidden, "action outside this broker's domain")
+		return
+	}
+
+	// The principal comes from the execution token and the controller's
+	// records, never from the broker's or the worker's request.
+	c, err := s.Tokens.Verify(in.ExecutionToken, identity.AudControl, s.now())
+	if err != nil {
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Action: in.Action, Decision: string(policy.Deny), Reason: "execution token: " + err.Error()})
+		writeJSON(w, 200, decideResp{Outcome: policy.Deny, Reason: "invalid execution token", PolicyVersion: s.Policy.Version()})
+		return
+	}
+	live, err := s.Ctl.Live(r.Context(), c.Fence)
+	if err != nil || live != c.Assignment {
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Execution: c.Fence, Assignment: c.Assignment, Action: in.Action,
+			Decision: string(policy.Deny), Reason: "execution not live"})
+		writeJSON(w, 200, decideResp{Outcome: policy.Deny, Reason: "execution not live", PolicyVersion: s.Policy.Version(), Execution: c.Fence})
+		return
+	}
+	a, err := s.Ctl.Get(r.Context(), c.Assignment)
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	if a.Project != c.Project {
+		// Should be impossible (both written by the control plane); refuse.
+		fail(w, 500, "internal error")
+		return
+	}
+	req := &policy.Request{
+		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: a.Project, Authenticated: true},
+		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
+		TemplateID: c.Template, Action: in.Action, Resource: in.Resource,
+		DestinationID: in.DestinationID, ContextClass: in.ContextClass,
+	}
+	if in.ArtifactDigest != "" {
+		req.Artifact = &policy.Artifact{Digest: in.ArtifactDigest}
+		st, err := s.Ctl.VerificationOf(r.Context(), a.ID, in.ArtifactDigest)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		if st != "" {
+			req.Verification = &policy.Verification{Status: st, ArtifactDigest: in.ArtifactDigest}
+		}
+	}
+	if in.Skill != nil {
+		req.Skill = &policy.SkillRef{ID: in.Skill.ID, Digest: in.Skill.Digest}
+	}
+	if s.Environment != nil {
+		req.Environment = s.Environment()
+	}
+
+	d := s.Policy.Evaluate(req)
+	resp := decideResp{Assignment: a.ID, Project: a.Project, Execution: c.Fence}
+	if d.Outcome == policy.RequireApproval {
+		d, resp.Approval = s.resolveApproval(r, req, d, a.ID, c.Fence, in.OperationID)
+	}
+	resp.Outcome, resp.Reason, resp.Rule, resp.Grant, resp.PolicyVersion, resp.Fingerprint =
+		d.Outcome, d.Reason, d.Rule, d.Grant, d.PolicyVersion, d.Fingerprint
+	resID, _ := in.Resource["id"].(string)
+	s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: c.Fence, Action: in.Action,
+		Resource: resID, Decision: string(d.Outcome), PolicyVersion: d.PolicyVersion, Approval: resp.Approval,
+		Reason: d.Reason, Correlation: in.OperationID})
+	writeJSON(w, 200, resp)
+}
+
+// resolveApproval handles require_approval: an approved (or, for the same
+// operation, already consumed) approval of this exact effect under this
+// policy version turns it into allow and is consumed atomically; otherwise
+// the execution parks and a pending approval is created for the owner.
+func (s *Service) resolveApproval(r *http.Request, req *policy.Request, d policy.Decision, assignment string, fence int64, opID string) (policy.Decision, string) {
+	ctx := r.Context()
+	rec, ok, err := s.Ctl.ApprovalFor(ctx, assignment, d.Fingerprint, opID)
+	if err != nil {
+		return policy.Decision{Outcome: policy.Deny, Reason: "approval lookup failed", PolicyVersion: d.PolicyVersion}, ""
+	}
+	if ok {
+		req.Approval = &policy.Approval{ID: rec.ID, Fingerprint: rec.Fingerprint, PolicyVersion: rec.PolicyVersion, Approver: rec.DecidedBy, ExpiresAt: rec.Expires}
+		d2 := s.Policy.Evaluate(req)
+		if d2.Outcome != policy.Allow {
+			return d2, rec.ID
+		}
+		if err := s.Ctl.ConsumeApproval(ctx, rec.ID, rec.Fingerprint, opID); err != nil {
+			if !errors.Is(err, controller.ErrConflict) {
+				return policy.Decision{Outcome: policy.Deny, Reason: "approval consumption failed", PolicyVersion: d.PolicyVersion}, rec.ID
+			}
+			return policy.Decision{Outcome: policy.Deny, Reason: "approval already used by another operation", PolicyVersion: d.PolicyVersion, Fingerprint: d.Fingerprint}, rec.ID
+		}
+		s.Audit.Emit(audit.Event{Kind: "approval.consumed", Assignment: assignment, Execution: fence, Approval: rec.ID, Correlation: opID})
+		return d2, rec.ID
+	}
+	id := newID("apr")
+	summary, _ := json.Marshal(map[string]any{"action": req.Action, "resource": req.Resource, "artifact": req.Artifact,
+		"destination": req.DestinationID, "rule": d.Rule, "grant": d.Grant, "operation": opID})
+	if err := s.Ctl.ParkForApproval(ctx, fence, id, d.Fingerprint, d.PolicyVersion, string(summary), ApprovalTTL); err != nil {
+		return policy.Decision{Outcome: policy.Deny, Reason: "could not park for approval", PolicyVersion: d.PolicyVersion}, ""
+	}
+	s.Audit.Emit(audit.Event{Kind: "approval.requested", Assignment: assignment, Execution: fence, Approval: id, Action: req.Action, PolicyVersion: d.PolicyVersion})
+	d.Reason = "approval requested; execution parked"
+	return d, id
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return prefix + "-" + hex.EncodeToString(b)
+}

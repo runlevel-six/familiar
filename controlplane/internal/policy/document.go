@@ -250,6 +250,10 @@ func checkPatterns(where string, ps []string) error {
 	return nil
 }
 
+// MatchAny reports whether s matches one of the patterns (exact, or a
+// prefix ending in *), the policy's pattern semantics.
+func MatchAny(ps []string, s string) bool { return matchAny(ps, s) }
+
 func matchAny(ps []string, s string) bool {
 	for _, p := range ps {
 		if p == s || (strings.HasSuffix(p, "*") && strings.HasPrefix(s, p[:len(p)-1])) {
