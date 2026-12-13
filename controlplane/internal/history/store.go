@@ -16,6 +16,13 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
+// RecollectCluster is the control plane's migration 11: the cluster request
+// sum counted finished pods (up to twice the scheduler's figure), so the
+// cluster aggregates are dropped and collected again with the corrected
+// query, as far back as the source still keeps (older days become gaps).
+const RecollectCluster = `DELETE FROM cluster_15m;
+DELETE FROM history_collection WHERE kind='cluster';`
+
 // Schema is the resource history (ADR-0008): the control plane's migration 9.
 const Schema = `
 -- One row per day, stable workload, container, revision and metric.

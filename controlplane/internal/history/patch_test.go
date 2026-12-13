@@ -106,6 +106,28 @@ func TestRenderPatchNeedsKnownContainer(t *testing.T) {
 	}
 }
 
+// The history window ends at midnight: a request changed since then makes
+// "current" stale. A patch whose direction the live request contradicts is
+// refused; one that merely differs is flagged.
+func TestRenderPatchChecksLiveRequest(t *testing.T) {
+	dec := prop("workload/rook-ceph/Deployment/rook-ceph-mon-a", "log-collector", rightsize.Decrease, 80<<20)
+	dec.CurrentBytes = 100 << 20
+	if p, err := RenderPatch(dec, Live{Found: true, Request: "48Mi"}); err == nil {
+		t.Fatalf("a decrease that would raise the live request rendered: %s", p.YAML)
+	}
+	inc := prop("workload/shop/Deployment/web", "web", rightsize.Increase, 512<<20)
+	inc.CurrentBytes = 256 << 20
+	if p, err := RenderPatch(inc, Live{Found: true, Request: "1Gi"}); err == nil {
+		t.Fatalf("an increase that would lower the live request rendered: %s", p.YAML)
+	}
+	dec2 := prop("workload/rook-ceph/Deployment/rook-ceph-mon-a", "mon", rightsize.Decrease, 720<<20)
+	dec2.CurrentBytes = 1024 << 20
+	p, err := RenderPatch(dec2, Live{Found: true, Request: "768Mi"})
+	if err != nil || !strings.Contains(strings.Join(p.Notes, "|"), "differs from the history's 1024Mi") {
+		t.Fatalf("a changed live request must be flagged: %v %q", err, p.Notes)
+	}
+}
+
 func TestParseMemory(t *testing.T) {
 	for q, want := range map[string]float64{"512Mi": 512 << 20, "1Gi": 1 << 30, "1G": 1e9, "100M": 1e8, "134217728": 134217728, "1.5Gi": 1.5 * (1 << 30)} {
 		if v, ok := ParseMemory(q); !ok || v != want {

@@ -459,3 +459,23 @@ func TestOutcomes(t *testing.T) {
 		t.Fatal("unknown decision accepted")
 	}
 }
+
+// Migration 11 drops the cluster aggregates (their request sum counted
+// finished pods): the next run collects those days again, and only those.
+func TestRecollectCluster(t *testing.T) {
+	far := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e := newEnv(t, 10, appPod("a", far, far.AddDate(2, 0, 0), steady(100*Mi)))
+	if r := e.c.RunOnce(ctx); r.Stopped != nil || r.ClusterDays != 10 {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := e.c.Store.db.ExecContext(ctx, RecollectCluster); err != nil {
+		t.Fatal(err)
+	}
+	r := e.c.RunOnce(ctx)
+	if r.Stopped != nil || r.ClusterDays != 10 || r.DaysCollected != 0 {
+		t.Fatalf("after migration 11: %+v", r)
+	}
+	if !strings.Contains(DefaultClusterQueries["requests_mem"][0], `kube_pod_status_phase{phase=~"Pending|Running"}`) {
+		t.Fatal("the request sum must count only pods that hold their requests")
+	}
+}

@@ -66,7 +66,10 @@ var DefaultClusterQueries = map[string][2]string{
 	// available memory, the most pressured node.
 	"node_mem_available": {`min(min_over_time(node_memory_MemAvailable_bytes[15m]))`, `min(avg_over_time(node_memory_MemAvailable_bytes[15m]))`},
 	"workload_mem_ws":    {`max_over_time(sum(container_memory_working_set_bytes{container!="",container!="POD"})[15m:1m])`, `avg_over_time(sum(container_memory_working_set_bytes{container!="",container!="POD"})[15m:1m])`},
-	"requests_mem":       {`max_over_time(sum(kube_pod_container_resource_requests{resource="memory"})[15m:5m])`, `avg_over_time(sum(kube_pod_container_resource_requests{resource="memory"})[15m:5m])`},
+	// Requests of pods that hold them, as the scheduler counts: kube-state-metrics keeps exporting
+	// finished (Succeeded, Failed) pods' requests, which doubled the sum after a day of builds.
+	"requests_mem": {`max_over_time(sum(kube_pod_container_resource_requests{resource="memory"} * on(namespace,pod) group_left() (max by(namespace,pod)(kube_pod_status_phase{phase=~"Pending|Running"}) == 1))[15m:5m])`,
+		`avg_over_time(sum(kube_pod_container_resource_requests{resource="memory"} * on(namespace,pod) group_left() (max by(namespace,pod)(kube_pod_status_phase{phase=~"Pending|Running"}) == 1))[15m:5m])`},
 	"cpu_util":           {`max_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`, `avg_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`},
 	"mem_pressure":       {`max(max_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`, `max(avg_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`},
 }
