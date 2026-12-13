@@ -613,3 +613,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     proxy. The first proxy buffered server-sent events, so a blank conversation was the proxy's fault, not the
     page's.
 - **Owner briefing:** `docs/v3/owner-briefing-2026-12-13.md` lists what's live and the decisions in order.
+- **Backfill complete** at 06:24 UTC: 14 days, from 2026-11-29. The first deterministic right-sizing report ran
+  on real history.
+  - Every action class occurs (increase, decrease, keep, defer, exclude).
+  - Undersized requests outweigh overallocation, as in E-07.
+  - Some increases come from containers with no memory request at all, such as the node's static
+    control-plane pods; these need the owner's judgement.
+  - Deferrals come from short-lived or sparse workloads.
+  - The physical check passes.
+  - Figures are in the private record (`local/docs/v3/m2/first-report-2026-12-13.md`), per IR-07: no site
+    capacity figures in public docs.
