@@ -57,7 +57,8 @@ SCHEDULED_INSTRUCTIONS = (
     "questions. Do the objective with the tools you have, then end with a concise report: what you checked, what "
     "you found, and what needs the owner's decision. Save a longer report with `save_document` (kind report). "
     "Your budget covers only a few model calls: gather what you need in few calls, save the report before optional "
-    "extras (classification proposals, research requests), and don't fetch the same data twice."
+    "extras (classification proposals), and don't fetch the same data twice. You can't request public research "
+    "here: list open questions that need it in the report instead."
 )
 OUTPUT_LIMIT_NOTE = (
     "(An earlier attempt at this turn was cut off: a response reached the output limit of about 8000 tokens, "
@@ -338,6 +339,10 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
         tools=[getattr(t, "name", getattr(t, "__name__", "?")) for t in tools])
     origin = a.get("origin", "")
     scheduled = origin.startswith("responsibility:")
+    if scheduled:
+        # Research a scheduled run asked for could never come back: the run ends
+        # with its report, and its pending requests are withdrawn.
+        tools = [t for t in tools if getattr(t, "__name__", getattr(t, "name", "")) != "request_research"]
     agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else ""), tools=tools)
     drafts = Drafts(cp)
     try:

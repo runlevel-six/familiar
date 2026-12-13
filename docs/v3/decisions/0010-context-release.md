@@ -61,3 +61,17 @@ approved brief (wording choices) are accepted residual risk (§4.2: no claim of 
 ## Rollback / migration
 
 None needed: without releases, private conversations simply cannot start public research (fail closed).
+
+## Amendment, 2026-12-13 (owner decision)
+
+Research results return to the run that asked (decision 5), so a request outlives nothing:
+
+- When a run ends (completed, failed or cancelled), its pending requests are withdrawn. The status set
+  predates this, so they become `expired`, with the reason "withdrawn: the run that asked ended". Migration 12
+  withdrew requests left pending by runs that had already ended.
+- Scheduled runs (responsibilities) don't get the research tool: they end with their report, so nothing
+  could come back. They list open questions in the report instead.
+
+Found when releasing a request from a cancelled review run failed with "parent is cancelled". Alternatives
+considered: deliver the findings as a proposed project note, or as a new conversation. Rejected for now: both
+are simple to add later if research from ended runs proves worth keeping.
