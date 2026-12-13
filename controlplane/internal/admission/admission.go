@@ -51,6 +51,16 @@ type Source interface {
 type Thresholds struct {
 	MaxRequestedFrac, MaxUsedFrac float64
 	MaxAge                        time.Duration
+	// Over the requested-memory guard (owner, 2026-12-13): heavy work is
+	// still admitted while measured use stays at or below OverRequestMaxUsed
+	// and requests stay at or below HardMaxRequested (requests are
+	// bookkeeping; use is what runs out). Zero: off (the guard is strict).
+	OverRequestMaxUsed, HardMaxRequested float64
+}
+
+// overAllowed: requests above the guard are fine at this use and size.
+func (t Thresholds) overAllowed(requested, used float64) bool {
+	return t.OverRequestMaxUsed > 0 && t.HardMaxRequested > 0 && used <= t.OverRequestMaxUsed && requested <= t.HardMaxRequested
 }
 
 func ThresholdsFrom(e *policy.Engine) (Thresholds, bool) {
@@ -60,7 +70,15 @@ func ThresholdsFrom(e *policy.Engine) (Thresholds, bool) {
 	if !ok1 || !ok2 || !ok3 || r <= 0 || r > 1 || u <= 0 || u > 1 || a <= 0 {
 		return Thresholds{}, false
 	}
-	return Thresholds{r, u, time.Duration(a * float64(time.Second))}, true
+	t := Thresholds{MaxRequestedFrac: r, MaxUsedFrac: u, MaxAge: time.Duration(a * float64(time.Second))}
+	// Optional, both or neither: admission above the requested-memory guard
+	// while real use is low.
+	ou, ok4 := e.DataNumber("admission.over_request_max_used_frac")
+	hm, ok5 := e.DataNumber("admission.hard_max_requested_frac")
+	if ok4 && ok5 && ou > 0 && ou <= u && hm >= r && hm <= 1 {
+		t.OverRequestMaxUsed, t.HardMaxRequested = ou, hm
+	}
+	return t, true
 }
 
 type Admitter struct {
@@ -121,7 +139,7 @@ func (a *Admitter) State() (state, reason string, f Facts) {
 		return Stale, fmt.Sprintf("resource facts %s old (max %s)", age.Round(time.Second), t.MaxAge), f
 	case !f.NodeHealthy:
 		return Degraded, "node condition " + f.Unhealthy, f
-	case f.RequestedFrac() > t.MaxRequestedFrac:
+	case f.RequestedFrac() > t.MaxRequestedFrac && !t.overAllowed(f.RequestedFrac(), f.UsedFrac):
 		return Pressure, fmt.Sprintf("memory requested %.1f%% > %.1f%%", 100*f.RequestedFrac(), 100*t.MaxRequestedFrac), f
 	case f.UsedFrac > t.MaxUsedFrac:
 		return Pressure, fmt.Sprintf("memory used %.1f%% > %.1f%%", 100*f.UsedFrac, 100*t.MaxUsedFrac), f
@@ -165,7 +183,11 @@ func (a *Admitter) Admit(_ string, heavy bool) (bool, time.Duration, string) {
 		pending = a.Pending(f.At.Add(-f.SampleAge))
 	}
 	after := float64(f.RequestedBytes+pending+a.HeavyRequestBytes) / float64(f.AllocatableBytes)
-	if after > t.MaxRequestedFrac {
+	if after > t.MaxRequestedFrac && !t.overAllowed(after, f.UsedFrac) {
+		if t.OverRequestMaxUsed > 0 {
+			return false, retry, fmt.Sprintf("would raise memory requested to %.1f%% (max %.1f%%, or up to %.0f%% while use is at most %.0f%%; use is %.1f%%)",
+				100*after, 100*t.MaxRequestedFrac, 100*t.HardMaxRequested, 100*t.OverRequestMaxUsed, 100*f.UsedFrac)
+		}
 		return false, retry, fmt.Sprintf("would raise memory requested to %.1f%% (max %.1f%%)", 100*after, 100*t.MaxRequestedFrac)
 	}
 	return true, 0, ""
