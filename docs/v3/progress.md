@@ -857,3 +857,17 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     Alertmanager, with the laptop dead-man's switch), and the security-advisory digest.
   - **Owner:** revoke the v2 model API key; disable sign-in for the three v2 bot users (needs admin scope);
     remove the reader account from the feed app; delete Matrix and ARGUS credentials.
+- **Owner merged all PRs**, deleted the three v2 bot users and the feed reader account, and deleted every model
+  API key except the v3 one and an unrelated app's. Checked beforehand: the cluster's only model key is the v3
+  gateway's (suffix match), and the laptop keychain holds only the v3 key.
+- **Synced** (admin kubeconfig, owner-approved; without prune, which stays the owner's):
+  - Authelia: the new config plus its memory request; "Startup complete", health 200.
+  - The media server: its request; it restarted.
+  - The root app: Matrix out of the platform ApplicationSet. The recreated empty Application was then deleted
+    and stays gone.
+  - Authelia shows OutOfSync only for its old ConfigMap, for the owner to prune.
+- **M2.6 first batch live:** every changed request checked on the running workloads, all ready; the node is at
+  82% requested.
+  - The two Helm changes (Rook mgr, Prometheus) wait for the owner.
+  - Then: a request plan for the system-critical pods.
+  - Measure the effect at the next weekly review (T-19/T-23: realized, not predicted).
