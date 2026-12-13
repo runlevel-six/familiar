@@ -761,3 +761,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - classifications as a table with expandable rationale and the proposing run.
   - Previewed against live data through a local read-only proxy serving the working tree's page. Deployed
     from deploy branch `review-view` (PR #20).
+- **Owner feedback, third round:** the brief was a wall of text, and the release explanation assumed
+  knowledge of how Familiar works ("someone else using the project but who didn't build it").
+  - The page now says what a research request is, what releasing does, what to check, and that rejecting
+    is safe.
+  - A brief with inline "(1) … (2) …" questions is laid out as a numbered list: line breaks only, the
+    words are the brief as released.
+  - GIDEON is asked to write briefs that way.
+  - Deployed control plane and worker `cec3091` (deploy PR #21, stacked on #20). Lesson for the front
+    door: write for a user who didn't build it.
