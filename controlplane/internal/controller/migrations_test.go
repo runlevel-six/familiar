@@ -31,14 +31,15 @@ const frozenMigration2 = "2235923f09a01c9baf6011853b217f3493358634f706d2a6ffb929
 // migration 2 had been edited after deployment). Add a migration instead;
 // pin it here once it has run on the site.
 var frozenMigrations = map[int]string{
-	2: frozenMigration2,
-	3: "4ecf537571f3c1cb6da11316795342b6aa4bd6eee360430b7ea91bd81e9bad12", // v3-m1.2 (history)
-	4: "2ae8a234de10ff75f934d9115f00cfcf29b8377f34129f87ab4d289a151952ec", // v3-m1.2-907ad8a (failures)
-	5: "94db84fa7f3d92b9d68cece0a7a227c31ec6cad1ec8ac41102c1a324f71751ba", // v3-m1.2-907ad8a (spend)
-	6: "2f3c0fc6d1caacb9b5c539920a41f3b5649435ec66809f35caa6289d54b61578", // v3-m1.2-907ad8a (releases)
-	7: "6aaa0d54e36aa005fdb0eec34a0e6f753eb1eeb207d8ec3e7920a6f0e1635153", // v3-m1.3-e8ed5a6 (knowledge)
-	8: "d5d789a9915491cacf4cf4974021adc82d93be662fde535e4041cbab883c654b", // v3-m2.2-06ca46e (inventory)
-	9: "1e2278267cd1fad52b8c126ae26b391d78c1563e4868638c3a0c04a1fc87d4ef", // v3-m2.4-b3fdc67 (resource history)
+	2:  frozenMigration2,
+	3:  "4ecf537571f3c1cb6da11316795342b6aa4bd6eee360430b7ea91bd81e9bad12", // v3-m1.2 (history)
+	4:  "2ae8a234de10ff75f934d9115f00cfcf29b8377f34129f87ab4d289a151952ec", // v3-m1.2-907ad8a (failures)
+	5:  "94db84fa7f3d92b9d68cece0a7a227c31ec6cad1ec8ac41102c1a324f71751ba", // v3-m1.2-907ad8a (spend)
+	6:  "2f3c0fc6d1caacb9b5c539920a41f3b5649435ec66809f35caa6289d54b61578", // v3-m1.2-907ad8a (releases)
+	7:  "6aaa0d54e36aa005fdb0eec34a0e6f753eb1eeb207d8ec3e7920a6f0e1635153", // v3-m1.3-e8ed5a6 (knowledge)
+	8:  "d5d789a9915491cacf4cf4974021adc82d93be662fde535e4041cbab883c654b", // v3-m2.2-06ca46e (inventory)
+	9:  "1e2278267cd1fad52b8c126ae26b391d78c1563e4868638c3a0c04a1fc87d4ef", // v3-m2.4-b3fdc67 (resource history)
+	10: "9973e01c0c30527fcf6d31379b5a9417b0ab2878e2e7e89777367422f70dfbda", // v3-m2.3-6d7996e (endorsement)
 }
 
 func TestDeployedMigrationsFrozen(t *testing.T) {
