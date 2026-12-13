@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+# Secrets (site overlay, sealed): cluster-read-v3-broker, metrics-query-v3-broker
+# (key key: each broker's key to the control plane; hashes in familiar-brokers).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-read
+  namespace: familiar-v3-ops
+  labels: &clusterreadlabels {app.kubernetes.io/name: cluster-read, app.kubernetes.io/part-of: familiar, familiar/v3-role: ops-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: cluster-read}}
+  template:
+    metadata: {labels: *clusterreadlabels}
+    spec:
+      serviceAccountName: cluster-read
+      automountServiceAccountToken: true # the read-only ClusterRole (00-namespace.yaml)
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: cluster-read
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/cluster-read"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_CALLS_PER_HOUR, value: "120"}
+            - {name: V3_RESULT_CLASS, value: internal-private}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts: [{name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}]
+      volumes:
+        - name: v3-broker
+          secret: {secretName: cluster-read-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cluster-read, namespace: familiar-v3-ops, labels: {app.kubernetes.io/name: cluster-read}}
+spec:
+  selector: {app.kubernetes.io/name: cluster-read}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metrics-query
+  namespace: familiar-v3-ops
+  labels: &metricsquerylabels {app.kubernetes.io/name: metrics-query, app.kubernetes.io/part-of: familiar, familiar/v3-role: ops-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: metrics-query}}
+  template:
+    metadata: {labels: *metricsquerylabels}
+    spec:
+      serviceAccountName: metrics-query
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: metrics-query
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/metrics-query"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_CALLS_PER_HOUR, value: "120"}
+            - {name: V3_RESULT_CLASS, value: internal-private}
+            - {name: PROMETHEUS_URL, value: http://kps-prometheus.monitoring.svc.cluster.local:9090}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts: [{name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}]
+      volumes:
+        - name: v3-broker
+          secret: {secretName: metrics-query-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: metrics-query, namespace: familiar-v3-ops, labels: {app.kubernetes.io/name: metrics-query}}
+spec:
+  selector: {app.kubernetes.io/name: metrics-query}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
