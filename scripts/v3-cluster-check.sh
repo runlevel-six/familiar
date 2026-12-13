@@ -94,4 +94,42 @@ for q in "get pods" "list secrets" "get configmaps" "create pods" "get nodes"; d
   [[ $got == no ]] && ok "no: $q" || bad "worker may $q"
 done
 
+echo "== research brokers (M1.2-S5): no Kubernetes authority, hardened pods, default-deny"
+rns=familiar-v3-research
+for sa in web-search web-read; do
+  for q in "get pods" "list secrets" "get secrets" "get configmaps" "create pods" "get nodes"; do
+    # shellcheck disable=SC2086
+    got=$(kubectl auth can-i $q -n $rns --as "system:serviceaccount:$rns:$sa" 2>/dev/null)
+    [[ $got == no ]] && ok "$sa: no $q" || bad "$sa may $q"
+  done
+done
+kubectl -n $rns get pods -o json | python3 -I -c '
+import json, sys
+bad = []
+pods = json.load(sys.stdin)["items"]
+names = sorted(p["metadata"]["labels"].get("app.kubernetes.io/name", "?") for p in pods)
+if names != ["web-read", "web-search"]:
+    bad.append("pods: %s" % names)
+for p in pods:
+    n, s = p["metadata"]["name"], p["spec"]
+    sc = s.get("securityContext", {})
+    if s.get("automountServiceAccountToken") is not False: bad.append(n + ": service account token mounted")
+    if not sc.get("runAsNonRoot"): bad.append(n + ": may run as root")
+    if any(v.get("hostPath") for v in s.get("volumes", [])): bad.append(n + ": hostPath")
+    for c in s["containers"]:
+        csc = c.get("securityContext", {})
+        if csc.get("allowPrivilegeEscalation") is not False or not csc.get("readOnlyRootFilesystem") or csc.get("capabilities", {}).get("drop") != ["ALL"]:
+            bad.append(n + ": container not hardened")
+        env = {e["name"]: e.get("value") for e in c.get("env", [])}
+        if env.get("V3_ONLY") != "true": bad.append(n + ": not V3_ONLY")
+        if any(k in env for k in ("WEB_TOKEN_KEY_FILE", "OWNER_TOKEN_FILE")): bad.append(n + ": v2 secrets configured")
+        mounts = [v.get("secret", {}).get("secretName") for v in s.get("volumes", []) if v.get("secret")]
+        if any(m and "v3" not in m and m != "web-search-denylist" for m in mounts): bad.append(n + ": unexpected secret mount %s" % mounts)
+print("\n".join("  FAIL " + b for b in bad) if bad else "  ok   both brokers: no SA token, non-root, read-only root, no privilege escalation, V3_ONLY, only their own secrets")
+sys.exit(1 if bad else 0)' || fail=1
+got=$(kubectl -n $rns get ciliumnetworkpolicies -o jsonpath='{.items[*].metadata.name}')
+for want in default-deny research-ingress web-read-egress web-read-metrics web-search-egress; do
+  [[ " $got " == *" $want "* ]] && ok "policy $want present" || bad "policy $want missing"
+done
+
 [[ $fail == 0 ]] && echo "v3-cluster-check: all passed" || { echo "v3-cluster-check: FAILED"; exit 1; }
