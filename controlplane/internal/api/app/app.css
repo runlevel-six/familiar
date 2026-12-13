@@ -131,3 +131,7 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .prop .pright { margin: 0; align-self: start; flex-wrap: nowrap; }
 #review-body a, #review-body a:visited { color: var(--accent, #6ea8fe); }
 @media (max-width: 52rem) { #review-body .prop { grid-template-columns: 1fr; } }
+#review-body .pbadge { display: inline-block; font-size: .78em; border-radius: 6px; padding: .05em .45em; margin: .2em 0; }
+#review-body .pbadge.change { background: var(--warn); color: var(--fg); font-weight: 600; }
+#review-body .pbadge.same { border: 1px solid var(--line); color: var(--muted); }
+#review-body .rsummary { color: var(--fg); font-weight: 600; }

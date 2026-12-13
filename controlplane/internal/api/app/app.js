@@ -240,16 +240,25 @@ async function openReview() {
 
   if (endorsements.length) {
     body.append(el("h3", "", "Classifications to confirm"));
-    const ex = el("div", "rexplain");
-    ex.append(el("p", "", "GIDEON suggests how carefully the weekly right-sizing review should treat each namespace. A classification changes only how the review flags its proposals: it applies nothing and grants GIDEON nothing."),
-      el("p", "", "Each suggestion says what confirming it would change. Confirming one value closes the other suggestions for the same setting."));
-    body.append(ex);
     const confirmed = {}; for (const x of accepted) confirmed[x.subject + "\u0000" + x.key] = x.value;
+    const factsOf = (subject) => ({ criticality: confirmed[subject + "\u0000criticality"], management: confirmed[subject + "\u0000management"],
+      protected: confirmed[subject + "\u0000protected"] });
+    const before = (x) => outcome(factsOf(x.subject)), after = (x) => outcome({ ...factsOf(x.subject), [x.key]: x.value });
+    const changes = (x) => before(x) !== after(x);
+    const nChange = endorsements.filter(changes).length, nSame = endorsements.length - nChange;
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "GIDEON suggests how carefully the weekly right-sizing review should treat each namespace. A classification only changes how the review flags its proposals: it applies nothing and grants GIDEON nothing."));
+    ex.append(el("p", "rsummary", nChange
+      ? nChange + " of these " + endorsements.length + " would change what the review does (marked below); " + (nSame ? nSame + " would only record your judgement." : "")
+      : "None of these " + endorsements.length + " would change what the review does today: anything not yet classified is already flagged for your individual review, which is what they suggest."));
+    if (nSame) ex.append(el("p", "", "Recording your judgement still matters later: when you decide what GIDEON may change with less review, these classifications are where that line is drawn. There's no rush: they can wait, and confirming one value closes the other suggestions for the same setting."));
+    body.append(ex);
     const bySubject = new Map();
     for (const x of [...endorsements].sort((a, b) => a.subject.localeCompare(b.subject) || a.key.localeCompare(b.key) || b.created.localeCompare(a.created))) {
       if (!bySubject.has(x.subject)) bySubject.set(x.subject, []); bySubject.get(x.subject).push(x);
     }
-    for (const [subject, xs] of bySubject) {
+    const order = [...bySubject].sort((a, b) => Number(b[1].some(changes)) - Number(a[1].some(changes)));
+    for (const [subject, xs] of order) {
       const c = el("section", "rcard ns");
       const h = el("div", "rhead"); const name = subject.replace(/^namespace\//, "");
       h.append(el("span", "rkind", subject.startsWith("namespace/") ? "namespace" : subject.split("/")[0]), el("strong", "", name));
@@ -260,11 +269,13 @@ async function openReview() {
         const now = confirmed[subject + "\u0000" + x.key];
         const row = el("div", "prop");
         const left = el("div", "pleft");
-        left.append(el("div", "pkv", x.key + " → " + x.value), el("div", "muted small", "suggested " + when(x.created)),
-          el("div", "muted small", "confirmed now: " + (now || "nothing")));
+        left.append(el("div", "pkv", x.key + " → " + x.value),
+          el("div", changes(x) ? "pbadge change" : "pbadge same", changes(x) ? "Changes the review" : "No change today"),
+          el("div", "muted small", "suggested " + when(x.created)));
+        if (now) left.append(el("div", "muted small", "replaces: " + now));
         const mid = el("div", "pmid");
         mid.append(el("p", "pwhy", x.rationale));
-        mid.append(el("p", "peffect", effectText(x.key, x.value, now)));
+        mid.append(el("p", "peffect", effectText(before(x), after(x))));
         if (x.assignment) { const link = el("a", "plink", "Open the review run that suggested it"); link.href = "#c=" + encodeURIComponent(x.assignment);
           link.onclick = (ev) => { ev.preventDefault(); $("review-dialog").close(); openConvo(x.assignment); }; mid.append(link); }
         const right = actions(["Confirm", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: true }), "primary"],
@@ -277,25 +288,24 @@ async function openReview() {
   }
 }
 
-// What a classification does in the right-sizing review (ADR-0006 as
-// configured: high, protected, observe-only and "nothing yet" are each
-// flagged for the owner's review; excluded and unmanaged are never proposed).
-const EFFECTS = {
-  criticality: { low: "routine", medium: "routine", high: "flagged", protected: "flagged", excluded: "never", "": "flagged" },
-  management: { managed: "routine", "observe-only": "flagged", unmanaged: "never", "": "routine" },
-  protected: { true: "flagged", false: "routine", "": "routine" },
-};
+// What a namespace's classifications do in the right-sizing review, all
+// settings together (as the control plane's criticality() combines them):
+// excluded or unmanaged → never proposed; high, protected, observe-only,
+// protected=true or no criticality yet → each change flagged for review;
+// otherwise proposed normally.
+function outcome(f) {
+  if (f.criticality === "excluded" || f.management === "unmanaged") return "never";
+  if (f.protected === "true" || f.management === "observe-only" || !f.criticality || f.criticality === "high" || f.criticality === "protected") return "flagged";
+  return "routine";
+}
 const EFFECT_WORDS = {
   routine: "the review proposes changes here normally (each still needs your approval)",
   flagged: "every change the review proposes here is flagged for your individual review",
   never: "the review never proposes changes here",
 };
-function effectText(key, value, now) {
-  const e = EFFECTS[key] || {}; const to = e[value], from = e[now || ""];
-  if (!to) return "";
-  const what = "If confirmed: " + EFFECT_WORDS[to] + ".";
-  if (from === to) return what + " That's what happens now too" + (now ? "" : " (nothing confirmed yet counts as " + (key === "criticality" ? "flagged" : "routine") + ")") + ", so confirming records your judgement without changing the review.";
-  return what + " Now: " + EFFECT_WORDS[from] + ".";
+function effectText(from, to) {
+  if (from === to) return "No change today: " + EFFECT_WORDS[to] + " already. Confirming records your judgement.";
+  return "If confirmed, " + EFFECT_WORDS[to] + ". Today " + EFFECT_WORDS[from] + ".";
 }
 
 // What the inventory observed in a namespace, so a suggestion can be judged
