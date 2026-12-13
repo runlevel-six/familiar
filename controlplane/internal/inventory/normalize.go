@@ -194,8 +194,13 @@ func ImageID(ref string) string               { return "image/" + ref }
 func StorageClassID(name string) string       { return "storageclass/" + name }
 func ArgoAppID(ns, name string) string        { return "argoapp/" + ns + "/" + name }
 func RepoID(url string) string                { return "repo/" + url }
-func evidence(kind, ns, name string) string   { return kind + "/" + ns + "/" + name }
-func ingressID(ns, name string) string        { return "ingress/" + ns + "/" + name }
+func evidence(kind, ns, name string) string {
+	if ns == "" {
+		return kind + "/" + name // cluster-scoped
+	}
+	return kind + "/" + ns + "/" + name
+}
+func ingressID(ns, name string) string { return "ingress/" + ns + "/" + name }
 func resources(c container) map[string]any {
 	return map[string]any{"requests": c.Resources.Requests, "limits": c.Resources.Limits}
 }
