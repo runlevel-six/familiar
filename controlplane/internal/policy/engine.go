@@ -401,6 +401,17 @@ func (e *Engine) Responsibilities() []Responsibility {
 	return slices.Clone(c.doc.Responsibilities)
 }
 
+// Repos returns the active document's repositories.
+func (e *Engine) Repos() []Repo {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	return slices.Clone(c.doc.Repos)
+}
+
 // Repo returns the active document's repository by id.
 func (e *Engine) Repo(id string) (Repo, bool) {
 	e.mu.RLock()

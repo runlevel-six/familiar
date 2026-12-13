@@ -52,17 +52,18 @@ async function loadConvos() {
 }
 
 async function loadWaiting() {
-  const [{ releases }, { approvals }, { knowledge }, { endorsements }] = await Promise.all([
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { proposals }] = await Promise.all([
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
-    api("GET", "/api/inventory/endorsements?status=proposed")]);
+    api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/build-proposals?status=pending")]);
   const parts = [];
+  if (proposals.length) parts.push(proposals.length + " build" + (proposals.length > 1 ? "s" : "") + " to approve");
   if (releases.length) parts.push(releases.length + " research brief" + (releases.length > 1 ? "s" : "") + " to release");
   if (approvals && approvals.length) parts.push(approvals.length + " approval" + (approvals.length > 1 ? "s" : ""));
   if (knowledge.length) parts.push(knowledge.length + " note" + (knowledge.length > 1 ? "s" : "") + " to confirm");
   if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
   $("waiting").textContent = "Waiting for you: " + parts.join(", ") + " · review ›";
-  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length);
+  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length + proposals.length);
 }
 
 // ---------- one conversation ----------
@@ -195,11 +196,39 @@ function actions(...pairs) {
 async function openReview() {
   const body = $("review-body");
   if (!$("review-dialog").open) { body.replaceChildren(el("p", "muted", "loading…")); $("review-dialog").showModal(); }
-  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { endorsements: accepted }] = await Promise.all([
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { endorsements: accepted }, { proposals }, { repos }] = await Promise.all([
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
-    api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted")]);
+    api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted"),
+    api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/repos")]);
   body.replaceChildren();
-  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length && !proposals.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+
+  if (proposals.length) {
+    body.append(el("h3", "", "Builds to approve"));
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "GIDEON suggests a code change it could make for you. If you approve, a builder works on it alone in a sandbox, an independent check runs the commands below on its result, and if they pass you get a pull request to review. Nothing is merged without you."),
+      el("p", "", "Edit anything before approving. For a public repository the objective and success criteria appear in the public pull request, so check they hold nothing private. Rejecting is safe: nothing runs."));
+    body.append(ex);
+  }
+  for (const p of proposals) {
+    const repo = repos.find((r) => r.id === p.repo);
+    const pub = repo && repo.context_class === "public";
+    const c = reviewCard("Build", p.repo + (pub ? " (public)" : ""), "suggested " + when(new Date(p.created_ns / 1e6).toISOString()) + " in " + p.conversation);
+    c.classList.add("bp");
+    const obj = el("textarea"); obj.rows = 4; obj.value = p.objective;
+    const crit = el("textarea"); crit.rows = 5; crit.value = p.criteria;
+    const cmds = el("textarea", "cmds"); cmds.rows = Math.max(2, p.verify.length); cmds.value = p.verify.join("\n");
+    const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
+    c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
+      el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
+    const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
+    const acts = actions(["Approve and build", async () => {
+      const out = await api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: true, objective: obj.value, criteria: crit.value,
+        verify: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean), budget_usd: parseFloat(budget.value) });
+      say("build started: " + out.build);
+    }, "primary"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
+    acts.prepend(lab); c.append(acts); body.append(c);
+  }
 
   if (releases.length) {
     body.append(el("h3", "", "Research to release"));
@@ -434,6 +463,74 @@ async function openSite() {
   } catch (e) { body.replaceChildren(el("p", "", e.message)); }
 }
 
+// ---------- builds (M3): code changes, verified, as pull requests ----------
+
+const BUILD_WORDS = { queued: ["starting", ""], admitted: ["starting", ""], deferred: ["waiting for capacity", ""], running: ["building", ""],
+  verifying: ["being checked", ""], blocked: ["needs you", "you"], suspended: ["paused: budget", "you"], completed: ["done", "ok"], failed: ["failed", "bad"],
+  cancelled: ["cancelled", ""] };
+
+async function openBuilds() {
+  const body = $("builds-body"); body.replaceChildren(el("p", "muted", "loading…"));
+  if (!$("builds-dialog").open) $("builds-dialog").showModal();
+  try {
+    const [{ builds }, { repos }] = await Promise.all([api("GET", "/api/builds"), api("GET", "/api/repos")]);
+    body.replaceChildren();
+    const d = el("details"); d.open = !builds.length;
+    d.append(el("summary", "", "Start a build"));
+    if (!repos.length) d.append(el("p", "muted", "No repositories are set up for builds (they're listed in the policy)."));
+    else {
+      const f = el("form", "bform");
+      const repo = el("select"); for (const r of repos) repo.append(el("option", "", r.id));
+      const obj = el("textarea"); obj.rows = 4; obj.required = true; obj.placeholder = "What should change, and why. Start with one sentence that could title the pull request.";
+      const crit = el("textarea"); crit.rows = 4; crit.required = true; crit.placeholder = "1. Checkable success criteria, one per line";
+      const cmds = el("textarea", "cmds"); cmds.rows = 3;
+      const budget = el("input"); budget.type = "number"; budget.min = "0.5"; budget.max = "100"; budget.step = "0.5"; budget.value = "3";
+      const note = el("p", "muted small");
+      const fill = () => { const r = repos.find((x) => x.id === repo.value); cmds.value = (r.default_verify || []).join("\n");
+        note.textContent = r.upstream.replace(/^github:/, "GitHub ") + ", from " + r.default_branch + (r.context_class === "public" ? ". Public: the objective and criteria appear in the pull request." : "."); };
+      repo.onchange = fill; fill();
+      const go = el("button", "primary", "Start build"); go.type = "submit";
+      const row = el("div", "row2"); const lb = el("label", "", "Spend limit (USD) "); lb.append(budget); row.append(lb, go);
+      f.append(el("label", "", "Repository"), repo, note, el("label", "", "What to change"), obj, el("label", "", "Success criteria"), crit,
+        el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds, row);
+      f.onsubmit = async (ev) => {
+        ev.preventDefault(); go.disabled = true;
+        const r = repos.find((x) => x.id === repo.value);
+        const id = "build-" + Date.now().toString(36);
+        try {
+          await api("POST", "/api/assignments", { id, project: r.project, context_class: r.context_class, objective: obj.value, deadline_hours: 6,
+            budget_usd: parseFloat(budget.value), build: { repo: r.id, criteria: crit.value, verify: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean) } });
+          say("build started: " + id); openBuilds();
+        } catch (e) { say(e.message); go.disabled = false; }
+      };
+      d.append(f);
+    }
+    body.append(d);
+    if (!builds.length) { body.append(el("p", "muted", "No builds yet.")); return; }
+    const t = el("table"); const head = el("tr");
+    for (const h of ["started", "change", "repository", "status", "result", "spent", ""]) head.append(el("th", "", h));
+    t.append(head);
+    for (const b of builds) {
+      const tr = el("tr");
+      const [word, tone] = BUILD_WORDS[b.state] || [b.state, ""];
+      const st = el("td", "st " + tone, word); if (b.state === "blocked" || b.state === "failed") st.title = b.reason;
+      const res = el("td");
+      if (b.pr_url) { const a = el("a", "", "pull request ›"); a.href = b.pr_url; a.target = "_blank"; a.rel = "noopener"; res.append(a); }
+      else if (b.verification === "passed") res.append(el("span", "", b.no_pr ? "checked; no pull request asked" : "checked; opening pull request"));
+      else if (b.verification === "failed") res.append(el("span", "", "check failed: GIDEON corrects it"));
+      else if (b.candidate) res.append(el("span", "muted", "candidate " + b.candidate.slice(0, 7)));
+      if ((b.state === "blocked" || b.state === "failed") && b.reason) res.append(el("div", "muted small", b.reason));
+      const open = el("button", "quiet", "Open"); open.type = "button";
+      open.onclick = () => { $("builds-dialog").close(); openConvo(b.assignment); };
+      const ot = el("td"); ot.append(open);
+      tr.append(el("td", "", when(new Date(b.created_ns / 1e6).toISOString())), el("td", "obj", firstSentence(b.objective)), el("td", "", b.repo), st, res,
+        el("td", "n", "$" + b.spent_usd.toFixed(2) + " / " + b.budget_usd), ot);
+      t.append(tr);
+    }
+    body.append(t);
+  } catch (e) { body.replaceChildren(el("p", "", e.message)); }
+}
+
 async function decideRelease(r, approve, budget) {
   try {
     const body = { approve, brief_sha256: r.BriefSHA256 };
@@ -509,6 +606,8 @@ async function start() {
   $("show-ended").onchange = () => loadConvos();
   $("doc-close").onclick = () => $("doc-dialog").close();
   $("site-btn").onclick = () => openSite();
+  $("builds-btn").onclick = () => openBuilds();
+  $("builds-close").onclick = () => $("builds-dialog").close();
   $("site-close").onclick = () => $("site-dialog").close();
   $("note-form").onsubmit = async (ev) => {
     ev.preventDefault();

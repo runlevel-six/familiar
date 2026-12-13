@@ -5,6 +5,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -371,4 +373,178 @@ func prTitle(objective string) string {
 		t = strings.TrimRight(t[:cut], " ,;:") + "…"
 	}
 	return strings.TrimSuffix(t, ".")
+}
+
+// DefaultVerify are the verification commands a new build starts with, per
+// toolchain (the owner edits them per build).
+var DefaultVerify = map[string][]string{
+	"go": {`test -z "$(gofmt -l $(git ls-files '*.go'))"`, "go vet ./...", "go test ./..."},
+}
+
+type repoView struct {
+	policy.Repo
+	DefaultVerify []string `json:"default_verify"`
+}
+
+func (s *Service) buildOwnerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/repos", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		out := []repoView{}
+		for _, rp := range s.Policy.Repos() {
+			out = append(out, repoView{Repo: rp, DefaultVerify: DefaultVerify[rp.Toolchain]})
+		}
+		writeJSON(w, 200, map[string]any{"repos": out})
+	}))
+	mux.HandleFunc("GET /api/builds", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		bs, err := s.Ctl.ListBuilds(r.Context(), 100)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"builds": bs})
+	}))
+	mux.HandleFunc("GET /api/build-proposals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ps, err := s.Ctl.BuildProposals(r.Context(), r.URL.Query().Get("status"))
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"proposals": ps})
+	}))
+	// The owner decides a proposal. Approving creates the build, with the
+	// owner's (possibly edited) objective, criteria and commands; for a
+	// public repository the owner is also releasing that text.
+	mux.HandleFunc("POST /api/build-proposals/{id}/decide", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in struct {
+			Approve       bool     `json:"approve"`
+			Objective     string   `json:"objective"`
+			Criteria      string   `json:"criteria"`
+			Verify        []string `json:"verify"`
+			BudgetUSD     float64  `json:"budget_usd"`
+			DeadlineHours float64  `json:"deadline_hours"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		id := r.PathValue("id")
+		if !in.Approve {
+			if err := s.Ctl.DecideBuildProposal(r.Context(), id, false, "", "owner:"+user); err != nil {
+				fail(w, 409, "already decided")
+				return
+			}
+			s.Audit.Emit(audit.Event{Kind: "build.proposal_rejected", Actor: "owner:" + user, Resource: "build-proposal:" + id})
+			writeJSON(w, 200, map[string]string{"status": "rejected"})
+			return
+		}
+		ps, err := s.Ctl.BuildProposals(r.Context(), "pending")
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		var p *controller.BuildProposal
+		for i := range ps {
+			if ps[i].ID == id {
+				p = &ps[i]
+			}
+		}
+		if p == nil {
+			fail(w, 409, "no such pending proposal")
+			return
+		}
+		repo, ok := s.Policy.Repo(p.Repo)
+		if !ok {
+			fail(w, 400, "the repository is no longer in the policy")
+			return
+		}
+		if in.Objective == "" {
+			in.Objective = p.Objective
+		}
+		if in.Criteria == "" {
+			in.Criteria = p.Criteria
+		}
+		if len(in.Verify) == 0 {
+			in.Verify = p.Verify
+		}
+		if in.BudgetUSD == 0 {
+			in.BudgetUSD = 3
+		}
+		if in.DeadlineHours == 0 {
+			in.DeadlineHours = 6
+		}
+		req := createReq{ID: "build-" + id, Project: repo.Project, ContextClass: repo.ContextClass, Objective: in.Objective,
+			DeadlineHours: in.DeadlineHours, BudgetUSD: in.BudgetUSD, MaxAttempts: 3,
+			Build: &buildReq{Repo: repo.ID, Criteria: in.Criteria, Verify: in.Verify}}
+		spec, msg := s.buildSpec(&req)
+		if spec == nil {
+			fail(w, 400, msg)
+			return
+		}
+		if in.BudgetUSD < 0 || in.BudgetUSD > maxBudgetUSD || in.DeadlineHours < 0 || in.DeadlineHours > 24*30 {
+			fail(w, 400, "budget_usd in (0, 100], deadline_hours in (0, 720]")
+			return
+		}
+		err = s.Ctl.Submit(r.Context(), controller.Spec{ID: req.ID, Origin: "owner:" + user, Objective: req.Objective, Project: req.Project,
+			ContextClass: req.ContextClass, Scope: controller.Scope{Actions: req.Scope.Actions, Resources: req.Scope.Resources},
+			MaxAttempts: 3, Deadline: time.Duration(req.DeadlineHours * float64(time.Hour)), BudgetUSD: req.BudgetUSD, Build: spec})
+		switch {
+		case errors.Is(err, controller.ErrPolicy):
+			fail(w, 400, err.Error())
+			return
+		case err != nil:
+			fail(w, 409, "could not create the build (already approved?)")
+			return
+		}
+		if err := s.Ctl.DecideBuildProposal(r.Context(), id, true, req.ID, "owner:"+user); err != nil {
+			fail(w, 409, "already decided")
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "build.proposal_approved", Actor: "owner:" + user, Resource: "build-proposal:" + id, Assignment: req.ID})
+		s.changed(req.ID)
+		writeJSON(w, 201, map[string]string{"status": "approved", "build": req.ID})
+	}))
+}
+
+var proposalSeq = func() string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Service) workerBuildProposalRoutes(mux *http.ServeMux) {
+	// GIDEON proposes a build from a conversation; the owner decides.
+	mux.HandleFunc("POST /w/build-proposals", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		var in struct {
+			Repo      string   `json:"repo"`
+			Objective string   `json:"objective"`
+			Criteria  string   `json:"criteria"`
+			Verify    []string `json:"verify"`
+		}
+		if !decodeLimit(w, r, &in, 32<<10) {
+			return
+		}
+		repo, ok := s.Policy.Repo(in.Repo)
+		if !ok {
+			names := []string{}
+			for _, rp := range s.Policy.Repos() {
+				names = append(names, rp.ID)
+			}
+			fail(w, 400, "unknown repo; the owner's policy lists: "+strings.Join(names, ", "))
+			return
+		}
+		if len(in.Verify) == 0 {
+			in.Verify = DefaultVerify[repo.Toolchain]
+		}
+		id := proposalSeq()
+		err := s.Ctl.ProposeBuild(r.Context(), wc.claims.Fence, id, repo.ID, in.Objective, controller.BuildSpec{Criteria: in.Criteria, Verify: in.Verify})
+		switch {
+		case errors.Is(err, controller.ErrPolicy), errors.Is(err, controller.ErrQuota):
+			fail(w, 400, err.Error())
+			return
+		case err != nil:
+			fail(w, 409, "execution no longer live")
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "build.proposed_by_worker", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Resource: "build-proposal:" + id})
+		s.changed(wc.claims.Assignment)
+		writeJSON(w, 201, map[string]string{"id": id, "status": "pending: the owner decides whether it runs"})
+	}))
 }

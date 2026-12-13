@@ -293,3 +293,59 @@ func TestBuildRuntimeAndNoPR(t *testing.T) {
 		t.Fatalf("no-PR build: %s, proposals %d", a.State, len(fp.got))
 	}
 }
+
+// GIDEON proposes a build from a conversation; nothing runs until the owner
+// approves, and the approval creates an ordinary owner-origin build.
+func TestBuildProposalLifecycle(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", create, e.ownerHdr()}); c != 201 {
+		t.Fatalf("conversation: %d %v", c, b)
+	}
+	toks := e.startBoth(t, "deps-1", "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	if c, b := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"nope","objective":"x","criteria":"y"}`, wh}); c != 400 || !strings.Contains(b["error"].(string), "app-a") {
+		t.Fatalf("unknown repo: %d %v", c, b)
+	}
+	c, b := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"app-a","objective":"Return 404 for unknown stations.","criteria":"GET /station/x is 404"}`, wh})
+	if c != 201 {
+		t.Fatalf("propose: %d %v", c, b)
+	}
+	pid := b["id"].(string)
+	if bs, _ := e.svc.Ctl.ListBuilds(ctx, 10); len(bs) != 0 {
+		t.Fatal("a proposal created a build")
+	}
+	_, pl := e.do(e.owner, req{"GET", "/api/build-proposals?status=pending", "", e.ownerHdr()})
+	ps := pl["proposals"].([]any)
+	if len(ps) != 1 || len(ps[0].(map[string]any)["verify"].([]any)) != 3 {
+		t.Fatalf("pending proposals (default verify for go): %v", ps)
+	}
+	c, b = e.do(e.owner, req{"POST", "/api/build-proposals/" + pid + "/decide", `{"approve":true,"criteria":"GET /station/x is 404, and /station/known still 200","budget_usd":2}`, e.ownerHdr()})
+	if c != 201 || b["build"] != "build-"+pid {
+		t.Fatalf("approve: %d %v", c, b)
+	}
+	a, _ := e.svc.Ctl.Get(ctx, "build-"+pid)
+	bl, _ := e.svc.Ctl.GetBuild(ctx, "build-"+pid)
+	if a.Origin != "owner:owner1" || a.ContextClass != "public" || a.Project != "app-a" || !strings.Contains(bl.Criteria, "still 200") {
+		t.Fatalf("build %+v %+v", a, bl)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/build-proposals/" + pid + "/decide", `{"approve":true}`, e.ownerHdr()}); c != 409 {
+		t.Fatal("approved twice:", c)
+	}
+	_, bl2 := e.do(e.owner, req{"GET", "/api/builds", "", e.ownerHdr()})
+	if len(bl2["builds"].([]any)) != 1 {
+		t.Fatalf("builds list %v", bl2)
+	}
+	_, rp := e.do(e.owner, req{"GET", "/api/repos", "", e.ownerHdr()})
+	if len(rp["repos"].([]any)) != 1 {
+		t.Fatalf("repos %v", rp)
+	}
+	// Rejection, and the limit of three pending per conversation.
+	for i := 0; i < 3; i++ {
+		e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"app-a","objective":"x","criteria":"y"}`, wh})
+	}
+	if c, _ := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"app-a","objective":"x","criteria":"y"}`, wh}); c != 400 {
+		t.Fatal("fourth pending proposal accepted:", c)
+	}
+}

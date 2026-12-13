@@ -140,3 +140,18 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .prop .plabel { font-size: .75em; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: .2em; }
 #review-body .rscale { margin: .2em 0 .4em; padding-left: 1.2em; }
 #review-body .rscale li { margin: .15em 0; }
+
+#builds-dialog { width: 94vw; max-width: 68rem; max-height: 90vh; }
+#builds-body .bform { display: grid; gap: .5em; max-width: 52rem; }
+#builds-body .bform textarea { font-family: inherit; }
+#builds-body .bform .cmds { font-family: ui-monospace, monospace; font-size: .9em; }
+#builds-body .bform .row2 { display: flex; gap: .8em; align-items: end; flex-wrap: wrap; }
+#builds-body .bform .row2 label { margin: 0; }
+#builds-body table { border-collapse: collapse; width: 100%; margin-top: .8em; font-size: .92em; }
+#builds-body th, #builds-body td { text-align: left; padding: .45em .5em; border-bottom: 1px solid var(--line); vertical-align: top; }
+#builds-body td.obj { max-width: 30rem; }
+#builds-body .st { white-space: nowrap; }
+#builds-body .st.ok { color: #1a7f37; } #builds-body .st.bad { color: #c62828; } #builds-body .st.you { color: #9a6700; }
+#review-body .bp textarea { width: 100%; font-family: inherit; }
+#review-body .bp .cmds { font-family: ui-monospace, monospace; font-size: .9em; }
+#review-body .bp label { display: block; margin: .5em 0 .2em; font-size: .9em; color: var(--muted); }

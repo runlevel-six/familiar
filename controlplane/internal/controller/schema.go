@@ -182,4 +182,5 @@ var Migrations = []string{
 	AlertsSchema,             // 13: M4.1 alerts from Alertmanager
 	BuildsSchema,             // 14: M3.1 build assignments (ADR-0014)
 	BuildsRuntimeSchema,      // 15: a build's runtime (the comparison) and no-PR builds
+	BuildProposalsSchema,     // 16: M3.1 builds proposed in conversations
 }
