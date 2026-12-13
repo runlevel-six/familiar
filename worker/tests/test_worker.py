@@ -387,3 +387,64 @@ class References(unittest.TestCase):
         text = prompt + " ".join(str(p.content) for m in msgs for p in m.parts)
         self.assertIn("design@abc (40 sections)", text)
         self.assertIn("recall", text)
+
+
+class OpsBroker:
+    """A read broker's v3 surface: a tool list and calls."""
+
+    def __init__(self):
+        self.calls = []
+        ob = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body):
+                b = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                self._send(200, {"broker": "cluster-read", "result_class": "internal-private", "tools": [
+                    {"name": "list_pods", "description": "List pods", "input_schema": {"type": "object", "properties": {"namespace": {"type": "string"}}}},
+                    {"name": "bad name!", "description": "x", "input_schema": {"type": "object"}}]})
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                ob.calls.append((self.path, self.headers.get("Authorization"), json.loads(self.rfile.read(n))))
+                self._send(200, {"result": {"pods": ["web-1"]}, "class": "internal-private"})
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def close(self):
+        self.srv.shutdown()
+
+
+class Ops(unittest.TestCase):
+    def test_read_tools_come_from_the_broker_and_carry_the_token(self):
+        from pydantic_ai.messages import ToolCallPart
+        ob = OpsBroker()
+        self.addCleanup(ob.close)
+        f = FakeCP([U("what pods run?")])
+        self.addCleanup(f.close)
+        os.environ["FAMILIAR_OPS_URLS"] = ob.url
+        self.addCleanup(os.environ.pop, "FAMILIAR_OPS_URLS")
+        seen = []
+
+        def respond(messages, info):
+            seen.append(sorted(t.name for t in info.function_tools))
+            if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
+                return ModelResponse(parts=[ToolCallPart(tool_name="list_pods", args={"namespace": "web"}, tool_call_id="c1")])
+            return ModelResponse(parts=[w.TextPart(content="web-1 runs.")])
+
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "broker-tok")
+        self.assertIn("list_pods", seen[0])
+        self.assertNotIn("bad name!", seen[0])
+        self.assertEqual(ob.calls, [("/v3/call", "Bearer broker-tok", {"tool": "list_pods", "args": {"namespace": "web"}})])
+        self.assertEqual(f.appended[-1]["content"]["text"], "web-1 runs.")

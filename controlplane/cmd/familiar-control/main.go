@@ -86,6 +86,7 @@ func main() {
 	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
 	searchURL := flag.String("worker-search-url", "", "web-search's v3 endpoint as workers reach it (fully qualified name)")
 	fetchURL := flag.String("worker-fetch-url", "", "web-read's v3 endpoint as workers reach it (fully qualified name)")
+	workerOps := flag.String("worker-ops-urls", "", "read brokers' v3 base URLs, comma-separated (M2.2; each call still needs policy)")
 	models := flag.String("models", "claude-opus-5-5", "comma-separated models the owner may choose per conversation (the gateway role must offer them; policy decides each call)")
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
@@ -199,7 +200,7 @@ func main() {
 		t := provisioner.Template{Image: *workerImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
 			MemoryRequest: *workerMemory, MemoryLimit: *workerMemory, CPURequest: *workerCPU, ControlURL: *workerControlURL,
 			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL, Mode: *workerMode,
-			SearchURL: *searchURL, FetchURL: *fetchURL}
+			SearchURL: *searchURL, FetchURL: *fetchURL, OpsURLs: *workerOps}
 		if err := t.Validate(); err != nil {
 			log.Error("worker template", "err", err)
 			os.Exit(2)

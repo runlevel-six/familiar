@@ -314,9 +314,10 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     if model_for is not None:
         model, settings = model_for(a.get("model", ""))
     msgs, prompt = to_messages(a["objective"], ctx["history"], knowledge=ctx.get("knowledge"), references=ctx.get("references"))
-    tools = build_tools(a["class"], broker_token, cp, search_url, fetch_url)
+    from .tools import ops_tools
+    tools = build_tools(a["class"], broker_token, cp, search_url, fetch_url) + ops_tools(os.environ.get("FAMILIAR_OPS_URLS", ""), broker_token)
     log("context", assignment=a["id"], cls=a["class"], entries=len(ctx["history"]), messages=len(msgs), prompt_chars=len(prompt),
-        tools=[t.__name__ for t in tools])
+        tools=[getattr(t, "name", getattr(t, "__name__", "?")) for t in tools])
     agent = Agent(model, instructions=INSTRUCTIONS, tools=tools)
     drafts = Drafts(cp)
     result = agent.run_sync(prompt, message_history=msgs or None, model_settings=settings,
