@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# In: v3 workers only. Out: DNS, the control plane's broker API, and each
+# broker's source: the Kubernetes API (cluster-read), Prometheus
+# (metrics-query). Cilium policies are additive: the two at the end extend the
+# worker and control-plane policies without editing them.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: ops-ingress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {familiar/v3-role: ops-broker}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: ops-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {familiar/v3-role: ops-broker}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: familiar-control-broker.familiar-v3.svc.cluster.local
+              - matchName: kps-prometheus.monitoring.svc.cluster.local
+              - matchName: kubernetes.default.svc
+              - matchName: kubernetes.default.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: cluster-read-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: cluster-read}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: metrics-query-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: metrics-query}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: worker-egress-ops, namespace: familiar-v3-workers}
+spec:
+  endpointSelector: {matchLabels: {familiar/v3-role: worker}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: cluster-read.familiar-v3-ops.svc.cluster.local
+              - matchName: metrics-query.familiar-v3-ops.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-ops
+            familiar/v3-role: ops-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-ingress-ops, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-ops
+            familiar/v3-role: ops-broker
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
