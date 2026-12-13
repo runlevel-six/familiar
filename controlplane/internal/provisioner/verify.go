@@ -47,6 +47,10 @@ func toolchainEnv(goProxy string) []map[string]string {
 		{"name": "GOPATH", "value": WorkDir + "/go"},
 		{"name": "GOCACHE", "value": WorkDir + "/cache/go-build"},
 		{"name": "GOMODCACHE", "value": WorkDir + "/go/pkg/mod"},
+		// Temporary files (go test's binaries among them) on the workspace
+		// volume: /tmp is a small emptyDir, and filling it gets the pod evicted.
+		{"name": "TMPDIR", "value": WorkDir + "/tmp"},
+		{"name": "GOTMPDIR", "value": WorkDir + "/tmp"},
 		{"name": "GOTOOLCHAIN", "value": "local"},
 		{"name": "GOFLAGS", "value": "-mod=readonly"},
 		{"name": "GOPROXY", "value": goProxy},
@@ -106,7 +110,7 @@ func fetchScript(forgeURL string, b controller.Build) (string, error) {
 	return `set -eu
 tok=$(cat ` + verifyTokenDir + `/token)
 auth=$(printf 'verifier:%s' "$tok" | base64 | tr -d '\n')
-mkdir -p ` + WorkDir + `/src ` + WorkDir + `/home
+mkdir -p ` + WorkDir + `/src ` + WorkDir + `/home ` + WorkDir + `/tmp
 cd ` + WorkDir + `/src
 git init -q
 git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth=1 '` + remote + `' ` + b.Candidate + `
@@ -284,6 +288,13 @@ func (p *Provisioner) verdict(ctx context.Context, b controller.Build, pod PodRe
 	st, err := p.Kube.PodStatus(ctx, pod.Name)
 	if err != nil {
 		return err
+	}
+	if st.Reason == "Evicted" {
+		// The node took the pod back (resources): that says nothing about
+		// the candidate. Start the verifier again.
+		p.Audit.Emit(audit.Event{Kind: "verifier.evicted", Actor: "control-plane", Assignment: b.Assignment, Resource: "pod:" + pod.Name})
+		p.kill(ctx, pod.Name)
+		return p.Ctl.SetVerifyPod(ctx, b.Assignment, b.Candidate, "")
 	}
 	passed := false
 	var detail string

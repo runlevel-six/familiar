@@ -87,6 +87,7 @@ def prepare(git, build):
     """Check out the build's branch: from the work copy if an earlier round
     pushed it, else from the upstream base. Returns a description."""
     os.makedirs(os.path.join(WORK, "home"), exist_ok=True)
+    os.makedirs(os.path.join(WORK, "tmp"), exist_ok=True)  # TMPDIR: /tmp is too small for go test
     branch, base = build["branch"], build["base_branch"]
     if not os.path.isdir(os.path.join(SRC, ".git")):
         os.makedirs(SRC, exist_ok=True)
@@ -171,7 +172,7 @@ def run_goose(cp, ctx, git, build, where, broker_token, model_name, turns):
         f.write(brief(ctx, where) + "\n\nWhen the verification commands pass locally, commit your change "
                 "(git add and git commit; don't push). Familiar then pushes it and an independent verifier runs the "
                 "owner's commands on it.\n")
-    env = {k: os.environ[k] for k in ("PATH", "LANG", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB")
+    env = {k: os.environ[k] for k in ("PATH", "LANG", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR")
            if k in os.environ}
     env.update({"HOME": os.path.join(WORK, "home"), "GOOSE_DISABLE_KEYRING": "1", "GOOSE_MODE": "auto",
                 "GOOSE_TELEMETRY_ENABLED": "false", "DO_NOT_TRACK": "1",
@@ -265,7 +266,7 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         return f"Submitted {commit}. Stop now: end with your report."
 
     # Only the toolchain's settings reach the shell: no tokens, no URLs.
-    shell_env = {k: os.environ[k] for k in ("GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB")
+    shell_env = {k: os.environ[k] for k in ("GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR")
                  if k in os.environ}
     shell_env["HOME"] = os.path.join(WORK, "home")
     agent = Agent(model, instructions=BUILDER_INSTRUCTIONS, tools=[submit_candidate], capabilities=[
