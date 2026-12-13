@@ -25,7 +25,7 @@ spec:
       priorityClassName: familiar-low
       enableServiceLinks: false
       dnsConfig: {options: [{name: ndots, value: "1"}]}
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}} # fsGroup: the secrets are 0440
       containers:
         - name: web-search
           image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
@@ -75,7 +75,7 @@ spec:
       priorityClassName: familiar-low
       enableServiceLinks: false
       dnsConfig: {options: [{name: ndots, value: "1"}]}
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}} # fsGroup: the secrets are 0440
       containers:
         - name: web-read
           image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
