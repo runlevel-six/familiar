@@ -56,3 +56,17 @@ write, so a downgrade loses only in-flight reservations.
 - Provider-hosted tools, alternate endpoints and unauthorized fallback stay denied.
 - The instance's footprint counts in resource admission like any other allocation.
 - This approves the architecture, not a spending limit or a deployment (both come back to the owner).
+
+## Clarifications (owner, 2026-12-13, with S4)
+
+- **Cancellation accounting.** Streamed content is not authoritative billed usage. When the provider's final usage
+  is unavailable (client cancel, revocation, cut, error), the request keeps its reservation (or the priced usage if
+  larger). This supersedes the E-01 follow-up that charged observed content plus slack; the relayed content is
+  recorded for audit only.
+- **Reservations bound cost conservatively, not strictly:** input tokens estimated at 2.5 bytes/token (+5,000 per
+  image) at the highest input-side rate (input, 5-minute or 1-hour cache write; long-context tier from the
+  estimate), plus `max_tokens` at the output rate (extended thinking is billed as output within `max_tokens`), summed
+  over every fallback. Cache reads cost less than any of these. A prompt that tokenizes denser than the estimate can
+  exceed it; that is charged at the real cost and counted (`model_gate_reservation_exceeded_total`).
+- **Liveness during streams fails closed:** a failed or unanswered check cuts the stream; the revocation delay is
+  bounded by `live_check_seconds` + the control plane timeout (~18 s by default).

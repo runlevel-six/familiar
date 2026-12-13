@@ -188,10 +188,11 @@ func (g *Gate) settleControlPlane(opID string, usd float64, detail string) {
 }
 
 // watchExecution polls the control plane while a request runs and calls
-// revoke once the execution is no longer live. An unreachable control plane
-// is not taken as revocation (the stream was authorized; the next request
-// fails closed). Returns a stop function.
-func (g *Gate) watchExecution(ctx context.Context, token string, revoke func()) func() {
+// revoke once the execution is no longer live, or once liveness can't be
+// confirmed (unreachable, error, timeout): fail closed (owner, 2026-12-13).
+// Revocation therefore takes effect within live_check_seconds plus the
+// control plane timeout. Returns a stop function.
+func (g *Gate) watchExecution(ctx context.Context, token string, revoke func(why string)) func() {
 	every := time.Duration(g.cfg.ControlPlane.LiveCheckSeconds) * time.Second
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
@@ -205,8 +206,15 @@ func (g *Gate) watchExecution(ctx context.Context, token string, revoke func()) 
 				var out struct {
 					Live bool `json:"live"`
 				}
-				if err := g.cpPost(ctx, "/b/live", map[string]string{"execution_token": token}, &out); err == nil && !out.Live {
-					revoke()
+				err := g.cpPost(ctx, "/b/live", map[string]string{"execution_token": token}, &out)
+				switch {
+				case ctx.Err() != nil:
+					return // the request ended on its own
+				case err != nil:
+					revoke("liveness check failed: " + err.Error())
+					return
+				case !out.Live:
+					revoke("execution no longer live")
 					return
 				}
 			}

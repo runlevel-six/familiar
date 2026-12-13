@@ -31,7 +31,7 @@ A JSON file; unknown fields are errors. Example:
 | `prices` | | Rates per model ID; see [Prices](#prices). Every model a role allows needs one |
 | `roles` | | One or more [roles](#roles) |
 | `control_plane` | | v3: `{decide_url, broker_key_file, destination, timeout_ms (3000)}`, required by roles with `execution_tokens`; see [Execution tokens](#execution-tokens-v3) |
-| `cancel_output_slack_tokens` | 1024 | Output tokens charged beyond the last seen usage when a client cancels a stream; see [Spend reservations](#spend-reservations) |
+| `cancel_output_slack_tokens` | | No longer used (cancelled streams keep their reservation); accepted so existing configs load |
 
 ### Roles
 
@@ -82,9 +82,10 @@ if it doesn't fit. Afterwards the gate settles what it charged (`/b/settle`, ope
 if it can't, the reservation stays charged there. The gate's own role budgets still apply.
 
 **Revocation.** While a request runs, the gate asks the control plane every `live_check_seconds` (default 15)
-whether the execution is still live (`/b/live`); when it isn't (cancel, park, lease loss), the gate cuts the
-upstream and charges the request like a client cancel (`error: execution_revoked`). An unreachable control
-plane is not taken as revocation; the next request fails closed.
+whether the execution is still live (`/b/live`); when it isn't (cancel, park, lease loss), **or when the answer
+can't be had** (unreachable, error, timeout: fail closed), the gate cuts the upstream (`error: execution_revoked`,
+`detail` says which) and the request keeps its reservation. Revocation takes effect within `live_check_seconds`
+plus the control plane timeout (`timeout_ms`, default 3 s), so at most ~18 s with the defaults.
 
 ### Prices
 
@@ -163,15 +164,10 @@ rate. Prompt tokens are the body's bytes (without base64 image data) divided by
 
 On completion the reservation is replaced by the priced usage. Error responses
 without usage are charged nothing, and so is a request whose connection to the API
-was never made. When the client cancels a stream after `message_start` reported the input usage, the
-gate closes the upstream at once and charges the input plus an output estimate: the larger of
-any reported output count and the generated content relayed so far (text, tool input and
-thinking bytes ÷ `bytes_per_token_estimate`; the API reports output usage only at the end of a
-stream), plus `cancel_output_slack_tokens` for what the API may have generated before it
-noticed, never beyond `max_tokens`. The audit line records `estimated_output_tokens` and
-`charged_slack_output_tokens`. When the outcome is uncertain (a client cancel before any usage,
-an upstream cut, a response without usage, a transport error after sending, or a cancel during
-server-side fallbacks) the reservation is charged,
+was never made. When the provider's final usage doesn't arrive (a client cancel, a stream the gate cut because its execution ended,
+an upstream cut, a response without usage, a transport error after sending) the reservation is charged,
+or the priced usage if larger: what was relayed is not what the provider bills, so it is recorded
+(`estimated_output_tokens`) but never charged instead (owner, 2026-12-13);
 or the priced usage if larger; reservations still pending when model-gate stops are
 persisted in `state_file` and charged at the next start (logged as
 `charged leftover reservations`).

@@ -220,11 +220,16 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	upCtx, cutUpstream := context.WithCancel(req.Context())
 	defer cutUpstream()
 	var revoked atomic.Bool
+	var revokeReason atomic.Value
 	if execToken != "" {
 		// A stream outlives its authorization check: while it runs, keep
 		// asking whether the execution is still live, and cut it when not
 		// (review finding 7, OD-15 cancellation).
-		stopWatch := g.watchExecution(upCtx, execToken, func() { revoked.Store(true); cutUpstream() })
+		stopWatch := g.watchExecution(upCtx, execToken, func(why string) {
+			revokeReason.Store(why)
+			revoked.Store(true)
+			cutUpstream()
+		})
 		defer stopWatch()
 	}
 	up, err := http.NewRequestWithContext(upCtx, req.Method, g.cfg.Upstream+req.URL.Path, bytes.NewReader(body))
@@ -305,6 +310,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 					rec.Error = "upstream_stream_error"
 					if revoked.Load() {
 						rec.Error = errRevoked
+						rec.Detail, _ = revokeReason.Load().(string)
 					} else if req.Context().Err() != nil {
 						// The read failed because the client went away.
 						rec.Error = errClientGone
@@ -362,27 +368,16 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	switch {
 	case rec.Error == "":
 		charge, settledFromUsage = cost, true
-	case (rec.Error == errClientGone || rec.Error == errRevoked) && sawStart && len(usage.Iterations) == 0:
-		// The client cancelled; the gate closed the upstream at once. Input
-		// is known from message_start. Output usage normally arrives only at
-		// the end, so estimate what was relayed from the content bytes (as
-		// conservatively as reservations do), take the larger of that and
-		// any reported count, and add bounded slack for output generated
-		// before the upstream noticed; never beyond max_tokens.
-		est := int64(math.Ceil(float64(deltaBytes) / g.cfg.BytesPerToken))
-		out := max(usage.OutputTokens, est)
-		slack := min(g.cfg.CancelOutputSlackTokens, max(rec.MaxTokens-out, 0))
-		u := usage
-		u.OutputTokens = out + slack
-		rec.EstimatedOutputTokens = est
-		charge, _ = g.cfg.totalCost(model, u)
-		settledFromUsage = true
-		rec.ChargedSlack = slack
 	default:
-		// A cut or failed stream may have been billed for more than it
-		// reported: charge whichever is larger.
+		// A cut, cancelled, revoked or failed stream: the provider's final
+		// usage never arrived, and what was relayed is not what it bills
+		// (owner, 2026-12-13): keep the reservation, or the priced usage if
+		// larger. The content seen is recorded for the audit only.
 		charge = max(cost, reserved)
 		settledFromUsage = cost >= reserved
+		if sawStart {
+			rec.EstimatedOutputTokens = max(usage.OutputTokens, int64(math.Ceil(float64(deltaBytes)/g.cfg.BytesPerToken)))
+		}
 	}
 	rec.ResponseModel = model
 	rec.InputTokens, rec.OutputTokens = usage.InputTokens, usage.OutputTokens
@@ -525,9 +520,9 @@ type auditRecord struct {
 	Assignment    string `json:"assignment,omitempty"`
 	Execution     int64  `json:"execution,omitempty"`
 	PolicyVersion string `json:"policy_version,omitempty"`
-	ChargedSlack  int64  `json:"charged_slack_output_tokens,omitempty"`
-	// EstimatedOutputTokens: on a client cancel, output estimated from the
-	// relayed content bytes.
+	// EstimatedOutputTokens: on a stream without final usage, output
+	// estimated from the relayed content (audit only; the charge is the
+	// reservation).
 	EstimatedOutputTokens int64 `json:"estimated_output_tokens,omitempty"`
 }
 
@@ -583,8 +578,8 @@ func writeAPIError(w http.ResponseWriter, status int, msg string) {
 const errClientGone = "client_disconnected"
 
 // errRevoked marks a stream the gate cut because its execution ended
-// (cancel, park, lease loss): the gate closed the upstream at once, so it is
-// charged like a client cancel.
+// (cancel, park, lease loss) or its liveness couldn't be confirmed; with no
+// final usage it keeps its reservation.
 const errRevoked = "execution_revoked"
 
 func newID() string {
