@@ -44,7 +44,12 @@ func fixture() map[string]json.RawMessage {
 		KindPod: items(`{"metadata":{"name":"web-7d9f-abcde","namespace":"shop","ownerReferences":[{"kind":"ReplicaSet","name":"web-7d9f"}]},
 		  "spec":{"containers":[{"name":"web","image":"ghcr.io/x/web:1.2"}]},
 		  "status":{"containerStatuses":[{"name":"web","imageID":"ghcr.io/x/web@sha256:bbb"}]}}`,
-			`{"metadata":{"name":"debug","namespace":"shop"},"spec":{"containers":[{"name":"d","image":"busybox"}]}}`),
+			`{"metadata":{"name":"debug","namespace":"shop"},"spec":{"containers":[{"name":"d","image":"busybox"}]}}`,
+			`{"metadata":{"name":"etcd-node1","namespace":"kube-system","ownerReferences":[{"kind":"Node","name":"node1"}]},
+			  "spec":{"containers":[{"name":"etcd","image":"registry.k8s.io/etcd:3.6","resources":{"requests":{"memory":"100Mi"}}}]}}`,
+			`{"metadata":{"name":"migrate-x1","namespace":"shop","ownerReferences":[{"kind":"Job","name":"migrate"}]},
+			  "spec":{"containers":[{"name":"m","image":"ghcr.io/x/web:1.2"}]},
+			  "status":{"containerStatuses":[{"name":"m","imageID":"ghcr.io/x/web@sha256:bbb"}]}}`),
 		KindArgoApp: items(`{"metadata":{"name":"shop","namespace":"argocd"},"spec":{"project":"default",
 		  "source":{"repoURL":"https://git.example.org/shop-deploy","path":".","targetRevision":"main"},"destination":{"namespace":"shop"}},
 		  "status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`),
@@ -101,7 +106,13 @@ func TestNormalizeRelations(t *testing.T) {
 		t.Fatalf("cronjob: %+v", cj)
 	}
 	// Unknowns are reported, not attributed or managed.
-	want := []string{"pod shop/debug: no known workload owns it", "service shop/orphan: selects no known workload"}
+	want := []string{"pod shop/debug: no known workload owns it", "pod shop/migrate-x1: a one-off Job (migrate), no CronJob",
+		"service shop/orphan: selects no known workload"}
+	// The node's own control plane runs as static pods: workloads too.
+	etcd := find(r, WorkloadID("kube-system", "StaticPod", "etcd-node1"))
+	if etcd == nil || !hasRel(r, etcd.ID, "runs", ImageID("registry.k8s.io/etcd:3.6"), Observed) {
+		t.Fatalf("static pod: %+v", etcd)
+	}
 	if !reflect.DeepEqual(r.Unknown, want) {
 		t.Fatalf("unknown: %q", r.Unknown)
 	}
