@@ -588,3 +588,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - **Not built:** drift reports (curated vs observed) and the reconciliation with the imported site profile.
   Both are GIDEON's analysis work over the inventory, the endorsements and the profile, once the owner grants
   `inventory.read`.
+- **Deployed** at 05:41 UTC (deploy PR #16, which builds on #14): control plane and worker `v3-m2.3-6d7996e`.
+  - Migration 10 ran and is now pinned (`9973e01c…`).
+  - History runs now report their counts (20 queries, ≈249k samples per day).
+  - The right-sizing report answers in the cluster. With 4 of 15 days backfilled, every workload defers (history
+    under 7 days) and familiar's 10 containers are excluded. It becomes meaningful when the backfill completes
+    (about 06:35 UTC).
+- **For the owner, not deployed:** policy PR #15 (`site-3`) adds the first responsibility, `rightsizing-review`:
+  weekly, Monday 14:00 UTC, $1.50, private, report only. It builds on #12, whose reads it needs.
