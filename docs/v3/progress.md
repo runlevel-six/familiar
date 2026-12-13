@@ -735,3 +735,19 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   merge. The owner decides on classification proposals, GIDEON's Rook research request and the review's
   §6 decisions. The next scheduled review is 2026-12-14 14:00 UTC. See the afternoon update in
   `owner-briefing-2026-12-13.md`.
+
+## Session 2026-12-13 / owner feedback on classification proposals; second history rewrite
+- **Owner:** merged deploy PR #18. Asked that the afternoon briefing not be public, and approved a second
+  history rewrite. Fed back that proposals were hard to find and read, with no times and no context.
+- **History:** the afternoon briefing moved to the private record. The public `v3` history was rewritten
+  and re-signed from `adea277` on, removing site figures from one commit message and the briefing's text
+  (map in `history-rewrite-2026-12-13.md`).
+- **Proposals (6d8cf4b), deployed at 14:24 UTC from deploy branch `proposals-ui`:**
+  - grouped by subject;
+  - each shows key → value, when it was proposed, and a one-line summary;
+  - each opens to the full rationale, what is confirmed now, and a link to the run that proposed it;
+  - the "Waiting for you" line says it opens the list.
+  - A new proposal replaces the pending one for its subject and key; repeating the accepted value is
+    refused; accepting closes the other pending values for the key, which clears today's duplicates as
+    the owner confirms.
+  - Checked headless on the live page.
