@@ -239,31 +239,78 @@ async function openReview() {
   }
 
   if (endorsements.length) {
-    body.append(el("h3", "", "Classifications to confirm"),
-      el("p", "muted small", "How the right-sizing review should treat each namespace. They shape its proposals and grant nothing. Confirming one value closes the others for that setting."));
+    body.append(el("h3", "", "Classifications to confirm"));
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "GIDEON suggests how carefully the weekly right-sizing review should treat each namespace. A classification changes only how the review flags its proposals: it applies nothing and grants GIDEON nothing."),
+      el("p", "", "Each suggestion says what confirming it would change. Confirming one value closes the other suggestions for the same setting."));
+    body.append(ex);
     const confirmed = {}; for (const x of accepted) confirmed[x.subject + "\u0000" + x.key] = x.value;
-    const t = el("table", "rtable"); const head = el("tr");
-    for (const h of ["namespace", "setting", "value", "confirmed now", "why", "when", ""]) head.append(el("th", "", h));
-    t.append(head);
-    const sorted = [...endorsements].sort((a, b) => (a.subject + a.key).localeCompare(b.subject + b.key) || b.created.localeCompare(a.created));
-    let last = "";
-    for (const x of sorted) {
-      const tr = el("tr", x.subject === last ? "" : "first");
-      const name = x.subject.replace(/^namespace\//, "");
-      tr.append(el("td", "subj", x.subject === last ? "" : name), el("td", "", x.key), el("td", "val", x.value),
-        el("td", "muted", confirmed[x.subject + "\u0000" + x.key] || "–"));
-      const why = el("td", "why"); const d = el("details"); d.append(el("summary", "", firstSentence(x.rationale)));
-      if (x.rationale.length > firstSentence(x.rationale).length) d.append(el("p", "", x.rationale));
-      if (x.assignment) { const link = el("a", "", "open the run that proposed it"); link.href = "#c=" + encodeURIComponent(x.assignment);
-        link.onclick = (ev) => { ev.preventDefault(); $("review-dialog").close(); openConvo(x.assignment); }; d.append(link); }
-      why.append(d);
-      const act = el("td", "act"); act.append(actions(["Confirm", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: true }), "primary"],
-        ["Reject", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: false })]));
-      tr.append(why, el("td", "muted small nowrap", when(x.created)), act);
-      t.append(tr); last = x.subject;
+    const bySubject = new Map();
+    for (const x of [...endorsements].sort((a, b) => a.subject.localeCompare(b.subject) || a.key.localeCompare(b.key) || b.created.localeCompare(a.created))) {
+      if (!bySubject.has(x.subject)) bySubject.set(x.subject, []); bySubject.get(x.subject).push(x);
     }
-    body.append(t);
+    for (const [subject, xs] of bySubject) {
+      const c = el("section", "rcard ns");
+      const h = el("div", "rhead"); const name = subject.replace(/^namespace\//, "");
+      h.append(el("span", "rkind", subject.startsWith("namespace/") ? "namespace" : subject.split("/")[0]), el("strong", "", name));
+      c.append(h);
+      const facts = el("p", "rfacts muted small", "…"); c.append(facts);
+      namespaceFacts(subject).then((t) => { facts.textContent = t; }).catch(() => { facts.textContent = ""; });
+      for (const x of xs) {
+        const now = confirmed[subject + "\u0000" + x.key];
+        const row = el("div", "prop");
+        const left = el("div", "pleft");
+        left.append(el("div", "pkv", x.key + " → " + x.value), el("div", "muted small", "suggested " + when(x.created)),
+          el("div", "muted small", "confirmed now: " + (now || "nothing")));
+        const mid = el("div", "pmid");
+        mid.append(el("p", "pwhy", x.rationale));
+        mid.append(el("p", "peffect", effectText(x.key, x.value, now)));
+        if (x.assignment) { const link = el("a", "plink", "Open the review run that suggested it"); link.href = "#c=" + encodeURIComponent(x.assignment);
+          link.onclick = (ev) => { ev.preventDefault(); $("review-dialog").close(); openConvo(x.assignment); }; mid.append(link); }
+        const right = actions(["Confirm", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: true }), "primary"],
+          ["Reject", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: false })]);
+        right.classList.add("pright");
+        row.append(left, mid, right); c.append(row);
+      }
+      body.append(c);
+    }
   }
+}
+
+// What a classification does in the right-sizing review (ADR-0006 as
+// configured: high, protected, observe-only and "nothing yet" are each
+// flagged for the owner's review; excluded and unmanaged are never proposed).
+const EFFECTS = {
+  criticality: { low: "routine", medium: "routine", high: "flagged", protected: "flagged", excluded: "never", "": "flagged" },
+  management: { managed: "routine", "observe-only": "flagged", unmanaged: "never", "": "routine" },
+  protected: { true: "flagged", false: "routine", "": "routine" },
+};
+const EFFECT_WORDS = {
+  routine: "the review proposes changes here normally (each still needs your approval)",
+  flagged: "every change the review proposes here is flagged for your individual review",
+  never: "the review never proposes changes here",
+};
+function effectText(key, value, now) {
+  const e = EFFECTS[key] || {}; const to = e[value], from = e[now || ""];
+  if (!to) return "";
+  const what = "If confirmed: " + EFFECT_WORDS[to] + ".";
+  if (from === to) return what + " That's what happens now too" + (now ? "" : " (nothing confirmed yet counts as " + (key === "criticality" ? "flagged" : "routine") + ")") + ", so confirming records your judgement without changing the review.";
+  return what + " Now: " + EFFECT_WORDS[from] + ".";
+}
+
+// What the inventory observed in a namespace, so a suggestion can be judged
+// against the facts.
+async function namespaceFacts(subject) {
+  if (!subject.startsWith("namespace/")) return "";
+  const ns = subject.slice("namespace/".length);
+  const [{ entities }, rels] = await Promise.all([api("GET", "/api/inventory?kind=workload&namespace=" + encodeURIComponent(ns)),
+    api("GET", "/api/inventory/relations?id=" + encodeURIComponent(subject)).catch(() => ({ relations: [] }))]);
+  const live = entities.filter((e) => !e.stale);
+  const names = live.map((e) => e.name + (e.attrs && e.attrs.workload_kind === "StaticPod" ? " (static pod)" : ""));
+  const apps = (rels.relations || []).filter((r) => r.rel === "deploys" && r.to === subject && r.from.startsWith("argoapp/")).map((r) => r.from.split("/").pop());
+  let t = live.length ? live.length + " workload" + (live.length > 1 ? "s" : "") + ": " + names.slice(0, 8).join(", ") + (names.length > 8 ? ", …" : "") : "no workloads observed";
+  t += apps.length ? " · deployed by Argo CD app " + apps.join(", ") : " · no Argo CD app deploys it";
+  return "In the inventory: " + t + ".";
 }
 
 async function loadSide() {

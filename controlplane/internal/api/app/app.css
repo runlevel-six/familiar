@@ -123,3 +123,11 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .rexplain p { margin: .3em 0; }
 #review-body .rtext ol, #review-body .rtext ul { margin: .4em 0; padding-left: 1.6em; }
 #review-body .rtext li { margin: .3em 0; }
+#review-body .rcard.ns .rfacts { margin: 0 0 .4em; }
+#review-body .prop { display: grid; grid-template-columns: 12rem 1fr auto; gap: .4em 1.2em; border-top: 1px solid var(--line); padding: .7em 0 .5em; }
+#review-body .prop .pkv { font-weight: 600; }
+#review-body .prop .pwhy { margin: 0 0 .4em; line-height: 1.5; max-width: 80ch; }
+#review-body .prop .peffect { margin: 0 0 .4em; font-size: .92em; max-width: 80ch; border-left: 3px solid var(--line); padding-left: .6em; }
+#review-body .prop .pright { margin: 0; align-self: start; flex-wrap: nowrap; }
+#review-body a, #review-body a:visited { color: var(--accent, #6ea8fe); }
+@media (max-width: 52rem) { #review-body .prop { grid-template-columns: 1fr; } }
