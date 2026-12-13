@@ -987,3 +987,18 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     and a builder with its own command.
 
   Next: the first stormkeep build, on a task the owner picks.
+- **M3: first delegated build end to end (stormkeep PR #15, open for the owner).** Task: make
+  internal/tempest's TestListenSharesThePort pass on macOS. The builder found the cause: macOS needs
+  SO_REUSEPORT on every socket sharing a UDP port, where Linux is satisfied by SO_REUSEADDR. Its fix sets
+  SO_REUSEPORT on darwin through build-tagged files, leaving Linux unchanged. The clean-room verifier ran
+  gofmt, `go vet ./...` and `go test ./...` on exactly commit 467ecbda5b8d. That commit is signed (verified
+  by GitHub). The pull request went from the forks org. Total model spend $0.19 across two rounds. Getting
+  there took four fixes, each found by a real run:
+  - the new builder image's GHCR package was private (the owner made it public);
+  - a default-priority Trivy scan preempted the builder. Owner: builders request 768Mi under a 1536Mi limit,
+    and scan jobs moved to `trivy-scan-low`;
+  - module zips redirect to storage.googleapis.com. Owner: the in-cluster `go-proxy`, so sandboxes reach no
+    internet host (2300aa2);
+  - submit couldn't adopt the commits GitHub re-signed (45146f1, with a regression test).
+- **Builder memory, measured:** about 1.0 GiB at peak for stormkeep's full test compile (twice). The 768Mi
+  request is too low for this repository; a request near 1Gi is to be proposed to the owner.
