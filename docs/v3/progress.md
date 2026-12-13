@@ -623,3 +623,25 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - The physical check passes.
   - Figures are in the private record (`local/docs/v3/m2/first-report-2026-12-13.md`), per IR-07: no site
     capacity figures in public docs.
+
+## Session 2026-12-13 / review of the autonomous range (e36c655..c333c5c)
+- **Review:** an independent code review (medium) found 7 important issues and 2 nits. All were fixed in
+  03a14c4, each with a test that fails without its fix.
+- **History:**
+  - An old OOM kill counted as an OOM day on every later day: the indicator metric stays set. A day now
+    counts only with a restart that day.
+  - NaN samples (a 0/0 ratio in an idle step) erased a day's throttling maximum; they are now dropped at the
+    source.
+  - Node-level cluster aggregates are now aggregated across nodes.
+  - A run that stops on its budget without progress now waits the full interval, instead of re-querying
+    every 5 minutes.
+- **Usage:** on a rollout day the "current" request could come from the old ReplicaSet; it now comes from
+  the revision seen last that day.
+- **Right-sizing:** observe-only is now proposal-only. Every exclusion is checked first; the new test found
+  that an owner's "excluded" lost to observe-only.
+- **Responsibilities:** a passing failure (database, cancelled context) lost the whole period; it now retries
+  on the next pass.
+- **Nits:** endorsement decide wrote two error responses for a malformed body; the inventory script's usage
+  line lacked `--origin`.
+- **Stored days:** the 14 days already collected keep the old OOM and throttle facts. No current proposal is
+  affected: none cites an OOM kill, and the method sizes memory only. New days are collected correctly.
