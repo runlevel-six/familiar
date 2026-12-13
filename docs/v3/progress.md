@@ -884,3 +884,10 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Platform PRs (MetalLB, cert-manager, metrics-server, the DNS updater; 736Mi) and app PRs (two apps; 640Mi),
     each rendered and checked, wait for the owner's merge; the platform ones then need a manual sync.
   - The node is at 88% requested now, about 92% once those land.
+- **Owner merged the six PRs.** The two app ones synced themselves. The four platform ones were synced by hand
+  (without prune) after checking each diff showed exactly the merged requests. All rollouts complete;
+  LoadBalancer IPs intact; ingress routing and sign-in checked; every pod running.
+- **M2.6 status:** every approved change is live; the node is at 92% requested with ~2.4 GiB free (above the
+  1.3 GiB build margin); no request-less system pods remain apart from static pods (not scheduled; owner: leave
+  them). Next: the weekly review measures the realized effect (T-19/T-23) and closes M2.6. Open gap: v3's
+  gateway and brokers have no Prometheus scrape monitoring yet.
