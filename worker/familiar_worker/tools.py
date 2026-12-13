@@ -70,22 +70,33 @@ def knowledge_tools(cp):
         marked as such: they are history, not current truth."""
         return _cap(cp.search_knowledge(query))
 
-    def save_document(kind: str, title: str, markdown: str) -> str:
+    drafts = {}  # title -> (kind, text so far, sections) within this turn
+
+    def save_document(kind: str, title: str, markdown: str, append: bool = False) -> str:
         """Save a document the owner can read, review and export: kind design (a design or architecture
         document), scope (an actionable scope of work: goal, context, success criteria, constraints, steps),
         notes or report. Write it in Markdown. Saving again with the same title makes a new version. One response
-        holds about 8000 tokens: keep markdown under about 20,000 characters, and save a longer document in parts
-        (titles "... (1/2)", "... (2/2)")."""
+        holds about 8000 tokens: write a long document in sections of at most about 1,200 words. Save the first
+        section, then call again with the same title and append=true for each next section; every call saves
+        the whole document so far, so the latest version is always complete."""
         if kind not in DOC_KINDS:
             return json.dumps({"error": "kind must be one of " + ", ".join(DOC_KINDS)})
-        if not title.strip() or len(title) > 200 or not markdown.strip():
+        t = title.strip()
+        if not t or len(title) > 200 or not markdown.strip():
             return json.dumps({"error": "title (1..200 characters) and markdown are required"})
+        sections = 1
+        if append:
+            if t not in drafts:
+                return json.dumps({"error": "nothing to append to: save the first section of '" + t + "' without append"})
+            _, before, n = drafts[t]
+            markdown, sections = before.rstrip() + "\n\n" + markdown.strip(), n + 1
         try:
             a = cp.put_artifact(markdown.encode(), "text/markdown; charset=utf-8")
-            cp.append([{"kind": "document", "content": {"title": title.strip(), "kind": kind, "digest": a["digest"], "size": a["size"]}}])
+            cp.append([{"kind": "document", "content": {"title": t, "kind": kind, "digest": a["digest"], "size": a["size"]}}])
         except ProtocolError as e:
             return json.dumps({"error": str(e)})
-        return json.dumps({"saved": title.strip(), "kind": kind, "digest": a["digest"]})
+        drafts[t] = (kind, markdown, sections)
+        return json.dumps({"saved": t, "kind": kind, "digest": a["digest"], "sections": sections, "characters": len(markdown)})
 
     return [remember, recall, save_document]
 
