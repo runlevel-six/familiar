@@ -23,6 +23,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/runlevel-six/familiar/tools/internal/v3broker"
 	"io"
 	"net/http"
 	"net/url"
@@ -189,10 +190,34 @@ func (s *searcher) search(ctx context.Context, in searchIn) (any, error) {
 	if !s.allow(c.Session) {
 		return nil, &mcp.ToolError{Msg: fmt.Sprintf("this session has used its %d searches for the last hour; read what you have, or wait", s.perHour), Outcome: "rate_limited"}
 	}
+	return s.run(ctx, q, limit, page, in.TimeRange)
+}
 
+// validate checks a search's parameters; it returns the defaults applied.
+func validate(in searchIn) (limit, page int, err error) {
+	limit, page = in.Limit, in.Page
+	if limit == 0 {
+		limit = defaultLimit
+	}
+	if page == 0 {
+		page = 1
+	}
+	switch {
+	case limit < 1 || limit > maxLimit:
+		return 0, 0, mcp.Errorf("limit: 1 to %d", maxLimit)
+	case page < 1 || page > 5:
+		return 0, 0, mcp.Errorf("page: 1 to 5")
+	case in.TimeRange != "" && !slices.Contains(timeRanges, in.TimeRange):
+		return 0, 0, mcp.Errorf("time_range: one of %s", strings.Join(timeRanges, ", "))
+	}
+	return limit, page, nil
+}
+
+// run asks SearXNG (shared by the v2 MCP tool and the v3 endpoint).
+func (s *searcher) run(ctx context.Context, q string, limit, page int, timeRange string) (any, error) {
 	v := url.Values{"q": {q}, "format": {"json"}, "pageno": {strconv.Itoa(page)}}
-	if in.TimeRange != "" {
-		v.Set("time_range", in.TimeRange)
+	if timeRange != "" {
+		v.Set("time_range", timeRange)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/search?"+v.Encode(), nil)
 	if err != nil {
@@ -392,6 +417,22 @@ func main() {
 		CallTimeout:  25 * time.Second,
 	}
 	log.Info("starting", "version", version, "searxng", s.base, "per_hour", perHour, "denylist_terms", len(deny.Terms))
+	if decideURL := mcp.Env("V3_DECIDE_URL", ""); decideURL != "" {
+		cp, err := v3broker.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
+		if err != nil {
+			fail("v3 broker key", err)
+		}
+		v3PerHour, err := strconv.Atoi(mcp.Env("V3_SEARCHES_PER_HOUR", "100"))
+		if err != nil || v3PerHour < 1 {
+			fail("V3_SEARCHES_PER_HOUR", errors.New("must be a positive integer"))
+		}
+		v := &v3server{s: s, cp: cp, lim: v3broker.NewLimiter(v3PerHour), now: time.Now}
+		go func() {
+			hs := &http.Server{Addr: mcp.Env("V3_LISTEN", ":8090"), Handler: v.handler(), ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
+			fail("v3 listener", hs.ListenAndServe())
+		}()
+	}
 	if err := mcp.Serve(srv, mcp.Env("LISTEN", ":8080")); err != nil {
 		fail("serve", err)
 	}
