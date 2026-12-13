@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: Apache-2.0
+# V3_ONLY: no v2 key, owner API, approvals file or MCP surface; one listener
+# (:8090) for v3 workers. Workers present their execution's broker token; the
+# broker asks the control plane (/b/decide) before every call.
+#
+# Secrets (site overlay, sealed):
+#   web-search-v3-broker  key key: this broker's key to the control plane
+#   web-read-v3-broker    key key: this broker's key to the control plane
+#                         (their SHA-256 are in familiar-v3/familiar-brokers)
+#   web-search-denylist   key terms: the site's denylist (as v2's)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-search
+  namespace: familiar-v3-research
+  labels: &wslabels {app.kubernetes.io/name: web-search, app.kubernetes.io/part-of: familiar, familiar/v3-role: research-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: web-search}}
+  template:
+    metadata: {labels: *wslabels}
+    spec:
+      serviceAccountName: web-search
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web-search
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/web-search"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_SEARCHES_PER_HOUR, value: "100"}
+            - {name: SEARXNG_URL, value: http://searxng.searxng.svc.cluster.local:8080}
+            - {name: DENYLIST_FILE, value: /secrets/denylist/terms}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts:
+            - {name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}
+            - {name: denylist, mountPath: /secrets/denylist, readOnly: true}
+      volumes:
+        - name: v3-broker
+          secret: {secretName: web-search-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: denylist
+          secret: {secretName: web-search-denylist, defaultMode: 0440, items: [{key: terms, path: terms}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-search, namespace: familiar-v3-research, labels: {app.kubernetes.io/name: web-search}}
+spec:
+  selector: {app.kubernetes.io/name: web-search}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-read
+  namespace: familiar-v3-research
+  labels: &wrlabels {app.kubernetes.io/name: web-read, app.kubernetes.io/part-of: familiar, familiar/v3-role: research-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: web-read}}
+  template:
+    metadata: {labels: *wrlabels}
+    spec:
+      serviceAccountName: web-read
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web-read
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/web-read"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_FETCHES_PER_HOUR, value: "200"}
+            - {name: METRICS_LISTEN, value: ":9100"}
+            - {name: DENYLIST_FILE, value: /secrets/denylist/terms}
+            # Site overlay: the site's own domains (never read).
+            - {name: SITE_DOMAINS, value: "example.org"}
+          ports:
+            - {name: v3, containerPort: 8090}
+            - {name: metrics, containerPort: 9100}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 192Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts:
+            - {name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}
+            - {name: denylist, mountPath: /secrets/denylist, readOnly: true}
+      volumes:
+        - name: v3-broker
+          secret: {secretName: web-read-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: denylist
+          secret: {secretName: web-search-denylist, defaultMode: 0440, items: [{key: terms, path: terms}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-read, namespace: familiar-v3-research, labels: {app.kubernetes.io/name: web-read}}
+spec:
+  selector: {app.kubernetes.io/name: web-read}
+  ports:
+    - {name: v3, port: 8090, targetPort: v3}
+    - {name: metrics, port: 9100, targetPort: metrics}
