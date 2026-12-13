@@ -236,3 +236,42 @@ func fmtSscan(s string, v *int64) (int, error) {
 	*v = n
 	return 1, nil
 }
+
+// An evicted verifier is started again; the candidate isn't failed.
+func TestVerifierEvictedRestarts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.withBuilds(t)
+	e.submitBuild(t, "b-1", "go test ./...")
+	_ = e.p.Pass(ctx)
+	pods, _ := e.kube.ListPods(ctx, Selector)
+	var fence int64
+	_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
+	_, _ = e.ctl.SubmitCandidate(ctx, fence, strings.Repeat("c", 40))
+	_ = e.ctl.Finish(ctx, fence, controller.Verifying, "worker: done")
+	_ = e.p.Pass(ctx)
+	_ = e.p.VerifyPass(ctx)
+	var first string
+	for n := range e.kube.pods {
+		first = n
+		env := envOf(containers(e.kube.pods[n], "containers")[0])
+		if env["TMPDIR"] != "/work/tmp" || env["GOTMPDIR"] != "/work/tmp" {
+			t.Fatalf("temp dir not on the workspace: %v", env)
+		}
+		killed := 137
+		e.kube.phase[n] = "Failed"
+		e.kube.status[n] = PodStatus{Phase: "Failed", Reason: "Evicted", InitExit: map[string]int{"fetch": 0}, Exit: map[string]*int{"verify": &killed}}
+	}
+	_ = e.p.VerifyPass(ctx) // records the eviction, clears the pod
+	_ = e.p.VerifyPass(ctx) // starts a new verifier
+	b, _ := e.ctl.GetBuild(ctx, "b-1")
+	if st, _ := e.ctl.VerificationOf(ctx, "b-1", controller.CandidateDigest(b.Candidate)); st != "" {
+		t.Fatalf("an eviction recorded a verdict: %q", st)
+	}
+	if a, _ := e.ctl.Get(ctx, "b-1"); a.State != string(controller.Verifying) {
+		t.Fatalf("state %s", a.State)
+	}
+	if b.VerifyPod == "" || b.VerifyPod == first {
+		t.Fatalf("verifier not restarted: %q (first %q)", b.VerifyPod, first)
+	}
+}
