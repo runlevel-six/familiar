@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS alerts(
   starts_ns INTEGER NOT NULL,
   ends_ns INTEGER NOT NULL DEFAULT 0,
   first_ns INTEGER NOT NULL,            -- first received
-  last_ns INTEGER NOT NULL,             -- last received while firing
+  last_ns INTEGER NOT NULL,             -- when this occurrence began (repeats don't move it)
   received INTEGER NOT NULL DEFAULT 1,
   handled_ns INTEGER NOT NULL DEFAULT 0,
   assignment TEXT NOT NULL DEFAULT '',
@@ -58,8 +58,10 @@ type AlertIn struct {
 	StartsAt, EndsAt                         time.Time
 }
 
-// UpsertAlerts records a batch: a firing receipt refreshes last_ns (so the
-// trigger logic looks at it again); a resolved one only marks it resolved.
+// UpsertAlerts records a batch. A new occurrence (first seen, firing after
+// resolved, or a new startsAt) refreshes last_ns, so the trigger logic looks
+// at it again; Alertmanager's repeat notifications of the same occurrence
+// only count as receipts. A resolved receipt only marks it resolved.
 func (c *Controller) UpsertAlerts(ctx context.Context, in []AlertIn) error {
 	return c.tx(ctx, func(tx *sql.Tx) error {
 		now := c.Now().UnixNano()
@@ -79,9 +81,10 @@ func (c *Controller) UpsertAlerts(ctx context.Context, in []AlertIn) error {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO alerts(fingerprint,alertname,severity,status,labels,annotations,starts_ns,ends_ns,first_ns,last_ns)
-				VALUES(?,?,?,'firing',?,?,?,0,?,?) ON CONFLICT(fingerprint) DO UPDATE SET status='firing', alertname=excluded.alertname,
-				severity=excluded.severity, labels=excluded.labels, annotations=excluded.annotations, starts_ns=excluded.starts_ns,
-				ends_ns=0, last_ns=excluded.last_ns, received=received+1`,
+				VALUES(?,?,?,'firing',?,?,?,0,?,?) ON CONFLICT(fingerprint) DO UPDATE SET
+				last_ns=CASE WHEN alerts.status<>'firing' OR alerts.starts_ns<>excluded.starts_ns THEN excluded.last_ns ELSE alerts.last_ns END,
+				status='firing', alertname=excluded.alertname, severity=excluded.severity, labels=excluded.labels,
+				annotations=excluded.annotations, starts_ns=excluded.starts_ns, ends_ns=0, received=received+1`,
 				a.Fingerprint, a.Alertname, a.Severity, l, an, a.StartsAt.UnixNano(), now, now); err != nil {
 				return err
 			}
