@@ -29,6 +29,7 @@ in the design; an ADR that settles or changes one names it.
 | [0008](0008-resource-history.md) | Resource history in the control plane database | accepted (owner, OD-3, H1–H11) | E-07, M2.4 |
 | [0007](0007-owner-ui.md) | Evolve sanctum as v3's owner UI | accepted (implementer; usability = owner at M1); amendment 1 (served by the control plane) proposed | E-08, M1.4 |
 | [0011](0011-project-knowledge.md) | Project knowledge (what GIDEON carries between conversations) | proposed (implementer, for owner review at M1 exit) | §8, M1.3, IR-06 |
+| [0012](0012-site-operations-data.md) | Site operations data (responsibilities, inventory, resource history, endorsement) | proposed (implementer, for owner review) | §5, §6.3, §9.2, M2.1–M2.5 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 
