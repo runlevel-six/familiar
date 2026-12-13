@@ -770,3 +770,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - GIDEON is asked to write briefs that way.
   - Deployed control plane and worker `cec3091` (deploy PR #21, stacked on #20). Lesson for the front
     door: write for a user who didn't build it.
+- **Owner merged #20 and #21.** Releasing the Rook-Ceph brief failed with "parent is cancelled":
+  findings go back to the run that asked, and I had cancelled that run. Every scheduled review would have
+  hit the same.
+  - **Owner decision:** withdraw automatically (ADR-0010 amendment). Pending requests are withdrawn when
+    their run ends. Migration 12 (pinned) withdrew the stranded one. Scheduled runs get no research tool and
+    list open questions in their report.
+  - Deployed control plane and worker `312a437` (deploy PR #22). In the cluster: no pending requests; the
+    Rook-Ceph one withdrawn with its reason.
