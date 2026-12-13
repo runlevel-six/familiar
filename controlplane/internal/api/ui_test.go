@@ -48,3 +48,16 @@ func TestTestConsole(t *testing.T) {
 		t.Fatalf("projects: %d %v", code, b)
 	}
 }
+
+// The front door hides parts with the hidden attribute; a display rule must
+// not show them anyway (found in a screenshot: the budget bar and the
+// conversation header showed with no conversation open).
+func TestFrontDoorHiddenWins(t *testing.T) {
+	css, err := uiFiles.ReadFile("app/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), "[hidden] { display: none !important; }") {
+		t.Fatal("app.css must make [hidden] win over its display rules")
+	}
+}

@@ -12,6 +12,8 @@ button:disabled { opacity: .5; cursor: default; }
 input, select, textarea { border: 1px solid var(--line); border-radius: 8px; padding: .4em .55em; background: var(--bg); width: 100%; }
 .muted { color: var(--muted); }
 .small { font-size: .85em; }
+/* The hidden attribute must win over the display rules below. */
+[hidden] { display: none !important; }
 #shell { display: flex; height: 100vh; }
 #nav { width: 17rem; flex: none; border-right: 1px solid var(--line); padding: .8rem; overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; }
 #nav .brand { font-size: 1.1em; }
@@ -80,3 +82,4 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
   #main { min-height: 70vh; }
 }
 #side input.narrow { width: 6em; }
+#nav label { display: flex; gap: .4em; align-items: center; }
