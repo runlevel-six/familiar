@@ -300,6 +300,21 @@ func TestBetasRequiredAndEmptyMeansNone(t *testing.T) {
 	}
 }
 
+// A request refused for its betas was never sent: it costs nothing (found
+// 2026-12-13: Goose's beta header was refused and still charged the whole
+// reservation, twice per run).
+func TestRefusedBetaChargesNothing(t *testing.T) {
+	h := newHarness(t, jsonUpstream(okJSON), nil)
+	rr := h.do(t, "POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":10}`, map[string]string{"Anthropic-Beta": "thinking-binding-controls-2026-08-01"})
+	if rr.Code != 403 || h.calls.Load() != 0 {
+		t.Fatalf("status %d, calls %d", rr.Code, h.calls.Load())
+	}
+	a := h.lastAudit(t)
+	if c, _ := a["cost_usd"].(float64); c != 0 || a["charged_reservation"] == true {
+		t.Fatalf("refused request charged: %v", a)
+	}
+}
+
 // What Hermes v0.23.3 sends through model-gate (read from its
 // agent/anthropic_adapter.py: API key, non-Azure base URL, fast mode off).
 func TestHermesRequestShapePasses(t *testing.T) {

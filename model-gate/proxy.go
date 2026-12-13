@@ -213,6 +213,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	betas, rj := filterBetas(role, req.Header.Values("Anthropic-Beta"))
 	if rj != nil {
+		charge = 0 // refused before anything was sent: nothing to pay for
 		reject(*rj)
 		return
 	}
