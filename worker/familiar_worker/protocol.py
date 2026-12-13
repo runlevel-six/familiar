@@ -150,8 +150,11 @@ class ControlPlane:
         except ProtocolError:
             pass
 
-    def finish(self, code):
-        return self._call("POST", "/w/finish", {"code": code})
+    def finish(self, code, error=""):
+        body = {"code": code}
+        if error:
+            body["error"] = error  # an exception's type name only, never its text
+        return self._call("POST", "/w/finish", body)
 
 
 def read_tokens(directory):

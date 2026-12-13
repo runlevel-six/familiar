@@ -73,7 +73,9 @@ def knowledge_tools(cp):
     def save_document(kind: str, title: str, markdown: str) -> str:
         """Save a document the owner can read, review and export: kind design (a design or architecture
         document), scope (an actionable scope of work: goal, context, success criteria, constraints, steps),
-        notes or report. Write it in Markdown. Saving again with the same title makes a new version."""
+        notes or report. Write it in Markdown. Saving again with the same title makes a new version. One response
+        holds about 8000 tokens: keep markdown under about 20,000 characters, and save a longer document in parts
+        (titles "... (1/2)", "... (2/2)")."""
         if kind not in DOC_KINDS:
             return json.dumps({"error": "kind must be one of " + ", ".join(DOC_KINDS)})
         if not title.strip() or len(title) > 200 or not markdown.strip():
