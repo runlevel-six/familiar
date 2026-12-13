@@ -134,8 +134,10 @@ func TestPendingReservations(t *testing.T) {
 	var asked time.Time
 	pending := int64(0)
 	a := &Admitter{Source: src, HeavyRequestBytes: 8 * mi, Now: func() time.Time { return now },
-		Thresholds: func() (Thresholds, bool) { return Thresholds{MaxRequestedFrac: 0.92, MaxUsedFrac: 0.85, MaxAge: 2 * time.Minute}, true },
-		Pending:    func(since time.Time) int64 { asked = since; return pending }}
+		Thresholds: func() (Thresholds, bool) {
+			return Thresholds{MaxRequestedFrac: 0.92, MaxUsedFrac: 0.85, MaxAge: 2 * time.Minute}, true
+		},
+		Pending: func(since time.Time) int64 { asked = since; return pending }}
 	_ = a.Refresh(context.Background())
 	if ok, _, _ := a.Admit("x", true); !ok { // 80 + 8 = 88%
 		t.Fatal("refused with room")
