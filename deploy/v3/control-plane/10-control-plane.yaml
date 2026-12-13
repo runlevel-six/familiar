@@ -159,3 +159,7 @@ spec:
       http:
         paths:
           - {path: /api/, pathType: Prefix, backend: {service: {name: familiar-control-owner, port: {name: owner}}}}
+          # The front door (M1.4): / redirects to /app/. Only these paths: the
+          # owner listener's /healthz stays internal.
+          - {path: /, pathType: Exact, backend: {service: {name: familiar-control-owner, port: {name: owner}}}}
+          - {path: /app/, pathType: Prefix, backend: {service: {name: familiar-control-owner, port: {name: owner}}}}
