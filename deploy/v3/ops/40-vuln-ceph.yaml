@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: Apache-2.0
+# M4.2: two more read brokers for v3 workers, as cluster-read and
+# metrics-query (V3_ONLY: every call is decided by the control plane as
+# ops.read on tool:<broker>/<tool>; results are private site data).
+#
+#   vuln-read    the Trivy Operator's vulnerability reports, with the
+#                vuln-intel (KEV, EPSS), vuln-policy and govuln ConfigMaps;
+#                structured fields only, never advisory text
+#   ceph-health  Ceph health from the Ceph metrics in Prometheus; no keyring
+#
+# Secrets (site overlay, sealed): vuln-read-v3-broker, ceph-health-v3-broker
+# (key key; their SHA-256 in familiar-v3/familiar-brokers with ops.read).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: vuln-read, namespace: familiar-v3-ops}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ceph-health, namespace: familiar-v3-ops}
+automountServiceAccountToken: false
+---
+# Read, cluster-wide: vulnerability reports, and the pods, services and
+# ingresses that say which workloads are exposed. Nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: familiar-v3-vuln-read}
+rules:
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: familiar-v3-vuln-read}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: familiar-v3-vuln-read}
+subjects: [{kind: ServiceAccount, name: vuln-read, namespace: familiar-v3-ops}]
+---
+# The three ConfigMaps it reads in trivy-system, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: familiar-v3-vuln-read, namespace: trivy-system}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [vuln-intel, vuln-policy, govuln]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: familiar-v3-vuln-read, namespace: trivy-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: familiar-v3-vuln-read}
+subjects: [{kind: ServiceAccount, name: vuln-read, namespace: familiar-v3-ops}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vuln-read
+  namespace: familiar-v3-ops
+  labels: &vulnlabels {app.kubernetes.io/name: vuln-read, app.kubernetes.io/part-of: familiar, familiar/v3-role: ops-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: vuln-read}}
+  template:
+    metadata: {labels: *vulnlabels}
+    spec:
+      serviceAccountName: vuln-read
+      automountServiceAccountToken: true # the read-only roles above
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: vuln-read
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/vuln-read"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_CALLS_PER_HOUR, value: "120"}
+            - {name: V3_RESULT_CLASS, value: internal-private}
+            - {name: INTEL_NAMESPACE, value: trivy-system}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 192Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts: [{name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}]
+      volumes:
+        - name: v3-broker
+          secret: {secretName: vuln-read-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: vuln-read, namespace: familiar-v3-ops, labels: {app.kubernetes.io/name: vuln-read}}
+spec:
+  selector: {app.kubernetes.io/name: vuln-read}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ceph-health
+  namespace: familiar-v3-ops
+  labels: &cephlabels {app.kubernetes.io/name: ceph-health, app.kubernetes.io/part-of: familiar, familiar/v3-role: ops-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: ceph-health}}
+  template:
+    metadata: {labels: *cephlabels}
+    spec:
+      serviceAccountName: ceph-health
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: ceph-health
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/ceph-health"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: V3_LISTEN, value: ":8090"}
+            - {name: V3_CALLS_PER_HOUR, value: "120"}
+            - {name: V3_RESULT_CLASS, value: internal-private}
+            - {name: PROMETHEUS_URL, value: http://kps-prometheus.monitoring.svc.cluster.local:9090}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+          readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
+          volumeMounts: [{name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}]
+      volumes:
+        - name: v3-broker
+          secret: {secretName: ceph-health-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ceph-health, namespace: familiar-v3-ops, labels: {app.kubernetes.io/name: ceph-health}}
+spec:
+  selector: {app.kubernetes.io/name: ceph-health}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
+---
+# Egress beyond ops-egress (DNS, the broker API): vuln-read reads the API
+# server; ceph-health reads Prometheus.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: vuln-read-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: vuln-read}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: ceph-health-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: ceph-health}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
+---
+# Workers reach them as the other read brokers (DNS names added).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: worker-egress-ops-m42, namespace: familiar-v3-workers}
+spec:
+  endpointSelector:
+    matchLabels: {familiar/v3-role: worker}
+    matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: vuln-read.familiar-v3-ops.svc.cluster.local
+              - matchName: ceph-health.familiar-v3-ops.svc.cluster.local
