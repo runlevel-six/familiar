@@ -4,6 +4,8 @@ package controller
 
 import (
 	"crypto/sha256"
+	"fmt"
+	"time"
 
 	"encoding/hex"
 	"github.com/runlevel-six/familiar/controlplane/internal/db"
@@ -41,5 +43,35 @@ func TestUpgradeFromFirstDeployment(t *testing.T) {
 	_ = c.Submit(bg, spec("a1"))
 	if _, err := c.OwnerMessage(bg, "a1", "owner", []byte(`{"text":"hi"}`), DefaultHistoryLimits); err != nil {
 		t.Fatalf("history after upgrade: %v", err)
+	}
+}
+
+// Conversation turns are executions that end normally; they don't use up
+// max_attempts. Lost executions still do.
+func TestTurnsAreNotRetries(t *testing.T) {
+	c, clk, _ := newCtrl(t, Config{})
+	s := spec("talk")
+	s.MaxAttempts = 2
+	_ = c.Submit(bg, s)
+	for turn := 1; turn <= 4; turn++ {
+		f := startOne(t, c, "talk", fmt.Sprintf("w-%d", turn))
+		if err := c.Finish(bg, f, Blocked, "worker: needs_owner"); err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+		if _, err := c.OwnerMessage(bg, "talk", "owner", []byte(`{"text":"next"}`), DefaultHistoryLimits); err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+	}
+	// Two lost executions exhaust it.
+	for i := 0; i < 2; i++ {
+		startOne(t, c, "talk", fmt.Sprintf("lost-%d", i))
+		clk.add(3 * time.Minute)
+		if _, err := c.Tick(bg, admitAll); err != nil {
+			t.Fatal(err)
+		}
+		clk.add(time.Hour) // past any backoff
+	}
+	if st := state(t, c, "talk"); st != Failed {
+		t.Fatalf("after two lost executions: %s", st)
 	}
 }

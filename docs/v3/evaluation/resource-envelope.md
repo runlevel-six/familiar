@@ -62,3 +62,8 @@ Memory is the binding resource: the node is ~93% reserved by requests while ~57%
 v3 control plane (`familiar-control`, deny-all policy, idle): working set **5 Mi** (`kubectl top`), CPU 1m, against the
 provisional 64 Mi request / 256 Mi limit. Linux container RSS before deployment: 14.6 MB. Re-measure under real load
 (M1.2 workers, model calls).
+
+v3 reasoning worker under Kata (2026-12-13, stand-in model): peak RSS in the guest 73.3 MiB for a 400-turn
+(~400k-character) context plus a 4 MiB tool result; host-side pod working set (cAdvisor) 524 MiB, i.e. about the
+guest's 512 Mi: the VM's memory is what the node pays. Plan workers at the scheduler figure, 832 MiB each
+(512 Mi + 320 Mi Kata overhead).

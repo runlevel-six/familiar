@@ -166,4 +166,7 @@ CREATE TABLE IF NOT EXISTS verifications(
 var Migrations = []string{
 	Schema,        // 2: deployed 2026-12-12 (v3-m1.1)
 	HistorySchema, // 3: M1.2-S2 history
+	// 4: retries are bounded by lost executions, not by conversation turns
+	// (found in the M1.2 in-cluster test: a fourth turn passed 3 of 3).
+	`ALTER TABLE assignments ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;`,
 }

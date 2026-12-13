@@ -356,20 +356,20 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 
 	// 1. Lost workers: a running/verifying assignment whose lease expired.
 	err := c.tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT e.fence, e.assignment_id, e.holder, a.attempt, a.max_attempts FROM executions e
+		rows, err := tx.QueryContext(ctx, `SELECT e.fence, e.assignment_id, e.holder, a.failures, a.max_attempts FROM executions e
 			JOIN assignments a ON a.id=e.assignment_id WHERE e.ended_ns=0 AND e.lease_expires_ns<=? AND a.state IN ('running','verifying')`, now)
 		if err != nil {
 			return err
 		}
 		type lost struct {
-			fence             int64
-			id, holder        string
-			attempt, maxTries int
+			fence            int64
+			id, holder       string
+			failed, maxTries int // lost executions so far, and the bound
 		}
 		var ls []lost
 		for rows.Next() {
 			var l lost
-			if err := rows.Scan(&l.fence, &l.id, &l.holder, &l.attempt, &l.maxTries); err != nil {
+			if err := rows.Scan(&l.fence, &l.id, &l.holder, &l.failed, &l.maxTries); err != nil {
 				rows.Close()
 				return err
 			}
@@ -385,13 +385,16 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			}
 			r.LeasesExpired++
 			r.Kill = append(r.Kill, l.holder)
-			if l.attempt < l.maxTries {
-				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", "not_before_ns=?", c.Now().Add(c.backoff(l.attempt)).UnixNano()); err != nil {
+			// max_attempts bounds executions that were lost, not the
+			// turns of a conversation (each a normal execution).
+			failures := l.failed + 1
+			if failures < l.maxTries {
+				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", "failures=?, not_before_ns=?", failures, c.Now().Add(c.backoff(failures)).UnixNano()); err != nil {
 					return err
 				}
 				r.Retried++
 			} else {
-				if err := c.move(ctx, tx, l.id, Failed, "lease expired; attempts exhausted", ""); err != nil {
+				if err := c.move(ctx, tx, l.id, Failed, "lease expired; attempts exhausted", "failures=?", failures); err != nil {
 					return err
 				}
 				r.Failed++
