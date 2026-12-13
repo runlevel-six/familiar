@@ -243,7 +243,12 @@ def tool_entries(messages):
     for m in messages:
         for p in m.parts:
             if isinstance(p, ToolCallPart):
-                args = p.args if isinstance(p.args, dict) else {"raw": str(p.args)}
+                try:  # streamed calls carry their args as a JSON string
+                    args = p.args_as_dict()
+                except Exception:
+                    args = None
+                if not isinstance(args, dict) or "INVALID_JSON" in args:
+                    args = {"raw": str(p.args)}
                 out.append({"kind": "tool_call", "op_id": p.tool_call_id or "", "content": {"tool": p.tool_name, "args": args}})
             elif isinstance(p, ToolReturnPart):
                 out.append({"kind": "tool_result", "op_id": p.tool_call_id or "",
