@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"strings"
 	"testing"
 	"time"
@@ -200,5 +201,46 @@ func TestNoReleaseBypass(t *testing.T) {
 	e.raw(e.worker, "POST", "/w/artifacts", art, map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "text/plain"})
 	if c, _ := e.do(e.owner, req{"POST", "/api/assignments", shareable("s-art", art), e.ownerHdr()}); c != 400 {
 		t.Fatal("artifact text became shareable")
+	}
+}
+
+// A research request outlives nothing: when the run that asked ends, its
+// pending requests are withdrawn (owner decision 2026-12-13: findings can't
+// be delivered to an ended run, and approving one failed with "parent is
+// cancelled").
+func TestReleaseWithdrawnWhenRunEnds(t *testing.T) {
+	e := brokerEnv(t)
+	e.do(e.owner, req{"POST", "/api/assignments", privateTalk, e.ownerHdr()})
+	tok := e.startBoth(t, "talk-p", "tmpl-reasoning").Worker
+	_, b := e.w(tok, "/w/releases", `{"brief":"find X","destinations":["public-search"]}`)
+	id := b["release"].(string)
+	if c, _ := e.do(e.owner, req{"POST", "/api/assignments/talk-p/cancel", "{}", e.ownerHdr()}); c != 200 {
+		t.Fatal("cancel", c)
+	}
+	if rs, _ := e.svc.Ctl.Releases(context.Background(), "pending"); len(rs) != 0 {
+		t.Fatalf("still pending after the run ended: %+v", rs)
+	}
+	rs, _ := e.svc.Ctl.Releases(context.Background(), "expired")
+	if len(rs) != 1 || rs[0].ID != id || !strings.Contains(rs[0].DecidedBy, "withdrawn") {
+		t.Fatalf("withdrawn release: %+v", rs)
+	}
+}
+
+// Migration 12: a request left pending by a run that ended before the rule.
+func TestWithdrawEndedReleasesMigration(t *testing.T) {
+	e := brokerEnv(t)
+	e.do(e.owner, req{"POST", "/api/assignments", privateTalk, e.ownerHdr()})
+	tok := e.startBoth(t, "talk-p", "tmpl-reasoning").Worker
+	_, b := e.w(tok, "/w/releases", `{"brief":"find X","destinations":["public-search"]}`)
+	e.do(e.owner, req{"POST", "/api/assignments/talk-p/cancel", "{}", e.ownerHdr()})
+	db := e.svc.Ctl.DB()
+	if _, err := db.Exec(`UPDATE releases SET status='pending', decided_by='' WHERE id=?`, b["release"]); err != nil { // as before the rule
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(controller.WithdrawEndedReleases); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := e.svc.Ctl.Releases(context.Background(), "pending"); len(rs) != 0 {
+		t.Fatalf("migration 12 left it pending: %+v", rs)
 	}
 }

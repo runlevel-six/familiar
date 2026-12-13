@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS private_text(
   created_ns INTEGER NOT NULL);
 `
 
+// WithdrawEndedReleases is migration 12: requests pending when this rule
+// arrived, from runs that had already ended, are withdrawn like later ones.
+const WithdrawEndedReleases = `UPDATE releases SET status='expired', decided_by='withdrawn: the run that asked had ended'
+WHERE status='pending' AND origin_assignment IN (SELECT id FROM assignments WHERE state IN ('completed','failed','cancelled'));`
+
 var ReleaseDestinations = map[string]bool{"public-search": true, "public-web": true}
 
 const (

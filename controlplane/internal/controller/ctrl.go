@@ -182,6 +182,12 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
 			return err
 		}
+		// Research it asked for has nowhere to go: withdrawn (owner decision
+		// 2026-12-13; the status set predates it, so "expired" with the reason).
+		if _, err := tx.ExecContext(ctx, `UPDATE releases SET status='expired', decided_by=? WHERE origin_assignment=? AND status='pending'`,
+			"withdrawn: the run that asked ended ("+string(to)+")", id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE operations SET status='cancelled' WHERE assignment_id=? AND status IN ('requested','abandoned')`, id); err != nil {
 			return err
 		}

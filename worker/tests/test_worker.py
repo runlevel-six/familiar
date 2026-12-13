@@ -234,16 +234,20 @@ class Turn(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_scheduled_work_reports_and_ends(self):
-        f = FakeCP([], origin="responsibility:deps-report")
+        f = FakeCP([], origin="responsibility:deps-report", cls="internal-private")
         self.addCleanup(f.close)
         seen = {}
 
         def respond(messages, info):
             seen["instructions"] = " ".join(getattr(m, "instructions", "") or "" for m in messages)
+            seen["tools"] = [t.name for t in info.function_tools]
             return ModelResponse(parts=[w.TextPart(content="Report: nothing changed.")])
 
         w.run_turn(ControlPlane(f.url, "worker-token"), w.function_model(respond))
         self.assertIn("scheduled work", seen["instructions"])
+        # Research it asked for could never come back (the run ends): no tool (owner decision 2026-12-13).
+        self.assertNotIn("request_research", seen["tools"])
+        self.assertIn("open questions", seen["instructions"])
         self.assertEqual(f.appended[-1]["content"]["text"], "Report: nothing changed.")
         self.assertEqual(f.finished, "done")
 
