@@ -195,3 +195,28 @@ func TestRightsizingReport(t *testing.T) {
 		t.Fatalf("a deferred proposal passed the action filter: %v", b)
 	}
 }
+
+// Physical risk apart from scheduling headroom (T-19): cutting requests
+// below the aggregate working set's observed peak is called out.
+func TestRightsizingPhysicalCheck(t *testing.T) {
+	for _, c := range []struct {
+		peak float64
+		warn bool
+	}{{900 << 20, true}, {500 << 20, false}} {
+		e := brokerEnv(t)
+		e.clk = time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)
+		seedDays(t, e, "workload/shop/Deployment/web", 10, 1<<30)
+		st := history.NewStore(e.svc.Ctl.DB())
+		day := e.clk.Truncate(24*time.Hour).AddDate(0, 0, -2)
+		pts := []history.ClusterPoint{{TS: day.Add(time.Hour), Metric: "requests_mem", Max: 1.1 * (1 << 30)},
+			{TS: day.Add(time.Hour), Metric: "workload_mem_ws", Max: c.peak}}
+		if err := st.WriteCluster(context.Background(), day.Format("2006-01-02"), pts, 1, 1, e.clk); err != nil {
+			t.Fatal(err)
+		}
+		_, b := e.do(e.owner, req{"GET", "/api/resources/rightsizing", "", e.ownerHdr()})
+		got, _ := b["summary"].(map[string]any)["physical_check"].(string)
+		if strings.HasPrefix(got, "requests after these proposals would be below") != c.warn {
+			t.Fatalf("peak %v: %q (summary %v)", c.peak, got, b["summary"])
+		}
+	}
+}
