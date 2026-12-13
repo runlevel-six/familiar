@@ -16,7 +16,7 @@ func prop(workload, container string, a rightsize.Action, proposed float64) Prop
 
 func TestRenderPatchDeployment(t *testing.T) {
 	p, err := RenderPatch(prop("workload/shop/Deployment/web", "web", rightsize.Decrease, 300.2*(1<<20)),
-		Live{Request: "512Mi", Limit: "1Gi", App: "shop", Repo: "https://git.example.org/shop-deploy", Path: "."})
+		Live{Found: true, Request: "512Mi", Limit: "1Gi", App: "shop", Repo: "https://git.example.org/shop-deploy", Path: "."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ spec:
 func TestRenderPatchCronJobAndFlags(t *testing.T) {
 	pr := prop("workload/jobs/CronJob/nightly", "run", rightsize.Increase, 2<<30)
 	pr.OwnerReview, pr.QoSChange = true, true
-	p, err := RenderPatch(pr, Live{Limit: "1Gi"})
+	p, err := RenderPatch(pr, Live{Found: true, Limit: "1Gi"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,18 @@ func TestRenderPatchRefuses(t *testing.T) {
 		prop("workload/shop/Deployment/web", "web\n  evil: x", rightsize.Increase, 1<<30), // never injected into the YAML
 		prop("workload/shop/Deployment", "web", rightsize.Increase, 1<<30),
 	} {
-		if p, err := RenderPatch(pr, Live{}); err == nil {
+		if p, err := RenderPatch(pr, Live{Found: true}); err == nil {
 			t.Errorf("%s/%q %s rendered: %s", pr.Workload, pr.Container, pr.Action, p.YAML)
 		}
+	}
+}
+
+// A container the pod template's containers don't list (an init container,
+// a native sidecar, or no inventory yet) is never patched: strategic merge
+// would add it as a new, imageless container.
+func TestRenderPatchNeedsKnownContainer(t *testing.T) {
+	if p, err := RenderPatch(prop("workload/vpn/Deployment/web", "wireguard", rightsize.Decrease, 32<<20), Live{}); err == nil {
+		t.Fatalf("rendered for an unknown container: %s", p.YAML)
 	}
 }
 

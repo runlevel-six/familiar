@@ -32,6 +32,7 @@ type Patch struct {
 
 // Live is what the inventory knows about the container and its source.
 type Live struct {
+	Found           bool   // the inventory lists the container in the pod template's containers
 	Request, Limit  string // memory, as the manifest has them ("" = unset)
 	App, Repo, Path string
 }
@@ -66,6 +67,11 @@ func RenderPatch(p Proposal, live Live) (Patch, error) {
 	}
 	if !safeName(ns) || !safeName(name) || !safeName(p.Container) {
 		return Patch{}, fmt.Errorf("%s/%s: unexpected characters in a name", p.Workload, p.Container)
+	}
+	if !live.Found {
+		// Strategic merge would add an unknown name as a new, imageless
+		// container: init containers and native sidecars aren't patched here.
+		return Patch{}, fmt.Errorf("%s/%s: the inventory doesn't list this container in the pod template's containers (an init container or sidecar, or no collection yet): change it by hand", p.Workload, p.Container)
 	}
 	req := mib(p.ProposedBytes)
 	out := Patch{Workload: p.Workload, Container: p.Container, Action: string(p.Action), Request: req,

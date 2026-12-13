@@ -284,7 +284,7 @@ func (s *Service) liveContainer(ctx context.Context, workload, container string)
 				m, _ := v["memory"].(string)
 				return m
 			}
-			live.Request, live.Limit = get("requests"), get("limits")
+			live.Found, live.Request, live.Limit = true, get("requests"), get("limits")
 		}
 	}
 	rels, err := s.Ctl.InventoryRelations(ctx, workload)
