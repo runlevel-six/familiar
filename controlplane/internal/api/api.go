@@ -241,6 +241,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.ownerReleases(mux)
 	s.ownerResponsibilities(mux)
 	s.ownerInventory(mux)
+	s.ownerEndorsements(mux)
 	s.ownerResources(mux)
 	s.ownerUI(mux)
 	mux.HandleFunc("GET /api/approvals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
@@ -441,6 +442,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
 	s.workerKnowledgeRoutes(mux)
 	s.workerInventoryRoutes(mux)
+	s.workerEndorsementRoutes(mux)
 	s.workerResourceRoutes(mux)
 	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))

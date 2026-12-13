@@ -52,12 +52,14 @@ async function loadConvos() {
 }
 
 async function loadWaiting() {
-  const [{ releases }, { approvals }, { knowledge }] = await Promise.all([
-    api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed")]);
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }] = await Promise.all([
+    api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
+    api("GET", "/api/inventory/endorsements?status=proposed")]);
   const parts = [];
   if (releases.length) parts.push(releases.length + " research brief" + (releases.length > 1 ? "s" : "") + " to release");
   if (approvals && approvals.length) parts.push(approvals.length + " approval" + (approvals.length > 1 ? "s" : ""));
   if (knowledge.length) parts.push(knowledge.length + " note" + (knowledge.length > 1 ? "s" : "") + " to confirm");
+  if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
   $("waiting").textContent = "Waiting for you: " + parts.join(", ");
 }
@@ -189,7 +191,20 @@ async function loadSide() {
     }
     al.append(li);
   }
-  if (!releases.length && !(approvals || []).length) rl.append(el("li", "muted", "nothing"));
+  // Inventory classifications GIDEON proposed (M2.3): they shape proposals,
+  // never grant anything.
+  const { endorsements } = await api("GET", "/api/inventory/endorsements?status=proposed");
+  for (const x of endorsements) {
+    const li = el("li");
+    li.append(el("span", "k", "Classification to confirm · " + x.subject), el("strong", "", x.key + " = " + x.value), el("span", "b", x.rationale));
+    for (const [label, ok] of [["Confirm", true], ["Reject", false]]) {
+      const b = el("button", "", label); b.type = "button";
+      b.onclick = async () => { try { await api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: ok }); } catch (e) { say(e.message); } refreshAll(); };
+      li.append(b);
+    }
+    al.append(li);
+  }
+  if (!releases.length && !(approvals || []).length && !endorsements.length) rl.append(el("li", "muted", "nothing"));
   await loadResponsibilities();
   const nl = $("notes"); nl.replaceChildren();
   if (!current) { nl.append(el("li", "muted", "open a conversation")); return; }

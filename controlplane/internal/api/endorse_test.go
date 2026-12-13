@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// M2.3: GIDEON proposes classifications, the owner decides; accepted facts
+// shape the right-sizing report and nothing else (S-20).
+func TestEndorsements(t *testing.T) {
+	e := brokerEnv(t)
+	e.clk = time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)
+	seedDays(t, e, "workload/shop/Deployment/web", 10, 1<<30)
+	action := func() (string, bool) {
+		_, b := e.do(e.owner, req{"GET", "/api/resources/rightsizing", "", e.ownerHdr()})
+		p := b["proposals"].([]any)[0].(map[string]any)
+		return p["action"].(string), p["owner_review"].(bool)
+	}
+	if a, review := action(); a != "decrease" || !review {
+		t.Fatalf("unendorsed: %s review=%v", a, review)
+	}
+
+	// Without the inventory grant a worker can't propose.
+	w := e.inventoryWorker(t, "end-nogrant", "internal-private")
+	prop := `{"subject":"workload/shop/Deployment/web","key":"criticality","value":"low","rationale":"a demo shop"}`
+	if c, _ := e.w(w, "/w/inventory/endorsements", prop); c != 403 {
+		t.Fatal("proposal without a grant:", c)
+	}
+	e.do(e.owner, req{"POST", "/api/assignments/end-nogrant/cancel", "{}", e.ownerHdr()})
+	inventoryPolicy(t, e)
+	w = e.inventoryWorker(t, "end-ok", "internal-private")
+	c, b := e.w(w, "/w/inventory/endorsements", prop)
+	if c != 201 || b["status"] != "proposed" {
+		t.Fatal(c, b)
+	}
+	id := b["id"].(string)
+	for _, bad := range []string{
+		`{"subject":"workload/familiar-v3/Deployment/familiar-control","key":"management","value":"managed","rationale":"x"}`,
+		`{"subject":"workload/shop/Deployment/web","key":"criticality","value":"trivial","rationale":"x"}`,
+		`{"subject":"nonsense","key":"criticality","value":"low","rationale":"x"}`,
+		`{"subject":"workload/shop/Deployment/web","key":"grant","value":"admin","rationale":"x"}`,
+	} {
+		if c, _ := e.w(w, "/w/inventory/endorsements", bad); c != 404 && c != 400 {
+			t.Errorf("accepted %s: %d", bad, c)
+		}
+	}
+	// A proposal changes nothing until the owner accepts it.
+	if a, review := action(); a != "decrease" || !review {
+		t.Fatalf("a proposal took effect: %s %v", a, review)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements/" + id + "/decide", `{"accept":true}`, e.ownerHdr()}); c != 200 {
+		t.Fatal("accept:", c)
+	}
+	if a, review := action(); a != "decrease" || review {
+		t.Fatalf("low criticality: %s review=%v", a, review)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements/" + id + "/decide", `{"accept":false}`, e.ownerHdr()}); c != 422 {
+		t.Fatal("decided twice:", c)
+	}
+	// The owner's namespace fact applies; the entity's own fact beats it.
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", `{"subject":"namespace/shop","key":"management","value":"unmanaged","rationale":"vendor-managed"}`, e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	if a, _ := action(); a != "exclude" {
+		t.Fatalf("unmanaged namespace: %s", a)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", `{"subject":"workload/shop/Deployment/web","key":"management","value":"managed","rationale":"ours"}`, e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	if a, _ := action(); a != "decrease" {
+		t.Fatalf("entity fact should beat its namespace's: %s", a)
+	}
+	// Re-endorsing supersedes; history is kept.
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", `{"subject":"workload/shop/Deployment/web","key":"criticality","value":"excluded","rationale":"leave it"}`, e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	_, all := e.do(e.owner, req{"GET", "/api/inventory/endorsements", "", e.ownerHdr()})
+	if s := mustJSON(all); !strings.Contains(s, `"status":"superseded"`) {
+		t.Fatalf("history: %s", s)
+	}
+	if a, _ := action(); a != "exclude" {
+		t.Fatalf("criticality excluded: %s", a)
+	}
+	// Endorsement grants nothing: "managed" doesn't make forge actions
+	// possible for an assignment.
+	body := `{"id":"end-forge","project":"app-a","context_class":"internal-private","objective":"x","deadline_hours":1,"budget_usd":1,
+	 "scope":{"actions":["forge.*"],"resources":["*"]}}`
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+		t.Fatal(c, b)
+	}
+	_, d := e.decide(t, forgeKey, call(e.startBoth(t, "end-forge", "tmpl-reasoning").Broker, "m1", "forge.pull_request.merge", map[string]any{"id": "repo:app-a"}))
+	if d.Outcome == "allow" {
+		t.Fatalf("an endorsement granted an action: %+v", d)
+	}
+}

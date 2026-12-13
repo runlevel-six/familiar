@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"github.com/runlevel-six/familiar/controlplane/internal/inventory"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
@@ -210,5 +212,99 @@ func (s *Service) workerInventoryRoutes(mux *http.ServeMux) {
 			}
 		}
 		writeJSON(w, 200, map[string]any{"id": id, "relations": out})
+	}))
+}
+
+// ---------- endorsement (M2.3) ----------
+
+type endorseReq struct {
+	Subject   string `json:"subject"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	Rationale string `json:"rationale"`
+}
+
+func endorseFail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, controller.ErrPolicy):
+		fail(w, 400, err.Error())
+	case errors.Is(err, controller.ErrNotFound):
+		fail(w, 404, "no such endorsement")
+	case errors.Is(err, controller.ErrConflict):
+		fail(w, 422, err.Error()) // never 409 on the worker API: that means fenced
+	default:
+		fail(w, 500, "internal error")
+	}
+}
+
+func (s *Service) ownerEndorsements(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/inventory/endorsements", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		es, err := s.Ctl.Endorsements(r.Context(), r.URL.Query().Get("status"), 500)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"endorsements": es})
+	}))
+	mux.HandleFunc("POST /api/inventory/endorsements", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in endorseReq
+		if !decode(w, r, &in) {
+			return
+		}
+		e, err := s.Ctl.OwnerEndorse(r.Context(), user, controller.EndorsementInput{Subject: in.Subject, Key: in.Key, Value: in.Value, Rationale: in.Rationale})
+		if err != nil {
+			endorseFail(w, err)
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "inventory.endorsed", Actor: "owner:" + user, Resource: e.Subject, Outcome: e.Key + "=" + e.Value})
+		writeJSON(w, 201, e)
+	}))
+	mux.HandleFunc("POST /api/inventory/endorsements/{id}/decide", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in struct {
+			Accept *bool `json:"accept"`
+		}
+		if !decode(w, r, &in) || in.Accept == nil {
+			if in.Accept == nil {
+				fail(w, 400, "accept: true or false")
+			}
+			return
+		}
+		e, err := s.Ctl.DecideEndorsement(r.Context(), r.PathValue("id"), user, *in.Accept)
+		if err != nil {
+			endorseFail(w, err)
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "inventory.endorsement_decided", Actor: "owner:" + user, Resource: e.Subject, Outcome: e.Key + "=" + e.Value + " " + e.Status})
+		writeJSON(w, 200, e)
+	}))
+}
+
+func (s *Service) workerEndorsementRoutes(mux *http.ServeMux) {
+	// GIDEON proposes classifications from inventory evidence; the owner
+	// decides. Under the same gate as reading the inventory.
+	mux.HandleFunc("POST /w/inventory/endorsements", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		var in endorseReq
+		if !decode(w, r, &in) {
+			return
+		}
+		if !s.inventoryRead(w, r, wc) {
+			return
+		}
+		if hiddenID(in.Subject) {
+			fail(w, 404, "no such entity")
+			return
+		}
+		e, err := s.Ctl.ProposeEndorsement(r.Context(), wc.claims.Fence, controller.EndorsementInput{Subject: in.Subject, Key: in.Key, Value: in.Value, Rationale: in.Rationale})
+		if errors.Is(err, controller.ErrFenced) {
+			fail(w, 409, "execution no longer live")
+			return
+		}
+		if err != nil {
+			endorseFail(w, err)
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "inventory.endorsement_proposed", Actor: "execution:" + strconv.FormatInt(wc.claims.Fence, 10),
+			Assignment: e.Assignment, Resource: e.Subject, Outcome: e.Key + "=" + e.Value})
+		writeJSON(w, 201, map[string]string{"id": e.ID, "status": e.Status})
 	}))
 }
