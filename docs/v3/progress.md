@@ -922,3 +922,26 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - The policy entry `alert-check` is policy PR #28, for the owner.
 - **Local build VM** raised from 2 to 4 GiB: 2 GiB had OOM-killed the SQLite package's compile three times
   today.
+- **Alert intake live:** Alertmanager delivered (authenticated as `alertmanager-v3`). The firing Ceph warning was
+  stored with projected labels, with outcome "no alert responsibility matches" until the owner merged
+  policy #28.
+- **Live cluster reads and the inventory collector (finish M2.2; owner: own read-only identity,
+  ops.read for architecture and both responsibilities, collection every 6 h)** — 047e8ba:
+  - cluster-read gains `read_configmap` for ConfigMaps the owner allowlists in RBAC. The owner asked for
+    "no secrets and configmaps by default, but an allowlist"; it starts with kube-system/cilium-config.
+  - `POST /b/inventory` takes collections from a broker identity holding `inventory.collect`.
+  - `inventory-collect` lists every page, drops never-stored fields before anything leaves, skips
+    unreadable kinds, and posts with its key. CronJob every 6 h with a list-only ClusterRole.
+  - Policy site-4 (owner merged #28): `alert-check` plus `ops.read`. 27 scenarios pass.
+  - Alerts added: read broker down, collection failed, inventory stale.
+  - Deployed from familiar-deploy branch `live-reads` (PR #29, stacked on alert intake). Three new broker keys
+    were sealed in a pipe; the broker list now has 7.
+  - The first collector run failed: the control plane had restarted before the Sealed Secrets controller
+    updated the broker list, and read it only at startup. After a restart: a complete collection, Argo CD
+    included (428 entities, fewer than this morning's 521, since v2 and Matrix are gone). The failure alert
+    resolved itself and was correctly not investigated (it's about familiar).
+  - **Fix (875ee0d):** the control plane re-reads the brokers file every 30 s when it changes. A valid file
+    replaces the set (audited `brokers.reloaded`); an invalid one keeps the current set.
+- **Admission pressure:** today's protections took memory requests to 92.7% (use 48%), past the owner's 92%
+  guard, so new work was deferred (the live-read test conversation waited). Owner: raise to 95% (policy
+  site-5, PR #30, stacked on #29 with the reload image); the used-memory guard (85%) is unchanged.
