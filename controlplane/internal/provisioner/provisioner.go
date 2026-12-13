@@ -53,6 +53,9 @@ type Template struct {
 	// worker offers search/fetch only in shareable conversations, and each
 	// call is decided by the control plane).
 	SearchURL, FetchURL string
+	// OpsURLs are read brokers' v3 endpoints (M2.2, comma-separated): the
+	// worker lists their tools; the control plane decides every call.
+	OpsURLs string
 }
 
 var digestImage = regexp.MustCompile(`^[a-z0-9.\-/:]+@sha256:[0-9a-f]{64}$`)
@@ -183,6 +186,7 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 		{"name": "FAMILIAR_WORKER_MODE", "value": t.mode()},
 		{"name": "FAMILIAR_SEARCH_URL", "value": t.SearchURL},
 		{"name": "FAMILIAR_FETCH_URL", "value": t.FetchURL},
+		{"name": "FAMILIAR_OPS_URLS", "value": t.OpsURLs},
 	}
 	return map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
