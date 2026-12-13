@@ -95,7 +95,8 @@ func main() {
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	// M3 (ADR-0014): build assignments.
 	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
-	builderMemory := flag.String("builder-memory", "1536Mi", "builder and verifier memory request and limit (to measure, ADR-0014)")
+	builderMemory := flag.String("builder-memory", "1536Mi", "builder and verifier memory limit (to measure, ADR-0014)")
+	builderMemoryRequest := flag.String("builder-memory-request", "", "builder and verifier memory request (empty: the limit); lower than the limit while their real use is measured (owner, 2026-12-13)")
 	builderCPU := flag.String("builder-cpu", "500m", "builder and verifier CPU request")
 	builderWorkspace := flag.String("builder-workspace", "4Gi", "builder and verifier workspace size limit")
 	builderPolicyTemplate := flag.String("builder-policy-template", "tmpl-builder", "the builder's execution template id in the owner's policy")
@@ -223,7 +224,11 @@ func main() {
 			Kube: &provisioner.HTTPKube{APIServer: *kubeAPI, Namespace: *workerNS, TokenFile: *kubeToken, Client: kc}}
 		if *builderImage != "" {
 			b := t
-			b.Image, b.MemoryRequest, b.MemoryLimit, b.CPURequest = *builderImage, *builderMemory, *builderMemory, *builderCPU
+			req := *builderMemoryRequest
+			if req == "" {
+				req = *builderMemory
+			}
+			b.Image, b.MemoryRequest, b.MemoryLimit, b.CPURequest = *builderImage, req, *builderMemory, *builderCPU
 			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize = *builderPolicyTemplate, *forgeURL, *builderWorkspace
 			b.SearchURL, b.FetchURL, b.OpsURLs = "", "", "" // a build reaches the model and the forge, nothing else
 			if err := b.Validate(); err != nil {
@@ -231,7 +236,7 @@ func main() {
 				os.Exit(2)
 			}
 			v := provisioner.VerifierTemplate{Image: *builderImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
-				MemoryRequest: *builderMemory, MemoryLimit: *builderMemory, CPURequest: *builderCPU, ForgeURL: *forgeURL,
+				MemoryRequest: req, MemoryLimit: *builderMemory, CPURequest: *builderCPU, ForgeURL: *forgeURL,
 				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace}
 			if err := v.Validate(); err != nil {
 				log.Error("verifier template", "err", err)
