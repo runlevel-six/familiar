@@ -95,6 +95,37 @@ class Builder(unittest.TestCase):
         self.assertIn("as you last submitted it", where)
         self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), commit)
 
+    def test_submit_adopts_the_resigned_commit(self):
+        """The forge broker recreates pushed commits so GitHub signs them (new
+        ids, same trees): submit must adopt them, not fail on the fetch."""
+        g = self.git()
+        b.prepare(g, self.build)
+        with open(os.path.join(b.SRC, "x.go"), "w") as f:
+            f.write("package main\n\nvar X = 1\n")
+        sh(b.SRC, "add", ".")
+        sh(b.SRC, "commit", "-q", "-m", "x")
+        work = os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git")
+        orig = b.Git.run
+
+        def run(self_, *args, **kw):
+            out = orig(self_, *args, **kw)
+            if args[0] == "push":
+                tree = sh(work, "rev-parse", "familiar/b-1^{tree}")
+                parent = sh(work, "rev-parse", "familiar/b-1^")
+                new = sh(work, "commit-tree", tree, "-p", parent, "-m", "x (signed)")
+                sh(work, "update-ref", "refs/heads/familiar/b-1", new)
+            return out
+
+        b.Git.run = run
+        try:
+            cp = FakeCP({})
+            commit = b.submit(g, cp, "familiar/b-1")
+        finally:
+            b.Git.run = orig
+        self.assertEqual(commit, sh(work, "rev-parse", "familiar/b-1"))
+        self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), commit)
+        self.assertEqual(cp.candidates, [commit])
+
     def test_brief_carries_owner_text_and_labels_evidence(self):
         ctx = {"assignment": {"objective": "add X"}, "build": self.build, "history": [
             {"kind": "assistant", "content": {"text": "Submitted abc"}},
