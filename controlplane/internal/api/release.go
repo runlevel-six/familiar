@@ -88,7 +88,7 @@ func (s *Service) ownerReleases(mux *http.ServeMux) {
 		}
 		id := r.PathValue("id")
 		child, err := s.Ctl.DecideRelease(r.Context(), id, controller.ReleaseDecision{Approve: *in.Approve, BriefSHA256: in.BriefSHA256,
-			Owner: user, BudgetUSD: in.BudgetUSD, Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), ResearchSpec: researchSpec})
+			Owner: user, BudgetUSD: in.BudgetUSD, Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), ResearchSpec: researchSpec, ActivePolicy: s.Policy.Version()})
 		switch {
 		case errors.Is(err, controller.ErrNotFound):
 			fail(w, 404, "no such release")

@@ -190,9 +190,12 @@ func (c *Controller) RequestRelease(ctx context.Context, fence int64, brief stri
 type ReleaseDecision struct {
 	Approve     bool
 	BriefSHA256 string // must equal the brief the owner was shown
-	Owner       string
-	BudgetUSD   float64
-	Deadline    time.Duration
+	// ActivePolicy is the policy version now; a release requested under
+	// another one expires instead of being approved (review IR-02).
+	ActivePolicy string
+	Owner        string
+	BudgetUSD    float64
+	Deadline     time.Duration
 	// ResearchSpec builds the child's spec (scope and limits) from the
 	// release and the conversation's project. It runs inside the
 	// transaction: it must not touch the database.
@@ -202,6 +205,12 @@ type ReleaseDecision struct {
 // DecideRelease records the owner's decision; approving creates the research
 // assignment in the same transaction and uses the release up.
 func (c *Controller) DecideRelease(ctx context.Context, id string, d ReleaseDecision) (child string, err error) {
+	policyChanged := false
+	defer func() {
+		if err == nil && policyChanged {
+			child, err = "", fmt.Errorf("%w: the policy changed since the release was requested; the worker has to ask again", ErrConflict)
+		}
+	}()
 	err = c.tx(ctx, func(tx *sql.Tx) error {
 		r, err := c.releaseTx(ctx, tx, id)
 		if err != nil {
@@ -216,6 +225,16 @@ func (c *Controller) DecideRelease(ctx context.Context, id string, d ReleaseDeci
 		}
 		if d.BriefSHA256 != r.BriefSHA256 {
 			return fmt.Errorf("%w: the brief differs from the one shown", ErrConflict)
+		}
+		if d.Approve && r.PolicyVersion != d.ActivePolicy {
+			// Consent was asked under another policy: don't carry it over.
+			// (The status set predates this check: "expired" with the reason.)
+			if _, err := tx.ExecContext(ctx, `UPDATE releases SET status='expired', decided_by=? WHERE id=?`,
+				"policy changed: "+r.PolicyVersion+" -> "+d.ActivePolicy, id); err != nil {
+				return err
+			}
+			policyChanged = true
+			return nil
 		}
 		if !d.Approve {
 			_, err := tx.ExecContext(ctx, `UPDATE releases SET status='rejected', decided_by=? WHERE id=?`, d.Owner, id)
@@ -241,30 +260,59 @@ func (c *Controller) DecideRelease(ctx context.Context, id string, d ReleaseDeci
 	return child, err
 }
 
-// RevokeRelease withdraws a release; one already used also has its research
-// assignment cancelled. Returns workers to stop.
+// RevokeRelease withdraws a release. A release already used has its research
+// assignment cancelled in the same transaction (its executions fenced, so its
+// tokens die with the commit): no window in which the release is revoked but
+// its research can still act (review IR-01). Revoking again is a no-op.
+// Returns workers to stop. Disclosures already made are not undone; they are
+// in the audit.
 func (c *Controller) RevokeRelease(ctx context.Context, id, owner string) ([]string, error) {
-	var child string
+	var kill []string
 	err := c.tx(ctx, func(tx *sql.Tx) error {
 		r, err := c.releaseTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if r.Status != "pending" && r.Status != "used" {
+		switch r.Status {
+		case "revoked":
+			return nil
+		case "pending", "used":
+		default:
 			return fmt.Errorf("%w: release is %s", ErrConflict, r.Status)
 		}
-		child = r.Child
-		_, err = tx.ExecContext(ctx, `UPDATE releases SET status='revoked', decided_by=? WHERE id=?`, owner, id)
+		if _, err := tx.ExecContext(ctx, `UPDATE releases SET status='revoked', decided_by=? WHERE id=?`, owner, id); err != nil {
+			return err
+		}
+		if r.Child == "" {
+			return nil
+		}
+		var st string
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM assignments WHERE id=?`, r.Child).Scan(&st); err != nil {
+			return err
+		}
+		if State(st).Terminal() {
+			return nil // the research had already finished
+		}
+		kill, err = c.cancelTx(ctx, tx, r.Child, "release "+id+" revoked by "+owner)
 		return err
 	})
-	if err != nil || child == "" {
-		return nil, err
-	}
-	kill, err := c.Cancel(ctx, child, "release "+id+" revoked by "+owner)
-	if errors.Is(err, ErrTransition) {
-		return nil, nil // the research had already finished
-	}
 	return kill, err
+}
+
+// ReleaseInForce reports whether a released research assignment's release
+// still stands (checked on every broker decision for it: a second, independent
+// fence, review IR-01). Assignments that aren't released research return true.
+func (c *Controller) ReleaseInForce(ctx context.Context, assignmentOrigin string) (bool, error) {
+	id, ok := strings.CutPrefix(assignmentOrigin, "release:")
+	if !ok {
+		return true, nil
+	}
+	var st string
+	err := c.db.QueryRowContext(ctx, `SELECT status FROM releases WHERE id=?`, id).Scan(&st)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return st == "used", err
 }
 
 func (c *Controller) releaseTx(ctx context.Context, tx *sql.Tx, id string) (Release, error) {

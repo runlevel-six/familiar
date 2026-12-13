@@ -34,8 +34,10 @@ CREATE INDEX IF NOT EXISTS spend_assignment ON spend(assignment_id);
 var ErrSpend = errors.New("spend")
 
 // ReserveOp reserves usd against the live execution's assignment for one
-// logical operation, in one transaction with the budget check. Repeating it
-// for the same operation (a retry of the same call) reuses the reservation.
+// operation, in one transaction with the budget check. An operation id is
+// single-use: a second reservation for it is refused, whatever the first one's
+// state, so one reservation can never cover two upstream calls (review IR-05).
+// A new attempt needs a new operation id and its own reservation.
 func (c *Controller) ReserveOp(ctx context.Context, fence int64, opID, broker string, usd float64) error {
 	if usd < 0 || math.IsNaN(usd) || math.IsInf(usd, 0) || usd > 1000 {
 		return fmt.Errorf("%w: reservation out of range", ErrPolicy)
@@ -48,10 +50,7 @@ func (c *Controller) ReserveOp(ctx context.Context, fence int64, opID, broker st
 		var have string
 		err = tx.QueryRowContext(ctx, `SELECT assignment_id FROM spend WHERE op_id=?`, opID).Scan(&have)
 		if err == nil {
-			if have != id {
-				return fmt.Errorf("%w: operation belongs to another assignment", ErrConflict)
-			}
-			return nil
+			return fmt.Errorf("%w: operation %s already has a reservation", ErrConflict, opID)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
