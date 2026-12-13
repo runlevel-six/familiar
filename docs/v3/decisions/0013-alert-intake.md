@@ -28,8 +28,10 @@ responsibility makes work eligible; it grants nothing.
 3. **Stored by fingerprint, projected.**
    - Each alert is keyed by Alertmanager's fingerprint (hex) and keeps only listed labels and annotations,
      printable and bounded. Malformed entries are dropped.
-   - A firing receipt refreshes the alert; a resolved one marks it resolved. The owner sees recent alerts at
-     `GET /api/alerts`, with what was decided for each.
+   - A new occurrence (first seen, firing after resolved, or a new `startsAt`) makes the alert pending again.
+     Alertmanager's repeat notifications of the same occurrence only count as receipts, so a long-firing alert
+     isn't re-investigated every cooldown. A resolved receipt marks it resolved. The owner sees recent alerts
+     at `GET /api/alerts`, with what was decided for each.
 4. **Alert-triggered responsibilities.** In the policy document, a responsibility has either `every` (periodic)
    or `on_alert` (`severities`, `exclude_alertnames`, `cooldown` 10m–168h, `per_day` 1–50). The first matching
    responsibility takes a new or re-fired firing alert:
