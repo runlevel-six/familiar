@@ -62,11 +62,13 @@ var DefaultQueries = map[string]string{
 
 // Cluster aggregates at 15 minutes: value = interval max; avg separately.
 var DefaultClusterQueries = map[string][2]string{
-	"node_mem_available": {`min_over_time(node_memory_MemAvailable_bytes[15m])`, `avg_over_time(node_memory_MemAvailable_bytes[15m])`},
+	// Aggregated across nodes (one point per interval): the tightest node's
+	// available memory, the most pressured node.
+	"node_mem_available": {`min(min_over_time(node_memory_MemAvailable_bytes[15m]))`, `min(avg_over_time(node_memory_MemAvailable_bytes[15m]))`},
 	"workload_mem_ws":    {`max_over_time(sum(container_memory_working_set_bytes{container!="",container!="POD"})[15m:1m])`, `avg_over_time(sum(container_memory_working_set_bytes{container!="",container!="POD"})[15m:1m])`},
 	"requests_mem":       {`max_over_time(sum(kube_pod_container_resource_requests{resource="memory"})[15m:5m])`, `avg_over_time(sum(kube_pod_container_resource_requests{resource="memory"})[15m:5m])`},
 	"cpu_util":           {`max_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`, `avg_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`},
-	"mem_pressure":       {`max_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m])`, `avg_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m])`},
+	"mem_pressure":       {`max(max_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`, `max(avg_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`},
 }
 
 type Collector struct {
@@ -288,10 +290,14 @@ func (c *Collector) collectWorkloadDay(ctx context.Context, d time.Time) error {
 					f.ThrottledRatio = &v
 				}
 			case "oom":
+				// The indicator stays set until the container terminates again,
+				// so on its own it would count one old OOM kill on every later
+				// day. A day counts only if the container also restarted that
+				// day (the restarts fact is collected first).
 				n := 0
 				for _, p := range smp {
-					if p.V > 0 {
-						n = 1 // the indicator stays set until the next termination: count days, not events
+					if p.V > 0 && f.Restarts != nil && *f.Restarts > 0 {
+						n = 1 // days, not events
 					}
 				}
 				f.OOMKills = &n

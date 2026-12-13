@@ -271,10 +271,11 @@ func (s *Service) ownerEndorsements(mux *http.ServeMux) {
 		var in struct {
 			Accept *bool `json:"accept"`
 		}
-		if !decode(w, r, &in) || in.Accept == nil {
-			if in.Accept == nil {
-				fail(w, 400, "accept: true or false")
-			}
+		if !decode(w, r, &in) {
+			return
+		}
+		if in.Accept == nil {
+			fail(w, 400, "accept: true or false")
 			return
 		}
 		e, err := s.Ctl.DecideEndorsement(r.Context(), r.PathValue("id"), user, *in.Accept)

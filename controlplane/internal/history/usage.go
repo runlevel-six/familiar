@@ -5,6 +5,7 @@ package history
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"strings"
 	"time"
 )
@@ -87,11 +88,25 @@ func (s *Store) Usage(ctx context.Context, from, to time.Time, prefix string, li
 // facts: request and limit from the latest day; restarts and OOM days
 // summed and the worst throttling over the window. NULL rows stay nil.
 func (s *Store) facts(ctx context.Context, u *Usage, from, to time.Time) error {
+	// Request and limit as deployed now: the latest day's facts of the
+	// revision seen last that day (on a rollout day both revisions have
+	// rows; the old one's request is no longer deployed).
 	var req, lim sql.NullFloat64
-	err := s.db.QueryRowContext(ctx, `SELECT request_bytes, limit_bytes FROM workload_day_facts WHERE workload=? AND container=? AND day>=? AND day<?
-		ORDER BY day DESC LIMIT 1`, u.Workload, u.Container, dayKey(from), dayKey(to)).Scan(&req, &lim)
-	if err != nil && err != sql.ErrNoRows {
+	var day sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT max(day) FROM workload_day_facts WHERE workload=? AND container=? AND day>=? AND day<?`,
+		u.Workload, u.Container, dayKey(from), dayKey(to)).Scan(&day); err != nil {
 		return err
+	}
+	if day.Valid {
+		rev, err := s.lastRevision(ctx, u.Workload, u.Container, day.String)
+		if err != nil {
+			return err
+		}
+		err = s.db.QueryRowContext(ctx, `SELECT request_bytes, limit_bytes FROM workload_day_facts WHERE workload=? AND container=? AND day=?
+			ORDER BY revision=? DESC, revision LIMIT 1`, u.Workload, u.Container, day.String, rev).Scan(&req, &lim)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
 	}
 	if req.Valid {
 		u.Request = &req.Float64
@@ -155,4 +170,32 @@ func HiddenWorkload(id string) bool {
 	_, rest, _ := strings.Cut(id, "/")
 	ns, _, _ := strings.Cut(rest, "/")
 	return strings.HasPrefix(ns, "familiar-")
+}
+
+// lastRevision is the revision with data at the latest step of day (from
+// the memory rows' step bitmaps); "" if none.
+func (s *Store) lastRevision(ctx context.Context, workload, container, day string) (string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT revision, steps_seen FROM workload_daily WHERE workload=? AND container=? AND day=? AND metric='mem_ws'`,
+		workload, container, day)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	best, bestStep := "", -1
+	for rows.Next() {
+		var rev, steps string
+		if err := rows.Scan(&rev, &steps); err != nil {
+			return "", err
+		}
+		bm, _ := hex.DecodeString(steps)
+		for i := len(bm)*8 - 1; i >= 0; i-- {
+			if bm[i/8]&(1<<(i%8)) != 0 {
+				if i > bestStep {
+					best, bestStep = rev, i
+				}
+				break
+			}
+		}
+	}
+	return best, rows.Err()
 }

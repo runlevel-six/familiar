@@ -73,7 +73,7 @@ func (p *Prom) Range(ctx context.Context, query string, start, end time.Time, st
 				continue
 			}
 			f, err := strconv.ParseFloat(str, 64)
-			if err != nil || math.IsInf(f, 0) {
+			if err != nil || math.IsInf(f, 0) || math.IsNaN(f) { // NaN: e.g. a 0/0 ratio in an idle step; missing, not a value
 				continue
 			}
 			se.Samples = append(se.Samples, rightsize.Sample{T: time.Unix(0, int64(ts*1e9)).UTC(), V: f})

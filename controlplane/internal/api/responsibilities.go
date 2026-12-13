@@ -59,6 +59,12 @@ func (c *schedule) first(id string, start time.Time) bool {
 	return true
 }
 
+func (c *schedule) forget(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.last, id)
+}
+
 // RunResponsibilities creates the assignments that are due. The control
 // plane's scheduler loop calls it on every pass.
 func (s *Service) RunResponsibilities(ctx context.Context) {
@@ -79,7 +85,13 @@ func (s *Service) RunResponsibilities(ctx context.Context) {
 			continue
 		}
 		id := r.ID + "-" + start.Format("20060102-1504")
-		s.triggerResponsibility(ctx, r, id, "resp:"+r.ID+":"+start.Format(time.RFC3339), every, "control-plane")
+		_, _, err := s.triggerResponsibility(ctx, r, id, "resp:"+r.ID+":"+start.Format(time.RFC3339), every, "control-plane")
+		// A passing failure (the database, a cancelled context) mustn't
+		// lose the period: try again on the next pass. Refusals that would
+		// repeat (policy, rate limit) and a live run keep it handled.
+		if err != nil && !errors.Is(err, controller.ErrBusy) && !errors.Is(err, controller.ErrPolicy) && !errors.Is(err, controller.ErrRateLimited) {
+			s.sched.forget(r.ID)
+		}
 	}
 }
 

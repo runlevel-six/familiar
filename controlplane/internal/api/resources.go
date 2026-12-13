@@ -113,15 +113,15 @@ func (s *Service) rightsizingPolicy() rightsize.Policy {
 
 // criticality from the owner's endorsements (M2.3): familiar's own
 // namespaces are always excluded (T-23); "unmanaged" is excluded; protected
-// resources are proposal-only; no accepted criticality means unendorsed,
+// and observe-only resources are proposal-only; no accepted criticality means unendorsed,
 // which is proposal-only too (ADR-0006).
 func criticality(cu controller.Curated) history.Criticality {
 	return func(workload string) string {
 		switch {
-		case history.HiddenWorkload(workload), cu.Value(workload, "management") == "unmanaged":
-			return "excluded"
-		case cu.Value(workload, "protected") == "true":
-			return "protected"
+		case history.HiddenWorkload(workload), cu.Value(workload, "management") == "unmanaged", cu.Value(workload, "criticality") == "excluded":
+			return "excluded" // every exclusion first
+		case cu.Value(workload, "protected") == "true", cu.Value(workload, "management") == "observe-only":
+			return "protected" // proposal-only: the owner reviews each one
 		}
 		if c := cu.Value(workload, "criticality"); c != "" {
 			return c

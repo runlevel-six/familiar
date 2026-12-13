@@ -4,6 +4,7 @@ package history
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -52,6 +53,16 @@ func fakeProm(t *testing.T) *httptest.Server {
 			out = []ser{pod("shop", "web-aaa-1", "web", 100<<20), pod("shop", "web-bbb-1", "web", 120<<20), pod("db", "pg-0", "pg", 1<<30),
 				pod("kube-system", "etcd-n1", "etcd", 200<<20), pod("shop", "migrate-x", "m", 50<<20), pod("shop", "web-aaa-1", "POD", 1)}
 		}
+		// An OOM kill long ago: the indicator stays 1, the restart counter
+		// doesn't move today. Throttling: one idle step (NaN), then real.
+		qq := q.Get("query")
+		if strings.Contains(qq, "last_terminated_reason") {
+			out = []ser{pod("shop", "web-aaa-1", "web", 1)}
+		} else if strings.HasPrefix(qq, "kube_pod_container_status_restarts_total") {
+			out = []ser{pod("shop", "web-aaa-1", "web", 3)}
+		} else if strings.Contains(qq, "cfs_throttled") {
+			out = []ser{pod("shop", "web-aaa-1", "web", -1)} // -1: NaN first, then 0.25
+		}
 		type res struct {
 			Metric map[string]string `json:"metric"`
 			Values [][2]any          `json:"values"`
@@ -60,7 +71,14 @@ func fakeProm(t *testing.T) *httptest.Server {
 		for _, s := range out {
 			x := res{Metric: s.labels}
 			for ts := start; ts <= end; ts += step {
-				x.Values = append(x.Values, [2]any{float64(ts), fmt.Sprint(s.v)})
+				v := fmt.Sprint(s.v)
+				if s.v == -1 {
+					v = "0.25"
+					if ts == start {
+						v = "NaN"
+					}
+				}
+				x.Values = append(x.Values, [2]any{float64(ts), v})
 			}
 			rs = append(rs, x)
 		}
@@ -105,6 +123,17 @@ func TestPromOwnersEndToEnd(t *testing.T) {
 	}
 	if w := get("workload/kube-system/StaticPod/etcd-n1", "etcd", ""); w.Hist.Max != 200<<20 {
 		t.Fatalf("etcd max %v", w.Hist.Max)
+	}
+	var oom, restarts sql.NullInt64
+	var thr sql.NullFloat64
+	if err := st.db.QueryRow(`SELECT oom_kills, restarts, throttled_ratio FROM workload_day_facts WHERE workload='workload/shop/Deployment/web' AND revision='web-aaa'`).Scan(&oom, &restarts, &thr); err != nil {
+		t.Fatal(err)
+	}
+	if !oom.Valid || oom.Int64 != 0 || restarts.Int64 != 0 {
+		t.Fatalf("an old OOM kill counted today: oom=%v restarts=%v", oom, restarts)
+	}
+	if !thr.Valid || thr.Float64 != 0.25 {
+		t.Fatalf("one NaN step erased the day's throttling: %v", thr)
 	}
 	var jobs, pause int
 	_ = st.db.QueryRow(`SELECT count(*) FROM workload_daily WHERE workload LIKE '%migrate%'`).Scan(&jobs)

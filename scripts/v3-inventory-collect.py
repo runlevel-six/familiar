@@ -4,7 +4,8 @@
 post it to the v3 control plane (M2.2), until an in-cluster collector is
 approved.
 
-    KUBECONFIG=<read-only> scripts/v3-inventory-collect.py --owner-url http://127.0.0.1:38180 --user <owner>
+    KUBECONFIG=<read-only> scripts/v3-inventory-collect.py --owner-url http://127.0.0.1:38180 --user <owner> \
+        --origin <the control plane's -origin>
 
 Reads every kind the control plane normalizes (no Secrets, no ConfigMaps),
 drops what it never stores (env, command lines, annotations, managed fields)
