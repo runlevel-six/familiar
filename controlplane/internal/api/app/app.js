@@ -248,6 +248,10 @@ async function openReview() {
     const nChange = endorsements.filter(changes).length, nSame = endorsements.length - nChange;
     const ex = el("div", "rexplain");
     ex.append(el("p", "", "GIDEON suggests how carefully the weekly right-sizing review should treat each namespace. A classification only changes how the review flags its proposals: it applies nothing and grants GIDEON nothing."));
+    const scale = el("ul", "rscale");
+    scale.append(el("li", "", "Criticality, how much harm a mistake there would do: low, medium, high, protected, or excluded (never touch)."),
+      el("li", "", "Management, who looks after it: managed (Familiar may propose changes), observe-only (watch and report), or unmanaged (leave alone)."));
+    ex.append(scale);
     ex.append(el("p", "rsummary", nChange
       ? nChange + " of these " + endorsements.length + " would change what the review does (marked below); " + (nSame ? nSame + " would only record your judgement." : "")
       : "None of these " + endorsements.length + " would change what the review does today: anything not yet classified is already flagged for your individual review, which is what they suggest."));
@@ -269,13 +273,14 @@ async function openReview() {
         const now = confirmed[subject + "\u0000" + x.key];
         const row = el("div", "prop");
         const left = el("div", "pleft");
-        left.append(el("div", "pkv", x.key + " → " + x.value),
+        left.append(el("div", "pkv", SETTING_WORDS[x.key] || x.key), el("div", "pval", x.value),
           el("div", changes(x) ? "pbadge change" : "pbadge same", changes(x) ? "Changes the review" : "No change today"),
           el("div", "muted small", "suggested " + when(x.created)));
-        if (now) left.append(el("div", "muted small", "replaces: " + now));
         const mid = el("div", "pmid");
-        mid.append(el("p", "pwhy", x.rationale));
-        mid.append(el("p", "peffect", effectText(before(x), after(x))));
+        mid.append(el("p", "psuggest", "Suggestion: set " + name + "'s " + (SETTING_WORDS[x.key] || x.key).toLowerCase() + " to " + x.value +
+          (now ? " (now " + now + ")." : " (not set today).")));
+        mid.append(el("div", "plabel", "Why GIDEON suggests it"), el("p", "pwhy", x.rationale));
+        mid.append(el("div", "plabel", "What confirming changes"), el("p", "peffect", effectText(before(x), after(x))));
         if (x.assignment) { const link = el("a", "plink", "Open the review run that suggested it"); link.href = "#c=" + encodeURIComponent(x.assignment);
           link.onclick = (ev) => { ev.preventDefault(); $("review-dialog").close(); openConvo(x.assignment); }; mid.append(link); }
         const right = actions(["Confirm", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: true }), "primary"],
@@ -298,6 +303,7 @@ function outcome(f) {
   if (f.protected === "true" || f.management === "observe-only" || !f.criticality || f.criticality === "high" || f.criticality === "protected") return "flagged";
   return "routine";
 }
+const SETTING_WORDS = { criticality: "Criticality", management: "Management", protected: "Protected" };
 const EFFECT_WORDS = {
   routine: "the review proposes changes here normally (each still needs your approval)",
   flagged: "every change the review proposes here is flagged for your individual review",
