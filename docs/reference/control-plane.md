@@ -319,7 +319,7 @@ its tests).
   - `?format=compact` gives the proposals as rows of Mi figures (about a third of the JSON); the worker tool
     always uses it, since every later model call carries the result again.
 - **Patches (M2.5)** (`GET /api/resources/patches[?days=&workload=&action=]`, `GET /w/resources/patches`, the
-  worker tool `rightsizing_patches`): each increase and decrease rendered by code as a strategic-merge patch of
+  worker tool `rightsizing_patches`, which needs a workload prefix): each increase and decrease rendered by code as a strategic-merge patch of
   the container's memory request only, with the live request and limit and the Argo CD application, repository
   and path from the inventory. Notes flag proposal-only changes, QoS changes and a limit below the new request
   (the limit is never patched). Static pods and other kinds without a GitOps object are listed under `skipped`

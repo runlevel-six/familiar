@@ -174,13 +174,15 @@ class Turn(unittest.TestCase):
             done = [p.tool_name for m in messages for p in m.parts if getattr(p, "tool_name", None)]
             if not done:
                 return ModelResponse(parts=[ToolCallPart(tool_name="rightsizing_report", args={}, tool_call_id="c1"),
-                                            ToolCallPart(tool_name="rightsizing_patches", args={"workload": "workload/shop/"}, tool_call_id="c2")])
+                                            ToolCallPart(tool_name="rightsizing_patches", args={"workload": "workload/shop/"}, tool_call_id="c2"),
+                                            ToolCallPart(tool_name="rightsizing_patches", args={"workload": "workload/"}, tool_call_id="c3")])
             return ModelResponse(parts=[w.TextPart(content="ok")])
 
         w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "", "")
         paths = [c[1] for c in f.calls if c[0] == "GET"]
         self.assertIn("/w/resources/rightsizing?days=14&format=compact&action=increase%2Cdecrease", paths)
         self.assertIn("/w/resources/patches?days=14&workload=workload%2Fshop%2F", paths)
+        self.assertEqual(sum(1 for p in paths if p.startswith("/w/resources/patches")), 1)  # never all at once
 
     def test_scheduled_work_reports_and_ends(self):
         f = FakeCP([], origin="responsibility:deps-report")
