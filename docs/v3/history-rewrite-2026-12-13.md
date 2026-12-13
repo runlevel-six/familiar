@@ -36,3 +36,20 @@ old commit resolve through this table.
 | `c0b3211` | `2bf6960` |
 | `9bee9d2` | `996daf5` |
 | `b8a3563` | `3f5945c` |
+
+## Second rewrite, 2026-12-13 afternoon
+
+Owner-approved (IR-07): one commit message carried site memory figures, and an owner-briefing update that
+belongs in the private record had been published. Same method: trees, authors and dates unchanged except
+those two texts; every rewritten commit signed again. Commits before `adea277` kept their hashes. The
+briefing commit `8a7fa15` was dropped. Image tag `v3-m2.5-41cb7e9` (deployed) names the old hash.
+
+| Old | New |
+|---|---|
+| `adea277` | `791e4e6` |
+| `41cb7e9` | `e13c496` |
+| `9bc729d` | `1502819` |
+| `8a7fa15` | (dropped) |
+| `d330c96` | `cdbc011` |
+| `ba21734` | `afb8478` |
+| `f534da2` | `04c723e` |
