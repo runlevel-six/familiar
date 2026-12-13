@@ -565,3 +565,26 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - The backfill continues every 5 minutes.
   - Found: the audit line said `queries=0 samples=0`. The spike's deferred counter assignment didn't reach the
     returned report; fixed in b274bb6 (ships with the next image).
+- **Right-sizing report (8615892):** ADR-0006's `RecommendFromStats` over the merged histograms and daily facts.
+  - The endorsed values are each overridable from the policy's `data.rightsizing` (Q1).
+  - The window starts at the first collected day: coverage measures gaps in the history, and span measures
+    its length. Found by the test, which deferred 10 good days for "71% coverage" over a 14-day window.
+  - An action filter keeps the worker tool under its 60k-character result cap.
+  - Owner `/api/resources/rightsizing`; worker reads under `history.read`; worker tool `rightsizing_report`.
+
+## Session 2026-12-13 / M2.3 inventory endorsement (autonomous, continued)
+- **Work item:** M2.3, the reconciliation and endorsement flow: the owner confirms criticality, protected
+  resources and management scope, with no implicit grants.
+- **Code (6d7996e):**
+  - Migration 10: curated facts per entity or namespace (an entity's own fact beats its namespace's);
+    supersession with history; collections never write them.
+  - GIDEON proposes under the inventory gate, never about familiar's namespaces, at most 200 waiting.
+  - The owner records, accepts or rejects; the front door shows the proposals under "Waiting for you".
+  - The right-sizing report's criticality comes from accepted facts: unmanaged or familiar's are excluded,
+    protected is proposal-only, no criticality means unendorsed (proposal-only).
+  - Grants nothing (S-20), tested with a forge merge under a "managed" endorsement.
+- **Tests:** mutation-checked: the proposal gate, hidden subjects, values, entity beating namespace,
+  supersession, unmanaged, decide-once. Two invalid mutants (they didn't compile) were redone.
+- **Not built:** drift reports (curated vs observed) and the reconciliation with the imported site profile.
+  Both are GIDEON's analysis work over the inventory, the endorsements and the profile, once the owner grants
+  `inventory.read`.
