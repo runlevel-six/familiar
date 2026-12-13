@@ -11,15 +11,16 @@ import (
 // identity proxy), replaced by Sanctum in M1.4. Same-origin scripts only;
 // no inline script; model and web text is rendered as text.
 //
-//go:embed ui/index.html ui/app.js ui/app.css
+//go:embed ui/index.html ui/app.js ui/app.css app/index.html app/app.js app/app.css app/md.js
 var uiFiles embed.FS
 
-var uiTypes = map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
+var uiTypes = map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8",
+	"md.js": "text/javascript; charset=utf-8"}
 
 func (s *Service) ownerUI(mux *http.ServeMux) {
-	serve := func(name string) http.HandlerFunc {
+	serveFrom := func(dir, name string) http.HandlerFunc {
 		return s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
-			b, err := uiFiles.ReadFile("ui/" + name)
+			b, err := uiFiles.ReadFile(dir + "/" + name)
 			if err != nil {
 				fail(w, 404, "not found")
 				return
@@ -33,6 +34,15 @@ func (s *Service) ownerUI(mux *http.ServeMux) {
 			_, _ = w.Write(b)
 		})
 	}
+	serve := func(name string) http.HandlerFunc { return serveFrom("ui", name) }
+	// The front door (M1.4, ADR-0007): conversation-first, over this API.
+	for _, f := range []string{"app.js", "app.css", "md.js"} {
+		mux.HandleFunc("GET /app/"+f, serveFrom("app", f))
+	}
+	mux.HandleFunc("GET /app/{$}", serveFrom("app", "index.html"))
+	mux.HandleFunc("GET /{$}", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		http.Redirect(w, r, "/app/", http.StatusFound)
+	}))
 	mux.HandleFunc("GET /api/ui/{$}", serve("index.html"))
 	mux.HandleFunc("GET /api/ui/app.js", serve("app.js"))
 	mux.HandleFunc("GET /api/ui/app.css", serve("app.css"))

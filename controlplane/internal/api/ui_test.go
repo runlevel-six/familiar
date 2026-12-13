@@ -9,7 +9,7 @@ import (
 
 func TestTestConsole(t *testing.T) {
 	e := newEnv(t)
-	for _, path := range []string{"/api/ui/", "/api/ui/app.js", "/api/ui/app.css"} {
+	for _, path := range []string{"/api/ui/", "/api/ui/app.js", "/api/ui/app.css", "/app/", "/app/app.js", "/app/app.css", "/app/md.js"} {
 		rr := e.raw(e.owner, "GET", path, "", map[string]string{"Remote-User": "owner1"})
 		csp := rr.Header().Get("Content-Security-Policy")
 		if rr.Code != 200 || !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "script-src 'self'") ||
@@ -26,15 +26,22 @@ func TestTestConsole(t *testing.T) {
 			}
 		}
 	}
-	js, _ := uiFiles.ReadFile("ui/app.js")
-	html, _ := uiFiles.ReadFile("ui/index.html")
-	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"} {
-		if strings.Contains(string(js), bad) {
-			t.Errorf("app.js uses %s: model and web text must only ever be text", bad)
+	for _, f := range []string{"ui/app.js", "app/app.js", "app/md.js"} {
+		js, _ := uiFiles.ReadFile(f)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute(\"style", "javascript:"} {
+			if strings.Contains(string(js), bad) {
+				t.Errorf("%s uses %s: model and web text must only ever be text", f, bad)
+			}
 		}
 	}
-	if strings.Contains(string(html), "<script>") || strings.Contains(string(html), "style=") || strings.Contains(string(html), "onclick=") {
-		t.Error("inline script or style in index.html (the CSP forbids it)")
+	for _, f := range []string{"ui/index.html", "app/index.html"} {
+		html, _ := uiFiles.ReadFile(f)
+		if strings.Contains(string(html), "<script>") || strings.Contains(string(html), "style=") || strings.Contains(string(html), "onclick=") {
+			t.Errorf("inline script or style in %s (the CSP forbids it)", f)
+		}
+	}
+	if rr := e.raw(e.owner, "GET", "/", "", map[string]string{"Remote-User": "owner1"}); rr.Code != 302 || rr.Header().Get("Location") != "/app/" {
+		t.Errorf("/: %d %v", rr.Code, rr.Header())
 	}
 	code, b := e.do(e.owner, req{"GET", "/api/projects", "", map[string]string{"Remote-User": "owner1"}})
 	if code != 200 || len(b["projects"].([]any)) == 0 {
