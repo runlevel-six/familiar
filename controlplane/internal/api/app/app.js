@@ -272,7 +272,8 @@ async function openSite() {
     body.append(el("h3", "", "Resource history"), el("p", "", complete + " days collected" + (days.length ? " · newest " + days[0].day : "")));
     body.append(el("h3", "", "Right-sizing (" + rep.from + " to " + rep.to + ")"),
       el("p", "", Object.entries(rep.summary.actions || {}).map(([k, v]) => v + " " + k).join(", ") + " · requests freed " +
-        mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note));
+        mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note),
+      el("p", "", "Physical: " + (rep.summary.physical_check || "no cluster aggregates yet")));
     if (rep.proposals.length) {
       const t = el("table"); const head = el("tr");
       for (const h of ["workload", "container", "action", "request now", "next step", "target", "p99 / max", "coverage", "why"]) head.append(el("th", "", h));

@@ -131,13 +131,32 @@ func (s *Store) Report(ctx context.Context, from, to time.Time, p rightsize.Poli
 	})
 	rep.Summary = map[string]any{"actions": counts, "requests_freed_bytes": freed, "requests_added_bytes": added,
 		"note": "scheduling headroom from proposals, not physical risk; every proposal needs the owner's approval"}
-	for metric, agg := range map[string]string{"workload_mem_ws": "max", "requests_mem": "max", "node_mem_available": "min"} {
+	agg := map[string]float64{}
+	for metric, fn := range map[string]string{"workload_mem_ws": "max", "requests_mem": "max", "node_mem_available": "min"} {
 		var v sql.NullFloat64
-		if err := s.db.QueryRowContext(ctx, `SELECT `+agg+`(max) FROM cluster_15m WHERE metric=? AND ts>=? AND ts<?`, metric, from.Unix(), to.Unix()).Scan(&v); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT `+fn+`(max) FROM cluster_15m WHERE metric=? AND ts>=? AND ts<?`, metric, from.Unix(), to.Unix()).Scan(&v); err != nil {
 			return Report{}, err
 		}
 		if v.Valid {
-			rep.Summary["cluster_"+metric+"_"+agg] = v.Float64
+			agg[metric] = v.Float64
+			rep.Summary["cluster_"+metric+"_"+fn] = v.Float64
+		}
+	}
+	// Physical risk apart from scheduling headroom (T-19, ADR-0006 Q7): the
+	// aggregate working set's peak is what the workloads used at the same
+	// moment (correlated peaks included). Requests after every proposal
+	// below that peak would let scheduling promise memory the node has
+	// already needed at once.
+	if req, ok := agg["requests_mem"]; ok {
+		after := req - freed + added
+		rep.Summary["requests_after_proposals_bytes"] = after
+		if peak, ok := agg["workload_mem_ws"]; ok {
+			rep.Summary["aggregate_peak_working_set_bytes"] = peak
+			if after < peak {
+				rep.Summary["physical_check"] = "requests after these proposals would be below the observed aggregate peak working set: scheduling could overcommit physical memory; apply fewer reductions"
+			} else {
+				rep.Summary["physical_check"] = "requests after these proposals stay above the observed aggregate peak working set"
+			}
 		}
 	}
 	return rep, nil
