@@ -136,6 +136,11 @@ assignment comes from the token; request bodies can't name one.
 - Listener limits: worker API 16 and broker API 32 concurrent requests (more get 503), read/write timeouts;
   refusal audit lines (`worker.refused`, `broker.refused`) are capped at 60 a minute, the next line reporting
   how many were not written.
+- `reserve_usd`: on `allow`, reserved against the assignment's budget in the same step (the same `operation_id`
+  again reuses it); a call that doesn't fit is denied (`assignment budget exhausted`). `POST /b/settle`
+  `{operation_id, charged_usd, detail?}` replaces it with the real cost, only by the reserving broker, once (an
+  overrun is charged: the money is spent; the next reservation then fails); unsettled reservations stay charged.
+  `POST /b/live` `{execution_token}` → `{live}` lets a broker stop work whose execution ended.
 - A decision authorizes nothing by itself: the broker still enforces its own credential's scope. Every
   decision is audited (`policy.decision`, with the operation id as correlation).
 

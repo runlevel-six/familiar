@@ -76,6 +76,16 @@ destination or class rule of its own.
 
 The token is never forwarded upstream. The audit line adds `assignment`, `execution` and `policy_version`.
 
+**Assignment budgets (OD-15).** The request's reservation travels with the primary model's decision
+(`reserve_usd`): the control plane holds it against the assignment's budget in the same step and denies the call
+if it doesn't fit. Afterwards the gate settles what it charged (`/b/settle`, operation `<request id>:<model>`);
+if it can't, the reservation stays charged there. The gate's own role budgets still apply.
+
+**Revocation.** While a request runs, the gate asks the control plane every `live_check_seconds` (default 15)
+whether the execution is still live (`/b/live`); when it isn't (cancel, park, lease loss), the gate cuts the
+upstream and charges the request like a client cancel (`error: execution_revoked`). An unreachable control
+plane is not taken as revocation; the next request fails closed.
+
 ### Prices
 
 USD per million tokens. Check them against

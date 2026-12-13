@@ -22,8 +22,11 @@ import (
 // the control plane can't answer. The gate never sees signing keys: the
 // control plane verifies the token.
 type ControlPlane struct {
-	DecideURL     string `json:"decide_url"`
-	BrokerKeyFile string `json:"broker_key_file"`
+	DecideURL string `json:"decide_url"`
+	// LiveCheckSeconds: how often a running stream re-checks that its
+	// execution is still live (default 15).
+	LiveCheckSeconds int    `json:"live_check_seconds"`
+	BrokerKeyFile    string `json:"broker_key_file"`
 	// Destination is the policy destination this gate's upstream is
 	// (e.g. "frontier-api"). Trusted configuration, never from a request.
 	Destination string `json:"destination"`
@@ -45,6 +48,9 @@ func (cp *ControlPlane) validate() error {
 	}
 	if cp.TimeoutMS == 0 {
 		cp.TimeoutMS = 3000
+	}
+	if cp.LiveCheckSeconds == 0 {
+		cp.LiveCheckSeconds = 15
 	}
 	return nil
 }
@@ -86,16 +92,20 @@ func requestModels(info *requestInfo) []string {
 
 // authorize asks the control plane about every model. Anything but allow,
 // or any failure to get an answer, rejects the request.
-func (g *Gate) authorize(ctx context.Context, token, opID string, models []string, rec *auditRecord) *rejection {
+func (g *Gate) authorize(ctx context.Context, token, opID string, models []string, reserveUSD float64, rec *auditRecord) *rejection {
 	cp := g.cfg.ControlPlane
 	if token == "" {
 		return &rejection{http.StatusUnauthorized, "execution_token_required", "model-gate: execution token required"}
 	}
-	for _, m := range models {
-		body, _ := json.Marshal(map[string]any{
+	for i, m := range models {
+		ask := map[string]any{
 			"execution_token": token, "operation_id": opID + ":" + m, "action": "model.invoke",
 			"resource": map[string]any{"id": "model:" + m}, "destination_id": cp.Destination,
-		})
+		}
+		if i == 0 && reserveUSD > 0 {
+			ask["reserve_usd"] = reserveUSD // held once, with the primary model's decision
+		}
+		body, _ := json.Marshal(ask)
 		cctx, cancel := context.WithTimeout(ctx, time.Duration(cp.TimeoutMS)*time.Millisecond)
 		req, err := http.NewRequestWithContext(cctx, http.MethodPost, cp.DecideURL, bytes.NewReader(body))
 		if err != nil {
@@ -137,4 +147,70 @@ func (g *Gate) authorize(ctx context.Context, token, opID string, models []strin
 		}
 	}
 	return nil
+}
+
+// cpPost calls the control plane's broker API with the gate's broker key.
+func (g *Gate) cpPost(ctx context.Context, path string, body any, out any) error {
+	cp := g.cfg.ControlPlane
+	b, _ := json.Marshal(body)
+	cctx, cancel := context.WithTimeout(ctx, time.Duration(cp.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	base := strings.TrimSuffix(cp.DecideURL, "/b/decide")
+	req, err := http.NewRequestWithContext(cctx, http.MethodPost, base+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+cp.key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := g.cpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("control plane %s: status %d", path, resp.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(out)
+	}
+	return nil
+}
+
+// settleControlPlane reports what a reserved request cost. If it can't be
+// reported the reservation stays charged there (conservative); the gate's
+// audit line records the failure.
+func (g *Gate) settleControlPlane(opID string, usd float64, detail string) {
+	err := g.cpPost(context.Background(), "/b/settle", map[string]any{"operation_id": opID, "charged_usd": usd, "detail": detail}, nil)
+	if err != nil {
+		g.log.Warn("control plane settle failed; its reservation stays charged", "op", opID, "err", err)
+		g.metrics.Add("model_gate_control_plane_settle_failures_total", 1)
+	}
+}
+
+// watchExecution polls the control plane while a request runs and calls
+// revoke once the execution is no longer live. An unreachable control plane
+// is not taken as revocation (the stream was authorized; the next request
+// fails closed). Returns a stop function.
+func (g *Gate) watchExecution(ctx context.Context, token string, revoke func()) func() {
+	every := time.Duration(g.cfg.ControlPlane.LiveCheckSeconds) * time.Second
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				var out struct {
+					Live bool `json:"live"`
+				}
+				if err := g.cpPost(ctx, "/b/live", map[string]string{"execution_token": token}, &out); err == nil && !out.Live {
+					revoke()
+					return
+				}
+			}
+		}
+	}()
+	return cancel
 }
