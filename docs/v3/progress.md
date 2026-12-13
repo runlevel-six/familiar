@@ -450,4 +450,16 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - Deploy repo PR #10 (M1.3/M1.4; rendered diff: three images, two ingress paths). The owner authorized merging deploy PRs, but `main` requires one approval and only the owner's account may merge; I did not bypass the protection (admin force-merge would defeat the review it exists for). Deployed from the PR branch instead, as with #6–#8; #10 awaits the owner's merge.
 - Reference documents (IR-06: design documents and ADRs as project knowledge): `POST /api/knowledge/import` with a `project` imports a versioned set as `reference` records (searched with `recall`, not loaded into every context; the context lists the sets); class and project rules as for all knowledge. `scripts/v3-import-docs.py` sections Markdown at level-2 headings into records under 15 KB, versioned by the files' commit.
 - M2.2 groundwork (code and base, **not applied**): a generic v3 tool server for read brokers (`tools/internal/v3broker/tools.go`: tool list, per-call `ops.read` decision on `tool:<broker>/<tool>` with the result class, the broker's redaction, write tools never exposed), `V3_ONLY` for cluster-read and metrics-query (`internal/v3tools`), worker tools built from each broker's list (`-worker-ops-urls`), base `deploy/v3/ops` (namespace `familiar-v3-ops`; cluster-read with its own read-only ClusterRole, the same rules as v2's; metrics-query to Prometheus only; additive network policies). **Owner decisions before applying:** (1) the v3 cluster-read identity (a new credential scope, read-only, no Secrets/ConfigMaps/logs/exec); (2) a site-policy rule for `ops.read` on `tool:cluster-read/*` and `tool:metrics-query/*`, in private conversations of project architecture (results are internal-private: a shareable conversation that reads them becomes private).
-
+- **M1.3/M1.4 deployed** at 04:47 UTC, from the PR #10 branch (`deploy.sh`):
+  - images: control plane and worker `v3-m1.3-e8ed5a6`, model-gate `v3-m1.3-282e783` (disconnect label);
+  - ingress `/` and `/app/`;
+  - migration 7 ran and is now pinned (`6aaa0d54…`);
+  - cluster check 56/56; `/app/` sits behind the SSO portal.
+- **Real conversations** ($0.33 in all; record in `m1-verification.md`):
+  - imports: the site profile (9 private records) and the design references (113 sections);
+  - m13-a: answered from the profile and the references, proposed a decision, saved a scope document; drafts streamed;
+  - the owner API accepted the decision;
+  - m13-b: a new conversation stated the decision from the accepted note;
+  - m13-c: a shareable conversation could not see the profile or the private decision.
+- **Fixed:** streamed tool calls were recorded as `{"raw": json}`; the worker now parses them (13675ae).
+  This ships with the next worker image.

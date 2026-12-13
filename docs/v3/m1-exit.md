@@ -14,6 +14,10 @@ Owner acceptance of daily usability required.*
 | M1.4 front door | `/app/`: conversations by project, live replies, documents (designs, scopes of work) to read and export, briefs/approvals/notes waiting, budget and model controls | ADR-0007 amendment 1 |
 | M1.5 verification | T-03–T-10, T-14, T-15, T-22 | [m1-verification.md](m1-verification.md) |
 
+Deployed 2026-12-13 04:47 UTC (`v3-m1.3-e8ed5a6`). The cluster evidence is in [m1-verification.md](m1-verification.md):
+real conversations covered the profile and references, a decision carried across conversations, class
+isolation and a saved document.
+
 ## How to try it
 
 1. Open the front door (the familiar host, `/`; it redirects to `/app/`).
@@ -34,4 +38,9 @@ Owner acceptance of daily usability required.*
 - Cluster reads for GIDEON (M2.2): code and base ready, not applied; owner decisions on the read identity
   and the `ops.read` policy rule.
 - The M1.2 test console (`/api/ui/`) stays until the front door is accepted, then goes.
+- Test data left on the site:
+  - project `architecture` holds one accepted decision from the verification run, "Keep Familiar v3 state in
+    SQLite on owner-provisioned local NVMe". It is correct (ADR-0004); retract it in the notes panel if you
+    prefer to start clean;
+  - conversations m13-a, m13-b and m13-c have ended.
 - v2 sanctum keeps running until the owner retires it (migration rule).
