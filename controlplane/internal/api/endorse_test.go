@@ -73,6 +73,16 @@ func TestEndorsements(t *testing.T) {
 	if a, _ := action(); a != "decrease" {
 		t.Fatalf("entity fact should beat its namespace's: %s", a)
 	}
+	// Observe-only: still proposals, but every one for the owner's review.
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", `{"subject":"workload/shop/Deployment/web","key":"management","value":"observe-only","rationale":"watch it"}`, e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	if a, review := action(); a != "decrease" || !review {
+		t.Fatalf("observe-only must be proposal-only: %s review=%v", a, review)
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/inventory/endorsements/x/decide", `{nope`, e.ownerHdr()}); c != 400 || strings.Count(mustJSON(b), "error") != 1 {
+		t.Fatalf("malformed decide: %d %v", c, b)
+	}
 	// Re-endorsing supersedes; history is kept.
 	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", `{"subject":"workload/shop/Deployment/web","key":"criticality","value":"excluded","rationale":"leave it"}`, e.ownerHdr()}); c != 201 {
 		t.Fatal(c)

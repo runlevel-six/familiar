@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -71,19 +70,26 @@ func runHistory(ctx context.Context, log *slog.Logger, au *audit.Emitter, db *sq
 				}
 			}
 		}
-		// Backfill continues soon while days remain (a few per run), and
-		// after a run that stopped on its budget; otherwise wait.
-		wait := every
-		switch {
-		case rep.DaysCollected+rep.ClusterDays > 0 || errors.Is(rep.Stopped, history.ErrBudget):
-			wait = min(every, 5*time.Minute)
-		case rep.Deferred != "":
-			wait = min(every, time.Minute)
-		}
+		wait := nextWait(rep, every)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
 		}
 	}
+}
+
+// nextWait: the backfill continues soon while it makes progress (a few days
+// per run); a deferred run retries in a minute; anything else, including a
+// run that stopped on its budget without collecting a day (a day too large
+// for one run would otherwise re-query Prometheus every few minutes), waits
+// the full interval.
+func nextWait(rep history.RunReport, every time.Duration) time.Duration {
+	switch {
+	case rep.DaysCollected+rep.ClusterDays > 0:
+		return min(every, 5*time.Minute)
+	case rep.Deferred != "":
+		return min(every, time.Minute)
+	}
+	return every
 }

@@ -235,3 +235,21 @@ func TestPeriod(t *testing.T) {
 		}
 	}
 }
+
+// A passing failure doesn't lose the period: the next pass creates the run.
+func TestResponsibilityTransientFailureRetries(t *testing.T) {
+	e := newEnv(t)
+	withResponsibilities(t, e, resp("weekly", "168h", "0s"))
+	e.clk = time.Date(2026, 12, 10, 0, 1, 0, 0, time.UTC) // a Thursday: the period just began
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.svc.RunResponsibilities(gone)
+	if n := len(e.runsOf(t, "weekly")); n != 0 {
+		t.Fatalf("%d runs from a cancelled pass", n)
+	}
+	e.clk = e.clk.Add(5 * time.Second)
+	e.svc.RunResponsibilities(context.Background())
+	if n := len(e.runsOf(t, "weekly")); n != 1 {
+		t.Fatalf("the period was lost after a passing failure: %d runs", n)
+	}
+}
