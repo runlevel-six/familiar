@@ -728,3 +728,10 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - The review stuck in `verifying` was cancelled (the only way out for a run finished before the fix); its
   report artifact is kept. Monday's scheduled run is unblocked and, read-only, will complete on `done`.
 - **Model spend today (v3):** $0.69 + $0.35 + $0.46 = $1.50 across the three review runs.
+- **Cluster history collected again** by 13:03 UTC (14 days). The corrected request peak is now just under
+  allocatable memory, which is plausible: before, it was about twice the node. Requests after every proposal
+  would exceed allocatable, so the full increase set can't land, as GIDEON said. Figures stay private.
+- **State at the end of this stretch:** deploy PR #18 deployed from its branch, waiting for the owner's
+  merge. The owner decides on classification proposals, GIDEON's Rook research request and the review's
+  §6 decisions. The next scheduled review is 2026-12-14 14:00 UTC. See the afternoon update in
+  `owner-briefing-2026-12-13.md`.
