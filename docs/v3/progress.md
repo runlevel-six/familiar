@@ -652,3 +652,29 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     Merging #17 includes the rest.
   - Policy PRs #12 (reads) and #15 (the weekly review) wait for the owner; they are not deployed.
   - See `docs/v3/owner-briefing-2026-12-13.md`.
+
+## Session 2026-12-13 / policy site-3 live, first interpreted review, M2.5 patches
+- **Owner:** merged every deploy PR (#10–#17) and policy PRs #12 (reads) and #15 (the weekly review); Argo CD
+  in sync. The admin kubeconfig may be used for Argo CD.
+- **Deployed** main (551be20) at 11:56 UTC: only the policy ConfigMap differed. `site-3@1e279ef62b4e` active
+  within the reload interval; `rightsizing-review` scheduled for 2026-12-14 14:00 UTC. The missed period
+  (2026-12-07) was audited as `responsibility.missed`, outside its catch-up window: correct.
+- **First interpreted review (T-20), owner run `rightsizing-review-now-20261213-115751`:**
+  - 7 model calls, $0.69, then **suspended on budget**: the next call reserved up to $0.90 with $0.81 left.
+    No report was saved.
+  - Cause: the gateway reserves each call at its worst case (the whole prompt at the cache-write rate, plus
+    8000 output tokens), and the prompt carried about 48k characters of report JSON on every call.
+  - Before stopping it proposed 11 namespace classifications (waiting for the owner) and asked for public
+    research on how Rook sets Ceph's memory targets from requests and limits (a clean brief, waiting for the
+    owner). Both are what the objective asked; neither changed anything.
+- **Fixes (d063c1b):**
+  - `?format=compact`: the report as rows of Mi figures, about a third of the JSON; the worker tool uses it.
+  - Scheduled runs are told to gather in few calls and save the report before optional extras.
+- **M2.5, rendered patches (d063c1b):** each increase and decrease as a strategic-merge patch of the memory
+  request, rendered by code (the model quotes it, never writes it), with the live request, limit and Argo CD
+  source. Limits are never patched; a limit below the new request is flagged. Static pods are skipped with
+  why. The worker route needs both reads. Checked with `kubectl patch --local`: only that container's memory
+  request changes (CPU request and limit intact). Mutation-checked (the second read, hiding familiar's own).
+  Site view lists the patches.
+- **Found:** Argo CD here tracks by annotation, which the collector strips, so no workload was linked to its
+  application. Applications now link the workloads their `status.resources` names.
