@@ -699,3 +699,27 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   document fits and to save in parts; `/w/finish` takes the exception's type name (an identifier only, no
   free text), shown in the assignment's reason and audited. Tested with a stub agent: FunctionModel's
   stream can't carry `finish_reason`.
+- **Deployed** control plane and worker `v3-m2.5-992f22d` at 12:20 UTC (PR #18 branch).
+- **First interpreted review: done** (`rightsizing-review-now-20261213-122042`): 5 model calls, **$0.46**,
+  a 10 KB private report saved (copy in `local/docs/v3/m2/gideon-review-2026-12-13.md`), nine namespace
+  classifications proposed and one knowledge observation, all waiting for the owner. Nothing applied.
+  - The report is useful: undersized workloads ranked with an order that fits the headroom, the
+    reductions that pay for them, unrequested system containers named as a decision, not a weekly drip,
+    and the method's "increase" rows that aren't undersized called out (margin top-ups).
+  - **GIDEON found two defects in my data**, both confirmed and fixed (adea277):
+    1. Rook changed requests at 01:26 UTC today, after the history window (it ends at midnight). One
+       "decrease" patch would have *raised* a live request. Patches the live request contradicts are now
+       skipped; a differing live request is flagged.
+    2. The cluster request sum peaked at about twice the node's memory: kube-state-metrics exports
+       finished pods' requests (on Dec 4–5 the raw sum was about twice what pending and running pods held;
+       figures private). The
+       query now counts only those; migration 11 drops the cluster aggregates so they are collected again.
+  - Its classification proposals repeat some from the suspended run (same subjects, different values
+    in places); the owner sees both.
+- **Found, then:** the completed review stayed in `verifying`. Nothing moves a run without effects out
+  of it, and responsibility exclusivity counts it as live: **Monday's scheduled run would have been
+  refused, and every later one.** A `done` run whose scope names only read actions now completes as
+  the control plane's verdict (41cb7e9), with an e2e test that fails without it.
+- **Method note for the owner (ADR-0006, not changed):** "increase" also covers containers whose max
+  is under the request but whose request is under max × margin. GIDEON suggests calling these margin
+  top-ups and skipping them.
