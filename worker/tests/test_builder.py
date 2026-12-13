@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Builder profile tests: workspace preparation, submission and one whole
+build turn with a stand-in model, against local bare repositories standing
+in for the forge broker's two remotes."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
+
+from familiar_worker import builder as b
+
+HAS_GIT = shutil.which("git") is not None
+try:
+    import pydantic_ai_harness  # noqa: F401  (the builder image has it; the reasoning worker's doesn't)
+    HAS_HARNESS = True
+except ImportError:
+    HAS_HARNESS = False
+ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@invalid",
+       "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def sh(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                          env={**os.environ, **ENV}).stdout.strip()
+
+
+class FakeCP:
+    def __init__(self, ctx):
+        self.ctx, self.appended, self.finished, self.candidates = ctx, [], None, []
+
+    def context(self):
+        return self.ctx
+
+    def append(self, entries):
+        self.appended += entries
+        return list(range(len(entries)))
+
+    def submit_candidate(self, commit):
+        self.candidates.append(commit)
+        return {"candidate": commit}
+
+    def finish(self, code, error=""):
+        self.finished = code
+
+
+@unittest.skipUnless(HAS_GIT and HAS_HARNESS, "git or Pydantic AI Harness not installed (the reasoning worker image)")
+class Builder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        os.environ.update(ENV)
+        self.forge = "file://" + self.tmp + "/forge"
+        root = os.path.join(self.tmp, "forge", "v3", "git", "app-a")
+        seed = os.path.join(self.tmp, "seed")
+        os.makedirs(seed)
+        sh(seed, "init", "-q", "-b", "main")
+        with open(os.path.join(seed, "main.go"), "w") as f:
+            f.write("package main\n")
+        sh(seed, "add", ".")
+        sh(seed, "commit", "-q", "-m", "first")
+        self.base = sh(seed, "rev-parse", "HEAD")
+        sh(self.tmp, "clone", "-q", "--bare", seed, os.path.join(root, "upstream.git"))
+        sh(self.tmp, "init", "-q", "--bare", os.path.join(root, "work.git"))
+        b.WORK = os.path.join(self.tmp, "work")
+        b.SRC = os.path.join(b.WORK, "src")
+        self.build = {"repo": "app-a", "branch": "familiar/b-1", "base_branch": "main", "criteria": "it works",
+                      "verify": ["go test ./..."], "upstream": "github:example/app-a"}
+
+    def git(self):
+        return b.Git(self.forge, "app-a", "broker-token")
+
+    def test_prepare_submit_and_resume(self):
+        g = self.git()
+        where = b.prepare(g, self.build)
+        self.assertIn("new branch familiar/b-1 from main", where)
+        self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), self.base)
+        self.assertNotIn("broker-token", open(os.path.join(b.SRC, ".git", "config")).read())
+        cp = FakeCP({})
+        with open(os.path.join(b.SRC, "x.go"), "w") as f:
+            f.write("package main\n\nvar X = 1\n")
+        with self.assertRaises(ValueError):
+            b.submit(g, cp, "familiar/b-1")  # uncommitted
+        sh(b.SRC, "add", ".")
+        sh(b.SRC, "commit", "-q", "-m", "x")
+        commit = b.submit(g, cp, "familiar/b-1")
+        self.assertEqual(cp.candidates, [commit])
+        self.assertEqual(g.remote_head("familiar/b-1"), commit)
+        # The next round starts from the submitted branch.
+        shutil.rmtree(b.WORK)
+        where = b.prepare(self.git(), self.build)
+        self.assertIn("as you last submitted it", where)
+        self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), commit)
+
+    def test_brief_carries_owner_text_and_labels_evidence(self):
+        ctx = {"assignment": {"objective": "add X"}, "build": self.build, "history": [
+            {"kind": "assistant", "content": {"text": "Submitted abc"}},
+            {"kind": "evidence", "content": {"verification": {"status": "failed"}, "text": "--- FAIL: TestX"}},
+        ]}
+        text = b.brief(ctx, "somewhere")
+        for want in ("add X", "it works", "  go test ./...", "untrusted output", "FAIL: TestX", "earlier round"):
+            self.assertIn(want, text)
+
+    def test_one_build_turn(self):
+        """A stand-in model edits a file, commits in the shell, submits."""
+        calls = iter([
+            [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})],
+            [ToolCallPart(tool_name="run_command", args={"command": "git add y.go && git commit -q -m 'add Y'"})],
+            [ToolCallPart(tool_name="submit_candidate", args={"summary": "Added Y."})],
+            [TextPart(content="Done: Y added.")],
+        ])
+
+        def respond(messages, info):
+            return ModelResponse(parts=next(calls))
+
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
+        os.environ["FAMILIAR_FORGE_URL"] = self.forge
+        self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+        b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual(len(cp.candidates), 1)
+        self.assertEqual(self.git().remote_head("familiar/b-1"), cp.candidates[0])
+        self.assertIn("Added Y.", cp.appended[-1]["content"]["text"])
+
+    def test_no_candidate_needs_owner(self):
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
+        os.environ["FAMILIAR_FORGE_URL"] = self.forge
+        self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+        b.run_build(cp, FunctionModel(lambda m, i: ModelResponse(parts=[TextPart(content="Need a decision on the API.")])), None, "t")
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertEqual(cp.candidates, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
