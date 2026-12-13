@@ -8,6 +8,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -164,6 +165,7 @@ func main() {
 		log.Error("brokers", "err", err)
 		os.Exit(1)
 	}
+	brokersRaw, _ := os.ReadFile(*brokersFile)
 	adm := &admission.Admitter{Source: unknownSource{}, HeavyRequestBytes: *heavyMiB << 20,
 		Thresholds: func() (admission.Thresholds, bool) { return admission.ThresholdsFrom(engine) }}
 	if *node != "" {
@@ -242,6 +244,31 @@ func main() {
 				return
 			case <-time.After(time.Hour):
 			}
+		}
+	}()
+	// The brokers file is a mounted Secret: when it changes (a broker added,
+	// a key rotated) the new set takes over without a restart; an invalid
+	// file keeps the current set (logged), as the policy does.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(30 * time.Second):
+			}
+			raw, err := os.ReadFile(*brokersFile)
+			if err != nil || bytes.Equal(raw, brokersRaw) {
+				continue
+			}
+			next, err := api.LoadBrokers(*brokersFile)
+			if err != nil {
+				log.Error("brokers file changed but is invalid; keeping the current set", "err", err)
+				brokersRaw = raw
+				continue
+			}
+			brokers.Replace(next)
+			brokersRaw = raw
+			au.Emit(audit.Event{Kind: "brokers.reloaded", Actor: "control-plane", Outcome: strings.Join(brokers.Names(), ",")})
 		}
 	}()
 	if *historyEvery > 0 && *promURL != "" {

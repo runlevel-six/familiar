@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
@@ -34,7 +35,33 @@ type Broker struct {
 	Actions     []string `json:"actions"`      // policy patterns
 }
 
-type BrokerSet struct{ brokers []Broker }
+// BrokerSet is safe for concurrent use; Replace swaps the whole set (the
+// brokers file re-read when it changes, so a new broker needs no restart).
+type BrokerSet struct {
+	mu      sync.RWMutex
+	brokers []Broker
+}
+
+// Replace takes other's brokers (a set loaded from the changed file).
+func (s *BrokerSet) Replace(other *BrokerSet) {
+	other.mu.RLock()
+	bs := other.brokers
+	other.mu.RUnlock()
+	s.mu.Lock()
+	s.brokers = bs
+	s.mu.Unlock()
+}
+
+// Names lists the brokers (for the reload audit).
+func (s *BrokerSet) Names() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.brokers))
+	for _, b := range s.brokers {
+		out = append(out, b.Name)
+	}
+	return out
+}
 
 var brokerNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 
@@ -91,10 +118,13 @@ func (s *BrokerSet) identify(key string) *Broker {
 	}
 	sum := sha256.Sum256([]byte(key))
 	got := hex.EncodeToString(sum[:])
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var found *Broker
 	for i := range s.brokers {
 		if subtle.ConstantTimeCompare([]byte(got), []byte(strings.ToLower(s.brokers[i].TokenSHA256))) == 1 {
-			found = &s.brokers[i]
+			b := s.brokers[i] // a copy: a later Replace can't change it under the caller
+			found = &b
 		}
 	}
 	return found
