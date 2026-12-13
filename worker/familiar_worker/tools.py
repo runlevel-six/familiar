@@ -138,8 +138,12 @@ def inventory_tools(cp):
     def propose_classification(subject: str, key: str, value: str, rationale: str) -> str:
         """Propose how an inventory entity (or "namespace/<ns>", for everything in it) should be treated, for the
         owner to confirm: key criticality (low, medium, high, protected, excluded), management (managed,
-        observe-only, unmanaged) or protected (true, false). Give the evidence in rationale. A proposal changes
-        nothing until the owner accepts it, and an accepted one still grants nothing: it only shapes proposals."""
+        observe-only, unmanaged) or protected (true, false). In rationale, for an owner who didn't build the site:
+        the evidence (what runs there and what depends on it, from the inventory or the site profile, by name) and
+        why this value rather than the next one up or down. In the right-sizing review: low and medium are proposed
+        normally; high, protected and observe-only are flagged for the owner's review of each change, as is a
+        namespace with no criticality yet; excluded and unmanaged are never proposed. A proposal changes nothing
+        until the owner accepts it, and an accepted one still grants nothing: it only shapes proposals."""
         return _cap(cp.propose_endorsement({"subject": subject, "key": key, "value": value, "rationale": rationale}))
 
     def inventory_drift() -> str:
