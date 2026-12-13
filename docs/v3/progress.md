@@ -871,3 +871,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - The two Helm changes (Rook mgr, Prometheus) wait for the owner.
   - Then: a request plan for the system-critical pods.
   - Measure the effect at the next weekly review (T-19/T-23: realized, not predicted).
+- **Helm changes applied** (owner go-ahead): Rook mgr request 640 → 720Mi (rook-ceph-cluster revision 29;
+  the mgr rolled and is active; Ceph shows only the earlier transient slow-op warning) and Prometheus request
+  1Gi → 1536Mi (monitoring revision 4; running). Values file and log in the private record. **M2.6 first
+  batch complete:** node at 84% requested.
