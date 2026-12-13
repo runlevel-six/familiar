@@ -48,3 +48,7 @@ GIDEON's reads of the inventory and the history are **denied** until you decide 
 - **Pinned migrations:** 7–10 (the frozen-migration test).
 - **Test data:** one accepted decision in `architecture` (correct, from the M1.3 verification) and a few ended
   test conversations.
+
+
+The afternoon update (after the owner merged everything) is in the private record:
+`local/docs/v3/owner-briefing-2026-12-13-afternoon.md`.
