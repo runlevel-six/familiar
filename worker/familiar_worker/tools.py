@@ -118,8 +118,17 @@ def inventory_tools(cp):
         `days`: per workload container an action (increase, decrease, keep, defer, exclude), current, target and
         next-step memory request, the evidence and the reasons. Every proposal needs the owner's approval; you
         explain, prioritize and question it, you don't apply it. Freed capacity is not Familiar's. actions filters
-        the proposals listed (comma-separated, or "all"; the summary always counts every action)."""
+        the proposals listed (comma-separated, or "all"; the summary always counts every action). Proposals come as
+        rows under "columns" (memory in Mi, coverage in percent)."""
         return _cap(cp.rightsizing(days, actions))
+
+    def rightsizing_patches(workload: str = "", days: int = 14) -> str:
+        """The report's increases and decreases as exact patches, rendered by the control plane (not by you): per
+        container a strategic-merge patch of the memory request only, with the live request and limit, the Argo CD
+        application and source repository when known, and notes (proposal-only, QoS change, a limit needing
+        review). Quote these patches as they are in your report; never write your own. workload is an id prefix.
+        Nothing applies them: the owner reviews and applies each through GitOps."""
+        return _cap(cp.patches(days, workload))
 
     def propose_classification(subject: str, key: str, value: str, rationale: str) -> str:
         """Propose how an inventory entity (or "namespace/<ns>", for everything in it) should be treated, for the
@@ -133,7 +142,8 @@ def inventory_tools(cp):
         missing or stale, and namespaces with no criticality or management fact yet (what to propose next)."""
         return _cap(cp.drift())
 
-    return [inventory, inventory_relations, resource_usage, rightsizing_report, propose_classification, inventory_drift]
+    return [inventory, inventory_relations, resource_usage, rightsizing_report, rightsizing_patches, propose_classification,
+            inventory_drift]
 
 
 def _get(url, timeout=10):

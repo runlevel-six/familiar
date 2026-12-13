@@ -77,7 +77,7 @@ class FakeCP:
                 cp.calls.append(("GET", self.path, self.headers.get("Authorization")))
                 if cp.fence_after == "context":
                     return self._send(401, {"error": "execution no longer live"})
-                if self.path.startswith("/w/inventory"):
+                if self.path.startswith(("/w/inventory", "/w/resources")):
                     return self._send(200, {"entities": [{"id": "workload/shop/Deployment/web"}], "path": self.path})
                 if self.path.startswith("/w/knowledge"):
                     return self._send(200, {"records": [k for k in cp.knowledge if "q=" in self.path]})
@@ -165,6 +165,23 @@ class Turn(unittest.TestCase):
         self.assertIn(("GET", "/w/inventory?kind=workload&namespace=shop", "Bearer t"), f.calls)
         self.assertIn("workload/shop/Deployment/web", f.appended[1]["content"]["text"])
 
+    def test_rightsizing_tools_use_compact_report_and_rendered_patches(self):
+        from pydantic_ai.messages import ToolCallPart
+        f = FakeCP([U("right-size shop")], cls="internal-private")
+        self.addCleanup(f.close)
+
+        def respond(messages, info):
+            done = [p.tool_name for m in messages for p in m.parts if getattr(p, "tool_name", None)]
+            if not done:
+                return ModelResponse(parts=[ToolCallPart(tool_name="rightsizing_report", args={}, tool_call_id="c1"),
+                                            ToolCallPart(tool_name="rightsizing_patches", args={"workload": "workload/shop/"}, tool_call_id="c2")])
+            return ModelResponse(parts=[w.TextPart(content="ok")])
+
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "", "")
+        paths = [c[1] for c in f.calls if c[0] == "GET"]
+        self.assertIn("/w/resources/rightsizing?days=14&format=compact&action=increase%2Cdecrease", paths)
+        self.assertIn("/w/resources/patches?days=14&workload=workload%2Fshop%2F", paths)
+
     def test_scheduled_work_reports_and_ends(self):
         f = FakeCP([], origin="responsibility:deps-report")
         self.addCleanup(f.close)
@@ -236,7 +253,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "recall", "remember", "save_document", "search"])
         self.assertEqual(names(build("public", "b", None, "http://s", "")), ["recall", "remember", "save_document", "search"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_classification", "recall", "remember", "request_research", "resource_usage", "rightsizing_report", "save_document"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_classification", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -274,7 +291,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "propose_classification", "inventory_drift"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])

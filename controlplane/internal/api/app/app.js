@@ -290,6 +290,17 @@ async function openSite() {
       }
       body.append(t);
     }
+    const pt = await api("GET", "/api/resources/patches");
+    body.append(el("h3", "", "Patches (" + pt.patches.length + ", rendered from the report; nothing applies them)"));
+    for (const p of pt.patches) {
+      const d = el("details"); const s = el("summary", "", p.workload.replace(/^workload\//, "") + " · " + p.container + ": " +
+        (p.current || "unset") + " → " + p.request + (p.app ? " · app " + p.app : ""));
+      d.append(s);
+      for (const n of p.notes || []) d.append(el("p", "muted", n));
+      d.append(el("pre", "", p.yaml));
+      body.append(d);
+    }
+    if (pt.skipped.length) body.append(el("p", "muted", "Not rendered: " + pt.skipped.join("; ")));
   } catch (e) { body.replaceChildren(el("p", "", e.message)); }
 }
 

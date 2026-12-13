@@ -100,11 +100,20 @@ class ControlPlane:
             return {"error": str(e)}
 
     def rightsizing(self, days=14, actions="increase,decrease"):
-        params = {"days": str(days)}
+        params = {"days": str(days), "format": "compact"}
         if actions and actions != "all":
             params["action"] = actions
         try:
             return self._call("GET", "/w/resources/rightsizing?" + urllib.parse.urlencode(params))
+        except ProtocolError as e:
+            return {"error": str(e)}
+
+    def patches(self, days=14, workload=""):
+        params = {"days": str(days)}
+        if workload:
+            params["workload"] = workload
+        try:
+            return self._call("GET", "/w/resources/patches?" + urllib.parse.urlencode(params))
         except ProtocolError as e:
             return {"error": str(e)}
 
