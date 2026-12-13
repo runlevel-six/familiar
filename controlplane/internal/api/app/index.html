@@ -16,6 +16,7 @@
     <div id="waiting" class="waiting" role="button" tabindex="0" title="Open the list to review" hidden></div>
     <ul id="convos"></ul>
     <label class="muted small"><input type="checkbox" id="show-ended"> show ended</label>
+    <button type="button" id="builds-btn" class="quiet">Builds: code changes</button>
     <button type="button" id="site-btn" class="quiet">Site: inventory &amp; resources</button>
   </nav>
 
@@ -97,6 +98,12 @@
   <div class="doc-head"><strong>Waiting for you</strong> <span class="muted small">GIDEON's requests and proposals: nothing happens until you decide</span>
     <button type="button" id="review-close" class="quiet">Close</button></div>
   <div id="review-body"></div>
+</dialog>
+
+<dialog id="builds-dialog">
+  <div class="doc-head"><strong>Builds</strong> <span class="muted small">GIDEON changes code in a sandbox; an independent check runs your commands; you review and merge the pull request</span>
+    <button type="button" id="builds-close" class="quiet">Close</button></div>
+  <div id="builds-body"></div>
 </dialog>
 
 <dialog id="site-dialog">

@@ -175,6 +175,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	}))
 	mux.HandleFunc("POST /api/assignments", s.owner(s.createAssignment))
 	s.buildRoutes(mux)
+	s.buildOwnerRoutes(mux)
 	mux.HandleFunc("GET /api/assignments", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.List(r.Context(), r.URL.Query().Get("state"), 100)
 		if err != nil {
@@ -465,6 +466,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	s.workerResourceRoutes(mux)
 	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
 	s.workerBuildRoutes(mux)
+	s.workerBuildProposalRoutes(mux)
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {

@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS builds(
 `
 
 // BuildsRuntimeSchema is migration 15 (ADR-0014 §3): a build's coding
-// runtime ('' = the builder's own; 'goose' only for the comparison) and
+// runtime (” = the builder's own; 'goose' only for the comparison) and
 // whether a verified candidate becomes a pull request.
 const BuildsRuntimeSchema = `
 ALTER TABLE builds ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
@@ -261,4 +261,139 @@ func (c *Controller) BlockVerifying(ctx context.Context, id, reason string) erro
 // BuildVerifiedNoPR completes a verified build that opens no pull request.
 func (c *Controller) BuildVerifiedNoPR(ctx context.Context, id, candidate string) error {
 	return c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; no pull request (requested at creation)")
+}
+
+// BuildProposalsSchema is migration 16 (M3.1): builds GIDEON proposes from a
+// conversation. Nothing runs until the owner approves one, and approving it
+// creates an ordinary build assignment with the owner as its origin. For a
+// public repository, approving is also a release: its text goes to the
+// repository's branch and pull request.
+const BuildProposalsSchema = `
+CREATE TABLE IF NOT EXISTS build_proposals(
+  id TEXT PRIMARY KEY,
+  conversation TEXT NOT NULL REFERENCES assignments(id),
+  repo TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  criteria TEXT NOT NULL,
+  verify TEXT NOT NULL,                  -- JSON array
+  status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
+  build TEXT NOT NULL DEFAULT '',        -- the assignment an approval created
+  decided_by TEXT NOT NULL DEFAULT '',
+  created_ns INTEGER NOT NULL,
+  decided_ns INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS bp_status ON build_proposals(status, created_ns);
+`
+
+type BuildProposal struct {
+	ID           string   `json:"id"`
+	Conversation string   `json:"conversation"`
+	Repo         string   `json:"repo"`
+	Objective    string   `json:"objective"`
+	Criteria     string   `json:"criteria"`
+	Verify       []string `json:"verify"`
+	Status       string   `json:"status"`
+	Build        string   `json:"build"`
+	Created      int64    `json:"created_ns"`
+}
+
+// ProposeBuild records a live execution's proposal (bounded like a build spec).
+func (c *Controller) ProposeBuild(ctx context.Context, fence int64, id, repo, objective string, spec BuildSpec) error {
+	spec.Repo, spec.BaseBranch = repo, "-"
+	if err := spec.check(); err != nil {
+		return fmt.Errorf("%w: %v", ErrPolicy, err)
+	}
+	if strings.TrimSpace(objective) == "" || len(objective) > 8000 {
+		return fmt.Errorf("%w: objective 1-8000 bytes", ErrPolicy)
+	}
+	v, _ := json.Marshal(spec.Verify)
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		conv, err := c.liveFence(ctx, tx, fence)
+		if err != nil {
+			return err
+		}
+		var pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM build_proposals WHERE conversation=? AND status='pending'`, conv).Scan(&pending); err != nil {
+			return err
+		}
+		if pending >= 3 {
+			return fmt.Errorf("%w: three proposals already wait for the owner", ErrQuota)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO build_proposals(id,conversation,repo,objective,criteria,verify,status,created_ns) VALUES(?,?,?,?,?,?,'pending',?)`,
+			id, conv, repo, objective, spec.Criteria, string(v), c.Now().UnixNano())
+		return err
+	})
+}
+
+func (c *Controller) BuildProposals(ctx context.Context, status string) ([]BuildProposal, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT id,conversation,repo,objective,criteria,verify,status,build,created_ns FROM build_proposals
+		WHERE (?='' OR status=?) ORDER BY created_ns DESC LIMIT 100`, status, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BuildProposal{}
+	for rows.Next() {
+		var p BuildProposal
+		var v string
+		if err := rows.Scan(&p.ID, &p.Conversation, &p.Repo, &p.Objective, &p.Criteria, &v, &p.Status, &p.Build, &p.Created); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(v), &p.Verify)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// DecideBuildProposal marks a pending proposal approved (with the build it
+// became) or rejected; ErrConflict if it was already decided.
+func (c *Controller) DecideBuildProposal(ctx context.Context, id string, approved bool, build, by string) error {
+	st := "rejected"
+	if approved {
+		st = "approved"
+	}
+	res, err := c.db.ExecContext(ctx, `UPDATE build_proposals SET status=?, build=?, decided_by=?, decided_ns=? WHERE id=? AND status='pending'`,
+		st, build, by, c.Now().UnixNano(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// BuildSummary is a build as the owner's list shows it.
+type BuildSummary struct {
+	Assignment   string  `json:"assignment"`
+	State        string  `json:"state"`
+	Reason       string  `json:"reason"`
+	Repo         string  `json:"repo"`
+	Objective    string  `json:"objective"`
+	Candidate    string  `json:"candidate"`
+	Verification string  `json:"verification"`
+	PRURL        string  `json:"pr_url"`
+	NoPR         bool    `json:"no_pr"`
+	SpentUSD     float64 `json:"spent_usd"`
+	BudgetUSD    float64 `json:"budget_usd"`
+	Created      int64   `json:"created_ns"`
+}
+
+func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT a.id,a.state,a.reason,b.repo,a.objective,b.candidate,
+		COALESCE((SELECT v.status FROM verifications v WHERE v.assignment_id=a.id AND v.artifact_digest='git:'||b.candidate),''),
+		b.pr_url,b.no_pr,a.spent_usd,a.budget_usd,b.created_ns
+		FROM builds b JOIN assignments a ON a.id=b.assignment_id ORDER BY b.created_ns DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BuildSummary{}
+	for rows.Next() {
+		var s BuildSummary
+		if err := rows.Scan(&s.Assignment, &s.State, &s.Reason, &s.Repo, &s.Objective, &s.Candidate, &s.Verification, &s.PRURL, &s.NoPR, &s.SpentUSD, &s.BudgetUSD, &s.Created); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }

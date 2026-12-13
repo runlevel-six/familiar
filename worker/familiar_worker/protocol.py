@@ -150,6 +150,13 @@ class ControlPlane:
         except ProtocolError:
             pass
 
+    def propose_build(self, body):
+        """A proposed build (the owner decides); errors come back as data."""
+        try:
+            return self._call("POST", "/w/build-proposals", body)
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def submit_candidate(self, commit):
         """A build's candidate commit (M3): a fresh verifier checks it after this execution finishes."""
         return self._call("POST", "/w/candidate", {"commit": commit})
