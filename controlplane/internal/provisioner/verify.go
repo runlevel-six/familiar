@@ -38,18 +38,21 @@ const (
 )
 
 // toolchainEnv keeps the Go toolchain inside the workspace: caches on the
-// emptyDir, no toolchain downloads, modules only as go.sum pins them
-// (through the approved module proxy; ADR-0014 deployment decisions).
-var toolchainEnv = []map[string]string{
-	{"name": "HOME", "value": WorkDir + "/home"},
-	{"name": "GOPATH", "value": WorkDir + "/go"},
-	{"name": "GOCACHE", "value": WorkDir + "/cache/go-build"},
-	{"name": "GOMODCACHE", "value": WorkDir + "/go/pkg/mod"},
-	{"name": "GOTOOLCHAIN", "value": "local"},
-	{"name": "GOFLAGS", "value": "-mod=readonly"},
-	{"name": "GOPROXY", "value": "https://proxy.golang.org"},
-	{"name": "GOSUMDB", "value": "sum.golang.org"},
-	{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
+// emptyDir, no toolchain downloads, modules only as go.sum pins them, and
+// only through the in-cluster module proxy (go-proxy; owner, 2026-12-13),
+// with every module still checked against the checksum database.
+func toolchainEnv(goProxy string) []map[string]string {
+	return []map[string]string{
+		{"name": "HOME", "value": WorkDir + "/home"},
+		{"name": "GOPATH", "value": WorkDir + "/go"},
+		{"name": "GOCACHE", "value": WorkDir + "/cache/go-build"},
+		{"name": "GOMODCACHE", "value": WorkDir + "/go/pkg/mod"},
+		{"name": "GOTOOLCHAIN", "value": "local"},
+		{"name": "GOFLAGS", "value": "-mod=readonly"},
+		{"name": "GOPROXY", "value": goProxy},
+		{"name": "GOSUMDB", "value": "sum.golang.org"},
+		{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
+	}
 }
 
 // VerifierTemplate is the one approved verifier pod shape.
@@ -64,6 +67,7 @@ type VerifierTemplate struct {
 	ForgeURL       string        // the forge broker's push role (fetch only, for a verifier)
 	Deadline       time.Duration // the whole pod; also the verifier token's life
 	WorkspaceSize  string
+	GoProxy        string // the in-cluster module proxy
 }
 
 func (v VerifierTemplate) Validate() error {
@@ -74,6 +78,8 @@ func (v VerifierTemplate) Validate() error {
 		return errors.New("verifier template incomplete")
 	case !strings.HasPrefix(v.ForgeURL, "http://") && !strings.HasPrefix(v.ForgeURL, "https://"):
 		return errors.New("verifier needs the forge broker URL")
+	case !strings.HasPrefix(v.GoProxy, "http://") && !strings.HasPrefix(v.GoProxy, "https://"):
+		return errors.New("verifier needs the module proxy URL")
 	case v.Deadline < time.Minute || v.Deadline > 2*time.Hour:
 		return errors.New("verifier deadline must be in [1m, 2h]")
 	}
@@ -155,12 +161,12 @@ func (v VerifierTemplate) pod(name string, b controller.Build, labels map[string
 			"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
 				"seccompProfile": map[string]string{"type": "RuntimeDefault"}},
 			"initContainers": []map[string]any{{
-				"name": "fetch", "image": v.Image, "command": []string{"sh", "-c", fetch}, "env": toolchainEnv,
+				"name": "fetch", "image": v.Image, "command": []string{"sh", "-c", fetch}, "env": toolchainEnv(v.GoProxy),
 				"securityContext": sc, "resources": res,
 				"volumeMounts": []map[string]any{work, tmp, {"name": "token", "mountPath": verifyTokenDir, "readOnly": true}},
 			}},
 			"containers": []map[string]any{{
-				"name": "verify", "image": v.Image, "command": []string{"sh", "-c", verifyScript(b.Verify)}, "env": toolchainEnv,
+				"name": "verify", "image": v.Image, "command": []string{"sh", "-c", verifyScript(b.Verify)}, "env": toolchainEnv(v.GoProxy),
 				"securityContext": sc, "resources": res,
 				"volumeMounts": []map[string]any{work, tmp},
 			}},

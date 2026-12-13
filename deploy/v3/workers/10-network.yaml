@@ -42,9 +42,8 @@ spec:
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 # Builders (M3, ADR-0014): the worker API and the model gateway as workers
-# do, the forge broker's push role, and Go modules through the approved
-# mirror only (the module proxy and checksum database; owner, 2026-12-13).
-# No research, no read brokers, no other internet.
+# do, the forge broker's push role, and Go modules through the in-cluster
+# go-proxy only (owner, 2026-12-13). No research, no read brokers, no internet.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: builder-egress, namespace: familiar-v3-workers}
@@ -63,8 +62,7 @@ spec:
               - matchName: familiar-control-worker.familiar-v3.svc.cluster.local
               - matchName: model-gate.familiar-v3-gate.svc.cluster.local
               - matchName: forge-push.familiar-v3-forge.svc.cluster.local
-              - matchName: proxy.golang.org
-              - matchName: sum.golang.org
+              - matchName: go-proxy.familiar-v3-forge.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3
@@ -80,13 +78,14 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
             app.kubernetes.io/name: forge-push
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
-    - toFQDNs:
-        - matchName: proxy.golang.org
-        - matchName: sum.golang.org
-      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: go-proxy
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 # Verifiers (M3): the forge broker (fetch only, by their token) and the
-# approved module mirror. Not the control plane, not the model.
+# in-cluster go-proxy. Not the control plane, not the model, no internet.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: verifier-egress, namespace: familiar-v3-workers}
@@ -102,14 +101,14 @@ spec:
           rules:
             dns:
               - matchName: forge-push.familiar-v3-forge.svc.cluster.local
-              - matchName: proxy.golang.org
-              - matchName: sum.golang.org
+              - matchName: go-proxy.familiar-v3-forge.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
             app.kubernetes.io/name: forge-push
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
-    - toFQDNs:
-        - matchName: proxy.golang.org
-        - matchName: sum.golang.org
-      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: go-proxy
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

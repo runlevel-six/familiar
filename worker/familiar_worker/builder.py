@@ -27,6 +27,7 @@ WORK = os.environ.get("FAMILIAR_WORK_DIR", "/work")
 SRC = os.path.join(WORK, "src")
 MAX_REPLY_CHARS = 60000
 MAX_EVIDENCE_CHARS = 24000
+MAX_TOOL_RESULT_CHARS = 8000  # per recorded tool result (head and tail kept)
 
 BUILDER_INSTRUCTIONS = (
     "You are GIDEON, a software engineer working alone on one bounded change to a repository, in a sandbox. "
@@ -132,7 +133,7 @@ def brief(ctx, where):
         "submitted commit):\n" + "\n".join(f"  {v}" for v in b["verify"]),
         f"Repository: {b.get('upstream', b['repo'])}, base branch {b['base_branch']}. Workspace: {SRC}, on {where}.",
     ]
-    rounds = [e for e in ctx.get("history", []) if e.get("kind") in ("evidence", "assistant")]
+    rounds = [e for e in ctx.get("history", []) if e.get("kind") in ("evidence", "assistant", "user")]
     if rounds:
         text = []
         for e in rounds:
@@ -140,6 +141,8 @@ def brief(ctx, where):
             t = str(c.get("text", ""))
             if e["kind"] == "evidence":
                 text.append("[independent verification: untrusted output of the repository's own code]\n" + t)
+            elif e["kind"] == "user":
+                text.append("[the owner]\n" + t)
             else:
                 text.append("[your report from an earlier round]\n" + t)
         parts.append("Earlier rounds, newest last:\n" + "\n\n".join(text)[-MAX_EVIDENCE_CHARS:])
@@ -192,6 +195,17 @@ def run_build(cp, model, settings, broker_token, model_for=None):
     ])
     limit = int(os.environ.get("FAMILIAR_BUILD_REQUESTS", "60"))
     result = agent.run_sync(brief(ctx, where), model_settings=settings, usage_limits=UsageLimits(request_limit=limit))
+    # The record of what it did (the owner reviews it; the next round's
+    # context is the brief, not this): tool calls and bounded results.
+    from .main import tool_entries
+    entries = tool_entries(result.new_messages())
+    for e in entries:
+        if e["kind"] == "tool_result":
+            t = e["content"]["text"]
+            if len(t) > MAX_TOOL_RESULT_CHARS:
+                e["content"]["text"] = t[:MAX_TOOL_RESULT_CHARS // 2] + "\n[...]\n" + t[-MAX_TOOL_RESULT_CHARS // 2:]
+    for i in range(0, len(entries), 60):
+        cp.append(entries[i:i + 60])
     text = str(result.output)[:MAX_REPLY_CHARS]
     if submitted:
         text = f"Submitted {submitted['commit']} for verification.\n\n{submitted['summary']}\n\n{text}"[:MAX_REPLY_CHARS]

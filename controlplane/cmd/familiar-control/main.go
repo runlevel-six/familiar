@@ -101,6 +101,7 @@ func main() {
 	builderWorkspace := flag.String("builder-workspace", "4Gi", "builder and verifier workspace size limit")
 	builderPolicyTemplate := flag.String("builder-policy-template", "tmpl-builder", "the builder's execution template id in the owner's policy")
 	forgeURL := flag.String("forge-url", "", "the forge broker's push role as builders and verifiers reach it (fully qualified name)")
+	goProxy := flag.String("go-proxy-url", "", "the in-cluster Go module proxy builders and verifiers use (fully qualified name)")
 	verifierDeadline := flag.Duration("verifier-deadline", 30*time.Minute, "a verifier pod's whole life")
 	proposeURL := flag.String("propose-url", "", "the forge broker's propose role (…/v3/pull); empty: verified builds wait")
 	proposeKey := flag.String("propose-key-file", "/secrets/forge-propose/key", "the control plane's key for the propose role")
@@ -229,7 +230,7 @@ func main() {
 				req = *builderMemory
 			}
 			b.Image, b.MemoryRequest, b.MemoryLimit, b.CPURequest = *builderImage, req, *builderMemory, *builderCPU
-			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize = *builderPolicyTemplate, *forgeURL, *builderWorkspace
+			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize, b.GoProxy = *builderPolicyTemplate, *forgeURL, *builderWorkspace, *goProxy
 			b.SearchURL, b.FetchURL, b.OpsURLs = "", "", "" // a build reaches the model and the forge, nothing else
 			if err := b.Validate(); err != nil {
 				log.Error("builder template", "err", err)
@@ -237,7 +238,7 @@ func main() {
 			}
 			v := provisioner.VerifierTemplate{Image: *builderImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
 				MemoryRequest: req, MemoryLimit: *builderMemory, CPURequest: *builderCPU, ForgeURL: *forgeURL,
-				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace}
+				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace, GoProxy: *goProxy}
 			if err := v.Validate(); err != nil {
 				log.Error("verifier template", "err", err)
 				os.Exit(2)
