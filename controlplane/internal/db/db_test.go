@@ -88,3 +88,35 @@ func TestMigrationsAreTransactionalAndForwardOnly(t *testing.T) {
 		t.Fatalf("newer schema: %v", err)
 	}
 }
+
+// ADR-0004 decision 4: migrating an existing database leaves a copy of it as
+// it was first.
+func TestCopyBeforeMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.db")
+	d, err := Open(path, Options{Migrations: []string{`CREATE TABLE a(x INTEGER); INSERT INTO a VALUES(1);`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if _, err := os.Stat(path + ".pre-migration-v0"); err == nil {
+		t.Fatal("a new database got a pre-migration copy")
+	}
+	d, err = Open(path, Options{Migrations: []string{`CREATE TABLE a(x INTEGER); INSERT INTO a VALUES(1);`, `ALTER TABLE a ADD COLUMN y INTEGER;`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	bak := path + ".pre-migration-v1"
+	st, err := os.Stat(bak)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("copy: %v %v", st, err)
+	}
+	old, err := Open(bak, Options{Migrations: []string{`CREATE TABLE a(x INTEGER); INSERT INTO a VALUES(1);`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if v, _ := old.SchemaVersion(); v != 1 {
+		t.Fatalf("copy is at version %d, want 1", v)
+	}
+}

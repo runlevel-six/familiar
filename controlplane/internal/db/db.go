@@ -124,6 +124,16 @@ func (d *DB) migrate(ms []string) error {
 		if v == len(ms) {
 			return nil
 		}
+		// ADR-0004 decision 4: a copy before migrating an existing database,
+		// beside it on the same volume (a local rollback point; the nightly
+		// host backup copies the database itself). No copy, no migration.
+		if v > 0 {
+			bak := fmt.Sprintf("%s.pre-migration-v%d", d.Path, v)
+			_ = os.Remove(bak) // VACUUM INTO refuses an existing file; a failed earlier attempt may have left one
+			if err := d.Backup(context.Background(), bak); err != nil {
+				return fmt.Errorf("copy before migration %d: %w", v+1, err)
+			}
+		}
 		tx, err := d.W.Begin()
 		if err != nil {
 			return err
