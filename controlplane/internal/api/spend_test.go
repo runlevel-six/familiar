@@ -54,14 +54,10 @@ func TestSpendReservations(t *testing.T) {
 	if s := spent(t, e); s != 0.4 {
 		t.Fatalf("spent %v after a 0.4 reservation", s)
 	}
-	// The same operation again (a retry): no second reservation.
+	// The same operation again: refused, no second reservation (IR-05).
 	e.decide(t, gateKey, modelCall(tok, "op-1", 0.4))
 	if s := spent(t, e); s != 0.4 {
 		t.Fatalf("retry reserved twice: %v", s)
-	}
-	// Doesn't fit: denied, nothing reserved.
-	if _, d := e.decide(t, gateKey, modelCall(tok, "op-2", 0.7)); d.Outcome != policy.Deny || !strings.Contains(d.Reason, "budget") {
-		t.Fatalf("%+v", d)
 	}
 	// Settle: only the reserving broker, once; the real cost replaces the reservation.
 	if c := e.post(t, forgeKey, "/b/settle", `{"operation_id":"op-1","charged_usd":0.01}`); c != 409 {
@@ -93,8 +89,14 @@ func TestSpendReservations(t *testing.T) {
 	if s := spent(t, e); s < 1.04 {
 		t.Fatalf("overrun not charged: %v", s)
 	}
-	if _, d := e.decide(t, gateKey, modelCall(tok, "op-5", 0.01)); d.Outcome != policy.Deny {
+	// Doesn't fit: denied, nothing reserved, and the work is parked for the
+	// owner (budget_test.go covers the rest).
+	before := spent(t, e)
+	if _, d := e.decide(t, gateKey, modelCall(tok, "op-5", 0.01)); d.Outcome != policy.Deny || !strings.Contains(d.Reason, "budget") {
 		t.Fatalf("budget exceeded but allowed: %+v", d)
+	}
+	if s := spent(t, e); s != before {
+		t.Fatalf("a refused call reserved: %v -> %v", before, s)
 	}
 	// An unsettled reservation stays charged (conservative).
 	if !strings.Contains(e.auditW.String(), `"kind":"spend.settled"`) {

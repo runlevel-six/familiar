@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 )
 
 // Assignment spend (OD-15: internal budgets with pre-request reservations;
@@ -99,4 +100,47 @@ func (c *Controller) SettleOp(ctx context.Context, opID, broker string, usd floa
 		return err
 	})
 	return assignment, err
+}
+
+// BudgetSuspension starts the reason of an assignment suspended because a
+// call didn't fit its budget; raising the budget resumes it.
+const BudgetSuspension = "budget: "
+
+// RaiseBudget raises an assignment's budget to usd (never lowers it; at most
+// maxUSD). An assignment suspended for budget goes back to the queue in the
+// same step if the new budget leaves room, its deadline hasn't passed and no
+// effects are unresolved. The owner's waiting message is then answered by a
+// new execution.
+func (c *Controller) RaiseBudget(ctx context.Context, id string, usd, maxUSD float64) (resumed bool, err error) {
+	if math.IsNaN(usd) || math.IsInf(usd, 0) || usd <= 0 || usd > maxUSD {
+		return false, fmt.Errorf("%w: budget must be in (0, %g]", ErrPolicy, maxUSD)
+	}
+	err = c.tx(ctx, func(tx *sql.Tx) error {
+		var state, reason string
+		var budget, spent, children float64
+		var deadline, open int64
+		err := tx.QueryRowContext(ctx, `SELECT state, reason, budget_usd, spent_usd, children_reserved_usd, deadline_ns,
+			(SELECT count(*) FROM operations WHERE assignment_id=? AND status IN ('needs_owner','conflict','dispatched','uncertain'))
+			FROM assignments WHERE id=?`, id, id).Scan(&state, &reason, &budget, &spent, &children, &deadline, &open)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
+			return err
+		case State(state).Terminal():
+			return fmt.Errorf("%w: assignment is %s", ErrTransition, state)
+		case usd <= budget:
+			return fmt.Errorf("%w: the budget is already $%.2f; it can only be raised", ErrConflict, budget)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET budget_usd=? WHERE id=?`, usd, id); err != nil {
+			return err
+		}
+		if State(state) == Suspended && strings.HasPrefix(reason, BudgetSuspension) &&
+			spent+children < usd && deadline > c.Now().UnixNano() && open == 0 {
+			resumed = true
+			return c.move(ctx, tx, id, Queued, fmt.Sprintf("budget raised to $%.2f", usd), "")
+		}
+		return nil
+	})
+	return resumed, err
 }

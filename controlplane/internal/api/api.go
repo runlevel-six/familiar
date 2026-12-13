@@ -203,6 +203,28 @@ func (s *Service) OwnerHandler() http.Handler {
 			writeJSON(w, 200, map[string]any{"cancelled": id, "terminate": kill})
 		}
 	}))
+	mux.HandleFunc("POST /api/assignments/{id}/budget", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in struct {
+			BudgetUSD float64 `json:"budget_usd"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		id := r.PathValue("id")
+		resumed, err := s.Ctl.RaiseBudget(r.Context(), id, in.BudgetUSD, maxBudgetUSD)
+		switch {
+		case errors.Is(err, controller.ErrNotFound):
+			fail(w, 404, "no such assignment")
+		case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrConflict), errors.Is(err, controller.ErrPolicy):
+			fail(w, 409, err.Error())
+		case err != nil:
+			fail(w, 500, "internal error")
+		default:
+			s.Audit.Emit(audit.Event{Kind: "assignment.budget_raised", Actor: "owner:" + user, Assignment: id,
+				Outcome: fmt.Sprintf("$%.2f, resumed=%t", in.BudgetUSD, resumed)})
+			writeJSON(w, 200, map[string]any{"budget_usd": in.BudgetUSD, "resumed": resumed})
+		}
+	}))
 	s.ownerArtifacts(mux)
 	s.ownerHistory(mux)
 	s.ownerReleases(mux)
@@ -297,7 +319,7 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	case !validPatterns(in.Scope.Actions) || !validPatterns(in.Scope.Resources) || !validPatterns(in.Scope.Namespaces):
 		fail(w, 400, "invalid scope")
 		return
-	case in.DeadlineHours <= 0 || in.DeadlineHours > 24*30, in.BudgetUSD <= 0 || in.BudgetUSD > 100:
+	case in.DeadlineHours <= 0 || in.DeadlineHours > 24*30, in.BudgetUSD <= 0 || in.BudgetUSD > maxBudgetUSD:
 		fail(w, 400, "deadline_hours must be in (0, 720] and budget_usd in (0, 100]")
 		return
 	}
@@ -473,3 +495,6 @@ func (s *Service) currentEpoch(r *http.Request, c identity.Claims) bool {
 	e, err := s.Ctl.Epoch(r.Context())
 	return err == nil && c.Epoch == e
 }
+
+// maxBudgetUSD caps one assignment's budget, at creation and when raised.
+const maxBudgetUSD = 100
