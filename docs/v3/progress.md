@@ -1052,3 +1052,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     which made the e2e responsibility test flaky.
 
   `scripts/v3-check.sh -race` now passes locally. Lesson: run the race check before pushing test changes.
+- **Owner (2026-12-13): next, in this order, without waiting for tomorrow's review:**
+  1. E-04;
+  2. M3.4 (the exact-effect approval screen and reconciliation, plus right-sizing patches as deploy-repo PRs);
+  3. M4.3 with M4.5 on a new canary app (apps/familiar-canary-deploy, namespace familiar-canary): per-effect
+     approval (A2) for merge and sync, with the bot on the canary repo's merge allowlist only and an Argo token
+     scoped to that one Application;
+  4. the M5 framework.
+- **E-04 closed: ADR-0015 (proposed).** Provisioner-made Kata pods, pinned by the admission policy, are kept; Agent
+  Sandbox (v1.0.14) is not adopted. Evidence from M1.2 to M3 is given for each criterion, with revisit triggers.

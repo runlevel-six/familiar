@@ -68,7 +68,7 @@ it is not a substitute for the experiment's pass evidence.
 
 ## E-04 Sandbox lifecycle
 
-- Status: deferred (to M3.2)
+- Status: closed 2026-12-13 by ADR-0015 (provisioner-made Kata pods; Agent Sandbox not adopted)
 - Baseline evidence: Kata Jobs (builder, feed-reader) and Kata session pods with a pinned pod shape
   enforced by ValidatingAdmissionPolicy; the build namespace has no such admission policy yet.
 - Kept for v3 regardless: Jobs for short deterministic tasks; no warm pools.
