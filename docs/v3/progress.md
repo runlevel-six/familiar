@@ -787,3 +787,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     nothing today: all are flagged for the owner's review.
   - GIDEON is asked to cite its evidence by name and say why this value rather than the next.
   - The existing reasons stay as written (the next review's suggestions use the new guidance).
+- **Owner feedback:** every row said "confirmed now: nothing", which didn't say why a user should
+  review it. Now (de2c175, deploy PR #24, stacked on #23):
+  - the section opens with a summary computed from the data (2 of 20 change what the review does; 18 only
+    record judgement, which matters later for drawing autonomy lines, and can wait);
+  - rows are badged; namespaces with changes come first; the current value shows only when one exists.
+  - The effect is the namespace's combined outcome, mirroring the control plane's `criticality()` (kept in
+    step by hand: a server-side effect field would remove the duplication). The first version compared one
+    setting at a time and was wrong for observe-only on an unclassified namespace; the live preview caught
+    it.
+  - One build was killed by the 2 GiB build VM's memory (the SQLite package); the retry passed.
