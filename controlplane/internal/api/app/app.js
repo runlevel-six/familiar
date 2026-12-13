@@ -61,7 +61,7 @@ async function loadWaiting() {
   if (knowledge.length) parts.push(knowledge.length + " note" + (knowledge.length > 1 ? "s" : "") + " to confirm");
   if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
-  $("waiting").textContent = "Waiting for you: " + parts.join(", ");
+  $("waiting").textContent = "Waiting for you: " + parts.join(", ") + " · review ›";
 }
 
 // ---------- one conversation ----------
@@ -169,6 +169,13 @@ async function openDoc(d) {
   $("doc-dialog").showModal();
 }
 
+// when: a short local time ("13 Dec 12:22"), with the full time on hover.
+function when(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+const firstSentence = (t) => { const m = (t || "").match(/^.{0,180}?[.;](\s|$)/s); return m ? m[0].trim() : (t || "").slice(0, 180) + ((t || "").length > 180 ? "…" : ""); };
+
 async function loadSide() {
   const [{ releases }, { approvals }] = await Promise.all([api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending")]);
   const rl = $("releases"); rl.replaceChildren();
@@ -192,15 +199,39 @@ async function loadSide() {
     al.append(li);
   }
   // Inventory classifications GIDEON proposed (M2.3): they shape proposals,
-  // never grant anything.
-  const { endorsements } = await api("GET", "/api/inventory/endorsements?status=proposed");
-  for (const x of endorsements) {
-    const li = el("li");
-    li.append(el("span", "k", "Classification to confirm · " + x.subject), el("strong", "", x.key + " = " + x.value), el("span", "b", x.rationale));
-    for (const [label, ok] of [["Confirm", true], ["Reject", false]]) {
-      const b = el("button", "", label); b.type = "button";
-      b.onclick = async () => { try { await api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: ok }); } catch (e) { say(e.message); } refreshAll(); };
-      li.append(b);
+  // never grant anything. Grouped by subject; each opens to its full
+  // rationale, what is confirmed now, and the run that proposed it.
+  const [{ endorsements }, { endorsements: accepted }] = await Promise.all([api("GET", "/api/inventory/endorsements?status=proposed"),
+    api("GET", "/api/inventory/endorsements?status=accepted")]);
+  const confirmed = {}; for (const x of accepted) confirmed[x.subject + "\u0000" + x.key] = x.value;
+  const bySubject = new Map();
+  for (const x of endorsements) { if (!bySubject.has(x.subject)) bySubject.set(x.subject, []); bySubject.get(x.subject).push(x); }
+  for (const [subject, xs] of bySubject) {
+    const li = el("li", "endorse");
+    const [kind, ...rest] = subject.split("/");
+    li.append(el("span", "k", "Classification to confirm · " + kind), el("strong", "", rest.join("/")));
+    for (const x of xs) {
+      const d = el("details", "prop");
+      const now = confirmed[subject + "\u0000" + x.key];
+      const sum = el("summary");
+      const row = el("span", "row"); row.append(el("span", "kv", x.key + " → " + x.value), el("span", "when", "proposed " + when(x.created)));
+      sum.append(row, el("span", "first", firstSentence(x.rationale)));
+      d.append(sum);
+      const more = el("div", "more");
+      more.append(el("p", "", "Confirmed now: " + (now ? x.key + " = " + now : "nothing yet")));
+      more.append(el("p", "why", x.rationale));
+      if (x.assignment) {
+        const link = el("a", "", "Open the run that proposed it (" + x.assignment + ")"); link.href = "#c=" + encodeURIComponent(x.assignment);
+        link.onclick = (ev) => { ev.preventDefault(); openConvo(x.assignment); };
+        more.append(link);
+      }
+      d.append(more);
+      for (const [label, ok] of [["Confirm", true], ["Reject", false]]) {
+        const btn = el("button", "", label); btn.type = "button";
+        btn.onclick = async () => { try { await api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: ok }); } catch (e) { say(e.message); } refreshAll(); };
+        d.append(btn);
+      }
+      li.append(d);
     }
     al.append(li);
   }
@@ -358,7 +389,11 @@ async function start() {
   $("composer").onsubmit = (ev) => { ev.preventDefault(); send($("text").value); };
   $("text").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send($("text").value); } });
   $("side-btn").onclick = () => { $("side").hidden = !$("side").hidden; if (!$("side").hidden) loadSide().catch((e) => say(e.message)); };
-  $("waiting").onclick = () => { $("side").hidden = false; loadSide().catch((e) => say(e.message)); };
+  $("waiting").onclick = () => {
+    $("side").hidden = false;
+    loadSide().then(() => $("releases").scrollIntoView({ block: "start" })).catch((e) => say(e.message));
+  };
+  $("waiting").onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); $("waiting").onclick(); } };
   $("end-btn").onclick = async () => {
     if (!current || !confirm("End this conversation? Its notes and documents stay.")) return;
     try { await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/cancel", {}); } catch (e) { say(e.message); }

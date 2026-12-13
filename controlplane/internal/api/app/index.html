@@ -13,7 +13,7 @@
   <nav id="nav">
     <div class="brand"><strong>GIDEON</strong> <span class="muted">familiar v3</span></div>
     <button type="button" id="new-btn" class="primary">New conversation</button>
-    <div id="waiting" class="waiting" hidden></div>
+    <div id="waiting" class="waiting" role="button" tabindex="0" title="Open the list to review" hidden></div>
     <ul id="convos"></ul>
     <label class="muted small"><input type="checkbox" id="show-ended"> show ended</label>
     <button type="button" id="site-btn" class="quiet">Site: inventory &amp; resources</button>
@@ -25,7 +25,7 @@
       <div id="facts" class="muted small"></div>
       <div class="bar-actions">
         <select id="model-pick" title="Model for the next turn"></select>
-        <button type="button" id="side-btn">Notes &amp; documents</button>
+        <button type="button" id="side-btn">Waiting, notes &amp; documents</button>
         <button type="button" id="end-btn" class="quiet">End</button>
       </div>
     </header>
