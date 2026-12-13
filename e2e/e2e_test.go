@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,6 +76,28 @@ func newCluster(t *testing.T) *cluster {
 		vec := func(v float64, m map[string]string) any {
 			return map[string]any{"status": "success", "data": map[string]any{"resultType": "vector",
 				"result": []any{map[string]any{"metric": m, "value": []any{now, fmt.Sprint(v)}}}}}
+		}
+		if r.URL.Path == "/prom/api/v1/query_range" {
+			// Resource history (ADR-0008): one Deployment pod's ownership
+			// and a steady value for every other series.
+			q := r.URL.Query()
+			start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+			end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+			step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+			m := map[string]string{"namespace": "shop", "pod": "web-aaa-1", "container": "web"}
+			switch qq := q.Get("query"); {
+			case strings.Contains(qq, "kube_replicaset_owner"):
+				m = map[string]string{"namespace": "shop", "replicaset": "web-aaa", "owner_kind": "Deployment", "owner_name": "web"}
+			case strings.Contains(qq, "kube_pod_owner"):
+				m = map[string]string{"namespace": "shop", "pod": "web-aaa-1", "owner_kind": "ReplicaSet", "owner_name": "web-aaa"}
+			}
+			var vals []any
+			for ts := start; ts <= end && step > 0; ts += step {
+				vals = append(vals, []any{float64(ts), "134217728"})
+			}
+			send(200, map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix",
+				"result": []any{map[string]any{"metric": m, "values": vals}}}})
+			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/prom/api/v1/query") {
 			q := r.URL.Query().Get("query")

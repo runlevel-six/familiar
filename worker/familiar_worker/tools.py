@@ -105,7 +105,15 @@ def inventory_tools(cp):
         deploys and source (Argo CD)."""
         return _cap(cp.inventory_relations(entity_id))
 
-    return [inventory, inventory_relations]
+    def resource_usage(workload: str = "", days: int = 14) -> str:
+        """Measured resource use per workload container over the last `days` (1-365), from Familiar's own history:
+        memory working set and CPU (p50/p95/p99 are histogram bucket upper edges, at most 10% high; max is exact),
+        coverage (share of 5-minute steps observed), the latest memory request and limit, restarts, OOM days and
+        throttling. workload is an id prefix such as "workload/<namespace>/". Null facts are unavailable, not
+        zero. Evidence for right-sizing proposals; it changes nothing."""
+        return _cap(cp.resource_usage(workload, days))
+
+    return [inventory, inventory_relations, resource_usage]
 
 
 def _get(url, timeout=10):

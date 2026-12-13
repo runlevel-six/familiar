@@ -236,7 +236,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "recall", "remember", "save_document", "search"])
         self.assertEqual(names(build("public", "b", None, "http://s", "")), ["recall", "remember", "save_document", "search"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_relations", "recall", "remember", "request_research", "save_document"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_relations", "recall", "remember", "request_research", "resource_usage", "save_document"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -274,7 +274,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])

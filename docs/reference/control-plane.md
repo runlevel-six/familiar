@@ -102,6 +102,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/inventory[?kind=&namespace=&q=&limit=]` | Entities with attributes, evidence, lists, first/last seen and `stale` |
 | `GET /api/inventory/relations?id=` | Relations from or to an entity, with freshness |
 | `GET /api/inventory/collections` | The 20 newest collections (source, kinds read, counts, unknowns) |
+| `GET /api/resources/usage[?days=&workload=]` | Per workload container over the last `days` (default 14): memory working set and CPU quantiles from merged histograms, coverage, the latest request and limit, restarts, OOM days, throttling (null = unavailable) |
+| `GET /api/resources/collections` | The resource history's day records (complete or gap, queries and samples spent) |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
 ## Worker API (`-worker-listen`)
@@ -269,3 +271,29 @@ by deterministic code (`internal/inventory`).
   - every decision is audited;
   - familiar's own namespaces are left out, including evidence read in them.
 - **Not policy:** inventory is observation. Nothing here grants anything or makes a resource a managed project.
+
+## Resource history (M2.4, ADR-0008)
+
+The control plane collects resource history itself (`internal/history`, ported from the E-07 spike with
+its tests).
+
+- **Source:** Prometheus range queries on the control plane's existing metrics path; no Kubernetes API
+  permission.
+- **Schedule:**
+  - every `-history-every` (default 1 h; 0 disables), backfilling from what Prometheus still keeps
+    (`-history-source-retention`, default 15 days);
+  - a few days per run, then every 5 minutes until caught up; days older than the source are gap records;
+  - deferred unless admission is normal or under pressure; the first run waits for admission's first sample.
+- **Bounds:** queries, samples, series and time per run.
+- **Identity:** stable workloads, using the inventory's ids, from kube-state-metrics ownership:
+  - a Deployment's ReplicaSets are its revisions, kept apart;
+  - StatefulSets, DaemonSets and static pods are workloads;
+  - Jobs and pause containers are skipped.
+- **Storage:** migration 9, mergeable daily histograms (memory working set, RSS, CPU), daily facts and
+  15-minute cluster aggregates. Pruned daily (365 days for workloads, 180 for the cluster).
+- **Reads:**
+  - owner: `/api/resources/*`;
+  - workers: `GET /w/resources/usage` and the worker tool `resource_usage`, private work only, under the
+    policy's `history.read` on `history:site` (denied by default, audited), without familiar's own
+    namespaces.
+- **Evidence only:** nothing here reaches policy, admission or grants (H11).
