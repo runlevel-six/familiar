@@ -84,6 +84,8 @@ func main() {
 	workerControlURL := flag.String("worker-control-url", "http://familiar-control-worker.familiar-v3.svc.cluster.local:8082", "the worker API as workers reach it (fully qualified name)")
 	modelGateURL := flag.String("model-gate-url", "", "the v3 model gateway as workers reach it")
 	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
+	searchURL := flag.String("worker-search-url", "", "web-search's v3 endpoint as workers reach it (fully qualified name)")
+	fetchURL := flag.String("worker-fetch-url", "", "web-read's v3 endpoint as workers reach it (fully qualified name)")
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
@@ -190,7 +192,8 @@ func main() {
 		}
 		t := provisioner.Template{Image: *workerImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
 			MemoryRequest: *workerMemory, MemoryLimit: *workerMemory, CPURequest: *workerCPU, ControlURL: *workerControlURL,
-			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL, Mode: *workerMode}
+			ModelGateURL: *modelGateURL, PolicyTemplate: *workerPolicyTemplate, TokenTTL: *workerTokenTTL, Mode: *workerMode,
+			SearchURL: *searchURL, FetchURL: *fetchURL}
 		if err := t.Validate(); err != nil {
 			log.Error("worker template", "err", err)
 			os.Exit(2)

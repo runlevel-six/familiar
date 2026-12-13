@@ -39,6 +39,7 @@ type contextResp struct {
 		Template   string `json:"template"`
 		Checkpoint string `json:"checkpoint,omitempty"`
 		Attempt    int    `json:"attempt"`
+		Origin     string `json:"origin"` // owner:<user> | release:<id> (research)
 	} `json:"assignment"`
 	History   []controller.HistoryEntry `json:"history"`
 	Artifacts []controller.Artifact     `json:"artifacts"`
@@ -61,6 +62,7 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	var out contextResp
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
+	out.Assignment.Origin = a.Origin
 	if len(h) > page {
 		h, out.More = h[:page], true
 	}

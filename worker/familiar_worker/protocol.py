@@ -57,6 +57,12 @@ class ControlPlane:
     def heartbeat(self):
         self._call("POST", "/w/heartbeat", {})
 
+    def request_release(self, brief, destinations):
+        try:
+            return self._call("POST", "/w/releases", {"brief": brief, "destinations": destinations})
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def finish(self, code):
         return self._call("POST", "/w/finish", {"code": code})
 
