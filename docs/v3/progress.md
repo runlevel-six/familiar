@@ -678,3 +678,14 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   Site view lists the patches.
 - **Found:** Argo CD here tracks by annotation, which the collector strips, so no workload was linked to its
   application. Applications now link the workloads their `status.resources` names.
+- **Deployed** at 12:09 UTC (deploy PR #18, branch `m25-patches`): control plane `v3-m2.5-d063c1b`, worker
+  `v3-m2.5-ecdd116` (the patches tool needs a workload prefix: every patch stays in the model's context).
+- **Inventory collection** `inv-9f5e40830635` with the admin kubeconfig (the owner allowed it for Argo CD):
+  **complete** for the first time (every list read, Argo CD included), 6 unknowns.
+- **Patches checked against the live objects:** every one of the 76 rendered patches was applied with
+  `kubectl patch --local` to its live object (read-only kubeconfig, nothing sent to the cluster). 45 name
+  their Argo CD application. 75 changed exactly the one memory request.
+  - **Found:** one targeted a container that isn't in the pod template's `containers` (an init container
+    or native sidecar, which history measures like any other). Strategic merge would have added it as a new,
+    imageless container. Patches now render only for containers the inventory lists in the template; the
+    rest are skipped with why (ce46cbd). Follow-up: inventory and patches for init and sidecar containers.
