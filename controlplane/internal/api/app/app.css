@@ -86,3 +86,13 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #nav label { display: flex; gap: .4em; align-items: center; }
 #site-body pre { background: var(--soft); padding: .5em; border-radius: 8px; overflow-x: auto; font-size: .85em; }
 #site-body details summary { cursor: pointer; }
+#side li.endorse strong { display: block; margin-bottom: .2em; }
+#side details.prop { border-left: 3px solid var(--line); padding: .2em 0 .3em .5em; margin: .3em 0; }
+#side details.prop summary { cursor: pointer; display: block; }
+#side details.prop summary .row { display: flex; justify-content: space-between; gap: .5em; }
+#side details.prop .kv { font-weight: 600; }
+#side details.prop .when { color: var(--muted); font-size: .85em; white-space: nowrap; }
+#side details.prop .first { display: block; margin: .2em 0; color: var(--muted); }
+#side details.prop[open] .first { display: none; }
+#side details.prop .more p { margin: .3em 0; }
+#side details.prop .why { white-space: pre-wrap; }

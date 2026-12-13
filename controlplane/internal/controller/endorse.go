@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -127,7 +128,20 @@ func (c *Controller) ProposeEndorsement(ctx context.Context, fence int64, in End
 		if open >= 200 {
 			return fmt.Errorf("%w: 200 proposals are waiting for the owner", ErrConflict)
 		}
+		var cur string
+		switch err := tx.QueryRowContext(ctx, `SELECT value FROM inventory_endorsements WHERE subject=? AND key=? AND status='accepted'`,
+			in.Subject, in.Key).Scan(&cur); {
+		case err == nil && cur == in.Value:
+			return fmt.Errorf("%w: the owner already accepted %s=%s for %s", ErrConflict, in.Key, in.Value, in.Subject)
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
 		now := c.Now().UnixNano()
+		// The newest proposal for a subject and key replaces a pending one.
+		if _, err := tx.ExecContext(ctx, `UPDATE inventory_endorsements SET status='superseded', updated_ns=? WHERE subject=? AND key=? AND status='proposed'`,
+			now, in.Subject, in.Key); err != nil {
+			return err
+		}
 		e = Endorsement{ID: endorsementID(), Subject: in.Subject, Key: in.Key, Value: in.Value, Rationale: in.Rationale, Status: "proposed",
 			Source: fmt.Sprintf("execution:%d", fence), Assignment: aid, Created: time.Unix(0, now).UTC().Format(time.RFC3339)}
 		_, err = tx.ExecContext(ctx, `INSERT INTO inventory_endorsements(`+endorseCols+`,updated_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -139,7 +153,8 @@ func (c *Controller) ProposeEndorsement(ctx context.Context, fence int64, in End
 
 // acceptTx makes id the accepted fact for its subject and key.
 func (c *Controller) acceptTx(ctx context.Context, tx *sql.Tx, id, subject, key, owner string, now int64) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE inventory_endorsements SET status='superseded', updated_ns=? WHERE subject=? AND key=? AND status='accepted' AND id<>?`,
+	// The accepted fact before it, and any other pending value for the key.
+	if _, err := tx.ExecContext(ctx, `UPDATE inventory_endorsements SET status='superseded', updated_ns=? WHERE subject=? AND key=? AND status IN ('accepted','proposed') AND id<>?`,
 		now, subject, key, id); err != nil {
 		return err
 	}

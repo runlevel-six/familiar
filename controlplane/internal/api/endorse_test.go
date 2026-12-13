@@ -151,3 +151,52 @@ func TestInventoryDrift(t *testing.T) {
 		t.Fatalf("worker drift: %d %s", c, mustJSON(wd))
 	}
 }
+
+// Proposals don't pile up: a new one replaces the pending one for the same
+// subject and key, one repeating the accepted value is refused, and
+// accepting closes the other pending values for that key (found in the
+// owner's first review of them: two runs proposed overlapping sets).
+func TestEndorsementProposalsDontPileUp(t *testing.T) {
+	e := brokerEnv(t)
+	inventoryPolicy(t, e)
+	w := e.inventoryWorker(t, "pile", "internal-private")
+	prop := func(key, value string) (int, map[string]any) {
+		return e.w(w, "/w/inventory/endorsements", `{"subject":"namespace/shop","key":"`+key+`","value":"`+value+`","rationale":"r"}`)
+	}
+	pending := func() []string {
+		_, b := e.do(e.owner, req{"GET", "/api/inventory/endorsements?status=proposed", "", e.ownerHdr()})
+		var out []string
+		for _, x := range b["endorsements"].([]any) {
+			m := x.(map[string]any)
+			out = append(out, m["key"].(string)+"="+m["value"].(string))
+		}
+		return out
+	}
+	if c, _ := prop("criticality", "high"); c != 201 {
+		t.Fatal(c)
+	}
+	c, b := prop("criticality", "protected")
+	if c != 201 {
+		t.Fatal(c, b)
+	}
+	if c, _ := prop("management", "observe-only"); c != 201 {
+		t.Fatal(c)
+	}
+	if p := strings.Join(pending(), ","); p != "criticality=protected,management=observe-only" && p != "management=observe-only,criticality=protected" {
+		t.Fatalf("pending: %s", p)
+	}
+	// An older duplicate (made before this rule) is closed by accepting.
+	if _, err := e.svc.Ctl.DB().Exec(`INSERT INTO inventory_endorsements(id,subject,key,value,rationale,status,source,assignment_id,decided_by,created_ns,updated_ns)
+		VALUES('end-old','namespace/shop','criticality','low','r','proposed','execution:1','pile','',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements/" + b["id"].(string) + "/decide", `{"accept":true}`, e.ownerHdr()}); c != 200 {
+		t.Fatal("accept:", c)
+	}
+	if p := strings.Join(pending(), ","); p != "management=observe-only" {
+		t.Fatalf("after accepting criticality: %s", p)
+	}
+	if c, _ := prop("criticality", "protected"); c != 422 {
+		t.Fatal("re-proposing the accepted value:", c)
+	}
+}
