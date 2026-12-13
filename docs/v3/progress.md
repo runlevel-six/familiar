@@ -810,3 +810,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     `done`, with no research tool, and use the confirmed classifications.
   - Then M2.6: the owner's decisions on the review's §6 changes, applied through GitOps by the owner, and
     measured afterwards (T-19/T-23).
+
+## Session 2026-12-13 / afternoon: the review again, then M2.6
+- **Owner:** off today and wants to keep going, not wait for Monday.
+- **On-demand review** (`rightsizing-review-now-20261213-153153`): `cannot_complete (IncompleteToolCall)`,
+  $0.79. The new error type named the cause.
+  - GIDEON wrote the whole report into one `save_document` call and was cut off at the 8000-token output
+    limit. The retry started over and was cut off again: the note didn't change its behaviour.
+  - **Fix (3a7361b):** `save_document(append=true)` writes a document in sections, each under about 1,200
+    words. Every call saves the whole document so far as a new version, so the latest is always complete.
+    Scheduled runs and the retry note say so.
