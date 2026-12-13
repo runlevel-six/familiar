@@ -253,6 +253,42 @@ async function loadResponsibilities() {
   }
 }
 
+// ---------- site (M2.2–M2.4): what Familiar observed, and what it proposes ----------
+
+const mib = (b) => (b == null ? "–" : Math.round(b / 1048576) + " Mi");
+
+async function openSite() {
+  const body = $("site-body"); body.replaceChildren(el("p", "muted", "loading…"));
+  $("site-dialog").showModal();
+  try {
+    const [{ collections }, { days }, rep] = await Promise.all([api("GET", "/api/inventory/collections"),
+      api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease")]);
+    body.replaceChildren();
+    const c = collections[0];
+    body.append(el("h3", "", "Inventory"), el("p", "", c ? (c.entities + " entities, " + c.relations + " relations, " + c.unknown.length +
+      " unknown · " + (c.complete ? "complete" : "partial: " + c.kinds.length + " kinds read") + " · " + new Date(c.started).toLocaleString() +
+      " · " + c.source) : "no collection yet (scripts/v3-inventory-collect.py)"));
+    const complete = days.filter((d) => d.status === "complete" && d.kind === "workload").length;
+    body.append(el("h3", "", "Resource history"), el("p", "", complete + " days collected" + (days.length ? " · newest " + days[0].day : "")));
+    body.append(el("h3", "", "Right-sizing (" + rep.from + " to " + rep.to + ")"),
+      el("p", "", Object.entries(rep.summary.actions || {}).map(([k, v]) => v + " " + k).join(", ") + " · requests freed " +
+        mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note));
+    if (rep.proposals.length) {
+      const t = el("table"); const head = el("tr");
+      for (const h of ["workload", "container", "action", "request now", "next step", "target", "p99 / max", "coverage", "why"]) head.append(el("th", "", h));
+      t.append(head);
+      for (const p of rep.proposals) {
+        const tr = el("tr");
+        tr.append(el("td", "", p.workload.replace(/^workload\//, "")), el("td", "", p.container), el("td", "", p.action + (p.owner_review ? " (review)" : "")),
+          el("td", "n", mib(p.current_bytes)), el("td", "n", mib(p.proposed_bytes)), el("td", "n", mib(p.target_bytes)),
+          el("td", "n", mib(p.stats.p99) + " / " + mib(p.stats.max)), el("td", "n", Math.round(p.stats.coverage * 100) + "%"), el("td", "", p.reasons.join("; ")));
+        t.append(tr);
+      }
+      body.append(t);
+    }
+  } catch (e) { body.replaceChildren(el("p", "", e.message)); }
+}
+
 async function decideRelease(r, approve, budget) {
   try {
     const body = { approve, brief_sha256: r.BriefSHA256 };
@@ -324,6 +360,8 @@ async function start() {
   };
   $("show-ended").onchange = () => loadConvos();
   $("doc-close").onclick = () => $("doc-dialog").close();
+  $("site-btn").onclick = () => openSite();
+  $("site-close").onclick = () => $("site-dialog").close();
   $("note-form").onsubmit = async (ev) => {
     ev.preventDefault();
     if (!current) { say("open a conversation first: notes belong to its project"); return; }
