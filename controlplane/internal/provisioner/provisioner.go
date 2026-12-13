@@ -60,6 +60,7 @@ type Template struct {
 	// broker. Set only on the builder template.
 	ForgeURL      string // the forge broker's push role (git over /v3/git/)
 	WorkspaceSize string // the /work emptyDir's size limit, e.g. 4Gi
+	GoProxy       string // the in-cluster module proxy (GOPROXY)
 }
 
 // Builder reports whether this is the builder profile.
@@ -89,8 +90,8 @@ func (t Template) Validate() error {
 		return errors.New("worker template needs the control URL and policy template")
 	case t.TokenTTL <= 0 || t.TokenTTL > 12*time.Hour:
 		return errors.New("token TTL must be in (0, 12h]")
-	case t.Builder() && t.WorkspaceSize == "":
-		return errors.New("builder template needs a workspace size")
+	case t.Builder() && (t.WorkspaceSize == "" || t.GoProxy == ""):
+		return errors.New("builder template needs a workspace size and the module proxy")
 	}
 	return nil
 }
@@ -234,7 +235,7 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 	if t.Builder() {
 		// The repository workspace and the toolchain's caches: writable,
 		// bounded, gone with the pod (checkpoints go to the control plane).
-		env = append(env, toolchainEnv...)
+		env = append(env, toolchainEnv(t.GoProxy)...)
 		env = append(env, map[string]string{"name": "FAMILIAR_WORKER_PROFILE", "value": "builder"},
 			map[string]string{"name": "FAMILIAR_FORGE_URL", "value": t.ForgeURL})
 		mounts = append(mounts, map[string]any{"name": "work", "mountPath": WorkDir})

@@ -114,3 +114,49 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
             app.kubernetes.io/name: forge-propose
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+# go-proxy: in from builders and verifiers (and Prometheus); out to the module
+# proxy, its storage (redirect target) and the checksum database only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: go-proxy-ingress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: go-proxy}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+            familiar/profile: builder
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: verifier
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: go-proxy-egress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: go-proxy}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: proxy.golang.org
+              - matchName: sum.golang.org
+              - matchName: storage.googleapis.com
+    - toFQDNs:
+        - matchName: proxy.golang.org
+        - matchName: sum.golang.org
+        - matchName: storage.googleapis.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]

@@ -106,3 +106,47 @@ metadata: {name: forge-propose, namespace: familiar-v3-forge, labels: {app.kuber
 spec:
   selector: {app.kubernetes.io/name: forge-propose}
   ports: [{name: http, port: 8090, targetPort: http}]
+---
+# go-proxy (tools/cmd/go-proxy): builders' and verifiers' only route to Go
+# modules (owner, 2026-12-13). Public data, no credentials; the go command
+# checks every module against the checksum database itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: go-proxy
+  namespace: familiar-v3-forge
+  labels: &gplabels {app.kubernetes.io/name: go-proxy, app.kubernetes.io/part-of: familiar, familiar/v3-role: module-proxy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: go-proxy}}
+  template:
+    metadata: {labels: *gplabels}
+    spec:
+      serviceAccountName: go-proxy
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: go-proxy
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/go-proxy"]
+          env:
+            - {name: LISTEN, value: ":8090"}
+            - {name: CACHE_DIR, value: /cache}
+            - {name: CACHE_MAX_MIB, value: "1536"}
+          ports: [{name: http, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 15}
+          volumeMounts: [{name: cache, mountPath: /cache}]
+      volumes:
+        - {name: cache, emptyDir: {sizeLimit: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: go-proxy, namespace: familiar-v3-forge, labels: {app.kubernetes.io/name: go-proxy}}
+spec:
+  selector: {app.kubernetes.io/name: go-proxy}
+  ports: [{name: http, port: 8090, targetPort: http}]

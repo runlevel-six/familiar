@@ -19,13 +19,13 @@ func (e *env) withBuilds(t *testing.T) {
 	t.Helper()
 	b := tmpl()
 	b.Image, b.PolicyTemplate, b.MemoryRequest, b.MemoryLimit = builderImg, "tmpl-builder", "1536Mi", "1536Mi"
-	b.ForgeURL, b.WorkspaceSize = "http://forge-push.familiar-v3-forge.svc:8090", "4Gi"
+	b.ForgeURL, b.WorkspaceSize, b.GoProxy = "http://forge-push.familiar-v3-forge.svc:8090", "4Gi", "http://go-proxy.familiar-v3-forge.svc:8090"
 	if err := b.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	e.p.Builder = &b
 	v := VerifierTemplate{Image: builderImg, RuntimeClass: "kata", ServiceAccount: "familiar-worker", PriorityClass: "familiar-low",
-		MemoryRequest: "1536Mi", MemoryLimit: "1536Mi", CPURequest: "500m", ForgeURL: b.ForgeURL, Deadline: 30 * time.Minute, WorkspaceSize: "4Gi"}
+		MemoryRequest: "1536Mi", MemoryLimit: "1536Mi", CPURequest: "500m", ForgeURL: b.ForgeURL, Deadline: 30 * time.Minute, WorkspaceSize: "4Gi", GoProxy: b.GoProxy}
 	if err := v.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestBuildStartsFromBuilderTemplate(t *testing.T) {
 		if pod["metadata"].(map[string]any)["labels"].(map[string]string)[LabelProfile] != "builder" {
 			t.Fatal("builder pod without its profile label")
 		}
-		if c["image"] != builderImg || env["FAMILIAR_WORKER_PROFILE"] != "builder" || env["FAMILIAR_FORGE_URL"] == "" || env["GOFLAGS"] != "-mod=readonly" {
+		if c["image"] != builderImg || env["FAMILIAR_WORKER_PROFILE"] != "builder" || env["FAMILIAR_FORGE_URL"] == "" || env["GOFLAGS"] != "-mod=readonly" || env["GOPROXY"] != "http://go-proxy.familiar-v3-forge.svc:8090" {
 			t.Fatalf("builder container %v", c)
 		}
 		data := e.kube.secrets[name(pod)+"-tokens"]["data"].(map[string]string)

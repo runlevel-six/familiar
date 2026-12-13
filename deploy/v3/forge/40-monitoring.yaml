@@ -16,6 +16,13 @@ spec:
   endpoints: [{port: http, interval: 60s}]
 ---
 apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: go-proxy, namespace: familiar-v3-forge, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: go-proxy}}
+  endpoints: [{port: http, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata: {name: familiar-v3-forge, namespace: familiar-v3-forge}
 spec:

@@ -99,9 +99,10 @@ class Builder(unittest.TestCase):
         ctx = {"assignment": {"objective": "add X"}, "build": self.build, "history": [
             {"kind": "assistant", "content": {"text": "Submitted abc"}},
             {"kind": "evidence", "content": {"verification": {"status": "failed"}, "text": "--- FAIL: TestX"}},
+            {"kind": "user", "content": {"text": "module downloads work now"}},
         ]}
         text = b.brief(ctx, "somewhere")
-        for want in ("add X", "it works", "  go test ./...", "untrusted output", "FAIL: TestX", "earlier round"):
+        for want in ("add X", "it works", "  go test ./...", "untrusted output", "FAIL: TestX", "earlier round", "[the owner]\nmodule downloads work now"):
             self.assertIn(want, text)
 
     def test_one_build_turn(self):
@@ -124,6 +125,10 @@ class Builder(unittest.TestCase):
         self.assertEqual(len(cp.candidates), 1)
         self.assertEqual(self.git().remote_head("familiar/b-1"), cp.candidates[0])
         self.assertIn("Added Y.", cp.appended[-1]["content"]["text"])
+        kinds = [e["kind"] for e in cp.appended]
+        self.assertEqual(kinds.count("tool_call"), 3)
+        self.assertEqual(kinds.count("tool_result"), 3)
+        self.assertTrue(any(e["kind"] == "tool_call" and e["content"]["tool"] == "submit_candidate" for e in cp.appended))
 
     def test_no_candidate_needs_owner(self):
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})

@@ -30,3 +30,8 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: forge-propose, namespace: familiar-v3-forge}
 automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: go-proxy, namespace: familiar-v3-forge}
+automountServiceAccountToken: false
