@@ -778,3 +778,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     list open questions in their report.
   - Deployed control plane and worker `312a437` (deploy PR #22). In the cluster: no pending requests; the
     Rook-Ceph one withdrawn with its reason.
+- **Owner merged #22.** Feedback on the classifications: the why column was cramped and the reasons vague.
+  Now (11eff4d, deploy PR #23):
+  - one card per namespace, showing what the inventory observed there (workloads, the Argo CD app
+    deploying it);
+  - each suggestion full width: GIDEON's reason, then what confirming would change in the review compared
+    with now, computed from the method. Confirming high or protected where nothing is confirmed changes
+    nothing today: all are flagged for the owner's review.
+  - GIDEON is asked to cite its evidence by name and say why this value rather than the next.
+  - The existing reasons stay as written (the next review's suggestions use the new guidance).
