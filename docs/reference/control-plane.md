@@ -98,6 +98,10 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
 | `GET /api/responsibilities` | The active policy's responsibilities, each with its cadence, the next run and its five newest runs (id, state, reason, created, spend) |
 | `POST /api/responsibilities/{id}/run` | Starts a run now (`<id>-now-<yyyymmdd-hhmmss>`): 201; 409 while a run is live or if suspended; 404 if not in the active policy; 429 past the per-origin rate limit |
+| `POST /api/inventory/collections` | `{source, lists: {<kind>: <list JSON>}}` (≤ 48 MiB), kinds: namespaces, deployments, statefulsets, daemonsets, cronjobs, services, ingresses, persistentvolumeclaims, storageclasses, pods, applications; normalized and projected here (no env, commands, annotations, Secret or ConfigMap contents); 201 with the collection summary; audited `inventory.collected` |
+| `GET /api/inventory[?kind=&namespace=&q=&limit=]` | Entities with attributes, evidence, lists, first/last seen and `stale` |
+| `GET /api/inventory/relations?id=` | Relations from or to an entity, with freshness |
+| `GET /api/inventory/collections` | The 20 newest collections (source, kinds read, counts, unknowns) |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
 ## Worker API (`-worker-listen`)
@@ -236,3 +240,32 @@ Recurring work the owner defines in the policy document (`responsibilities`), re
 - **Authority:** a responsibility grants nothing. Its actions and resources only narrow the run's scope; every action is decided by grants and rules as for any assignment. Grants may name the responsibility's id.
 - **Worker:** a scheduled run gets instructions for unattended work (no questions; end with a report, longer ones as a `report` document) and ends `done` instead of waiting for the owner.
 - **Front door:** "Scheduled work" in the side panel lists responsibilities, their next and recent runs, and "Run now". Runs appear in the conversation list marked ⏱.
+
+## Inventory (M2.2)
+
+The living inventory (design §9.2; T-13): entities and relations from Kubernetes and Argo CD lists, normalized
+by deterministic code (`internal/inventory`).
+
+- **Entities:** namespace, workload (Deployment, StatefulSet, DaemonSet, CronJob, and static pods: the node's
+  own control plane), image (with the running digest from pods), service, ingress, pvc, storageclass,
+  argoapp, repo.
+- **Relations:**
+  - `in`, `runs`, `mounts`, `uses`, `routes`, `deploys` and `source` are observed (read from object fields);
+  - `selects` (a Service's labels) and StatefulSet claim names are inferred.
+  - When the same link is both read and inferred, the read one is kept.
+- **Unknowns:** pods no known workload owns (one-off Jobs) and Services that select nothing are reported,
+  never attributed or managed.
+- **Freshness:** collections only add and refresh. An entity is `stale` when a later collection read every
+  list that produces it and didn't see it (an image: every workload list). A collection that didn't read a
+  list claims nothing about what that list produces.
+- **Collection:** until an in-cluster collector's read identity is approved, the owner collects with their
+  own read-only credentials (`scripts/v3-inventory-collect.py`). The script drops what is never stored
+  before sending; the control plane projects whatever arrives.
+- **Worker reads** (`GET /w/inventory`, `GET /w/inventory/relations?id=`; the worker tools `inventory` and
+  `inventory_relations`):
+  - only for private (or higher) assignments, since the inventory is internal-private;
+  - only when the policy allows `inventory.read` on `inventory:site`: the template, a grant and a rule, as
+    for any action; denied by default;
+  - every decision is audited;
+  - familiar's own namespaces are left out, including evidence read in them.
+- **Not policy:** inventory is observation. Nothing here grants anything or makes a resource a managed project.

@@ -439,6 +439,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("POST /w/releases", s.worker(s.workerRelease))
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
 	s.workerKnowledgeRoutes(mux)
+	s.workerInventoryRoutes(mux)
 	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {

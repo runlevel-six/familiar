@@ -88,6 +88,26 @@ def knowledge_tools(cp):
     return [remember, recall, save_document]
 
 
+def inventory_tools(cp):
+    """The site inventory (M2.2): private work only, and only when the
+    owner's policy grants inventory.read; otherwise the tools say so."""
+
+    def inventory(kind: str = "", namespace: str = "", query: str = "") -> str:
+        """Look up the site's inventory, as collected from the cluster: kind is one of namespace, workload, image,
+        service, ingress, pvc, storageclass, argoapp, repo; query matches part of an id such as
+        "workload/<namespace>/Deployment/<name>". Each entity has its evidence, when it was last seen, and
+        "stale" if a later collection no longer saw it. Inventory is observation, not permission."""
+        return _cap(cp.inventory(kind, namespace, query))
+
+    def inventory_relations(entity_id: str) -> str:
+        """The relations of one inventory entity (by id): in (namespace), runs (image), selects (service to
+        workload, inferred from labels), routes (ingress to service), mounts (PVC), uses (storage class),
+        deploys and source (Argo CD)."""
+        return _cap(cp.inventory_relations(entity_id))
+
+    return [inventory, inventory_relations]
+
+
 def _get(url, timeout=10):
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -143,4 +163,4 @@ def build(cls, broker_token, cp, search_url="", fetch_url=""):
         if released, a separate assignment researches it and its findings come back here as evidence."""
         dests = ["public-search"] + (["public-web"] if web_pages else [])
         return _cap(cp.request_release(brief, dests))
-    return [request_research] + knowledge_tools(cp)
+    return [request_research] + knowledge_tools(cp) + inventory_tools(cp)

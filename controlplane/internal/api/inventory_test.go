@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -160,5 +161,85 @@ func TestInventoryBoundaries(t *testing.T) {
 	}
 	if c, b := e.do(e.owner, req{"POST", "/api/inventory/collections", big, e.ownerHdr()}); c != 201 {
 		t.Fatal("large collection:", c, b)
+	}
+}
+
+// inventoryPolicy grants inventory.read in app-a (what a site policy PR
+// would add): the template may do it, a grant covers it, a rule allows it.
+func inventoryPolicy(t *testing.T, e *env) {
+	t.Helper()
+	raw, err := os.ReadFile("../policy/testdata/v3-policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	for _, x := range doc["templates"].([]any) {
+		if m := x.(map[string]any); m["id"] == "tmpl-reasoning" {
+			m["actions"] = append(m["actions"].([]any), "inventory.read")
+		}
+	}
+	doc["grants"] = append(doc["grants"].([]any), map[string]any{"id": "g-inventory", "project": "app-a", "responsibility": "*",
+		"actions": []string{"inventory.read"}, "resources": []string{"inventory:*"}, "authority": "A1"})
+	doc["rules"] = append(doc["rules"].([]any), map[string]any{"id": "inventory-read", "actions": []string{"inventory.read"}, "effect": "allow"})
+	b, _ := json.Marshal(doc)
+	if err := e.svc.Policy.Load(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) inventoryWorker(t *testing.T, id, class string) string {
+	t.Helper()
+	body := `{"id":"` + id + `","project":"app-a","context_class":"` + class + `","objective":"x","deadline_hours":1,"budget_usd":1,
+	 "scope":{"actions":["model.invoke","inventory.read"],"resources":["model:*","inventory:*"]}}`
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+		t.Fatal(c, b)
+	}
+	return e.startBoth(t, id, "tmpl-reasoning").Worker
+}
+
+// Workers read the inventory only when the policy allows it, only in
+// private work, and never familiar's own namespaces.
+func TestInventoryWorkerReads(t *testing.T) {
+	e := brokerEnv(t)
+	col := lists(map[string][]string{
+		"namespaces": {`{"metadata":{"name":"shop"}}`, `{"metadata":{"name":"familiar-v3"}}`},
+		"deployments": {`{"metadata":{"name":"web","namespace":"shop"},"spec":{"template":{"spec":{"containers":[{"name":"c","image":"img/web:1"}]}}}}`,
+			`{"metadata":{"name":"familiar-control","namespace":"familiar-v3"},"spec":{"template":{"spec":{"containers":[{"name":"c","image":"img/web:1"}]}}}}`}})
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/collections", col, e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	// The default policy has no grant: refused, and audited.
+	w := e.inventoryWorker(t, "inv-nogrant", "internal-private")
+	if c, b := e.wget(w, "/w/inventory"); c != 403 {
+		t.Fatal("read without a grant:", c, b)
+	}
+	if !strings.Contains(e.auditW.String(), `"action":"inventory.read"`) {
+		t.Fatal("refusal not audited")
+	}
+	e.do(e.owner, req{"POST", "/api/assignments/inv-nogrant/cancel", "{}", e.ownerHdr()})
+
+	inventoryPolicy(t, e)
+	w = e.inventoryWorker(t, "inv-private", "internal-private")
+	c, b := e.wget(w, "/w/inventory")
+	if c != 200 {
+		t.Fatal(c, b)
+	}
+	s := mustJSON(b)
+	if !strings.Contains(s, "workload/shop/Deployment/web") || strings.Contains(s, "familiar-v3") || strings.Contains(s, "familiar-control") {
+		t.Fatalf("worker view: %s", s)
+	}
+	if c, b := e.wget(w, "/w/inventory/relations?id=image/img/web:1"); c != 200 || strings.Contains(mustJSON(b), "familiar-") {
+		t.Fatalf("relations leak familiar's namespaces: %d %v", c, b)
+	}
+	if c, _ := e.wget(w, "/w/inventory/relations?id=workload/familiar-v3/Deployment/familiar-control"); c != 404 {
+		t.Fatal("a hidden entity's relations:", c)
+	}
+	e.do(e.owner, req{"POST", "/api/assignments/inv-private/cancel", "{}", e.ownerHdr()})
+
+	// Shareable work never reads it, whatever the policy says.
+	w = e.inventoryWorker(t, "inv-share", "internal-shareable")
+	if c, _ := e.wget(w, "/w/inventory"); c != 403 {
+		t.Fatal("shareable read:", c)
 	}
 }

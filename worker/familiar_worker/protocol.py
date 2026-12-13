@@ -77,6 +77,19 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def inventory(self, kind="", namespace="", query=""):
+        params = {k: v for k, v in (("kind", kind), ("namespace", namespace), ("q", query)) if v}
+        try:
+            return self._call("GET", "/w/inventory" + ("?" + urllib.parse.urlencode(params) if params else ""))
+        except ProtocolError as e:
+            return {"error": str(e)}
+
+    def inventory_relations(self, entity_id):
+        try:
+            return self._call("GET", "/w/inventory/relations?" + urllib.parse.urlencode({"id": entity_id}))
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def put_artifact(self, data, media_type):
         """Store bytes as this assignment's artifact; returns {digest, class, size}."""
         req = urllib.request.Request(self.base + "/w/artifacts", data=data, method="POST")

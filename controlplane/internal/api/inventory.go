@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
 	"github.com/runlevel-six/familiar/controlplane/internal/inventory"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
 
 // Inventory (M2.2). Until an in-cluster collector is approved (its read
@@ -95,5 +97,112 @@ func (s *Service) ownerInventory(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"id": id, "relations": rs})
+	}))
+}
+
+// ---------- worker reads (policy-gated) ----------
+
+// hiddenID: entities in familiar's own namespaces aren't shown to workers
+// (as v2's cluster-read hides them: the agent doesn't inspect its own
+// guardrails). Images and storage classes have no namespace.
+func hiddenID(id string) bool {
+	kind, rest, _ := strings.Cut(id, "/")
+	switch kind {
+	case "namespace", "workload", "service", "pvc", "ingress", "argoapp":
+		ns, _, _ := strings.Cut(rest, "/")
+		return strings.HasPrefix(ns, "familiar-")
+	}
+	return false
+}
+
+// hiddenEvidence: evidence ("<kind>/<namespace>/<name>") read in one of
+// familiar's namespaces.
+func hiddenEvidence(ev string) bool {
+	parts := strings.SplitN(ev, "/", 3)
+	return len(parts) == 3 && strings.HasPrefix(parts[1], "familiar-")
+}
+
+// inventoryRead decides whether this execution may read the inventory: a
+// private (or higher) assignment, and the policy allows inventory.read on
+// inventory:site for it. A refusal is written here (false).
+func (s *Service) inventoryRead(w http.ResponseWriter, r *http.Request, wc workerCtx) bool {
+	a, err := s.Ctl.Get(r.Context(), wc.claims.Assignment)
+	if err != nil {
+		fail(w, 500, "internal error")
+		return false
+	}
+	actor := "execution:" + strconv.FormatInt(wc.claims.Fence, 10)
+	if policy.ClassRank(a.ContextClass) < policy.ClassRank("internal-private") {
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: "inventory.read",
+			Resource: "inventory:site", Decision: string(policy.Deny), Reason: "the inventory is internal-private"})
+		fail(w, 403, "the inventory is internal-private: only private work reads it")
+		return false
+	}
+	req := &policy.Request{
+		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(wc.claims.Fence, 10), ProjectID: a.Project, Authenticated: true},
+		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
+		TemplateID: wc.claims.Template, Action: "inventory.read", Resource: map[string]any{"id": "inventory:site"}, ContextClass: a.ContextClass,
+	}
+	if s.Environment != nil {
+		req.Environment = s.Environment()
+	}
+	d := s.Policy.Evaluate(req)
+	s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: "inventory.read",
+		Resource: "inventory:site", Decision: string(d.Outcome), PolicyVersion: d.PolicyVersion, Reason: d.Reason})
+	if d.Outcome != policy.Allow {
+		fail(w, 403, "inventory.read: "+string(d.Outcome)+": "+d.Reason)
+		return false
+	}
+	return true
+}
+
+func (s *Service) workerInventoryRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /w/inventory", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		if !s.inventoryRead(w, r, wc) {
+			return
+		}
+		q := r.URL.Query()
+		es, err := s.Ctl.Inventory(r.Context(), q.Get("kind"), q.Get("namespace"), q.Get("q"), 400)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		out, more := es[:0], len(es) == 400
+		for _, e := range es {
+			if hiddenID(e.ID) {
+				continue
+			}
+			if len(out) == 200 {
+				more = true
+				break
+			}
+			if hiddenEvidence(e.Evidence) {
+				e.Evidence = "(familiar's own namespace)"
+			}
+			out = append(out, e)
+		}
+		writeJSON(w, 200, map[string]any{"entities": out, "truncated": more})
+	}))
+	mux.HandleFunc("GET /w/inventory/relations", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		if !s.inventoryRead(w, r, wc) {
+			return
+		}
+		id := r.URL.Query().Get("id")
+		if id == "" || len(id) > 600 || hiddenID(id) {
+			fail(w, 404, "no such entity")
+			return
+		}
+		rs, err := s.Ctl.InventoryRelations(r.Context(), id)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		out := rs[:0]
+		for _, x := range rs {
+			if !hiddenID(x.From) && !hiddenID(x.To) && !hiddenEvidence(x.Evidence) {
+				out = append(out, x)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"id": id, "relations": out})
 	}))
 }
