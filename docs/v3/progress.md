@@ -820,3 +820,40 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - **Fix (3a7361b):** `save_document(append=true)` writes a document in sections, each under about 1,200
     words. Every call saves the whole document so far as a new version, so the latest is always complete.
     Scheduled runs and the retry note say so.
+- **On-demand review rerun** (`rightsizing-review-now-20261213-153829`): **completed** on its own ("no effects
+  to verify"), report in 2 sections (16 KB), $0.57. Every fix today held. Private copy in
+  `local/docs/v3/m2/gideon-review-2026-12-13-b.md`.
+
+## Session 2026-12-13 / M2.6 first batch; v1/v2 decommissioned
+- **M2.6, first right-sizing batch** (owner decisions): 7 PRs in the app deploy repos, each changing only the
+  named memory requests, checked by rendering with kustomize. It holds the undersized increases, the safe
+  reductions (not the chat server's homeserver) and the media server at the owner's p99 + 20% alternative. Two Helm releases outside Argo CD
+  (Rook mgr, Prometheus) were each dry-run server-side to a one-line diff; they wait for the owner's go-ahead.
+  The earlier Rook change already answers GIDEON's open question: `osd_memory_target = min(request, 0.8 × limit)`.
+- **Owner decision: v1 and v2 are decommissioned, Matrix included** ("none are a requirement, they are all
+  part of this experiment"). Plan and run log are in the private record.
+  - **Kept:** v3; Trivy with its scanners (GIDEON can read the reports later through v3's read broker; no report
+    build-up: current revisions only, a 24 h TTL, one overwritten ConfigMap each); the priority classes v3 uses;
+    every manifest, for reference.
+  - **Final backup:** a Matrix database dump; everything stopped; one backup run (no failures). The v1/v2 and
+    Matrix snapshots are pinned so retention never expires them.
+  - **Removed:**
+    - seven namespaces;
+    - v2-only cluster-scoped objects and the build volume;
+    - ten v2 alert-rule sets and ten ServiceMonitors (nothing left monitoring what's gone; Scryglass tiles
+      went with their ingresses);
+    - the v2 read role on Trivy's results;
+    - v2 backup exclusions;
+    - three unused container packages (never `binnacle`, the owner's own project).
+  - **Gitea:** the v2 bots lost org and collaborator access; the `work` repos and the Matrix deploy repo are
+    archived.
+  - **PRs for the owner:** Argo CD (drop Matrix from the platform set; until merged the ApplicationSet
+    recreates an empty, manual-sync Application), Authelia (drafts, Sanctum and the Matrix OIDC client;
+    checked with `authelia validate-config`), SearXNG (the v2 broker's network-policy peer).
+  - **Verified:** v3 cluster check passes and all v3 pods run; no alerts from removed things. A BlueStore
+    slow-op warning followed the backup and volume-deletion I/O; it's transient and expires by itself. Node
+    memory requests fell from 83% to 76%.
+  - **Lost until v3 covers them:** the 15-minute alert watch and 4-hour sweep (alerts still collect in
+    Alertmanager, with the laptop dead-man's switch), and the security-advisory digest.
+  - **Owner:** revoke the v2 model API key; disable sign-in for the three v2 bot users (needs admin scope);
+    remove the reader account from the feed app; delete Matrix and ARGUS credentials.
