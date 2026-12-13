@@ -10,6 +10,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.quiet { background: transparent; }
 button:disabled { opacity: .5; cursor: default; }
 input, select, textarea { border: 1px solid var(--line); border-radius: 8px; padding: .4em .55em; background: var(--bg); width: 100%; }
+input[type=checkbox] { width: auto; }
 .muted { color: var(--muted); }
 .small { font-size: .85em; }
 /* The hidden attribute must win over the display rules below. */
