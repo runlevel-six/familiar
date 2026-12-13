@@ -978,3 +978,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     restored, then resealed with the pipeline failing closed.
   - The policy scenarios file was rewritten whole instead of appended to. It was reverted and appended as
     text.
+- **M3 deployed (owner merged familiar-deploy #32; policy site-7).** Both forge brokers run and the control
+  plane runs the builder and verifier templates. A server-side dry run of the provisioner's exact pod shapes
+  against the new admission policy passed 11 of 11:
+  - admitted: the reasoning worker, the builder and the verifier;
+  - denied: a builder on the worker image, a builder at 4Gi, an extra volume on a reasoning worker, a
+    verifier's token in its verify step, a verifier with the builder label or another image, an unknown role,
+    and a builder with its own command.
+
+  Next: the first stormkeep build, on a task the owner picks.
