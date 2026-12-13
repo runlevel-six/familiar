@@ -161,6 +161,47 @@ class Builder(unittest.TestCase):
         self.assertEqual(kinds.count("tool_result"), 3)
         self.assertTrue(any(e["kind"] == "tool_call" and e["content"]["tool"] == "submit_candidate" for e in cp.appended))
 
+    def fake_goose(self, script):
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir, exist_ok=True)
+        path = os.path.join(bindir, "goose")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + script + "\n"
+                    "printf 'banner line\\n{\\n  \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Did it.\"}]}],\\n  \"metadata\": {\"status\": \"completed\", \"input_tokens\": 7}\\n}\\n'\n")
+        os.chmod(path, 0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = bindir + os.pathsep + old_path
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        os.environ["FAMILIAR_FORGE_URL"] = self.forge
+        self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+
+    def test_goose_runtime_commits_and_submits(self):
+        self.fake_goose('test "$ANTHROPIC_API_KEY" = broker-token || exit 9; '
+                        'echo "package main" > z.go && git add z.go && git commit -q -m "add z"')
+        build = dict(self.build, runtime="goose")
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add z"}, "build": build, "history": []})
+        b.run_build(cp, None, None, "broker-token")
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual(len(cp.candidates), 1)
+        self.assertIn("runtime: goose", cp.appended[-1]["content"]["text"])
+        self.assertIn("Did it.", cp.appended[-1]["content"]["text"])
+
+    def test_goose_uncommitted_work_is_committed_and_said(self):
+        self.fake_goose('echo "package main" > z.go')
+        build = dict(self.build, runtime="goose")
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add z"}, "build": build, "history": []})
+        b.run_build(cp, None, None, "broker-token")
+        self.assertEqual(cp.finished, "done")
+        self.assertIn("left uncommitted changes", cp.appended[-1]["content"]["text"])
+
+    def test_goose_no_change_needs_owner(self):
+        self.fake_goose("true")
+        build = dict(self.build, runtime="goose")
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add z"}, "build": build, "history": []})
+        b.run_build(cp, None, None, "broker-token")
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertEqual(cp.candidates, [])
+
     def test_no_candidate_needs_owner(self):
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
         os.environ["FAMILIAR_FORGE_URL"] = self.forge

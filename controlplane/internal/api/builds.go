@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ type buildReq struct {
 	BaseBranch string   `json:"base_branch"`
 	Criteria   string   `json:"criteria"`
 	Verify     []string `json:"verify"`
+	Runtime    string   `json:"runtime"` // '' or one of Service.BuildRuntimes (ADR-0014 §3)
+	NoPR       bool     `json:"no_pr"`
 }
 
 // BuilderActions are what a build needs by default: the model, and fetch
@@ -54,6 +57,9 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	case in.Light:
 		return nil, "build: a build runs in a sandbox (not light)"
 	}
+	if b.Runtime != "" && !slices.Contains(s.BuildRuntimes, b.Runtime) {
+		return nil, "build: runtime not enabled (only the builder's own, unless the control plane enables a comparison runtime)"
+	}
 	if b.BaseBranch == "" {
 		b.BaseBranch = repo.DefaultBranch
 	}
@@ -66,7 +72,7 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	if len(in.Scope.Resources) == 0 {
 		in.Scope.Resources = []string{"model:*", "repo:" + repo.ID}
 	}
-	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify}, ""
+	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR}, ""
 }
 
 // buildView is what the owner and the worker see of a build.
@@ -310,9 +316,6 @@ func (s *Service) proposal(a controller.Assignment, b controller.Build, upstream
 // ProposeBuilds opens pull requests for verified candidates (the scheduler
 // loop calls it). A branch that moved after verification goes to the owner.
 func (s *Service) ProposeBuilds(ctx context.Context) {
-	if s.Propose == nil {
-		return
-	}
 	bs, err := s.Ctl.BuildsToPropose(ctx)
 	if err != nil {
 		return
@@ -322,8 +325,15 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		if b.NoPR {
+			if err := s.Ctl.BuildVerifiedNoPR(ctx, a.ID, b.Candidate); err == nil {
+				s.Audit.Emit(audit.Event{Kind: "build.verified_no_pr", Actor: "control-plane", Assignment: a.ID, Outcome: "git:" + b.Candidate})
+				s.changed(a.ID)
+			}
+			continue
+		}
 		repo, ok := s.Policy.Repo(b.Repo)
-		if !ok {
+		if !ok || s.Propose == nil {
 			continue
 		}
 		url, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))

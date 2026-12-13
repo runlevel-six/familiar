@@ -259,3 +259,37 @@ func TestPRTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRuntimeAndNoPR(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	goose := strings.Replace(createBuild, `"verify":["go test ./..."]`, `"verify":["go test ./..."],"runtime":"goose","no_pr":true`, 1)
+	if c, _ := e.do(e.owner, req{"POST", "/api/assignments", goose, e.ownerHdr()}); c != 400 {
+		t.Fatal("runtime accepted while not enabled:", c)
+	}
+	e.svc.BuildRuntimes = []string{"goose"}
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", goose, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	bl, _ := e.svc.Ctl.GetBuild(ctx, "b-1")
+	if bl.Runtime != "goose" || !bl.NoPR {
+		t.Fatalf("build %+v", bl)
+	}
+	toks := e.startBoth(t, "b-1", "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	c, ctxResp := e.do(e.worker, req{"GET", "/w/context", "", wh})
+	if c != 200 || ctxResp["build"].(map[string]any)["runtime"] != "goose" {
+		t.Fatalf("worker context: %d %v", c, ctxResp["build"])
+	}
+	commit := strings.Repeat("f", 40)
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + commit + `"}`, wh})
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh})
+	_ = e.svc.Ctl.VerifyDone(ctx, "b-1", commit, true, "ok", "v")
+	fp := &fakeProposer{}
+	e.svc.Propose = fp
+	e.svc.ProposeBuilds(ctx)
+	if a, _ := e.svc.Ctl.Get(ctx, "b-1"); a.State != "completed" || len(fp.got) != 0 {
+		t.Fatalf("no-PR build: %s, proposals %d", a.State, len(fp.got))
+	}
+}

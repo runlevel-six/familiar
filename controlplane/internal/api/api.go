@@ -63,6 +63,9 @@ type Service struct {
 	// Propose opens a verified build's pull request (the forge broker's
 	// propose role, M3); nil: verified builds wait.
 	Propose Proposer
+	// BuildRuntimes: coding runtimes a build may name besides the builder's
+	// own (ADR-0014 §3: "goose" during the comparison); empty: none.
+	BuildRuntimes []string
 
 	refusals refusals
 	events   hub
