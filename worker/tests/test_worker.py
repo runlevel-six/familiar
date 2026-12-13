@@ -356,6 +356,16 @@ class Tools(unittest.TestCase):
         self.assertEqual(f.finished, "needs_owner")
 
 
+class AlertEvidence(unittest.TestCase):
+    def test_alert_evidence_is_labelled_as_an_alert(self):
+        hist = [{"kind": "evidence", "content": {"alert": {"alertname": "CephHealthWarning"}, "text": "Alert CephHealthWarning (severity warning)"}}]
+        msgs, prompt = w.to_messages("Investigate the alert.", hist)
+        text = prompt + " ".join(str(p.content) for m in msgs for p in m.parts)
+        self.assertIn("an alert from the site's monitoring", text)
+        self.assertNotIn("research results released", text)
+        self.assertIn("CephHealthWarning", text)
+
+
 class Mapping(unittest.TestCase):
     def test_evidence_and_tools_become_labelled_context(self):
         hist = [U("q"), A("let me check"), {"kind": "tool_call", "content": {"tool": "search"}},

@@ -70,8 +70,8 @@ var DefaultClusterQueries = map[string][2]string{
 	// finished (Succeeded, Failed) pods' requests, which doubled the sum after a day of builds.
 	"requests_mem": {`max_over_time(sum(kube_pod_container_resource_requests{resource="memory"} * on(namespace,pod) group_left() (max by(namespace,pod)(kube_pod_status_phase{phase=~"Pending|Running"}) == 1))[15m:5m])`,
 		`avg_over_time(sum(kube_pod_container_resource_requests{resource="memory"} * on(namespace,pod) group_left() (max by(namespace,pod)(kube_pod_status_phase{phase=~"Pending|Running"}) == 1))[15m:5m])`},
-	"cpu_util":           {`max_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`, `avg_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`},
-	"mem_pressure":       {`max(max_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`, `max(avg_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`},
+	"cpu_util":     {`max_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`, `avg_over_time(sum(rate(node_cpu_seconds_total{mode!="idle"}[5m]))[15m:1m])`},
+	"mem_pressure": {`max(max_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`, `max(avg_over_time(rate(node_pressure_memory_waiting_seconds_total[5m])[15m:1m]))`},
 }
 
 type Collector struct {

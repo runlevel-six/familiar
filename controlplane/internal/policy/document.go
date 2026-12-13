@@ -57,6 +57,24 @@ type Responsibility struct {
 	MaxAttempts   int      `json:"max_attempts,omitempty"`
 	Model         string   `json:"model,omitempty"`
 	Suspended     bool     `json:"suspended"`
+	// OnAlert makes the responsibility alert-triggered (M4.1) instead of
+	// periodic: exactly one of Every and OnAlert is set.
+	OnAlert *AlertTrigger `json:"on_alert,omitempty"`
+}
+
+// AlertTrigger: which received alerts start a run, and how often. Alerts
+// about familiar itself never do (a failed run would trigger another).
+type AlertTrigger struct {
+	Severities        []string `json:"severities"`                   // e.g. ["warning","critical"]
+	ExcludeAlertnames []string `json:"exclude_alertnames,omitempty"` // never these
+	Cooldown          string   `json:"cooldown"`                     // per alert fingerprint, Go duration 10m-168h
+	PerDay            int      `json:"per_day"`                      // runs started in any 24 h, 1-50
+}
+
+// CooldownDuration (valid once the document loaded).
+func (a AlertTrigger) CooldownDuration() time.Duration {
+	d, _ := time.ParseDuration(a.Cooldown)
+	return d
 }
 
 // Period is the responsibility's cadence (valid once the document loaded).
@@ -75,6 +93,9 @@ var ResponsibilityIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
 var reservedResponsibilities = []string{"conversation", "research", "release"}
 
 func checkResponsibility(r Responsibility, projects map[string]bool) error {
+	if r.OnAlert != nil {
+		return checkAlertResponsibility(r, projects)
+	}
 	every, err := time.ParseDuration(r.Every)
 	var offset time.Duration
 	if err == nil && r.Offset != "" {
@@ -101,6 +122,46 @@ func checkResponsibility(r Responsibility, projects map[string]bool) error {
 		return errors.New("deadline_hours: positive, at most one period")
 	case r.MaxAttempts < 0 || r.MaxAttempts > 10:
 		return errors.New("max_attempts: 0-10 (0 = 3)")
+	}
+	if err := checkPatterns("actions", r.Actions); err != nil {
+		return err
+	}
+	return checkPatterns("resources", r.Resources)
+}
+
+func checkAlertResponsibility(r Responsibility, projects map[string]bool) error {
+	a := r.OnAlert
+	cd, err := time.ParseDuration(a.Cooldown)
+	switch {
+	case r.Every != "" || r.Offset != "":
+		return errors.New("on_alert: no every or offset (a responsibility is periodic or alert-triggered)")
+	case !ResponsibilityIDRe.MatchString(r.ID) || len(r.ID) > 24 || slices.Contains(reservedResponsibilities, r.ID):
+		return errors.New("id: 2-24 lowercase letters, digits and dashes (alert runs append the alert's name), not a reserved name")
+	case !projects[r.Project]:
+		return fmt.Errorf("project %q holds no grant", r.Project)
+	case r.Objective == "" || len(r.Objective) > 8000:
+		return errors.New("objective: 1-8000 bytes")
+	case ClassRank(r.ContextClass) < 0:
+		return fmt.Errorf("context_class %q", r.ContextClass)
+	case len(a.Severities) == 0 || len(a.Severities) > 8:
+		return errors.New("on_alert.severities: 1-8 values")
+	case len(a.ExcludeAlertnames) > 64:
+		return errors.New("on_alert.exclude_alertnames: at most 64")
+	case err != nil || cd < 10*time.Minute || cd > 168*time.Hour:
+		return errors.New("on_alert.cooldown: a duration, 10m to 168h")
+	case a.PerDay < 1 || a.PerDay > 50:
+		return errors.New("on_alert.per_day: 1-50")
+	case r.BudgetUSD <= 0 || r.BudgetUSD > 100:
+		return errors.New("budget_usd: (0, 100]")
+	case r.DeadlineHours <= 0 || r.DeadlineHours > 24:
+		return errors.New("deadline_hours: (0, 24]")
+	case r.MaxAttempts < 0 || r.MaxAttempts > 10:
+		return errors.New("max_attempts: 0-10 (0 = 3)")
+	}
+	for _, v := range append(append([]string{}, a.Severities...), a.ExcludeAlertnames...) {
+		if v == "" || len(v) > 100 {
+			return errors.New("on_alert: severities and alert names are 1-100 characters")
+		}
 	}
 	if err := checkPatterns("actions", r.Actions); err != nil {
 		return err

@@ -217,6 +217,10 @@ type Spec struct {
 	// Exclusive: Trigger creates nothing while another assignment of the
 	// same origin is live (ErrBusy); checked in the creating transaction.
 	Exclusive bool
+	// Evidence: entries Trigger appends in the creating transaction (an
+	// alert's details, M4.1), so the first execution always sees them.
+	// Evidence is data for the model, never instructions.
+	Evidence []HistoryEntry
 }
 
 func (c *Controller) Submit(ctx context.Context, s Spec) error {
@@ -332,6 +336,11 @@ func (c *Controller) Trigger(ctx context.Context, fingerprint string, cooldown t
 		s.DedupeKey = fingerprint
 		if err := c.submit(ctx, tx, s); err != nil {
 			return err
+		}
+		if len(s.Evidence) > 0 {
+			if _, err := c.appendTx(ctx, tx, s.ID, "trigger", s.Evidence, HistoryLimits{MaxEntryBytes: 64 << 10, MaxBatch: 8, MaxTotalBytes: 1 << 20}); err != nil {
+				return err
+			}
 		}
 		id, created = s.ID, true
 		_, err := tx.ExecContext(ctx, `INSERT INTO triggers(fingerprint,assignment_id,first_ns,last_ns,count,cooldown_ns) VALUES(?,?,?,?,1,?)
