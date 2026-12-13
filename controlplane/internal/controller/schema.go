@@ -172,4 +172,5 @@ var Migrations = []string{
 	SpendSchema,     // 5: M1.2-S4 per-operation spend reservations
 	ReleaseSchema,   // 6: M1.2-S5 releases (ADR-0010) and the private-text index
 	KnowledgeSchema, // 7: M1.3 project knowledge, the site profile, model per assignment
+	InventorySchema, // 8: M2.2 the living inventory
 }

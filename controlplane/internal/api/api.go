@@ -240,6 +240,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.ownerHistory(mux)
 	s.ownerReleases(mux)
 	s.ownerResponsibilities(mux)
+	s.ownerInventory(mux)
 	s.ownerUI(mux)
 	mux.HandleFunc("GET /api/approvals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.Approvals(r.Context(), r.URL.Query().Get("status"))
