@@ -494,6 +494,19 @@ class Documents(unittest.TestCase):
         self.assertEqual(f.appended, [{"kind": "document", "content": {"title": "Cache rewrite", "kind": "scope", "digest": "sha256:abc", "size": 5}}])
         self.assertIn("error", json.loads(save("poem", "x", "y")))
 
+    def test_save_document_in_sections(self):
+        # A long report written in sections (one response holds about 8000 tokens): each append saves the
+        # whole document so far as a new version, so the latest version is always complete.
+        from familiar_worker.tools import knowledge_tools
+        f = FakeCP([])
+        self.addCleanup(f.close)
+        save = knowledge_tools(ControlPlane(f.url, "t"))[2]
+        save("report", "Weekly review", "# Weekly review\n\n## 1. Undersized")
+        out = json.loads(save("report", "Weekly review", "## 2. Reductions", append=True))
+        self.assertEqual(f.artifacts[-1][1], "# Weekly review\n\n## 1. Undersized\n\n## 2. Reductions")
+        self.assertEqual(out["sections"], 2)
+        self.assertIn("error", json.loads(save("report", "Another title", "## x", append=True)))  # nothing to append to
+
 
 class References(unittest.TestCase):
     def test_reference_sets_are_listed_not_loaded(self):

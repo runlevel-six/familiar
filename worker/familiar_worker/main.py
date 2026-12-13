@@ -55,15 +55,17 @@ INSTRUCTIONS = (
 SCHEDULED_INSTRUCTIONS = (
     "This run is scheduled work (one of the owner's responsibilities): nobody is reading live and you cannot ask "
     "questions. Do the objective with the tools you have, then end with a concise report: what you checked, what "
-    "you found, and what needs the owner's decision. Save a longer report with `save_document` (kind report). "
+    "you found, and what needs the owner's decision. Save a longer report with `save_document` (kind report), "
+    "written in sections: the first section, then append=true for each next one, each under about 1,200 words "
+    "(a single response can't hold a whole report). "
     "Your budget covers only a few model calls: gather what you need in few calls, save the report before optional "
     "extras (classification proposals), and don't fetch the same data twice. You can't request public research "
     "here: list open questions that need it in the report instead."
 )
 OUTPUT_LIMIT_NOTE = (
     "(An earlier attempt at this turn was cut off: a response reached the output limit of about 8000 tokens, "
-    "mid-tool-call. Keep every response short enough, including save_document markdown under about 20,000 "
-    "characters; save a long document in parts.)"
+    "mid-tool-call. Write long documents in sections with save_document: the first section, then append=true "
+    "for each next one, each under about 1,200 words.)"
 )
 SUMMARIZE_AT = int(os.environ.get("FAMILIAR_SUMMARIZE_AT_CHARS", "150000"))  # compact the conversation past this
 KEEP_RECENT = 8  # entries kept verbatim after a summary
