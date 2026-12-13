@@ -84,3 +84,5 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 }
 #side input.narrow { width: 6em; }
 #nav label { display: flex; gap: .4em; align-items: center; }
+#site-body pre { background: var(--soft); padding: .5em; border-radius: 8px; overflow-x: auto; font-size: .85em; }
+#site-body details summary { cursor: pointer; }

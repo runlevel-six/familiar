@@ -52,7 +52,12 @@ func fixture() map[string]json.RawMessage {
 			  "status":{"containerStatuses":[{"name":"m","imageID":"ghcr.io/x/web@sha256:bbb"}]}}`),
 		KindArgoApp: items(`{"metadata":{"name":"shop","namespace":"argocd"},"spec":{"project":"default",
 		  "source":{"repoURL":"https://git.example.org/shop-deploy","path":".","targetRevision":"main"},"destination":{"namespace":"shop"}},
-		  "status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`),
+		  "status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`,
+			// Annotation tracking (no label): the app's own resource list names what it deploys.
+			`{"metadata":{"name":"databases","namespace":"argocd"},"spec":{"project":"default",
+		  "source":{"repoURL":"https://git.example.org/db-deploy","path":"pg"},"destination":{"namespace":"db"}},
+		  "status":{"resources":[{"group":"apps","kind":"StatefulSet","namespace":"db","name":"pg"},
+		   {"group":"apps","kind":"StatefulSet","namespace":"db","name":"absent"},{"kind":"Service","namespace":"db","name":"pg"}]}}`),
 	}
 }
 
@@ -87,6 +92,7 @@ func TestNormalizeRelations(t *testing.T) {
 		{ArgoAppID("argocd", "shop"), "deploys", NamespaceID("shop"), Observed},
 		{ArgoAppID("argocd", "shop"), "deploys", web, Observed},
 		{ArgoAppID("argocd", "shop"), "source", RepoID("https://git.example.org/shop-deploy"), Observed},
+		{ArgoAppID("argocd", "databases"), "deploys", WorkloadID("db", "StatefulSet", "pg"), Observed},
 		{WorkloadID("db", "StatefulSet", "pg"), "mounts", PVCID("db", "data-pg-0"), Observed}, // read beats inferred
 		{WorkloadID("db", "StatefulSet", "pg"), "mounts", PVCID("db", "data-pg-1"), Inferred},
 		{WorkloadID("shop", "CronJob", "report"), "runs", ImageID("ghcr.io/x/report@sha256:aaa"), Observed},
@@ -115,6 +121,9 @@ func TestNormalizeRelations(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r.Unknown, want) {
 		t.Fatalf("unknown: %q", r.Unknown)
+	}
+	if hasRel(r, ArgoAppID("argocd", "databases"), "deploys", WorkloadID("db", "StatefulSet", "absent"), Observed) {
+		t.Fatal("an app's resource list invented a workload the cluster doesn't have")
 	}
 	if hasRel(r, ServiceID("shop", "external"), "selects", web, Inferred) {
 		t.Fatal("a selector-less service selected a workload")

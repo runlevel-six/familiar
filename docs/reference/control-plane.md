@@ -107,7 +107,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/inventory/drift` | Curated vs observed: endorsed subjects missing or stale; namespaces with no criticality or management fact |
 | `POST /api/inventory/endorsements/{id}/decide` | `{accept}`: accept or reject a proposal, once |
 | `GET /api/resources/usage[?days=&workload=]` | Per workload container over the last `days` (default 14): memory working set and CPU quantiles from merged histograms, coverage, the latest request and limit, restarts, OOM days, throttling (null = unavailable) |
-| `GET /api/resources/rightsizing[?days=&action=]` | The deterministic right-sizing assessment (ADR-0006) over the last `days` (default 14, from the first collected day at the earliest): per workload container an action, current, target and next-step memory request, evidence and reasons, plus a summary (actions, requests freed and added, cluster peaks). `action=` filters the listed proposals |
+| `GET /api/resources/rightsizing[?days=&action=]` | The deterministic right-sizing assessment (ADR-0006) over the last `days` (default 14, from the first collected day at the earliest): per workload container an action, current, target and next-step memory request, evidence and reasons, plus a summary (actions, requests freed and added, cluster peaks). `action=` filters the listed proposals; `format=compact` gives rows |
+| `GET /api/resources/patches[?days=&workload=&action=]` | The increases and decreases as exact patches of the memory request (M2.5), with live request, limit and GitOps source; unrenderable ones under `skipped` |
 | `GET /api/resources/collections` | The resource history's day records (complete or gap, queries and samples spent) |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
@@ -260,6 +261,9 @@ by deterministic code (`internal/inventory`).
   - `in`, `runs`, `mounts`, `uses`, `routes`, `deploys` and `source` are observed (read from object fields);
   - `selects` (a Service's labels) and StatefulSet claim names are inferred.
   - When the same link is both read and inferred, the read one is kept.
+  - An Argo CD application `deploys` a workload when the workload carries its tracking label, or when the
+    application's own resource list (`status.resources`) names it (annotation tracking); only workloads the
+    cluster lists are linked.
 - **Unknowns:** pods no known workload owns (one-off Jobs) and Services that select nothing are reported,
   never attributed or managed.
 - **Freshness:** collections only add and refresh. An entity is `stale` when a later collection read every
@@ -312,6 +316,15 @@ its tests).
   - **Criticality:** until M2.3's endorsement, every workload is "unendorsed" (proposal-only) and
     familiar's own are excluded.
   - Proposals never apply themselves, and freed requests aren't Familiar's (T-23).
+  - `?format=compact` gives the proposals as rows of Mi figures (about a third of the JSON); the worker tool
+    always uses it, since every later model call carries the result again.
+- **Patches (M2.5)** (`GET /api/resources/patches[?days=&workload=&action=]`, `GET /w/resources/patches`, the
+  worker tool `rightsizing_patches`): each increase and decrease rendered by code as a strategic-merge patch of
+  the container's memory request only, with the live request and limit and the Argo CD application, repository
+  and path from the inventory. Notes flag proposal-only changes, QoS changes and a limit below the new request
+  (the limit is never patched). Static pods and other kinds without a GitOps object are listed under `skipped`
+  with why. Nothing applies a patch; the owner applies it through the source repository. The worker route needs
+  both `history.read` and `inventory.read` (it carries inventory facts) and never shows familiar's own.
 - **Evidence only:** nothing here reaches policy, admission or grants (H11).
 
 ## Inventory endorsement (M2.3)

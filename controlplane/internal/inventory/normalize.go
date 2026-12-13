@@ -529,6 +529,11 @@ func Normalize(lists map[string]json.RawMessage) (Result, error) {
 			Health struct {
 				Status string `json:"status"`
 			} `json:"health"`
+			Resources []struct {
+				Kind      string `json:"kind"`
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+			} `json:"resources"`
 		}
 	}](lists[KindArgoApp], KindArgoApp)
 	if err != nil {
@@ -554,6 +559,13 @@ func Normalize(lists map[string]json.RawMessage) (Result, error) {
 		for _, w := range workloads {
 			if e := b.ents[w.id]; e != nil && e.Attrs["label:argocd.argoproj.io/instance"] == m.Name {
 				b.rel(Relation{From: id, Rel: "deploys", To: w.id, Status: Observed, Evidence: evidence("workload-label", w.ns, w.id)})
+			}
+		}
+		// With annotation tracking (no label), the app's own resource list
+		// names its workloads; only ones the cluster lists are linked.
+		for _, res := range a.Status.Resources {
+			if wid, ok := byName[res.Namespace+"/"+res.Kind+"/"+res.Name]; ok {
+				b.rel(Relation{From: id, Rel: "deploys", To: wid, Status: Observed, Evidence: ev})
 			}
 		}
 	}
