@@ -104,6 +104,7 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/inventory/collections` | The 20 newest collections (source, kinds read, counts, unknowns) |
 | `GET /api/inventory/endorsements[?status=]` | Classifications: proposed (by GIDEON), accepted, rejected, superseded |
 | `POST /api/inventory/endorsements` | `{subject, key, value, rationale}`: the owner records a fact (accepted at once; supersedes the previous one) |
+| `GET /api/inventory/drift` | Curated vs observed: endorsed subjects missing or stale; namespaces with no criticality or management fact |
 | `POST /api/inventory/endorsements/{id}/decide` | `{accept}`: accept or reject a proposal, once |
 | `GET /api/resources/usage[?days=&workload=]` | Per workload container over the last `days` (default 14): memory working set and CPU quantiles from merged histograms, coverage, the latest request and limit, restarts, OOM days, throttling (null = unavailable) |
 | `GET /api/resources/rightsizing[?days=&action=]` | The deterministic right-sizing assessment (ADR-0006) over the last `days` (default 14, from the first collected day at the earliest): per workload container an action, current, target and next-step memory request, evidence and reasons, plus a summary (actions, requests freed and added, cluster peaks). `action=` filters the listed proposals |
@@ -332,5 +333,8 @@ The owner's curated facts about what the inventory observed (migration 10):
   - familiar's own namespaces and "unmanaged" are excluded;
   - protected resources are proposal-only;
   - no criticality means unendorsed, which is proposal-only too.
+- **Drift:** `GET /api/inventory/drift` (and `GET /w/inventory/drift`, the worker tool `inventory_drift`,
+  under the inventory gate) lists endorsed subjects that are missing or stale, and namespaces with no
+  criticality or management fact. The Site view shows it.
 - **Grants nothing (S-20):** "managed" makes a resource eligible for proposals, never permitted; policy
   decides every action.

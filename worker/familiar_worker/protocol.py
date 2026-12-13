@@ -108,6 +108,12 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def drift(self):
+        try:
+            return self._call("GET", "/w/inventory/drift")
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def propose_endorsement(self, rec):
         try:
             return self._call("POST", "/w/inventory/endorsements", rec)

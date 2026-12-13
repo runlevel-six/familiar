@@ -259,6 +259,14 @@ func (s *Service) ownerEndorsements(mux *http.ServeMux) {
 		s.Audit.Emit(audit.Event{Kind: "inventory.endorsed", Actor: "owner:" + user, Resource: e.Subject, Outcome: e.Key + "=" + e.Value})
 		writeJSON(w, 201, e)
 	}))
+	mux.HandleFunc("GET /api/inventory/drift", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		d, err := s.Ctl.Drift(r.Context())
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		writeJSON(w, 200, d)
+	}))
 	mux.HandleFunc("POST /api/inventory/endorsements/{id}/decide", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
 		var in struct {
 			Accept *bool `json:"accept"`
@@ -280,6 +288,34 @@ func (s *Service) ownerEndorsements(mux *http.ServeMux) {
 }
 
 func (s *Service) workerEndorsementRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /w/inventory/drift", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		if !s.inventoryRead(w, r, wc) {
+			return
+		}
+		d, err := s.Ctl.Drift(r.Context())
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		keep := func(es []controller.Endorsement) []controller.Endorsement {
+			out := []controller.Endorsement{}
+			for _, e := range es {
+				if !hiddenID(e.Subject) {
+					out = append(out, e)
+				}
+			}
+			return out
+		}
+		d.Missing, d.Stale = keep(d.Missing), keep(d.Stale)
+		ns := []string{}
+		for _, n := range d.Unclassified {
+			if !hiddenID("namespace/" + n) {
+				ns = append(ns, n)
+			}
+		}
+		d.Unclassified = ns
+		writeJSON(w, 200, d)
+	}))
 	// GIDEON proposes classifications from inventory evidence; the owner
 	// decides. Under the same gate as reading the inventory.
 	mux.HandleFunc("POST /w/inventory/endorsements", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {

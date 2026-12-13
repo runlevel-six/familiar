@@ -128,7 +128,12 @@ def inventory_tools(cp):
         nothing until the owner accepts it, and an accepted one still grants nothing: it only shapes proposals."""
         return _cap(cp.propose_endorsement({"subject": subject, "key": key, "value": value, "rationale": rationale}))
 
-    return [inventory, inventory_relations, resource_usage, rightsizing_report, propose_classification]
+    def inventory_drift() -> str:
+        """Where the owner's classifications and the observed inventory disagree: endorsed subjects that are
+        missing or stale, and namespaces with no criticality or management fact yet (what to propose next)."""
+        return _cap(cp.drift())
+
+    return [inventory, inventory_relations, resource_usage, rightsizing_report, propose_classification, inventory_drift]
 
 
 def _get(url, timeout=10):

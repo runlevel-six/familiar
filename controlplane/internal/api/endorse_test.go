@@ -96,3 +96,48 @@ func TestEndorsements(t *testing.T) {
 		t.Fatalf("an endorsement granted an action: %+v", d)
 	}
 }
+
+func TestInventoryDrift(t *testing.T) {
+	e := brokerEnv(t)
+	e.clk = time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)
+	col := func(deploys ...string) string {
+		m := map[string][]string{"namespaces": {`{"metadata":{"name":"shop"}}`, `{"metadata":{"name":"db"}}`, `{"metadata":{"name":"familiar-v3"}}`}}
+		for _, d := range deploys {
+			m["deployments"] = append(m["deployments"], `{"metadata":{"name":"`+d+`","namespace":"shop"},"spec":{"template":{"spec":{"containers":[{"name":"c","image":"i"}]}}}}`)
+		}
+		return lists(m)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/collections", col("web", "old"), e.ownerHdr()}); c != 201 {
+		t.Fatal(c)
+	}
+	for _, b := range []string{
+		`{"subject":"namespace/shop","key":"criticality","value":"medium","rationale":"x"}`,
+		`{"subject":"workload/shop/Deployment/old","key":"criticality","value":"low","rationale":"x"}`,
+		`{"subject":"workload/gone/Deployment/never","key":"management","value":"managed","rationale":"x"}`,
+		`{"subject":"workload/familiar-v3/Deployment/familiar-control","key":"protected","value":"true","rationale":"x"}`,
+	} {
+		if c, _ := e.do(e.owner, req{"POST", "/api/inventory/endorsements", b, e.ownerHdr()}); c != 201 {
+			t.Fatal(c, b)
+		}
+	}
+	e.clk = e.clk.Add(time.Hour)
+	if c, _ := e.do(e.owner, req{"POST", "/api/inventory/collections", col("web"), e.ownerHdr()}); c != 201 { // "old" is gone
+		t.Fatal(c)
+	}
+	_, d := e.do(e.owner, req{"GET", "/api/inventory/drift", "", e.ownerHdr()})
+	s := mustJSON(d)
+	if !strings.Contains(s, `"subject":"workload/gone/Deployment/never"`) || !strings.Contains(mustJSON(d["endorsed_but_stale"]), "workload/shop/Deployment/old") {
+		t.Fatalf("drift: %s", s)
+	}
+	un := mustJSON(d["unclassified_namespaces"])
+	if !strings.Contains(un, `"db"`) || strings.Contains(un, `"shop"`) {
+		t.Fatalf("unclassified: %s", un)
+	}
+	// Workers: same gate as the inventory, familiar's namespaces left out.
+	inventoryPolicy(t, e)
+	w := e.inventoryWorker(t, "drift-w", "internal-private")
+	c, wd := e.wget(w, "/w/inventory/drift")
+	if c != 200 || strings.Contains(mustJSON(wd), "familiar-") {
+		t.Fatalf("worker drift: %d %s", c, mustJSON(wd))
+	}
+}

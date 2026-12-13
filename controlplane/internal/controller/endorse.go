@@ -242,3 +242,48 @@ func (cu Curated) Value(entity, key string) string {
 	}
 	return ""
 }
+
+// Drift compares the owner's curated facts with what the inventory saw.
+type Drift struct {
+	// Endorsed subjects the inventory has never seen, or saw and lost
+	// (stale): the fact may be outdated.
+	Missing []Endorsement `json:"endorsed_but_missing"`
+	Stale   []Endorsement `json:"endorsed_but_stale"`
+	// Namespaces with no accepted criticality or management fact (on the
+	// namespace itself): what to classify next.
+	Unclassified []string `json:"unclassified_namespaces"`
+}
+
+func (c *Controller) Drift(ctx context.Context) (Drift, error) {
+	d := Drift{Missing: []Endorsement{}, Stale: []Endorsement{}, Unclassified: []string{}}
+	acc, err := c.Endorsements(ctx, "accepted", 5000)
+	if err != nil {
+		return d, err
+	}
+	ents, err := c.Inventory(ctx, "", "", "", 100000)
+	if err != nil {
+		return d, err
+	}
+	seen := map[string]InventoryEntity{}
+	for _, e := range ents {
+		seen[e.ID] = e
+	}
+	for _, e := range acc {
+		switch x, ok := seen[e.Subject]; {
+		case !ok:
+			d.Missing = append(d.Missing, e)
+		case x.Stale:
+			d.Stale = append(d.Stale, e)
+		}
+	}
+	cu, err := c.Curated(ctx)
+	if err != nil {
+		return d, err
+	}
+	for _, e := range ents {
+		if e.Kind == "namespace" && !e.Stale && cu[e.ID+"\x00criticality"] == "" && cu[e.ID+"\x00management"] == "" {
+			d.Unclassified = append(d.Unclassified, e.Name)
+		}
+	}
+	return d, nil
+}
