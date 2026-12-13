@@ -22,13 +22,31 @@ type fakeControlPlane struct {
 	bodies   []map[string]any
 	auth     []string
 	outcomes map[string]string // model → outcome; missing = allow
+	settled  []map[string]any
+	live     bool
+	liveAsks int
 }
 
 func newFakeCP(t *testing.T) *fakeControlPlane {
-	f := &fakeControlPlane{outcomes: map[string]string{}}
+	f := &fakeControlPlane{outcomes: map[string]string{}, live: true}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var m map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&m)
+		switch r.URL.Path {
+		case "/b/settle":
+			f.mu.Lock()
+			f.settled = append(f.settled, m)
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+			return
+		case "/b/live":
+			f.mu.Lock()
+			f.liveAsks++
+			live := f.live
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]bool{"live": live})
+			return
+		}
 		f.mu.Lock()
 		f.bodies = append(f.bodies, m)
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
@@ -241,3 +259,74 @@ func TestClientCancelChargesObservedUsage(t *testing.T) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+// OD-15: the gate's reservation is held against the assignment in the
+// control plane with the primary model's decision and settled afterwards.
+func TestControlPlaneReservationAndSettlement(t *testing.T) {
+	cp := newFakeCP(t)
+	h := tokenHarness(t, cp)
+	fb := `{"model":"claude-opus-5-5","max_tokens":1000,"fallbacks":[{"model":"claude-sonnet-5-5"}]}`
+	if rr := h.do(t, "POST", "/v1/messages", fb, map[string]string{"X-Api-Key": "e1.tok"}); rr.Code != 200 {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.bodies) != 2 || cp.bodies[0]["reserve_usd"] == nil || cp.bodies[1]["reserve_usd"] != nil {
+		t.Fatalf("reservation must ride on the primary model's decision only: %v", cp.bodies)
+	}
+	a := h.lastAudit(t)
+	if len(cp.settled) != 1 || cp.settled[0]["operation_id"] != a["id"].(string)+":claude-opus-5-5" ||
+		!near(cp.settled[0]["charged_usd"].(float64), a["cost_usd"].(float64)) {
+		t.Fatalf("settled %v (audit %v)", cp.settled, a)
+	}
+}
+
+// Review finding 7: a stream whose execution ends is cut, and charged
+// from what was seen, like a client cancel.
+func TestStreamCutWhenExecutionEnds(t *testing.T) {
+	cp := newFakeCP(t)
+	release := make(chan struct{})
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}`+"\n\n"+
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`+strings.Repeat("y", 250)+`"}}`+"\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}, func(c *Config) {
+		c.ControlPlane = &ControlPlane{DecideURL: cp.srv.URL + "/b/decide", BrokerKeyFile: "unused", Destination: "frontier-api", LiveCheckSeconds: 1}
+		c.Roles[0].ExecutionTokens = true
+	})
+	defer close(release)
+	h.gate.cfg.ControlPlane.key = "broker-key"
+	h.gate.cpClient = cp.srv.Client()
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		cp.mu.Lock()
+		cp.live = false // the owner cancelled
+		cp.mu.Unlock()
+	}()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.do(t, "POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":8000,"stream":true}`, map[string]string{"X-Api-Key": "e1.tok"})
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream not cut after the execution ended")
+	}
+	a := h.lastAudit(t)
+	// 250 bytes / 2.5 = 100 estimated output tokens + 1024 slack.
+	want := (1000*4 + float64(100+1024)*20) / 1e6
+	if a["error"] != "execution_revoked" || !near(a["cost_usd"].(float64), want) {
+		t.Fatalf("audit %v (want cost %v)", a, want)
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if len(cp.settled) != 1 || !near(cp.settled[0]["charged_usd"].(float64), want) {
+		t.Fatalf("settled %v", cp.settled)
+	}
+}

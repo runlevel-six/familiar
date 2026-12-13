@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -129,6 +131,8 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	var body []byte
 	var reserved, charge float64 // reservation and what Settle will charge
+	var execToken string         // token-mode roles: the worker's execution token
+	var cpReserved bool          // the control plane holds a reservation to settle
 	var settledFromUsage bool
 	if req.Method == http.MethodPost {
 		var err error
@@ -165,14 +169,20 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			reject(*rj)
 			return
 		}
+		if isMessages {
+			reserved = g.cfg.reservationUSD(role, &info, body)
+		}
 		if role.ExecutionTokens {
-			if rj := g.authorize(req.Context(), executionToken(req), rec.ID, requestModels(&info), &rec); rj != nil {
+			execToken = executionToken(req)
+			// The same reservation is held against the assignment's budget
+			// in the control plane (OD-15) and settled there below.
+			if rj := g.authorize(req.Context(), execToken, rec.ID, requestModels(&info), reserved, &rec); rj != nil {
 				reject(*rj)
 				return
 			}
+			cpReserved = reserved > 0
 		}
 		if isMessages {
-			reserved = g.cfg.reservationUSD(role, &info, body)
 			if reason := g.budgets.Reserve(role, rec.ID, reserved, start); reason != "" {
 				reject(rejection{http.StatusTooManyRequests, reason, "model-gate: " + strings.ReplaceAll(reason, "_", " ") + " for role " + role.Name})
 				return
@@ -183,6 +193,9 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			charge = reserved
 			defer func() {
 				hourUSD, dayUSD := g.budgets.Settle(role.Name, rec.ID, charge, g.now())
+				if cpReserved {
+					g.settleControlPlane(rec.ID+":"+rec.Model, charge, rec.Error)
+				}
 				rec.CostUSD, rec.HourUSD, rec.DayUSD = charge, hourUSD, dayUSD
 				if charge > 0 {
 					g.metrics.Add("model_gate_cost_usd_total", charge, "role", role.Name)
@@ -204,7 +217,17 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	up, err := http.NewRequestWithContext(req.Context(), req.Method, g.cfg.Upstream+req.URL.Path, bytes.NewReader(body))
+	upCtx, cutUpstream := context.WithCancel(req.Context())
+	defer cutUpstream()
+	var revoked atomic.Bool
+	if execToken != "" {
+		// A stream outlives its authorization check: while it runs, keep
+		// asking whether the execution is still live, and cut it when not
+		// (review finding 7, OD-15 cancellation).
+		stopWatch := g.watchExecution(upCtx, execToken, func() { revoked.Store(true); cutUpstream() })
+		defer stopWatch()
+	}
+	up, err := http.NewRequestWithContext(upCtx, req.Method, g.cfg.Upstream+req.URL.Path, bytes.NewReader(body))
 	if err != nil {
 		charge = 0 // nothing was sent
 		reject(rejection{http.StatusInternalServerError, "internal", "model-gate: internal error"})
@@ -280,7 +303,9 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) && rec.Error == "" {
 					rec.Error = "upstream_stream_error"
-					if req.Context().Err() != nil {
+					if revoked.Load() {
+						rec.Error = errRevoked
+					} else if req.Context().Err() != nil {
 						// The read failed because the client went away.
 						rec.Error = errClientGone
 					}
@@ -337,7 +362,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	switch {
 	case rec.Error == "":
 		charge, settledFromUsage = cost, true
-	case rec.Error == errClientGone && sawStart && len(usage.Iterations) == 0:
+	case (rec.Error == errClientGone || rec.Error == errRevoked) && sawStart && len(usage.Iterations) == 0:
 		// The client cancelled; the gate closed the upstream at once. Input
 		// is known from message_start. Output usage normally arrives only at
 		// the end, so estimate what was relayed from the content bytes (as
@@ -556,6 +581,11 @@ func writeAPIError(w http.ResponseWriter, status int, msg string) {
 // errClientGone marks a stream the client cancelled (as opposed to an
 // upstream failure, whose billing is uncertain).
 const errClientGone = "client_disconnected"
+
+// errRevoked marks a stream the gate cut because its execution ended
+// (cancel, park, lease loss): the gate closed the upstream at once, so it is
+// charged like a client cancel.
+const errRevoked = "execution_revoked"
 
 func newID() string {
 	b := make([]byte, 8)

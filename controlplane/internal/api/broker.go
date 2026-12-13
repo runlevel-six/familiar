@@ -113,7 +113,11 @@ type decideReq struct {
 	// public). On allow the assignment rises to it before the broker
 	// delivers anything (M1.2 A4). Unknown counts as restricted.
 	ResultClass string `json:"result_class,omitempty"`
-	Skill       *struct {
+	// ReserveUSD: what this call may cost at most (model-gate's
+	// reservation). On allow it is reserved against the assignment's budget
+	// in the same step; if the budget can't cover it the call is denied.
+	ReserveUSD float64 `json:"reserve_usd,omitempty"`
+	Skill      *struct {
 		ID     string `json:"id"`
 		Digest string `json:"digest"`
 	} `json:"skill,omitempty"`
@@ -144,6 +148,8 @@ const ApprovalTTL = 72 * time.Hour
 func (s *Service) BrokerHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /b/decide", s.decide)
+	mux.HandleFunc("POST /b/settle", s.settle)
+	mux.HandleFunc("POST /b/live", s.live)
 	return mux
 }
 
@@ -247,6 +253,18 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.Outcome, resp.Reason, resp.Rule, resp.Grant, resp.PolicyVersion, resp.Fingerprint =
 		d.Outcome, d.Reason, d.Rule, d.Grant, d.PolicyVersion, d.Fingerprint
+	if d.Outcome == policy.Allow && in.ReserveUSD > 0 {
+		switch err := s.Ctl.ReserveOp(r.Context(), c.Fence, in.OperationID, br.Name, in.ReserveUSD); {
+		case err == nil:
+		case errors.Is(err, controller.ErrBudget):
+			d = policy.Decision{Outcome: policy.Deny, Reason: "assignment budget exhausted", PolicyVersion: d.PolicyVersion}
+		case errors.Is(err, controller.ErrPolicy):
+			d = policy.Decision{Outcome: policy.Deny, Reason: "invalid reservation", PolicyVersion: d.PolicyVersion}
+		default:
+			d = policy.Decision{Outcome: policy.Deny, Reason: "could not reserve spend", PolicyVersion: d.PolicyVersion}
+		}
+		resp.Outcome, resp.Reason = d.Outcome, d.Reason
+	}
 	if d.Outcome == policy.Allow && in.ResultClass != "" {
 		before := a.ContextClass
 		after, err := s.Ctl.RaiseClass(r.Context(), a.ID, in.ResultClass)
@@ -334,4 +352,66 @@ func newID(prefix string) string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return prefix + "-" + hex.EncodeToString(b)
+}
+
+func (s *Service) brokerAuth(w http.ResponseWriter, r *http.Request) *Broker {
+	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	br := s.Brokers.identify(key)
+	if br == nil {
+		s.refuse(audit.Event{Kind: "broker.refused", Reason: "unknown broker key"})
+		fail(w, http.StatusUnauthorized, "unknown broker")
+	}
+	return br
+}
+
+// settle reports what an operation reserved at decide time actually cost.
+func (s *Service) settle(w http.ResponseWriter, r *http.Request) {
+	br := s.brokerAuth(w, r)
+	if br == nil {
+		return
+	}
+	var in struct {
+		OperationID string  `json:"operation_id"`
+		ChargedUSD  float64 `json:"charged_usd"`
+		Detail      string  `json:"detail,omitempty"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	a, err := s.Ctl.SettleOp(r.Context(), in.OperationID, br.Name, in.ChargedUSD)
+	switch {
+	case errors.Is(err, controller.ErrNotFound):
+		fail(w, 404, "no such reservation")
+	case errors.Is(err, controller.ErrConflict):
+		fail(w, 409, err.Error())
+	case errors.Is(err, controller.ErrPolicy):
+		fail(w, 400, err.Error())
+	case err != nil:
+		fail(w, 500, "internal error")
+	default:
+		s.Audit.Emit(audit.Event{Kind: "spend.settled", Actor: "broker:" + br.Name, Assignment: a, Correlation: in.OperationID,
+			Outcome: fmt.Sprintf("usd=%.6f", in.ChargedUSD), Reason: in.Detail})
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
+
+// live tells a broker whether an execution may still use what it was given
+// (model-gate cuts a stream whose execution has ended).
+func (s *Service) live(w http.ResponseWriter, r *http.Request) {
+	if s.brokerAuth(w, r) == nil {
+		return
+	}
+	var in struct {
+		ExecutionToken string `json:"execution_token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	c, err := s.Tokens.Verify(in.ExecutionToken, identity.AudBroker, s.now())
+	live := err == nil
+	if live {
+		id, err := s.Ctl.Live(r.Context(), c.Fence)
+		live = err == nil && id == c.Assignment && s.currentEpoch(r, c)
+	}
+	writeJSON(w, 200, map[string]bool{"live": live})
 }
