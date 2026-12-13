@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The in-cluster inventory collector (M2.2, owner 2026-12-13): every 6 hours,
+# lists the kinds the control plane normalizes with its own list-only
+# identity (no Secrets, no ConfigMaps, no get on anything else) and posts the
+# collection to the control plane's broker API as its own broker identity
+# (inventory.collect only). Secret (site overlay, sealed):
+# inventory-collect-v3-broker {key}.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: inventory-collect, namespace: familiar-v3-ops}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: familiar-v3-inventory-collect}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, services, persistentvolumeclaims, pods]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    verbs: [list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [list]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: familiar-v3-inventory-collect}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: familiar-v3-inventory-collect}
+subjects: [{kind: ServiceAccount, name: inventory-collect, namespace: familiar-v3-ops}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: inventory-collect
+  namespace: familiar-v3-ops
+  labels: {app.kubernetes.io/name: inventory-collect, app.kubernetes.io/part-of: familiar}
+spec:
+  schedule: "17 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: inventory-collect, app.kubernetes.io/part-of: familiar, familiar/v3-role: ops-collector}
+        spec:
+          serviceAccountName: inventory-collect
+          automountServiceAccountToken: true # its own list-only identity
+          restartPolicy: Never
+          priorityClassName: familiar-low
+          enableServiceLinks: false
+          dnsConfig: {options: [{name: ndots, value: "1"}]}
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: inventory-collect
+              image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+              command: ["/inventory-collect"]
+              env:
+                - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+                - {name: V3_COLLECT_URL, value: "http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/inventory"}
+                - {name: SOURCE, value: in-cluster}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources: {requests: {cpu: 20m, memory: 48Mi}, limits: {memory: 256Mi}}
+              volumeMounts: [{name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}]
+          volumes:
+            - name: v3-broker
+              secret: {secretName: inventory-collect-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: inventory-collect-egress, namespace: familiar-v3-ops}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: inventory-collect}}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts: [{ports: [{port: "6443", protocol: TCP}]}]

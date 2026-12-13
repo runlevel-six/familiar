@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # In: v3 workers only. Out: DNS, the control plane's broker API, and each
-# broker's source: the Kubernetes API (cluster-read), Prometheus
-# (metrics-query). Cilium policies are additive: the two at the end extend the
+# broker's source: the Kubernetes API (cluster-read, the inventory collector),
+# Prometheus (metrics-query). Cilium policies are additive: the two at the end extend the
 # worker and control-plane policies without editing them.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -19,7 +19,8 @@ apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: ops-egress, namespace: familiar-v3-ops}
 spec:
-  endpointSelector: {matchLabels: {familiar/v3-role: ops-broker}}
+  endpointSelector:
+    matchExpressions: [{key: familiar/v3-role, operator: In, values: [ops-broker, ops-collector]}]
   egress:
     - toEndpoints:
         - matchLabels:
@@ -91,5 +92,5 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-ops
-            familiar/v3-role: ops-broker
+          matchExpressions: [{key: familiar/v3-role, operator: In, values: [ops-broker, ops-collector]}]
       toPorts: [{ports: [{port: "8083", protocol: TCP}]}]

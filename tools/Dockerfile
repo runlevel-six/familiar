@@ -11,7 +11,7 @@ COPY internal ./internal
 COPY cmd ./cmd
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN go vet ./... && go test ./... && \
-    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher repo-read drafts work-repo web-search web-read; do \
+    for c in cluster-read metrics-query ceph-health cert-probe host-read vuln-read propose-change vuln-intel feed-reader forge-broker dispatcher repo-read drafts work-repo web-search web-read inventory-collect; do \
       CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/$c ./cmd/$c || exit 1; \
     done
 

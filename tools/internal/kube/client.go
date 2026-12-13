@@ -24,6 +24,9 @@ const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 
 // ErrNotFound is returned for 404s (missing object or missing CRD).
 var ErrNotFound = errors.New("not found")
+// ErrForbidden is returned for 403s: RBAC refused this identity (for example a
+// ConfigMap that isn't on the owner's allowlist).
+var ErrForbidden = errors.New("forbidden")
 
 // Client talks to the API server.
 type Client struct {
@@ -98,6 +101,8 @@ func (c *Client) Get(ctx context.Context, path string, out any) error {
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return ErrNotFound
+	case resp.StatusCode == http.StatusForbidden:
+		return ErrForbidden
 	case resp.StatusCode >= 300:
 		return fmt.Errorf("GET %s: %s", strings.SplitN(path, "?", 2)[0], resp.Status)
 	}

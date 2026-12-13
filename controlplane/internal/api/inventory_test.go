@@ -243,3 +243,35 @@ func TestInventoryWorkerReads(t *testing.T) {
 		t.Fatal("shareable read:", c)
 	}
 }
+
+// The in-cluster collector (M2.2, owner 2026-12-13) sends collections as its
+// own broker identity holding inventory.collect; any other broker is refused.
+func TestInventoryFromCollectorBroker(t *testing.T) {
+	e := newEnv(t)
+	const collectorKey = "inventory-collector-key-0123456789"
+	bs, err := NewBrokerSet([]Broker{
+		{Name: "inventory-collector-v3", TokenSHA256: hashKey(collectorKey), Actions: []string{"inventory.collect"}},
+		{Name: "model", TokenSHA256: hashKey(modelKey), Actions: []string{"model.invoke"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Brokers = bs
+	col := clusterLists("web")
+	post := func(key string) (int, map[string]any) {
+		return e.do(e.svc.BrokerHandler(), req{"POST", "/b/inventory", col, map[string]string{"Authorization": "Bearer " + key}})
+	}
+	if c, _ := post(modelKey); c != 403 {
+		t.Fatal("a broker without inventory.collect:", c)
+	}
+	if c, _ := post("nope"); c != 401 {
+		t.Fatal("unknown broker:", c)
+	}
+	c, b := post(collectorKey)
+	if c != 201 || b["complete"] != true {
+		t.Fatalf("collector: %d %v", c, b)
+	}
+	if !strings.Contains(e.auditW.String(), `"actor":"broker:inventory-collector-v3"`) {
+		t.Fatal("collection not audited as the collector")
+	}
+}

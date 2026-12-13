@@ -65,6 +65,20 @@ spec:
           expr: increase(model_gate_control_plane_settle_failures_total{namespace="familiar-v3-gate"}[1h]) > 0
           labels: {severity: warning}
           annotations: {summary: "The model gateway couldn't settle spend with the control plane: reservations stay charged until it can."}
+        - alert: FamiliarOpsBrokerDown
+          expr: kube_deployment_status_replicas_available{namespace="familiar-v3-ops"} < 1
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "A familiar v3 read broker (cluster-read or metrics-query) has no available replica: GIDEON can't read the cluster live."}
+        - alert: FamiliarInventoryCollectFailed
+          expr: kube_job_status_failed{namespace="familiar-v3-ops", job_name=~"inventory-collect-.*"} > 0
+          labels: {severity: warning}
+          annotations: {summary: "familiar's in-cluster inventory collection failed (its Job's log says why)."}
+        - alert: FamiliarInventoryStale
+          expr: time() - familiar_control_inventory_last_collection_timestamp > 13 * 3600
+          for: 30m
+          labels: {severity: warning}
+          annotations: {summary: "familiar's inventory hasn't been collected in over 13 hours (two missed 6-hourly runs)."}
         - alert: FamiliarResearchAuthorizationUnavailable
           expr: increase(web_search_v3_requests_total{outcome="authorization_unavailable"}[30m]) > 0
           labels: {severity: warning}
