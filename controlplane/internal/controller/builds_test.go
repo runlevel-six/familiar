@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func buildSpec(id string) Spec {
@@ -129,4 +130,17 @@ func TestBuildCorrectionsExhausted(t *testing.T) {
 		}
 	}
 	want(t, c, "b1", Failed)
+}
+
+func TestHeavyCommittedByKind(t *testing.T) {
+	c, clk, _ := newCtrl(t, Config{MaxHeavyRunning: 5})
+	_ = c.Submit(bg, buildSpec("b1"))
+	_ = c.Submit(bg, spec("r1"))
+	if _, err := c.Tick(bg, admitAll); err != nil {
+		t.Fatal(err)
+	}
+	all, builds, err := c.HeavyCommittedByKind(bg, clk.now().Add(-time.Minute))
+	if err != nil || all != 2 || builds != 1 {
+		t.Fatalf("all %d builds %d %v", all, builds, err)
+	}
 }

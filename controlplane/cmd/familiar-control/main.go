@@ -96,6 +96,7 @@ func main() {
 	// M3 (ADR-0014): build assignments.
 	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
 	builderMemory := flag.String("builder-memory", "1536Mi", "builder and verifier memory limit (to measure, ADR-0014)")
+	buildMiB := flag.Int64("build-request-mib", 1344, "memory a starting build commits before metrics show it, MiB (builder request + Kata overhead)")
 	builderMemoryRequest := flag.String("builder-memory-request", "", "builder and verifier memory request (empty: the limit); lower than the limit while their real use is measured (owner, 2026-12-13)")
 	builderCPU := flag.String("builder-cpu", "500m", "builder and verifier CPU request")
 	builderWorkspace := flag.String("builder-workspace", "4Gi", "builder and verifier workspace size limit")
@@ -189,11 +190,11 @@ func main() {
 	// Heavy work admitted or started since the facts were sampled isn't in
 	// them yet; count it (an error counts as no room: fail closed).
 	adm.Pending = func(since time.Time) int64 {
-		n, err := ctl.HeavyCommitted(ctx, since)
+		n, b, err := ctl.HeavyCommittedByKind(ctx, since)
 		if err != nil {
 			return 1 << 50
 		}
-		return int64(n) * (*heavyMiB << 20)
+		return int64(n-b)*(*heavyMiB<<20) + int64(b)*(*buildMiB<<20)
 	}
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
