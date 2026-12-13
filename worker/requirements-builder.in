@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# The builder profile (M3, ADR-0014): the reasoning worker's dependency plus
+# Pydantic AI Harness's file and shell capabilities, exactly the version
+# that pins the worker's pydantic-ai-slim. Locked with hashes in
+# requirements-builder.lock:
+#   uv pip compile --python-version 3.13 --generate-hashes requirements-builder.in -c requirements.lock -o requirements-builder.lock
+pydantic-ai-slim[anthropic]
+pydantic-ai-harness==0.81.0

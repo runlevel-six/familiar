@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# familiar builder, Go toolchain (M3, ADR-0014): the v3 worker in its builder
+# profile (Pydantic AI + Pydantic AI Harness file and shell capabilities),
+# git, and Go. The same image runs the clean-room verifier (git fetch, then
+# the owner's commands). Non-root, read-only root: everything writable is
+# the /work and /tmp volumes the pod mounts.
+# Bases pinned by digest: python:3.13.18-slim (bookworm, as the worker) and
+# golang:1.27.4 (bookworm, as tools/Dockerfile).
+FROM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS go
+
+FROM docker.io/library/python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
+    PYDANTIC_AI_NO_VERSION_CHECK=1 PYDANTIC_AI_NO_BANNER=1 DO_NOT_TRACK=1 \
+    PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOTELEMETRY=off
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=go /usr/local/go /usr/local/go
+COPY requirements-builder.lock /tmp/requirements.lock
+RUN pip install --require-hashes --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
+COPY familiar_worker /usr/local/lib/python3.13/site-packages/familiar_worker
+COPY tests /app/tests
+WORKDIR /app
+# The unit tests (the builder's included: real git, real Harness tools) run
+# in the build, against the exact installed set.
+RUN HOME=/tmp python -I -m unittest discover -s tests -t . && rm -rf /app/tests && \
+    python -I -m compileall -q /usr/local/lib/python3.13/site-packages/familiar_worker && go version && git --version
+ARG VERSION=dev
+LABEL org.opencontainers.image.source="https://github.com/runlevel-six/familiar" \
+      org.opencontainers.image.title="familiar-builder-go" \
+      org.opencontainers.image.description="familiar v3 builder (Go toolchain): Pydantic AI worker in its builder profile, git, Go; also the clean-room verifier" \
+      org.opencontainers.image.version="${VERSION}"
+USER 65532:65532
+WORKDIR /work
+ENTRYPOINT ["python", "-I", "-m", "familiar_worker.main"]

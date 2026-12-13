@@ -150,6 +150,10 @@ class ControlPlane:
         except ProtocolError:
             pass
 
+    def submit_candidate(self, commit):
+        """A build's candidate commit (M3): a fresh verifier checks it after this execution finishes."""
+        return self._call("POST", "/w/candidate", {"commit": commit})
+
     def finish(self, code, error=""):
         body = {"code": code}
         if error:
