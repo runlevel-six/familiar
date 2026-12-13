@@ -751,3 +751,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     refused; accepting closes the other pending values for the key, which clears today's duplicates as
     the owner confirms.
   - Checked headless on the live page.
+- **Owner feedback, second round** (a screenshot of the live page): the research brief and the proposals
+  were still squeezed into the side panel while the main area stood empty. "Waiting for you" is now a wide
+  review view (3bf95b6):
+  - research briefs as readable text with a labelled budget;
+  - approvals;
+  - notes to confirm from every project (before, only inside a conversation of that project, though the
+    line counted them);
+  - classifications as a table with expandable rationale and the proposing run.
+  - Previewed against live data through a local read-only proxy serving the working tree's page. Deployed
+    from deploy branch `review-view` (PR #20).
