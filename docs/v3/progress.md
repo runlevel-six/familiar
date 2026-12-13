@@ -723,3 +723,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - **Method note for the owner (ADR-0006, not changed):** "increase" also covers containers whose max
   is under the request but whose request is under max × margin. GIDEON suggests calling these margin
   top-ups and skipping them.
+- **Deployed** control plane `v3-m2.5-41cb7e9` at 12:32 UTC (PR #18 branch). Migration 11 ran: cluster
+  aggregates are being collected again (two days per pass, every 5 minutes); migration 11 is now pinned (`88c739b8…`).
+- The review stuck in `verifying` was cancelled (the only way out for a run finished before the fix); its
+  report artifact is kept. Monday's scheduled run is unblocked and, read-only, will complete on `done`.
+- **Model spend today (v3):** $0.69 + $0.35 + $0.46 = $1.50 across the three review runs.
