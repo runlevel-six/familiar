@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+)
+
+// fakeCP stands in for the control plane: tokens name bindings, and
+// decisions are recorded (forge.push denied when denyPush is set).
+type fakeCP struct {
+	mu       sync.Mutex
+	denyPush bool
+	decided  []string
+}
+
+func (f *fakeCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
+	base := v3broker.Binding{Assignment: "b-1", Repo: "stormkeep", Upstream: "github:runlevel-six/stormkeep", BaseBranch: "main"}
+	switch tok {
+	case "builder":
+		base.PushBranch, base.Execution = "familiar/b-1", 7
+	case "verifier":
+		base.Commit = strings.Repeat("a", 40)
+	case "other-repo":
+		base.Repo, base.PushBranch, base.Execution = "wishbone", "familiar/b-1", 8
+	case "down":
+		return base, v3broker.ErrUnavailable
+	default:
+		return base, fmt.Errorf("%w: execution not live", v3broker.ErrRefused)
+	}
+	return base, nil
+}
+
+func (f *fakeCP) Decide(_ context.Context, r v3broker.Request) (v3broker.Decision, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.decided = append(f.decided, r.Action+" "+r.Resource["id"].(string)+" "+r.DestinationID)
+	if r.Action == "forge.push" && f.denyPush {
+		return v3broker.Decision{Outcome: "deny", Reason: "no grant"}, nil
+	}
+	return v3broker.Decision{Outcome: "allow"}, nil
+}
+
+// v3Tokens: the push App is installed on the forks org, the PR App on the
+// owner's account.
+type v3Tokens struct{ account string }
+
+func (v v3Tokens) InstallationToken(_ context.Context, account string) (string, error) {
+	if account != v.account {
+		return "", fmt.Errorf("no installation on %s", account)
+	}
+	return "ghs_fork", nil
+}
+
+// TestV3EndToEnd drives real git through the v3 push role to git
+// http-backend standing in for GitHub.
+func TestV3EndToEnd(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	execPath, err := exec.Command(gitBin, "--exec-path").Output()
+	if err != nil {
+		t.Skip("git --exec-path failed")
+	}
+	backend := filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend")
+	if _, err := os.Stat(backend); err != nil {
+		t.Skip("no git-http-backend")
+	}
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	_ = os.MkdirAll(home, 0o755)
+	env := append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@invalid")
+	git := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command(gitBin, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	must := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := git(dir, args...)
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+
+	root := filepath.Join(tmp, "forge")
+	seed := filepath.Join(tmp, "seed")
+	must(tmp, "init", "-q", "-b", "main", seed)
+	_ = os.WriteFile(filepath.Join(seed, "README.md"), []byte("hello\n"), 0o644)
+	must(seed, "add", "README.md")
+	must(seed, "commit", "-q", "-m", "first")
+	up := filepath.Join(root, "runlevel-six", "stormkeep.git")
+	work := filepath.Join(root, "forks-org", "stormkeep.git")
+	must(tmp, "clone", "-q", "--bare", seed, up)
+	must(tmp, "clone", "-q", "--bare", seed, work)
+	must(work, "config", "http.receivepack", "true")
+	must(work, "config", "uploadpack.allowAnySHA1InWant", "true")
+	workMain := must(work, "rev-parse", "refs/heads/main")
+
+	var mu sync.Mutex
+	var forgeErrs []string
+	cgiH := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, hasAuth := r.BasicAuth()
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth:
+			mu.Lock()
+			forgeErrs = append(forgeErrs, "credential sent to the upstream")
+			mu.Unlock()
+		case strings.HasPrefix(r.URL.Path, "/forks-org/") && (user != "x-access-token" || pass != "ghs_fork"):
+			http.Error(w, "auth", http.StatusUnauthorized)
+			return
+		}
+		cgiH.ServeHTTP(w, r)
+	}))
+	defer forge.Close()
+
+	cp := &fakeCP{}
+	var logBuf bytes.Buffer
+	b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
+		log: slog.New(slog.NewJSONHandler(&logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	remote := func(tok, repo, which string) string {
+		u, _ := url.Parse(srv.URL + "/v3/git/" + repo + "/" + which + ".git")
+		u.User = url.UserPassword("x", tok)
+		return u.String()
+	}
+
+	// The builder clones the upstream, commits, pushes its branch.
+	ws := filepath.Join(tmp, "ws")
+	must(tmp, "clone", "-q", remote("builder", "stormkeep", "upstream"), ws)
+	_ = os.WriteFile(filepath.Join(ws, "feature.go"), []byte("package x\n"), 0o644)
+	must(ws, "add", "feature.go")
+	must(ws, "commit", "-q", "-m", "feature")
+	pushURL := remote("builder", "stormkeep", "work")
+	for name, args := range map[string][]string{
+		"push to upstream":   {"push", remote("builder", "stormkeep", "upstream"), "HEAD:refs/heads/familiar/b-1"},
+		"push to main":       {"push", pushURL, "HEAD:refs/heads/main"},
+		"push another build": {"push", pushURL, "HEAD:refs/heads/familiar/b-2"},
+		"push a tag":         {"push", pushURL, "HEAD:refs/tags/v9"},
+		"push two refs":      {"push", pushURL, "HEAD:refs/heads/familiar/b-1", "HEAD:refs/heads/other"},
+		"verifier pushes":    {"push", remote("verifier", "stormkeep", "work"), "HEAD:refs/heads/familiar/b-1"},
+		"other repo's token": {"push", remote("other-repo", "stormkeep", "work"), "HEAD:refs/heads/familiar/b-1"},
+		"ended execution":    {"ls-remote", remote("ended", "stormkeep", "work")},
+		"no answer":          {"ls-remote", remote("down", "stormkeep", "work")},
+		"no token":           {"ls-remote", srv.URL + "/v3/git/stormkeep/work.git"},
+		"wrong path":         {"ls-remote", strings.Replace(pushURL, "/work.git", "/fork.git", 1)},
+	} {
+		if out, err := git(ws, args...); err == nil {
+			t.Errorf("%s: succeeded\n%s", name, out)
+		}
+	}
+	cp.denyPush = true
+	if out, err := git(ws, "push", pushURL, "HEAD:refs/heads/familiar/b-1"); err == nil {
+		t.Errorf("push the control plane denied succeeded\n%s", out)
+	}
+	if !strings.Contains(logBuf.String(), `"reason":"forge.push: deny: no grant"`) {
+		t.Errorf("denied push not logged:\n%s", logBuf.String())
+	}
+	cp.denyPush = false
+	must(ws, "push", "-q", pushURL, "HEAD:refs/heads/familiar/b-1")
+	head := must(ws, "rev-parse", "HEAD")
+	if got := must(ws, "ls-remote", pushURL, "refs/heads/familiar/b-1"); !strings.Contains(got, head+"\trefs/heads/familiar/b-1") {
+		t.Errorf("ls-remote %q, want %s", got, head)
+	}
+	if out, err := git(ws, "push", pushURL, ":refs/heads/familiar/b-1"); err == nil {
+		t.Errorf("delete succeeded\n%s", out)
+	}
+
+	// The verifier fetches the exact candidate from the work copy.
+	vdir := filepath.Join(tmp, "verify")
+	must(tmp, "init", "-q", vdir)
+	must(vdir, "fetch", "-q", "--depth=1", remote("verifier", "stormkeep", "work"), head)
+	if got := must(vdir, "rev-parse", "FETCH_HEAD"); got != head {
+		t.Errorf("verifier fetched %s, want %s", got, head)
+	}
+
+	if now := must(work, "rev-parse", "refs/heads/main"); now != workMain {
+		t.Error("work copy main moved")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, e := range forgeErrs {
+		t.Error(e)
+	}
+	cp.mu.Lock()
+	decided := strings.Join(cp.decided, "\n")
+	cp.mu.Unlock()
+	if !strings.Contains(decided, "forge.push repo:stormkeep forge:github") || !strings.Contains(decided, "forge.fetch repo:stormkeep ") {
+		t.Errorf("decisions:\n%s", decided)
+	}
+	if strings.Count(decided, "forge.push") != 2 {
+		t.Errorf("each push decided once (denied, then allowed):\n%s", decided)
+	}
+}
+
+func TestV3Propose(t *testing.T) {
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	head := commit
+	var opened []map[string]any
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ghs_fork" {
+			http.Error(w, "auth", 401)
+			return
+		}
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/repos/forks-org/stormkeep/git/ref/heads/familiar/b-1":
+			fmt.Fprintf(w, `{"object":{"sha":%q}}`, head)
+		case r.Method == "POST" && r.URL.Path == "/repos/runlevel-six/stormkeep/pulls":
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if len(opened) > 0 {
+				http.Error(w, `{"message":"A pull request already exists"}`, 422)
+				return
+			}
+			opened = append(opened, in)
+			fmt.Fprintf(w, `{"html_url":"https://github.example/pull/9","head":{"sha":%q}}`, head)
+		case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/stormkeep/pulls":
+			fmt.Fprintf(w, `[{"html_url":"https://github.example/pull/9","head":{"sha":%q}}]`, head)
+		default:
+			http.Error(w, "nope", 404)
+		}
+	}))
+	defer gh.Close()
+	key := "control-plane-key-0123456789"
+	sum := sha256.Sum256([]byte(key))
+	hs, _ := keyHash(hex.EncodeToString(sum[:]))
+	p := &v3Propose{callerSHA256: hs, forksOrg: "forks-org", githubAPI: gh.URL, pr: v3Tokens{"runlevel-six"}, http: gh.Client(),
+		log: slog.New(slog.NewJSONHandler(io.Discard, nil)), metrics: newV3Metrics()}
+	body := func(kv ...string) string {
+		m := map[string]string{"assignment": "b-1", "upstream": "github:runlevel-six/stormkeep", "branch": "familiar/b-1",
+			"base_branch": "main", "commit": commit, "title": "Return 404", "body": "Verified."}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		j, _ := json.Marshal(m)
+		return string(j)
+	}
+	call := func(k, b string) (int, map[string]string) {
+		r := httptest.NewRequest("POST", "/v3/pull", strings.NewReader(b))
+		r.Header.Set("Authorization", "Bearer "+k)
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		var out map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	if c, _ := call("someone-else", body()); c != 401 {
+		t.Fatal("unknown caller:", c)
+	}
+	for name, b := range map[string]string{
+		"not a familiar branch": body("branch", "main"),
+		"short commit":          body("commit", "abc"),
+		"bad upstream":          body("upstream", "https://github.com/x/y"),
+	} {
+		if c, _ := call(key, b); c != 400 {
+			t.Errorf("%s: %d", name, c)
+		}
+	}
+	if c, _ := call(key, body("commit", strings.Repeat("b", 40))); c != 409 {
+		t.Fatal("branch not at the verified commit:", c)
+	}
+	if len(opened) != 0 {
+		t.Fatal("opened before checking the head")
+	}
+	c, out := call(key, body())
+	if c != 200 || out["url"] != "https://github.example/pull/9" {
+		t.Fatalf("open: %d %v", c, out)
+	}
+	if opened[0]["head"] != "forks-org:familiar/b-1" || opened[0]["base"] != "main" || opened[0]["maintainer_can_modify"] != false {
+		t.Fatalf("pull request %v", opened[0])
+	}
+	if c, out := call(key, body()); c != 200 || out["url"] != "https://github.example/pull/9" {
+		t.Fatalf("retry: %d %v", c, out)
+	}
+}

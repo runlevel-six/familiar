@@ -70,7 +70,7 @@ func TestCheckPush(t *testing.T) {
 		"not-branch": {pkt(zero+" "+oidA+" refs/heads/familiar/build-1-2\x00caps\n") + "0000PACK", false},
 	} {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(tt.body))
-		_, replay, _, err := b.checkPush(r, branch)
+		_, _, replay, _, err := b.checkPush(r, branch)
 		if (err == nil) != tt.ok {
 			t.Errorf("%s: err=%v, want ok=%v", name, err, tt.ok)
 			continue
@@ -83,7 +83,7 @@ func TestCheckPush(t *testing.T) {
 		}
 	}
 	big := &broker{maxPush: 10}
-	if _, _, _, err := big.checkPush(httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 11))), branch); err == nil {
+	if _, _, _, _, err := big.checkPush(httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 11))), branch); err == nil {
 		t.Error("oversized push accepted")
 	}
 }

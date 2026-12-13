@@ -84,6 +84,55 @@ func (c *Client) Decide(ctx context.Context, r Request) (Decision, error) {
 	return d, nil
 }
 
+// Binding is what the control plane says one credential may do with a
+// build (POST /b/build, M3): which repository, which branch it may push
+// (none for a verifier), which commit a verifier may fetch.
+type Binding struct {
+	Assignment string `json:"assignment"`
+	Repo       string `json:"repo"`
+	Upstream   string `json:"upstream"` // github:<owner>/<name>
+	BaseBranch string `json:"base_branch"`
+	PushBranch string `json:"push_branch"`
+	Commit     string `json:"commit"`
+	Execution  int64  `json:"execution"`
+}
+
+// ErrRefused: the control plane answered, and the answer was no.
+var ErrRefused = errors.New("refused by the control plane")
+
+// Binding asks the control plane (POST /b/build, beside DecideURL) what a
+// builder's broker token or a verifier's token may do.
+func (c *Client) Binding(ctx context.Context, token string) (Binding, error) {
+	var b Binding
+	u := strings.TrimSuffix(c.DecideURL, "/decide") + "/build"
+	body, _ := json.Marshal(map[string]string{"token": token})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return b, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return b, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusForbidden:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&e)
+		return b, fmt.Errorf("%w: %s", ErrRefused, e.Error)
+	case resp.StatusCode != http.StatusOK:
+		return b, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&b); err != nil {
+		return b, fmt.Errorf("%w: unreadable answer", ErrUnavailable)
+	}
+	return b, nil
+}
+
 // BearerToken reads the worker's broker token from Authorization.
 func BearerToken(r *http.Request) string {
 	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

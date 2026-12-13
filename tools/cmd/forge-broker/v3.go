@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+// v3 mode (M3, ADR-0014). Two roles, each its own Deployment holding one
+// GitHub App key, so the push credential and the pull-request credential
+// never share a process (as in v2, D42):
+//
+//   - push: a git smart-HTTP proxy for v3 builders and verifiers. A request
+//     carries a builder's broker token or a verifier's token as its Basic
+//     password; the control plane (POST /b/build) says which repository it
+//     may read and which one branch it may push. Every push is also decided
+//     (forge.push through /b/decide), checked to update only that branch,
+//     and its commits are recreated through the API so GitHub signs them.
+//     The builder reads the signed head back with ls-remote.
+//   - propose: opens the pull request for a verified candidate, called only
+//     by the control plane (its key's hash is configured), after checking the
+//     branch head is exactly the verified commit.
+//
+// Paths (push role):
+//
+//	/v3/git/<repo>/upstream.git/...  the owner's repository: fetch only
+//	/v3/git/<repo>/work.git/...      the push copy on the forks org: fetch,
+//	                                 and push of the build's branch
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/runlevel-six/familiar/tools/internal/githubapp"
+	"github.com/runlevel-six/familiar/tools/internal/mcp"
+	"github.com/runlevel-six/familiar/tools/internal/promtext"
+	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+)
+
+type controlPlane interface {
+	Binding(ctx context.Context, token string) (v3broker.Binding, error)
+	Decide(ctx context.Context, r v3broker.Request) (v3broker.Decision, error)
+}
+
+type v3Push struct {
+	cp        controlPlane
+	forksOrg  string
+	githubURL string
+	githubAPI string // empty: don't sign
+	push      tokenSource
+	http      *http.Client
+	log       *slog.Logger
+	now       func() time.Time
+	maxPush   int64
+	metrics   *promtext.Registry
+}
+
+var (
+	v3PathRe   = regexp.MustCompile(`^/v3/git/([a-z0-9][a-z0-9-]{1,39})/(upstream|work)\.git(/.*)$`)
+	upstreamRe = regexp.MustCompile(`^github:([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
+)
+
+func newV3Metrics() *promtext.Registry {
+	m := promtext.New()
+	m.Counter("forge_broker_v3_requests_total", "v3 git requests, by remote, service and decision.")
+	m.Counter("forge_broker_v3_refused_total", "v3 git requests refused.")
+	m.Counter("forge_broker_v3_signed_commits_total", "Commits recreated through the API so GitHub signs them.")
+	m.Counter("forge_broker_v3_sign_errors_total", "Pushes whose commits couldn't be signed (left as pushed).")
+	m.Counter("forge_broker_v3_pulls_total", "Pull requests asked for, by outcome.")
+	m.Zero("forge_broker_v3_refused_total")
+	m.Zero("forge_broker_v3_signed_commits_total")
+	m.Zero("forge_broker_v3_sign_errors_total")
+	return m
+}
+
+func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := b.now()
+	var assignment, remote, service, ref, reason string
+	decision, status := "refused", 0
+	defer func() {
+		b.log.Info("git", "assignment", assignment, "remote", remote, "service", service, "ref", ref,
+			"decision", decision, "reason", reason, "status", status, "ms", b.now().Sub(start).Milliseconds())
+		b.metrics.Inc("forge_broker_v3_requests_total", "remote", remote, "service", service, "decision", decision)
+		if decision == "refused" && status != http.StatusUnauthorized {
+			b.metrics.Inc("forge_broker_v3_refused_total")
+		}
+	}()
+	refuse := func(code int, why string) {
+		status, reason = code, why
+		if code == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Basic realm="forge-broker"`)
+		}
+		http.Error(w, "forge-broker: "+why, code)
+	}
+
+	m := v3PathRe.FindStringSubmatch(r.URL.Path)
+	if m == nil {
+		refuse(http.StatusNotFound, "path must be /v3/git/<repo>/{upstream,work}.git/...")
+		return
+	}
+	repoID, suffix := m[1], m[3]
+	remote = m[2]
+	switch {
+	case r.Method == http.MethodGet && suffix == "/info/refs":
+		service = r.URL.Query().Get("service")
+		if service != serviceUpload && service != serviceReceive {
+			refuse(http.StatusNotFound, "info/refs needs service=git-upload-pack or git-receive-pack")
+			return
+		}
+	case r.Method == http.MethodPost && (suffix == "/"+serviceUpload || suffix == "/"+serviceReceive):
+		service = suffix[1:]
+	default:
+		refuse(http.StatusNotFound, "only the git smart-HTTP protocol is served")
+		return
+	}
+	_, tok, ok := r.BasicAuth()
+	if !ok || tok == "" {
+		refuse(http.StatusUnauthorized, "no token")
+		return
+	}
+	bind, err := b.cp.Binding(r.Context(), tok)
+	if errors.Is(err, v3broker.ErrRefused) {
+		refuse(http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
+		refuse(http.StatusServiceUnavailable, "authorization unavailable")
+		return
+	}
+	assignment = bind.Assignment
+	um := upstreamRe.FindStringSubmatch(bind.Upstream)
+	if bind.Repo != repoID || um == nil {
+		refuse(http.StatusForbidden, "repository not this build's")
+		return
+	}
+	target := um[1] + "/" + um[2] // upstream
+	if remote == "work" {
+		target = b.forksOrg + "/" + um[2]
+	}
+	if service == serviceReceive && (remote != "work" || bind.PushBranch == "") {
+		refuse(http.StatusForbidden, "only a builder may push, and only to its branch of the work copy")
+		return
+	}
+	// A builder's fetch is decided once per operation (its ref listing);
+	// a verifier has no execution, and its token is fetch-only already.
+	if bind.Execution != 0 && service == serviceUpload && r.Method == http.MethodGet {
+		if !b.allowed(w, r, tok, "forge.fetch", repoID, "", "fetch:"+remote+":"+start.Format("20060102T150405.000000000"), refuse) {
+			return
+		}
+	}
+
+	body, length := io.ReadCloser(r.Body), r.ContentLength
+	var newHead string
+	if service == serviceReceive && r.Method == http.MethodPost {
+		var replay io.ReadCloser
+		var n int64
+		ref, newHead, replay, n, err = (&broker{maxPush: b.maxPush}).checkPush(r, bind.PushBranch)
+		if err != nil {
+			refuse(http.StatusForbidden, err.Error())
+			return
+		}
+		if !b.allowed(w, r, tok, "forge.push", repoID, "forge:github", "push:"+bind.Assignment+":"+newHead, refuse) {
+			return
+		}
+		body, length = replay, n
+	}
+
+	up, err := url.Parse(strings.TrimRight(b.githubURL, "/") + "/" + target + ".git" + suffix)
+	if err != nil {
+		refuse(http.StatusInternalServerError, "upstream URL")
+		return
+	}
+	up.RawQuery = r.URL.RawQuery
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, up.String(), body)
+	if err != nil {
+		refuse(http.StatusInternalServerError, "upstream request")
+		return
+	}
+	out.ContentLength = length
+	for _, h := range []string{"Content-Type", "Content-Encoding", "Accept", "Accept-Encoding", "Git-Protocol"} {
+		if v := r.Header.Get(h); v != "" {
+			out.Header.Set(h, v)
+		}
+	}
+	out.Header.Set("User-Agent", "familiar-forge-broker/"+version)
+	if remote == "work" {
+		t, err := b.push.InstallationToken(r.Context(), b.forksOrg)
+		if err != nil {
+			b.log.Error("push credential", "assignment", assignment, "err", err.Error())
+			refuse(http.StatusBadGateway, "no credential for the work copy")
+			return
+		}
+		out.SetBasicAuth("x-access-token", t)
+	}
+	resp, err := b.http.Do(out)
+	if err != nil {
+		b.log.Error("upstream", "assignment", assignment, "err", err.Error())
+		refuse(http.StatusBadGateway, "forge unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	for _, h := range []string{"Content-Type", "Content-Encoding", "Cache-Control", "Expires", "Pragma"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	if service == serviceReceive && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK && b.githubAPI != "" {
+		// Hold the (small) reply until the commits are signed, so the
+		// branch is final when git push returns.
+		reply, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			refuse(http.StatusBadGateway, "reading the forge's reply")
+			return
+		}
+		if n, err := b.sign(r.Context(), um[1], um[2], bind.BaseBranch, bind.PushBranch); err != nil {
+			b.log.Warn("signing", "assignment", assignment, "branch", bind.PushBranch, "err", err.Error())
+			b.metrics.Inc("forge_broker_v3_sign_errors_total")
+		} else if n > 0 {
+			b.metrics.Add("forge_broker_v3_signed_commits_total", float64(n))
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = w.Write(reply)
+		status, decision = resp.StatusCode, "forwarded"
+		return
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	status, decision = resp.StatusCode, "forwarded"
+}
+
+// allowed asks the control plane; anything but allow refuses the request.
+func (b *v3Push) allowed(w http.ResponseWriter, r *http.Request, tok, action, repoID, dest, op string, refuse func(int, string)) bool {
+	d, err := b.cp.Decide(r.Context(), v3broker.Request{ExecutionToken: tok, OperationID: op, Action: action,
+		Resource: map[string]any{"id": "repo:" + repoID}, DestinationID: dest})
+	if err != nil {
+		refuse(http.StatusServiceUnavailable, "authorization unavailable")
+		return false
+	}
+	if d.Outcome != "allow" {
+		refuse(http.StatusForbidden, action+": "+d.Outcome+": "+d.Reason)
+		return false
+	}
+	return true
+}
+
+// sign recreates the branch's commits past its merge base with the
+// upstream base branch, so GitHub signs them (the owner's repositories
+// require signed commits; v2 D45).
+func (b *v3Push) sign(ctx context.Context, upOwner, name, baseBranch, branch string) (int, error) {
+	tok, err := b.push.InstallationToken(ctx, b.forksOrg)
+	if err != nil {
+		return 0, err
+	}
+	api := apiCaller(ctx, b.http, b.githubAPI, tok)
+	work := b.forksOrg + "/" + name
+	var cmp comparison
+	if err := api(http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s?per_page=250", work,
+		url.PathEscape(upOwner+":"+baseBranch), url.PathEscape(branch)), nil, &cmp); err != nil {
+		return 0, err
+	}
+	if cmp.Status != "ahead" && cmp.Status != "diverged" {
+		return 0, fmt.Errorf("branch is %q of its base", cmp.Status)
+	}
+	if !isOID(cmp.MergeBase.SHA) {
+		return 0, errors.New("no merge base")
+	}
+	return recreate(api, work, branch, cmp.MergeBase.SHA, cmp.Commits)
+}
+
+// --- propose role ---
+
+type v3Propose struct {
+	callerSHA256 [32]byte // the control plane's key
+	forksOrg     string
+	githubAPI    string
+	pr           tokenSource // the PR App: pull requests, no contents write
+	http         *http.Client
+	log          *slog.Logger
+	metrics      *promtext.Registry
+}
+
+type pullReq struct {
+	Assignment string `json:"assignment"`
+	Upstream   string `json:"upstream"`
+	Branch     string `json:"branch"`
+	BaseBranch string `json:"base_branch"`
+	Commit     string `json:"commit"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+}
+
+var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	outcome := "refused"
+	defer func() { p.metrics.Inc("forge_broker_v3_pulls_total", "outcome", outcome) }()
+	reply := func(code int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	sum := sha256.Sum256([]byte(key))
+	if r.Method != http.MethodPost || key == "" || subtle.ConstantTimeCompare(sum[:], p.callerSHA256[:]) != 1 {
+		reply(http.StatusUnauthorized, map[string]string{"error": "unknown caller"})
+		return
+	}
+	var in pullReq
+	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		reply(http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	um := upstreamRe.FindStringSubmatch(in.Upstream)
+	switch {
+	case um == nil, !commitRe.MatchString(in.Commit), !strings.HasPrefix(in.Branch, "familiar/"), !validBranch(in.Branch), !validBranch(in.BaseBranch),
+		in.Title == "" || len(in.Title) > 256, len(in.Body) > 32<<10:
+		reply(http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	upstream, work := um[1]+"/"+um[2], p.forksOrg+"/"+um[2]
+	tok, err := p.pr.InstallationToken(r.Context(), um[1])
+	if err != nil {
+		p.log.Error("pr credential", "assignment", in.Assignment, "err", err.Error())
+		reply(http.StatusBadGateway, map[string]string{"error": "no pull-request credential for " + um[1]})
+		return
+	}
+	api := apiCaller(r.Context(), p.http, p.githubAPI, tok)
+	// The branch must be exactly the verified commit.
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := api(http.MethodGet, "/repos/"+work+"/git/ref/heads/"+in.Branch, nil, &ref); err != nil {
+		reply(http.StatusBadGateway, map[string]string{"error": "reading the branch: " + err.Error()})
+		return
+	}
+	if ref.Object.SHA != in.Commit {
+		outcome = "head_moved"
+		reply(http.StatusConflict, map[string]string{"error": "the branch is not at the verified commit"})
+		return
+	}
+	type pull struct {
+		HTMLURL string `json:"html_url"`
+		Head    struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	var pr pull
+	err = api(http.MethodPost, "/repos/"+upstream+"/pulls", map[string]any{"title": in.Title, "body": in.Body,
+		"head": p.forksOrg + ":" + in.Branch, "base": in.BaseBranch, "maintainer_can_modify": false}, &pr)
+	if err != nil && strings.Contains(err.Error(), "HTTP 422") {
+		// Already open (a retry after a lost answer): return it if it is the
+		// same commit.
+		var open []pull
+		if err2 := api(http.MethodGet, "/repos/"+upstream+"/pulls?state=open&head="+url.QueryEscape(p.forksOrg+":"+in.Branch), nil, &open); err2 == nil && len(open) == 1 {
+			pr, err = open[0], nil
+		}
+	}
+	if err != nil {
+		p.log.Error("pull request", "assignment", in.Assignment, "err", err.Error())
+		reply(http.StatusBadGateway, map[string]string{"error": "opening the pull request failed"})
+		return
+	}
+	if pr.Head.SHA != in.Commit {
+		outcome = "head_moved"
+		reply(http.StatusConflict, map[string]string{"error": "the pull request's head is not the verified commit", "url": pr.HTMLURL})
+		return
+	}
+	outcome = "opened"
+	p.log.Info("pull request", "assignment", in.Assignment, "upstream", upstream, "url", pr.HTMLURL, "commit", in.Commit)
+	reply(http.StatusOK, map[string]string{"url": pr.HTMLURL})
+}
+
+var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+
+func validBranch(b string) bool {
+	return branchRe.MatchString(b) && !strings.Contains(b, "..") && !strings.Contains(b, "//") &&
+		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock")
+}
+
+// apiCaller is apiAs without a broker.
+func apiCaller(ctx context.Context, c *http.Client, apiURL, tok string) func(method, path string, in, out any) error {
+	b := &broker{githubAPI: apiURL, http: c}
+	return b.apiAs(ctx, tok)
+}
+
+func keyHash(hexSum string) ([32]byte, error) {
+	var out [32]byte
+	raw, err := hex.DecodeString(strings.TrimSpace(hexSum))
+	if err != nil || len(raw) != 32 {
+		return out, errors.New("caller key hash must be 64 hex characters")
+	}
+	copy(out[:], raw)
+	return out, nil
+}
+
+// runV3 serves one v3 role (V3_ROLE push or propose) with its metrics; it
+// returns only on a fatal error.
+func runV3(log *slog.Logger) error {
+	forksOrg := mcp.Env("FORKS_ORG", "")
+	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`).MatchString(forksOrg) {
+		return errors.New("FORKS_ORG: the GitHub organization holding the push copies")
+	}
+	appFrom := func(idEnv, keyEnv, keyDefault string) (*githubapp.App, error) {
+		id, err := strconv.ParseInt(os.Getenv(idEnv), 10, 64)
+		if err != nil || id <= 0 {
+			return nil, errors.New(idEnv + ": a GitHub App id")
+		}
+		pemBytes, err := os.ReadFile(mcp.Env(keyEnv, keyDefault))
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", keyEnv, err)
+		}
+		pk, err := githubapp.ParseKey(pemBytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", keyEnv, err)
+		}
+		return &githubapp.App{ID: id, Key: pk, API: mcp.Env("GITHUB_API", "https://api.github.com"), HTTP: &http.Client{Timeout: 30 * time.Second}}, nil
+	}
+	metrics := newV3Metrics()
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", metrics.Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	role := mcp.Env("V3_ROLE", "")
+	switch role {
+	case "push":
+		decide := mcp.Env("V3_DECIDE_URL", "")
+		if decide == "" {
+			return errors.New("V3_DECIDE_URL required")
+		}
+		cp, err := v3broker.New(decide, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
+		if err != nil {
+			return err
+		}
+		app, err := appFrom("GITHUB_PUSH_APP_ID", "GITHUB_PUSH_APP_KEY_FILE", "/secrets/github-push-app/key.pem")
+		if err != nil {
+			return err
+		}
+		maxPush, err := strconv.ParseInt(mcp.Env("MAX_PUSH_BYTES", strconv.Itoa(100<<20)), 10, 64)
+		if err != nil || maxPush <= 0 {
+			return errors.New("MAX_PUSH_BYTES")
+		}
+		mux.Handle("/v3/git/", &v3Push{cp: cp, forksOrg: forksOrg, githubURL: mcp.Env("GITHUB_URL", "https://github.com"),
+			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, http: &http.Client{Timeout: 10 * time.Minute},
+			log: log, now: time.Now, maxPush: maxPush, metrics: metrics})
+	case "propose":
+		sum, err := keyHash(os.Getenv("V3_CALLER_KEY_SHA256"))
+		if err != nil {
+			return fmt.Errorf("V3_CALLER_KEY_SHA256: %w", err)
+		}
+		app, err := appFrom("GITHUB_PR_APP_ID", "GITHUB_PR_APP_KEY_FILE", "/secrets/github-pr-app/key.pem")
+		if err != nil {
+			return err
+		}
+		mux.Handle("/v3/pull", &v3Propose{callerSHA256: sum, forksOrg: forksOrg, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
+			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics})
+	default:
+		return errors.New("V3_ROLE must be push or propose")
+	}
+	addr := mcp.Env("LISTEN", ":8090")
+	log.Info("listening", "addr", addr, "version", version, "role", role)
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	return srv.ListenAndServe()
+}
