@@ -94,9 +94,26 @@ func TestRightsizingPatches(t *testing.T) {
 	if !strings.Contains(y, "kind: Deployment") || !strings.Contains(y, "memory: "+p["request"].(string)) || strings.Contains(y, "limits") {
 		t.Fatalf("yaml:\n%s", y)
 	}
-	skipped := mustJSON(b["skipped"])
-	if !strings.Contains(skipped, "StaticPod") {
-		t.Fatalf("the static pod should be listed as skipped: %s", skipped)
+	// Static pods aren't right-sized at all (kubelet-managed: never scheduled
+	// or evicted), so they're neither patched nor listed as skipped; the
+	// report keeps their use, excluded with the reason.
+	if s := mustJSON(b); strings.Contains(s, "StaticPod") {
+		t.Fatalf("a static pod reached the patches: %s", s)
+	}
+	_, rep := e.do(e.owner, req{"GET", "/api/resources/rightsizing", "", e.ownerHdr()})
+	found := false
+	for _, x := range rep["proposals"].([]any) {
+		p := x.(map[string]any)
+		if strings.Contains(p["workload"].(string), "/StaticPod/") {
+			found = true
+			if p["action"] != "exclude" || p["proposed_bytes"].(float64) != 0 || p["scheduling_delta"].(float64) != 0 ||
+				!strings.Contains(mustJSON(p["reasons"]), "static pod") || p["stats"].(map[string]any)["max"].(float64) == 0 {
+				t.Fatalf("static pod row: %s", mustJSON(p))
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the static pod's row (with its use) should stay in the report")
 	}
 	// Compact report: rows, about a third of the JSON.
 	_, full := e.do(e.owner, req{"GET", "/api/resources/rightsizing", "", e.ownerHdr()})

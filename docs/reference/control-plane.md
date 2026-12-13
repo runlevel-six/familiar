@@ -319,6 +319,8 @@ its tests).
   - **Criticality:** until M2.3's endorsement, every workload is "unendorsed" (proposal-only) and
     familiar's own are excluded.
   - Proposals never apply themselves, and freed requests aren't Familiar's (T-23).
+  - Static pods are excluded (kubelet-managed: never scheduled or evicted, so a request would only take
+    schedulable room); their rows keep the measured use, and the history and usage reads are unchanged.
   - `?format=compact` gives the proposals as rows of Mi figures (about a third of the JSON); the worker tool
     always uses it, since every later model call carries the result again.
 - **Patches (M2.5)** (`GET /api/resources/patches[?days=&workload=&action=]`, `GET /w/resources/patches`, the
