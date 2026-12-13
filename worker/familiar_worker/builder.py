@@ -233,6 +233,10 @@ def run_build(cp, model, settings, broker_token, model_for=None):
     a, build = ctx["assignment"], ctx.get("build")
     if model_for is not None:
         model, settings = model_for(a.get("model", ""))
+    if settings is not None:
+        # Builds think (owner, 2026-12-13): adaptive extended thinking, as
+        # Goose uses it, within the same output cap.
+        settings = dict(settings, anthropic_thinking={"type": "adaptive"}, anthropic_thinking_display="summarized")
     if not build:
         log("error", error="not a build assignment")
         cp.finish("cannot_complete", "NotABuild")
