@@ -875,3 +875,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   the mgr rolled and is active; Ceph shows only the earlier transient slow-op warning) and Prometheus request
   1Gi → 1536Mi (monitoring revision 4; running). Values file and log in the private record. **M2.6 first
   batch complete:** node at 84% requested.
+- **System-critical pods protected** (owner: all three groups). None had a memory request, so under pressure
+  they'd be evicted first. Requests only, no limits, from 14 days of use at 100% coverage:
+  - Cilium (agent, envoy, operator, hubble relay and UI; 1120Mi): Helm upgrade with live values reused. The
+    server-side dry run added exactly the six request blocks, with no other change, checksum annotations
+    included. Applied (revision 16) with the owner present. All rollouts complete; agent status OK, 426/426
+    controllers healthy; ingress routing checked end to end; every pod running.
+  - Platform PRs (MetalLB, cert-manager, metrics-server, the DNS updater; 736Mi) and app PRs (two apps; 640Mi),
+    each rendered and checked, wait for the owner's merge; the platform ones then need a manual sync.
+  - The node is at 88% requested now, about 92% once those land.
