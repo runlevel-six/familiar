@@ -604,3 +604,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     protocol.
   - **Found:** the `hidden` attribute lost to `display: flex` rules, so with no conversation open the budget
     bar and the conversation header showed. Fixed in c299d14 with a guard test.
+- **Deployed:** control plane `c299d14` (the hidden fix) at 05:48, then control plane and worker `71d805a` at
+  05:53, both on the PR #17 branch.
+  - **M2.3 drift:** endorsed subjects missing or stale, and unclassified namespaces. Owner API, worker tool
+    `inventory_drift`, and a line in the Site view; mutation-checked.
+  - The checkbox width fix.
+  - The fix was checked visually: the empty state and a real conversation (`m13-a`), through a streaming
+    proxy. The first proxy buffered server-sent events, so a blank conversation was the proxy's fault, not the
+    page's.
+- **Owner briefing:** `docs/v3/owner-briefing-2026-12-13.md` lists what's live and the decisions in order.
