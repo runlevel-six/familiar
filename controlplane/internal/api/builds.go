@@ -379,6 +379,8 @@ func prTitle(objective string) string {
 // toolchain (the owner edits them per build).
 var DefaultVerify = map[string][]string{
 	"go": {`test -z "$(gofmt -l $(git ls-files '*.go'))"`, "go vet ./...", "go test ./..."},
+	// A deploy repository renders: the verifier has no cluster access.
+	"kustomize": {"kustomize build . > /dev/null"},
 }
 
 type repoView struct {

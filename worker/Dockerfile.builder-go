@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # familiar builder, Go toolchain (M3, ADR-0014): the v3 worker in its builder
 # profile (Pydantic AI + Pydantic AI Harness file and shell capabilities),
-# git, and Go. The same image runs the clean-room verifier (git fetch, then
+# git, Go, and kustomize (deploy repositories, M3.4). The same image runs the clean-room verifier (git fetch, then
 # the owner's commands). Non-root, read-only root: everything writable is
 # the /work and /tmp volumes the pod mounts.
 # Bases pinned by digest: python:3.13.18-slim (bookworm, as the worker) and
@@ -14,6 +14,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOTELEMETRY=off
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
+# kustomize (M3.4: deploy repositories render as their check), v5.8.3, pinned
+# by the release's sha256.
+ARG TARGETARCH
+RUN python -I - <<'PY'
+import hashlib, io, os, tarfile, urllib.request
+arch = os.environ["TARGETARCH"]
+want = {"amd64": "cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61",
+        "arm64": "9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b378f64f6d68f"}[arch]
+url = f"https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_{arch}.tar.gz"
+data = urllib.request.urlopen(url, timeout=300).read()
+assert hashlib.sha256(data).hexdigest() == want, "kustomize checksum mismatch"
+with tarfile.open(fileobj=io.BytesIO(data)) as t:
+    open("/usr/local/bin/kustomize", "wb").write(t.extractfile("kustomize").read())
+os.chmod("/usr/local/bin/kustomize", 0o755)
+PY
 COPY requirements-builder.lock /tmp/requirements.lock
 RUN pip install --require-hashes --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
 COPY familiar_worker /usr/local/lib/python3.13/site-packages/familiar_worker
@@ -22,7 +37,7 @@ WORKDIR /app
 # The unit tests (the builder's included: real git, real Harness tools) run
 # in the build, against the exact installed set.
 RUN HOME=/tmp python -I -m unittest discover -s tests -t . && rm -rf /app/tests && \
-    python -I -m compileall -q /usr/local/lib/python3.13/site-packages/familiar_worker && go version && git --version
+    python -I -m compileall -q /usr/local/lib/python3.13/site-packages/familiar_worker && go version && git --version && kustomize version
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/runlevel-six/familiar" \
       org.opencontainers.image.title="familiar-builder-go" \

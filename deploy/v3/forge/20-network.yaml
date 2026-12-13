@@ -160,3 +160,26 @@ spec:
         - matchName: sum.golang.org
         - matchName: storage.googleapis.com
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+# Both roles reach Gitea in-cluster (M3.4): the deploy repositories.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-gitea-egress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector:
+    matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [forge-push, forge-propose]}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: gitea.gitea.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: gitea
+            app.kubernetes.io/name: gitea
+      toPorts: [{ports: [{port: "3000", protocol: TCP}]}]

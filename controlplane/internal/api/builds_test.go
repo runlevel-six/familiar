@@ -160,9 +160,13 @@ func TestRepoValidation(t *testing.T) {
 	if err := load(good()); err != nil {
 		t.Fatal("valid:", err)
 	}
+	if err := load(good("upstream", "gitea:apps/app-a-deploy", "toolchain", "kustomize", "context_class", "internal-private")); err != nil {
+		t.Fatal("gitea repo:", err)
+	}
 	for name, repos := range map[string][]map[string]any{
 		"unknown project": {good("project", "nope")},
 		"not github":      {good("upstream", "gitlab:example/app-a")},
+		"gitea url":       {good("upstream", "gitea:https://x/app-a")},
 		"url upstream":    {good("upstream", "https://github.com/example/app-a")},
 		".git suffix":     {good("upstream", "github:example/app-a.git")},
 		"ref branch":      {good("default_branch", "refs/heads/main")},

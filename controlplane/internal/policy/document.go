@@ -47,7 +47,7 @@ type Document struct {
 type Repo struct {
 	ID            string `json:"id"`
 	Project       string `json:"project"`
-	Upstream      string `json:"upstream"`       // "github:<owner>/<name>"
+	Upstream      string `json:"upstream"`       // "github:<owner>/<name>" or "gitea:<owner>/<name>" (M3.4)
 	DefaultBranch string `json:"default_branch"` // the base when a build names none
 	// ContextClass is what the source is: a public repository is
 	// shareable, so a build on it carries no private context (ADR-0010).
@@ -57,9 +57,9 @@ type Repo struct {
 
 var (
 	repoIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
-	repoUpstreamRe = regexp.MustCompile(`^github:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	repoUpstreamRe = regexp.MustCompile(`^(github:[A-Za-z0-9][A-Za-z0-9-]{0,38}|gitea:[A-Za-z0-9][A-Za-z0-9_.-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
 	branchRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
-	Toolchains     = []string{"go"}
+	Toolchains     = []string{"go", "kustomize"}
 )
 
 // ValidBranch: a plain branch name (no "..", no ref prefix, no trailing
@@ -76,7 +76,7 @@ func checkRepo(r Repo, projects map[string]bool) error {
 	case !projects[r.Project]:
 		return fmt.Errorf("project %q holds no grant", r.Project)
 	case !repoUpstreamRe.MatchString(r.Upstream) || strings.HasSuffix(r.Upstream, ".git"):
-		return errors.New(`upstream: "github:<owner>/<name>"`)
+		return errors.New(`upstream: "github:<owner>/<name>" or "gitea:<owner>/<name>"`)
 	case !ValidBranch(r.DefaultBranch):
 		return errors.New("default_branch: a plain branch name")
 	case ClassRank(r.ContextClass) < 0:
