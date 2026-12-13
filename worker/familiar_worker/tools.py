@@ -203,7 +203,9 @@ def build(cls, broker_token, cp, search_url="", fetch_url=""):
     def request_research(brief: str, web_pages: bool = True) -> str:
         """Propose public research. You can't search from this private conversation: write a self-contained
         brief with no private details (names, hosts, people, internal facts). The owner sees it verbatim and decides;
-        if released, a separate assignment researches it and its findings come back here as evidence."""
+        if released, a separate assignment researches it and its findings come back here as evidence. Make it easy
+        to review: one sentence saying what you need to know, then each specific question as a numbered Markdown
+        list item on its own line, then what sources to cite."""
         dests = ["public-search"] + (["public-web"] if web_pages else [])
         return _cap(cp.request_release(brief, dests))
     return [request_research] + knowledge_tools(cp) + inventory_tools(cp)

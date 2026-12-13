@@ -119,3 +119,7 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .rtable td.act .ractions { margin: 0; flex-wrap: nowrap; }
 #review-body .nowrap { white-space: nowrap; }
 #side #review-open { width: 100%; }
+#review-body .rexplain { max-width: 75ch; font-size: .92em; color: var(--muted); }
+#review-body .rexplain p { margin: .3em 0; }
+#review-body .rtext ol, #review-body .rtext ul { margin: .4em 0; padding-left: 1.6em; }
+#review-body .rtext li { margin: .3em 0; }
