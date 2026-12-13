@@ -1020,3 +1020,10 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Spend for the whole comparison, failed attempts included: about $2.3.
 - **ADR-0014 accepted (owner, 2026-12-13)**, with Familiar's builder selected. The comparison setup is removed and
   deployed (familiar-deploy #41).
+- **M3.1 in the front door (familiar-deploy #42):** a Builds view (start a build, follow it to its check and pull
+  request) and `propose_build` (GIDEON proposes from a conversation; the owner edits and approves). Migration 16.
+- **M3 status:**
+  - M3.1, M3.2, M3.3 and M3.5 done: stormkeep #15 end to end, plus six verified comparison builds.
+  - M3.4: branch and PR brokering are done. Still open:
+    - the exact-effect approval interface for consequential effects;
+    - deployment-repository (private, Gitea) changes prepared without an unintended sync.
