@@ -596,3 +596,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     (about 06:35 UTC).
 - **For the owner, not deployed:** policy PR #15 (`site-3`) adds the first responsibility, `rightsizing-review`:
   weekly, Monday 14:00 UTC, $1.50, private, report only. It builds on #12, whose reads it needs.
+- **Front door (05:46 UTC, deploy PR #17, control plane `b5f4a83`):**
+  - a read-only Site view (inventory, history, right-sizing proposals and the physical check);
+  - the report keeps physical risk apart from scheduling headroom (T-19).
+  - Checked visually for the first time: the deployed page, headless, through a port-forward and a
+    local-only proxy adding the owner header, driven by Playwright's headless shell over the DevTools
+    protocol.
+  - **Found:** the `hidden` attribute lost to `display: flex` rules, so with no conversation open the budget
+    bar and the conversation header showed. Fixed in c299d14 with a guard test.
