@@ -742,7 +742,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - **History:** the afternoon briefing moved to the private record. The public `v3` history was rewritten
   and re-signed from `adea277` on, removing site figures from one commit message and the briefing's text
   (map in `history-rewrite-2026-12-13.md`).
-- **Proposals (6d8cf4b), deployed at 14:24 UTC from deploy branch `proposals-ui`:**
+- **Proposals (6d8cf4b), deployed about 14:20 UTC from deploy branch `proposals-ui` (PR #19):**
   - grouped by subject;
   - each shows key → value, when it was proposed, and a one-line summary;
   - each opens to the full rationale, what is confirmed now, and a link to the run that proposed it;
