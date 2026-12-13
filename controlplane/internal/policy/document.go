@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +34,78 @@ type Document struct {
 	Templates       []Template                 `json:"templates"`
 	Conditions      map[string]json.RawMessage `json:"conditions"` // named, reusable
 	Rules           []RuleSpec                 `json:"rules"`
+	// Responsibilities are owner-defined recurring work (M2.1).
+	Responsibilities []Responsibility `json:"responsibilities,omitempty"`
+}
+
+// Responsibility is owner-defined recurring work (design §5, §6.3): what to
+// do, for which project, how often, within which scope and budget. The
+// control plane creates one assignment per period from it. It grants
+// nothing: each action the assignment takes is still decided by grants and
+// rules, and the scope here can only narrow them.
+type Responsibility struct {
+	ID            string   `json:"id"`
+	Project       string   `json:"project"`
+	Objective     string   `json:"objective"`
+	ContextClass  string   `json:"context_class"`
+	Every         string   `json:"every"`            // Go duration, 1h to 744h
+	Offset        string   `json:"offset,omitempty"` // into each period, from the Unix epoch in UTC; < every
+	Actions       []string `json:"actions"`
+	Resources     []string `json:"resources"`
+	BudgetUSD     float64  `json:"budget_usd"`
+	DeadlineHours float64  `json:"deadline_hours"`
+	MaxAttempts   int      `json:"max_attempts,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Suspended     bool     `json:"suspended"`
+}
+
+// Period is the responsibility's cadence (valid once the document loaded).
+func (r Responsibility) Period() (every, offset time.Duration) {
+	every, _ = time.ParseDuration(r.Every)
+	if r.Offset != "" {
+		offset, _ = time.ParseDuration(r.Offset)
+	}
+	return every, offset
+}
+
+// ResponsibilityIDRe: short enough that "<id>-<yyyymmdd-hhmm>" is a valid
+// assignment id. Responsibilities the control plane itself uses are reserved.
+var ResponsibilityIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
+
+var reservedResponsibilities = []string{"conversation", "research", "release"}
+
+func checkResponsibility(r Responsibility, projects map[string]bool) error {
+	every, err := time.ParseDuration(r.Every)
+	var offset time.Duration
+	if err == nil && r.Offset != "" {
+		offset, err = time.ParseDuration(r.Offset)
+	}
+	switch {
+	case !ResponsibilityIDRe.MatchString(r.ID) || slices.Contains(reservedResponsibilities, r.ID):
+		return errors.New("id: 2-40 lowercase letters, digits and dashes, not a reserved name")
+	case !projects[r.Project]:
+		return fmt.Errorf("project %q holds no grant", r.Project)
+	case r.Objective == "" || len(r.Objective) > 8000:
+		return errors.New("objective: 1-8000 bytes")
+	case ClassRank(r.ContextClass) < 0:
+		return fmt.Errorf("context_class %q", r.ContextClass)
+	case err != nil:
+		return fmt.Errorf("every/offset: %w", err)
+	case every < time.Hour || every > 744*time.Hour:
+		return errors.New("every: 1h to 744h")
+	case offset < 0 || offset >= every:
+		return errors.New("offset: 0 up to every")
+	case r.BudgetUSD <= 0 || r.BudgetUSD > 100:
+		return errors.New("budget_usd: (0, 100]")
+	case r.DeadlineHours <= 0 || time.Duration(r.DeadlineHours*float64(time.Hour)) > every:
+		return errors.New("deadline_hours: positive, at most one period")
+	case r.MaxAttempts < 0 || r.MaxAttempts > 10:
+		return errors.New("max_attempts: 0-10 (0 = 3)")
+	}
+	if err := checkPatterns("actions", r.Actions); err != nil {
+		return err
+	}
+	return checkPatterns("resources", r.Resources)
 }
 
 // Grant is a human-managed standing or task-scoped grant (design §5.1).
@@ -205,6 +278,18 @@ func (e *Engine) compile(src []byte) (*compiled, error) {
 		}
 		if err := checkPatterns("template "+t.ID, t.Actions); err != nil {
 			return nil, err
+		}
+	}
+	projects := map[string]bool{}
+	for _, g := range d.Grants {
+		projects[g.Project] = true
+	}
+	for _, r := range d.Responsibilities {
+		if err := uniq("responsibility", r.ID); err != nil {
+			return nil, err
+		}
+		if err := checkResponsibility(r, projects); err != nil {
+			return nil, fmt.Errorf("responsibility %s: %w", r.ID, err)
 		}
 	}
 	env := &CompileEnv{Schema: c.schema, Defs: d.Conditions}

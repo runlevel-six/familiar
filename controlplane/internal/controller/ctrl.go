@@ -20,6 +20,7 @@ var (
 	ErrFenced      = errors.New("fenced: execution is no longer current")
 	ErrBudget      = errors.New("budget exceeded")
 	ErrRateLimited = errors.New("rate limited")
+	ErrBusy        = errors.New("a run of this origin is still live")
 	ErrPolicy      = errors.New("rejected by data policy")
 )
 
@@ -207,6 +208,9 @@ type Spec struct {
 	Deadline       time.Duration
 	BudgetUSD      float64
 	Model          string // owner's model choice ("" = the worker's default); policy and the gateway still decide
+	// Exclusive: Trigger creates nothing while another assignment of the
+	// same origin is live (ErrBusy); checked in the creating transaction.
+	Exclusive bool
 }
 
 func (c *Controller) Submit(ctx context.Context, s Spec) error {
@@ -299,6 +303,17 @@ func (c *Controller) Trigger(ctx context.Context, fingerprint string, cooldown t
 			}
 		} else if !errors.Is(e, sql.ErrNoRows) {
 			return e
+		}
+		if s.Exclusive {
+			var live string
+			e := tx.QueryRowContext(ctx, `SELECT id FROM assignments WHERE origin=? AND state NOT IN (?,?,?) LIMIT 1`,
+				s.Origin, Completed, Failed, Cancelled).Scan(&live)
+			if e == nil {
+				id = live
+				return ErrBusy
+			} else if !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
 		}
 		var recent int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM assignments WHERE origin=? AND created_ns>?`,
@@ -1121,4 +1136,41 @@ func (c *Controller) SetModel(ctx context.Context, id, model string) error {
 		_, err := tx.ExecContext(ctx, `UPDATE assignments SET model=? WHERE id=?`, model, id)
 		return err
 	})
+}
+
+// Run is one assignment a responsibility created (M2.1).
+type Run struct {
+	ID, State, Reason string
+	CreatedNS         int64
+	SpentUSD          float64
+}
+
+// RunsByOrigin lists the newest assignments an origin created, newest first.
+func (c *Controller) RunsByOrigin(ctx context.Context, origin string, limit int) ([]Run, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT id,state,reason,created_ns,spent_usd FROM assignments WHERE origin=? ORDER BY created_ns DESC LIMIT ?`, origin, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Run
+	for rows.Next() {
+		var r Run
+		if err := rows.Scan(&r.ID, &r.State, &r.Reason, &r.CreatedNS, &r.SpentUSD); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// LiveByOrigin returns an assignment of origin that hasn't ended ("" if none):
+// a responsibility doesn't start a run while its last one is live.
+func (c *Controller) LiveByOrigin(ctx context.Context, origin string) (string, error) {
+	var id string
+	err := c.db.QueryRowContext(ctx, `SELECT id FROM assignments WHERE origin=? AND state NOT IN (?,?,?) ORDER BY created_ns LIMIT 1`,
+		origin, Completed, Failed, Cancelled).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }

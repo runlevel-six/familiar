@@ -40,8 +40,8 @@ async function loadConvos() {
     if (ENDED.has(a.State) && !showEnded && (!current || a.ID !== current.ID)) continue;
     const li = el("li");
     if (current && a.ID === current.ID) li.className = "on";
-    const research = a.Origin.startsWith("release:");
-    li.append(el("span", "t", (research ? "🔎 " : "") + (firstLine(a.Objective) || a.ID)));
+    const mark = a.Origin.startsWith("release:") ? "🔎 " : (a.Origin.startsWith("responsibility:") ? "⏱ " : "");
+    li.append(el("span", "t", mark + (firstLine(a.Objective) || a.ID)));
     const s = el("span", "s", a.Project + " · ");
     const b = el("span", "badge" + (a.State === "blocked" ? " waiting" : ""), STATE_WORDS[a.State] || a.State);
     s.append(b);
@@ -190,6 +190,7 @@ async function loadSide() {
     al.append(li);
   }
   if (!releases.length && !(approvals || []).length) rl.append(el("li", "muted", "nothing"));
+  await loadResponsibilities();
   const nl = $("notes"); nl.replaceChildren();
   if (!current) { nl.append(el("li", "muted", "open a conversation")); return; }
   const { knowledge } = await api("GET", "/api/knowledge?project=" + encodeURIComponent(current.Project));
@@ -207,6 +208,33 @@ async function loadSide() {
       li.append(b);
     }
     nl.append(li);
+  }
+}
+
+// Responsibilities come from the policy (owner-reviewed); here they are
+// shown with their recent runs, and the owner may start one now.
+async function loadResponsibilities() {
+  const { responsibilities } = await api("GET", "/api/responsibilities");
+  const ul = $("resps"); ul.replaceChildren();
+  if (!responsibilities.length) ul.append(el("li", "muted", "none (responsibilities are defined in the policy)"));
+  for (const r of responsibilities) {
+    const li = el("li");
+    const when = r.suspended ? "suspended" : "every " + r.every + (r.offset ? " at +" + r.offset : "") + " · next " + new Date(r.next_run).toLocaleString();
+    li.append(el("span", "k", r.id + " · " + r.project + " · " + r.context_class + " · " + when + " · $" + r.budget_usd), el("span", "b", firstLine(r.objective)));
+    for (const run of r.runs) {
+      const a = el("button", "quiet", new Date(run.created).toLocaleString() + " · " + (STATE_WORDS[run.state] || run.state) + " · $" + run.spent_usd.toFixed(2));
+      a.type = "button"; a.onclick = () => openConvo(run.id);
+      li.append(a);
+    }
+    if (!r.suspended) {
+      const b = el("button", "", "Run now"); b.type = "button";
+      b.onclick = async () => {
+        try { const { id } = await api("POST", "/api/responsibilities/" + encodeURIComponent(r.id) + "/run", {}); say("started " + id); } catch (e) { say(e.message); }
+        refreshAll();
+      };
+      li.append(b);
+    }
+    ul.append(li);
   }
 }
 

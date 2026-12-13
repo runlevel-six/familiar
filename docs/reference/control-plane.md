@@ -96,6 +96,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
 | `GET /api/assignments/{id}/artifacts` | The assignment's artifacts: digest, class, producer, media type, size, time |
 | `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
+| `GET /api/responsibilities` | The active policy's responsibilities, each with its cadence, the next run and its five newest runs (id, state, reason, created, spend) |
+| `POST /api/responsibilities/{id}/run` | Starts a run now (`<id>-now-<yyyymmdd-hhmmss>`): 201; 409 while a run is live or if suspended; 404 if not in the active policy; 429 past the per-origin rate limit |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
 ## Worker API (`-worker-listen`)
@@ -179,7 +181,7 @@ One JSON line per event on stdout (`"audit": true`, `seq`, `time`, `kind`, typed
 Values from outside trusted code are reduced to printable text without control or bidi characters and
 bounded in length, so they cannot forge lines. Current kinds: `policy.activated`, `policy.rejected`, `assignment.created`, `assignment.cancelled`,
 `approval.decided`, `execution.started`, `worker.finished`, `worker.refused`, `broker.refused`,
-`policy.decision`, `approval.requested`, `approval.consumed`.
+`policy.decision`, `approval.requested`, `approval.consumed`, `responsibility.skipped`, `responsibility.missed`, `responsibility.refused`.
 
 ## Database
 
@@ -210,3 +212,27 @@ Workers propose (`POST /w/knowledge`, at their assignment's class; 422 on quota 
 - Document entries: a worker stores Markdown as an artifact, then appends `{"kind":"document","content":{title, kind (design, scope, notes, report), digest}}`; the control plane accepts it only if the digest is one of the assignment's own artifacts. The owner reads it through `GET /api/assignments/{id}/artifacts/{digest}`.
 - The front door: `GET /app/` (owner; `/` redirects to it). Static files embedded in the binary (ADR-0007 amendment 1).
 
+## Responsibilities (M2.1)
+
+Recurring work the owner defines in the policy document (`responsibilities`), reviewed like any policy change:
+
+```json
+{"id": "deps-report", "project": "app-a", "objective": "…", "context_class": "internal-private",
+ "every": "24h", "offset": "3h", "actions": ["model.invoke"], "resources": ["model:*"],
+ "budget_usd": 0.5, "deadline_hours": 1, "max_attempts": 3, "model": "", "suspended": false}
+```
+
+- **Validation:**
+  - id: 2-40 characters; `conversation`, `research` and `release` are reserved;
+  - project: must hold a grant;
+  - `every`: 1 h to 744 h; `offset` below `every` (periods count from the Unix epoch, UTC);
+  - deadline: at most one period; budget: at most $100.
+- **Runs:**
+  - Each period gets at most one assignment, `<id>-<yyyymmdd-hhmm>` (origin `responsibility:<id>`).
+  - Its trigger fingerprint names the period, so restarts and repeated passes can't double it.
+  - No run starts while the previous one is live; the skip is audited (`responsibility.skipped`).
+  - A period missed by more than min(every/2, 6 h), usually downtime, is skipped and audited (`responsibility.missed`), not replayed.
+  - The per-origin rate limit still applies.
+- **Authority:** a responsibility grants nothing. Its actions and resources only narrow the run's scope; every action is decided by grants and rules as for any assignment. Grants may name the responsibility's id.
+- **Worker:** a scheduled run gets instructions for unattended work (no questions; end with a report, longer ones as a `report` document) and ends `done` instead of waiting for the owner.
+- **Front door:** "Scheduled work" in the side panel lists responsibilities, their next and recent runs, and "Run now". Runs appear in the conversation list marked ⏱.

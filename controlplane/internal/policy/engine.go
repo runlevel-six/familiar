@@ -389,6 +389,18 @@ func (e *Engine) Projects() []string {
 	return out
 }
 
+// Responsibilities lists the active document's responsibilities (nil with
+// no active policy: nothing is scheduled while every decision is deny).
+func (e *Engine) Responsibilities() []Responsibility {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return nil
+	}
+	return slices.Clone(c.doc.Responsibilities)
+}
+
 // DataNumber reads a number from the active document's data registry by
 // dotted path (e.g. "admission.max_memory_used_frac"). ok=false when there
 // is no active policy or the value is missing or not a number.

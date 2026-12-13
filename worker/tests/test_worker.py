@@ -149,6 +149,20 @@ class Turn(unittest.TestCase):
         self.assertNotIn("class", f.appended[0])  # the control plane labels it
         self.assertEqual(f.finished, "needs_owner")
 
+    def test_scheduled_work_reports_and_ends(self):
+        f = FakeCP([], origin="responsibility:deps-report")
+        self.addCleanup(f.close)
+        seen = {}
+
+        def respond(messages, info):
+            seen["instructions"] = " ".join(getattr(m, "instructions", "") or "" for m in messages)
+            return ModelResponse(parts=[w.TextPart(content="Report: nothing changed.")])
+
+        w.run_turn(ControlPlane(f.url, "worker-token"), w.function_model(respond))
+        self.assertIn("scheduled work", seen["instructions"])
+        self.assertEqual(f.appended[-1]["content"]["text"], "Report: nothing changed.")
+        self.assertEqual(f.finished, "done")
+
     def test_fenced_stops_without_writing(self):
         for where in ("context", "append"):
             f = FakeCP([U("q")], fence_after=where)
