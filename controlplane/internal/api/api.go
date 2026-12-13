@@ -167,6 +167,7 @@ func (s *Service) OwnerHandler() http.Handler {
 		writeJSON(w, 200, map[string]string{"token": s.csrf(user)})
 	}))
 	mux.HandleFunc("POST /api/assignments", s.owner(s.createAssignment))
+	s.buildRoutes(mux)
 	mux.HandleFunc("GET /api/assignments", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.List(r.Context(), r.URL.Query().Get("state"), 100)
 		if err != nil {
@@ -297,6 +298,8 @@ type createReq struct {
 		Resources  []string `json:"resources"`
 		Namespaces []string `json:"namespaces"`
 	} `json:"scope"`
+	// Build makes it a build assignment (M3.1).
+	Build *buildReq `json:"build,omitempty"`
 }
 
 var respRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -346,12 +349,20 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
 	}
+	var build *controller.BuildSpec
+	if in.Build != nil {
+		var msg string
+		if build, msg = s.buildSpec(&in); build == nil {
+			fail(w, 400, msg)
+			return
+		}
+	}
 	if s.privateCopy(w, r, in.ContextClass, in.Objective) {
 		return
 	}
 	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
 		Responsibility: in.Responsibility, ContextClass: in.ContextClass, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
-		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light, Model: in.Model})
+		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light, Model: in.Model, Build: build})
 	switch {
 	case errors.Is(err, controller.ErrConflict):
 		fail(w, 409, "an assignment with that id exists")
@@ -446,6 +457,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	s.workerEndorsementRoutes(mux)
 	s.workerResourceRoutes(mux)
 	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
+	s.workerBuildRoutes(mux)
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {
@@ -461,6 +473,12 @@ func (s *Service) WorkerHandler() http.Handler {
 			return
 		}
 		reason := "worker: " + in.Code
+		if to == controller.Verifying {
+			// A build is done only with a candidate for the verifier.
+			if b, err := s.Ctl.GetBuild(r.Context(), wc.claims.Assignment); err == nil && b.Candidate == "" {
+				to, reason = controller.Blocked, "builder finished without submitting a candidate"
+			}
+		}
 		if in.Error != "" {
 			if !errorTypeRe.MatchString(in.Error) {
 				fail(w, 400, "error: an exception type name")

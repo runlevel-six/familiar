@@ -71,15 +71,16 @@ decommissioned on 2026-12-13 except the code.
    one branch, no tag, no delete, no second ref. It never pushes a `.github/workflows/` change. PRs are created
    by the broker after verification, and the owner merges.
 6. **Pilot: stormkeep** (owner, OD-17). It's a public GitHub repository, so its build assignments are
-   shareable-class: no private context reaches them, and publication follows ADR-0010.
+   public-class: no private context reaches them, and publication follows ADR-0010.
 
-## Open (owner decisions before deployment)
+## Deployment decisions (owner, 2026-12-13)
 
-- **Forge identity:** reuse v2's push App on the forks org (its key re-sealed for v3), or a new App.
-- **Go dependencies:** an approved-mirror route (FQDN-restricted egress to the Go module proxy and checksum
-  database), a prepopulated cache, or an in-cluster proxy.
-- **Builder envelope:** a builder needs more memory than the reasoning worker, and memory requests are near the
-  admission guard (96%). Where the headroom comes from (measured first).
+- **Forge identity:** reuse v2's push App on the forks org; its key is re-sealed for v3.
+- **Go dependencies:** an approved-mirror route. Builder pods may reach only the Go module proxy and checksum
+  database over HTTPS (FQDN-restricted), with `-mod=readonly` and checksum verification.
+- **Builder envelope:** measure first, on a stormkeep build with the owner present, then propose. Builds may run
+  above the 96% requested-memory guard when measured actual use is low enough; the used-memory guard still
+  applies.
 
 ## Trade-offs and security / operational impact
 

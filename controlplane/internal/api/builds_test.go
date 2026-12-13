@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+)
+
+// buildPolicy adds a public repository for project app-a.
+func buildPolicy(t *testing.T, e *env) {
+	t.Helper()
+	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "github:example/app-a", "default_branch": "main",
+		"context_class": "public", "toolchain": "go"}}
+	b, _ := json.Marshal(doc)
+	if err := e.svc.Policy.Load(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const createBuild = `{"id":"b-1","project":"app-a","context_class":"public","objective":"return 404 for unknown stations",
+ "deadline_hours":24,"budget_usd":2,"build":{"repo":"app-a","criteria":"GET /station/x returns 404","verify":["go test ./..."]}}`
+
+func TestCreateBuild(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	h := e.ownerHdr()
+	for name, body := range map[string]string{
+		"unknown repo":  strings.Replace(createBuild, `"repo":"app-a"`, `"repo":"nope"`, 1),
+		"private class": strings.Replace(createBuild, `"context_class":"public"`, `"context_class":"internal-private"`, 1),
+		"bad branch":    strings.Replace(createBuild, `"repo":"app-a"`, `"repo":"app-a","base_branch":"refs/heads/main"`, 1),
+		"no verify":     strings.Replace(createBuild, `"verify":["go test ./..."]`, `"verify":[]`, 1),
+		"light":         strings.Replace(createBuild, `"budget_usd":2`, `"budget_usd":2,"light":true`, 1),
+		"other project": strings.Replace(strings.Replace(createBuild, `"project":"app-a"`, `"project":"app-b"`, 1), "b-1", "b-x", 1),
+	} {
+		if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, h}); c != 400 {
+			t.Errorf("%s: %d %v", name, c, b)
+		}
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", createBuild, h}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	a, _ := e.svc.Ctl.Get(context.Background(), "b-1")
+	if strings.Join(a.Scope.Actions, ",") != "model.invoke,forge.fetch,forge.push" || strings.Join(a.Scope.Resources, ",") != "model:*,repo:app-a" {
+		t.Fatalf("default scope %+v", a.Scope)
+	}
+	c, b := e.do(e.owner, req{"GET", "/api/assignments/b-1/build", "", h})
+	if c != 200 || b["branch"] != "familiar/b-1" || b["base_branch"] != "main" || b["upstream"] != "github:example/app-a" {
+		t.Fatalf("view: %d %v", c, b)
+	}
+}
+
+// The forge broker learns where a token may push; a verifier token may only
+// fetch its candidate while that candidate waits for its verdict.
+func TestBuildBinding(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", createBuild, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	toks := e.startBoth(t, "b-1", "tmpl-reasoning")
+	bind := func(key, tok string) (int, map[string]any) {
+		body, _ := json.Marshal(map[string]string{"token": tok})
+		return e.do(e.svc.BrokerHandler(), req{"POST", "/b/build", string(body), map[string]string{"Authorization": "Bearer " + key}})
+	}
+	if c, _ := bind(modelKey, toks.Broker); c != 403 {
+		t.Fatal("a broker without forge.* got a binding:", c)
+	}
+	if c, _ := bind(forgeKey, toks.Worker); c != 403 {
+		t.Fatal("worker-API token accepted as a broker token:", c)
+	}
+	c, b := bind(forgeKey, toks.Broker)
+	if c != 200 || b["push_branch"] != "familiar/b-1" || b["upstream"] != "github:example/app-a" || b["commit"] != nil {
+		t.Fatalf("builder binding: %d %v", c, b)
+	}
+
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	if c, _ := e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"abc"}`, wh}); c != 400 {
+		t.Fatal("short commit accepted:", c)
+	}
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	if c, b := e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + commit + `"}`, wh}); c != 200 {
+		t.Fatalf("candidate: %d %v", c, b)
+	}
+	bl, _ := e.svc.Ctl.GetBuild(context.Background(), "b-1")
+	vt, err := e.svc.VerifyToken(context.Background(), bl, "app-a", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := bind(forgeKey, vt); c != 403 {
+		t.Fatal("verifier fetched while the builder still runs:", c)
+	}
+	if c, b := e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh}); c != 200 || b["state"] != "verifying" {
+		t.Fatalf("finish: %d %v", c, b)
+	}
+	if c, _ := bind(forgeKey, toks.Broker); c != 403 {
+		t.Fatal("ended execution still bound:", c)
+	}
+	c, b = bind(forgeKey, vt)
+	if c != 200 || b["commit"] != commit || b["push_branch"] != nil {
+		t.Fatalf("verifier binding: %d %v", c, b)
+	}
+	_ = e.svc.Ctl.VerifyDone(context.Background(), "b-1", commit, false, "FAIL", "v")
+	if c, _ := bind(forgeKey, vt); c != 403 {
+		t.Fatal("verifier token outlived its verdict:", c)
+	}
+	// The correction's candidate is verifying: the old verifier token still
+	// names the old commit.
+	toks = e.startBoth(t, "b-1", "tmpl-reasoning")
+	wh["Authorization"] = "Bearer " + toks.Worker
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + strings.Repeat("e", 40) + `"}`, wh})
+	if c, b := e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh}); c != 200 || b["state"] != "verifying" {
+		t.Fatalf("finish 2: %d %v", c, b)
+	}
+	if c, _ := bind(forgeKey, vt); c != 403 {
+		t.Fatal("old verifier token fetched the new candidate:", c)
+	}
+}
+
+// A builder that finishes without a candidate waits for the owner instead
+// of sitting in verification with nothing to verify.
+func TestBuildDoneWithoutCandidate(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	_, _ = e.do(e.owner, req{"POST", "/api/assignments", createBuild, e.ownerHdr()})
+	toks := e.startBoth(t, "b-1", "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	if c, b := e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh}); c != 200 || b["state"] != string(controller.Blocked) {
+		t.Fatalf("finish: %d %v", c, b)
+	}
+}
+
+func TestRepoValidation(t *testing.T) {
+	e := newEnv(t)
+	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	load := func(repos ...map[string]any) error {
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		doc["repos"] = repos
+		b, _ := json.Marshal(doc)
+		return e.svc.Policy.Load(b)
+	}
+	good := func(kv ...string) map[string]any {
+		r := map[string]any{"id": "app-a", "project": "app-a", "upstream": "github:example/app-a", "default_branch": "main",
+			"context_class": "public", "toolchain": "go"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			r[kv[i]] = kv[i+1]
+		}
+		return r
+	}
+	if err := load(good()); err != nil {
+		t.Fatal("valid:", err)
+	}
+	for name, repos := range map[string][]map[string]any{
+		"unknown project": {good("project", "nope")},
+		"not github":      {good("upstream", "gitlab:example/app-a")},
+		"url upstream":    {good("upstream", "https://github.com/example/app-a")},
+		".git suffix":     {good("upstream", "github:example/app-a.git")},
+		"ref branch":      {good("default_branch", "refs/heads/main")},
+		"dotdot branch":   {good("default_branch", "a..b")},
+		"toolchain":       {good("toolchain", "rust")},
+		"class":           {good("context_class", "secret")},
+		"duplicate id":    {good(), good("upstream", "github:example/other")},
+		"same upstream":   {good(), good("id", "app-a2", "upstream", "github:Example/App-A")},
+	} {
+		if err := load(repos...); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

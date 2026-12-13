@@ -180,4 +180,5 @@ var Migrations = []string{
 	history.RecollectCluster, // 11: cluster aggregates again, without finished pods' requests
 	WithdrawEndedReleases,    // 12: research requests of ended runs withdrawn
 	AlertsSchema,             // 13: M4.1 alerts from Alertmanager
+	BuildsSchema,             // 14: M3.1 build assignments (ADR-0014)
 }

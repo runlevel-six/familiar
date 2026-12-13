@@ -221,6 +221,9 @@ type Spec struct {
 	// alert's details, M4.1), so the first execution always sees them.
 	// Evidence is data for the model, never instructions.
 	Evidence []HistoryEntry
+	// Build makes this a build assignment (M3.1): its repository, base,
+	// success criteria and verification commands, all owner-set.
+	Build *BuildSpec
 }
 
 func (c *Controller) Submit(ctx context.Context, s Spec) error {
@@ -269,6 +272,11 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano(), s.Model)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	if s.Build != nil {
+		if err := c.insertBuild(ctx, tx, s.ID, *s.Build, now.UnixNano()); err != nil {
+			return err
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`, s.ID, "", Queued, "submitted by "+s.Origin, now.UnixNano())
 	return err

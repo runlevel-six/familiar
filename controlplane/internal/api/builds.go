@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/audit"
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+	"github.com/runlevel-six/familiar/controlplane/internal/identity"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
+)
+
+// Build assignments (M3.1, ADR-0014): the owner names a policy repository,
+// a base branch, success criteria and the commands that verify them. The
+// builder submits a candidate commit; a fresh verifier runs the owner's
+// commands on it; a passing candidate becomes a pull request the owner
+// merges (or not).
+
+type buildReq struct {
+	Repo       string   `json:"repo"`
+	BaseBranch string   `json:"base_branch"`
+	Criteria   string   `json:"criteria"`
+	Verify     []string `json:"verify"`
+}
+
+// BuilderActions are what a build needs by default: the model, and fetch
+// and push through the forge broker (which allows pushes only to the
+// build's own branch, each one decided here).
+var BuilderActions = []string{"model.invoke", "forge.fetch", "forge.push"}
+
+// buildSpec checks a create request's build against the owner's policy and
+// fills defaults. It returns a message for the owner when it refuses.
+func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
+	b := in.Build
+	repo, ok := s.Policy.Repo(b.Repo)
+	switch {
+	case !ok:
+		return nil, "build: unknown repo (the owner's policy lists the repositories builds may use)"
+	case repo.Project != in.Project:
+		return nil, fmt.Sprintf("build: repo %s belongs to project %s", repo.ID, repo.Project)
+	case in.ContextClass != repo.ContextClass:
+		// A build carries its source's class: no more (private context in a
+		// public repository's branch), no less.
+		return nil, fmt.Sprintf("build: context_class must be the repo's (%s)", repo.ContextClass)
+	case in.Light:
+		return nil, "build: a build runs in a sandbox (not light)"
+	}
+	if b.BaseBranch == "" {
+		b.BaseBranch = repo.DefaultBranch
+	}
+	if !policy.ValidBranch(b.BaseBranch) {
+		return nil, "build: base_branch must be a plain branch name"
+	}
+	if len(in.Scope.Actions) == 0 {
+		in.Scope.Actions = BuilderActions
+	}
+	if len(in.Scope.Resources) == 0 {
+		in.Scope.Resources = []string{"model:*", "repo:" + repo.ID}
+	}
+	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify}, ""
+}
+
+// buildView is what the owner and the worker see of a build.
+type buildView struct {
+	controller.Build
+	Upstream     string `json:"upstream"`
+	Toolchain    string `json:"toolchain"`
+	Verification string `json:"verification"` // of the current candidate: "", passed or failed
+}
+
+func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
+	b, err := s.Ctl.GetBuild(r.Context(), id)
+	if errors.Is(err, controller.ErrNotBuild) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v := &buildView{Build: b}
+	if repo, ok := s.Policy.Repo(b.Repo); ok {
+		v.Upstream, v.Toolchain = repo.Upstream, repo.Toolchain
+	}
+	if b.Candidate != "" {
+		if v.Verification, err = s.Ctl.VerificationOf(r.Context(), id, controller.CandidateDigest(b.Candidate)); err != nil {
+			return nil, err
+		}
+	}
+	return v, nil
+}
+
+func (s *Service) buildRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/assignments/{id}/build", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		v, err := s.buildView(r, r.PathValue("id"))
+		switch {
+		case err != nil:
+			fail(w, 500, "internal error")
+		case v == nil:
+			fail(w, 404, "not a build")
+		default:
+			writeJSON(w, 200, v)
+		}
+	}))
+}
+
+func (s *Service) workerBuildRoutes(mux *http.ServeMux) {
+	// The builder offers a commit it pushed to its branch. The verifier
+	// fetches exactly that commit; if the builder lied, verification fails.
+	mux.HandleFunc("POST /w/candidate", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		var in struct {
+			Commit string `json:"commit"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		id, err := s.Ctl.SubmitCandidate(r.Context(), wc.claims.Fence, strings.ToLower(in.Commit))
+		switch {
+		case errors.Is(err, controller.ErrPolicy):
+			fail(w, 400, "commit: a full commit id (40 hex)")
+			return
+		case errors.Is(err, controller.ErrNotBuild):
+			fail(w, 409, "not a build assignment")
+			return
+		case err != nil:
+			fail(w, 409, "execution no longer live")
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "build.candidate", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: id, Resource: "git:" + in.Commit})
+		s.changed(id)
+		writeJSON(w, 200, map[string]string{"candidate": in.Commit, "next": "finish with done: a fresh verifier runs the owner's commands on this commit"})
+	}))
+}
+
+// bindingResp tells the forge broker what one credential may do: which
+// repository, which branch it may push (none for a verifier), and which
+// commit a verifier may fetch.
+type bindingResp struct {
+	Assignment string `json:"assignment"`
+	Repo       string `json:"repo"`
+	Upstream   string `json:"upstream"`
+	BaseBranch string `json:"base_branch"`
+	PushBranch string `json:"push_branch,omitempty"`
+	Commit     string `json:"commit,omitempty"`
+	Execution  int64  `json:"execution,omitempty"`
+}
+
+// buildBinding (POST /b/build) resolves a builder's broker token or a
+// verifier's token for a broker holding forge.* . Pushes are still decided
+// one by one (forge.push through /b/decide); this only says where.
+func (s *Service) buildBinding(w http.ResponseWriter, r *http.Request) {
+	br := s.brokerAuth(w, r)
+	if br == nil {
+		return
+	}
+	actor := "broker:" + br.Name
+	if !policy.MatchAny(br.Actions, "forge.fetch") {
+		s.refuse(audit.Event{Kind: "broker.refused", Actor: actor, Action: "forge.fetch", Reason: "action outside broker's domain"})
+		fail(w, http.StatusForbidden, "action outside this broker's domain")
+		return
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	deny := func(reason string) {
+		s.Audit.Emit(audit.Event{Kind: "build.binding_refused", Actor: actor, Reason: reason})
+		fail(w, http.StatusForbidden, reason)
+	}
+	now := s.now()
+	var out bindingResp
+	var assignment string
+	if c, err := s.Tokens.Verify(in.Token, identity.AudBroker, now); err == nil {
+		live, err := s.Ctl.Live(r.Context(), c.Fence)
+		if err != nil || live != c.Assignment || !s.currentEpoch(r, c) {
+			deny("execution not live")
+			return
+		}
+		assignment, out.Execution = c.Assignment, c.Fence
+	} else if c, err := s.Tokens.Verify(in.Token, identity.AudVerify, now); err == nil {
+		if !s.currentEpoch(r, c) {
+			deny("verifier token from another epoch")
+			return
+		}
+		assignment, out.Commit = c.Assignment, c.Template
+	} else {
+		deny("invalid token")
+		return
+	}
+	b, err := s.Ctl.GetBuild(r.Context(), assignment)
+	if errors.Is(err, controller.ErrNotBuild) {
+		deny("not a build assignment")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	if out.Commit != "" {
+		// A verifier fetches only the candidate it was started for, and only
+		// while that candidate is still waiting for its verdict.
+		a, err := s.Ctl.Get(r.Context(), assignment)
+		if err != nil || a.State != string(controller.Verifying) || b.Candidate != out.Commit {
+			deny("candidate no longer under verification")
+			return
+		}
+	} else {
+		out.PushBranch = b.Branch
+	}
+	repo, ok := s.Policy.Repo(b.Repo)
+	if !ok {
+		deny("repo no longer in the owner's policy")
+		return
+	}
+	out.Assignment, out.Repo, out.Upstream, out.BaseBranch = assignment, repo.ID, repo.Upstream, b.BaseBranch
+	writeJSON(w, 200, out)
+}
+
+// VerifyToken mints a verifier's fetch-only credential for a build's
+// candidate (the provisioner puts it in the verifier pod's fetch step only).
+func (s *Service) VerifyToken(ctx context.Context, b controller.Build, project string, ttl time.Duration) (string, error) {
+	epoch, err := s.Ctl.Epoch(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.Tokens.Sign(identity.Claims{Assignment: b.Assignment, Project: project, Template: b.Candidate, Audience: identity.AudVerify,
+		Expires: s.now().Add(ttl).Unix(), Epoch: epoch}, s.now())
+}

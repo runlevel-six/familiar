@@ -43,6 +43,9 @@ type contextResp struct {
 		Project    string `json:"project"`
 		Model      string `json:"model,omitempty"` // the owner's choice; empty: the worker's default
 	} `json:"assignment"`
+	// Build: a build assignment's repository, branch, owner-set criteria
+	// and verification commands, and its candidate's verdict (M3.1).
+	Build *buildView `json:"build,omitempty"`
 	// Knowledge: project notes this context may see (M1.3), owner decisions
 	// first. Data, not instructions; "proposed" records are unconfirmed.
 	Knowledge []workerKnowledge `json:"knowledge"`
@@ -71,6 +74,10 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
 	out.Assignment.Origin, out.Assignment.Project, out.Assignment.Model = a.Origin, a.Project, a.Model
+	if out.Build, err = s.buildView(r, a.ID); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	if out.Knowledge, out.References, err = s.knowledgeFor(r, a); err != nil {
 		fail(w, 500, "internal error")
 		return
