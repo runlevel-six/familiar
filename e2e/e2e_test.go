@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package e2e runs the real familiar-control and model-gate binaries
+// together (M1.2 A6): a fake Kubernetes/Prometheus lets the provisioner mint
+// real execution tokens, and a fake Anthropic upstream lets the gate run.
+// Standard library only; `go test` builds both binaries.
+package e2e
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var bins string // built binaries
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "familiar-e2e-bin")
+	if err != nil {
+		panic(err)
+	}
+	for mod, bin := range map[string]string{"../controlplane": "./cmd/familiar-control", "../model-gate": "."} {
+		name := filepath.Base(bin)
+		if bin == "." {
+			name = "model-gate"
+		}
+		c := exec.Command("go", "build", "-o", filepath.Join(dir, name), bin)
+		c.Dir, c.Stderr = mod, os.Stderr
+		c.Env = append(os.Environ(), "GOWORK=off")
+		if err := c.Run(); err != nil {
+			panic(err)
+		}
+	}
+	bins = dir
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// ---------- fakes ----------
+
+type cluster struct {
+	mu      sync.Mutex
+	secrets map[string]map[string]any
+	pods    map[string]map[string]any
+	srv     *httptest.Server
+}
+
+func newCluster(t *testing.T) *cluster {
+	c := &cluster{secrets: map[string]map[string]any{}, pods: map[string]map[string]any{}}
+	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		send := func(code int, v any) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		now := float64(time.Now().Unix())
+		vec := func(v float64, m map[string]string) any {
+			return map[string]any{"status": "success", "data": map[string]any{"resultType": "vector",
+				"result": []any{map[string]any{"metric": m, "value": []any{now, fmt.Sprint(v)}}}}}
+		}
+		if strings.HasPrefix(r.URL.Path, "/prom/api/v1/query") {
+			q := r.URL.Query().Get("query")
+			switch {
+			case strings.Contains(q, "kube_pod_status_phase"):
+				send(200, vec(1, map[string]string{"namespace": "x", "pod": "p"}))
+			case strings.Contains(q, "kube_pod_container_resource_requests") && !strings.Contains(q, "init"):
+				send(200, vec(8<<30, map[string]string{"namespace": "x", "pod": "p"}))
+			case strings.Contains(q, "allocatable"):
+				send(200, vec(32<<30, map[string]string{}))
+			case strings.Contains(q, "up{"):
+				send(200, vec(1, map[string]string{}))
+			case strings.Contains(q, "kube_node_status_condition"):
+				send(200, vec(0, map[string]string{}))
+			case strings.Contains(q, "timestamp"):
+				send(200, vec(2, map[string]string{}))
+			case strings.Contains(q, "MemAvailable"):
+				send(200, vec(0.4, map[string]string{}))
+			default:
+				send(200, map[string]any{"status": "success", "data": map[string]any{"resultType": "vector", "result": []any{}}})
+			}
+			return
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		kind := "secrets"
+		if strings.Contains(r.URL.Path, "/pods") {
+			kind = "pods"
+		}
+		store := c.secrets
+		if kind == "pods" {
+			store = c.pods
+		}
+		switch r.Method {
+		case http.MethodPost:
+			var o map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&o)
+			store[o["metadata"].(map[string]any)["name"].(string)] = o
+			send(201, o)
+		case http.MethodDelete:
+			delete(store, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
+			send(200, map[string]any{})
+		default:
+			items := []any{}
+			for n, p := range c.pods {
+				items = append(items, map[string]any{"metadata": map[string]any{"name": n, "labels": p["metadata"].(map[string]any)["labels"]}, "status": map[string]any{"phase": "Running"}})
+			}
+			send(200, map[string]any{"items": items})
+		}
+	}))
+	t.Cleanup(c.srv.Close)
+	return c
+}
+
+// brokerToken waits for the provisioner's Secret for an assignment.
+func (c *cluster) tokens(t *testing.T, assignment string) (worker, broker string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		for _, s := range c.secrets {
+			labels := s["metadata"].(map[string]any)["labels"].(map[string]any)
+			if labels["familiar/assignment"] == assignment {
+				d := s["data"].(map[string]any)
+				w, _ := base64.StdEncoding.DecodeString(d["worker"].(string))
+				b, _ := base64.StdEncoding.DecodeString(d["broker"].(string))
+				c.mu.Unlock()
+				return string(w), string(b)
+			}
+		}
+		c.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("no worker started for %s", assignment)
+	return "", ""
+}
+
+// upstream is a fake Anthropic API; the behaviour per request comes from
+// the prompt text ("SLOW" holds the stream open, "CUT" ends it early).
+type upstream struct {
+	srv     *httptest.Server
+	release chan struct{}
+}
+
+func newUpstream(t *testing.T) *upstream {
+	u := &upstream{release: make(chan struct{})}
+	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Header.Get("X-Api-Key") != "sk-upstream-test" {
+			w.WriteHeader(401)
+			return
+		}
+		start := `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n"
+		switch {
+		case bytes.Contains(body, []byte("SLOW")):
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, start)
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-u.release:
+			}
+		case bytes.Contains(body, []byte("CUT")):
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, start) // and the connection ends: no message_stop
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"m","type":"message","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":500}}`)
+		}
+	}))
+	t.Cleanup(func() { close(u.release); u.srv.Close() })
+	return u
+}
+
+// ---------- the two binaries ----------
+
+func freePort(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+type proc struct {
+	cmd *exec.Cmd
+	out *syncBuf
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func start(t *testing.T, name string, args ...string) *proc {
+	t.Helper()
+	p := &proc{cmd: exec.Command(filepath.Join(bins, name), args...), out: &syncBuf{}}
+	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
+	if err := p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.stop() })
+	return p
+}
+
+func (p *proc) stop() {
+	if p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+		_, _ = p.cmd.Process.Wait()
+	}
+}
+
+func waitHTTP(t *testing.T, url string) {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		if r, err := http.Get(url); err == nil {
+			r.Body.Close()
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("%s never came up", url)
+}
+
+const gateBrokerKey = "e2e-gate-broker-key-0123456789"
+
+type stack struct {
+	t                          *testing.T
+	dir                        string
+	cluster                    *cluster
+	up                         *upstream
+	cp, gate                   *proc
+	cpArgs                     []string
+	owner, gateURL, cpHealth   string
+	csrf                       string
+}
+
+func newStack(t *testing.T) *stack {
+	s := &stack{t: t, dir: t.TempDir(), cluster: newCluster(t), up: newUpstream(t)}
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := func(name, content string) string {
+		p := filepath.Join(s.dir, name)
+		must(os.MkdirAll(filepath.Dir(p), 0o700))
+		must(os.WriteFile(p, []byte(content), 0o600))
+		return p
+	}
+	sum := sha256.Sum256([]byte(gateBrokerKey))
+	policy := `{"version":"e2e-1","resource_attributes":{},"grant_params":{},"heavy_actions":["sandbox.start"],
+ "transfer_actions":["model.invoke"],"data":{"admission":{"max_memory_requested_frac":0.92,"max_memory_used_frac":0.85,"max_metrics_age_seconds":120}},
+ "templates":[{"id":"tmpl-reasoning","actions":["model.invoke"]}],
+ "destinations":[{"id":"frontier-api","kind":"model","max_class":"internal-private","enabled":true}],
+ "skills":[],"grants":[{"id":"g1","project":"e2e","responsibility":"*","authority":"A1","actions":["model.invoke"],"resources":["model:*"]}],
+ "conditions":{},"rules":[{"id":"models","actions":["model.invoke"],"effect":"allow"}]}`
+	ownerAddr, workerAddr, brokerAddr, health := freePort(t), freePort(t), freePort(t), freePort(t)
+	s.cpArgs = []string{"-db", filepath.Join(s.dir, "state", "c.db"), "-witness-file", filepath.Join(s.dir, "wit", "w"),
+		"-policy", w("policy.json", policy), "-health", health, "-owner-listen", ownerAddr, "-worker-listen", workerAddr,
+		"-broker-listen", brokerAddr, "-brokers-file", w("brokers.json", `{"brokers":[{"name":"model-gate","token_sha256":"`+hex.EncodeToString(sum[:])+`","actions":["model.invoke"]}]}`),
+		"-owner", "owner1", "-origin", "https://x", "-exec-key-file", w("exec.key", strings.Repeat("e", 48)), "-csrf-key-file", w("csrf.key", strings.Repeat("c", 48)),
+		"-node", "n1", "-prom-url", s.cluster.srv.URL + "/prom", "-kube-api", s.cluster.srv.URL, "-kube-token-file", "",
+		"-worker-image", "ghcr.io/runlevel-six/familiar-worker@sha256:" + strings.Repeat("ab", 32), "-tick", "200ms", "-admission-interval", "500ms"}
+	s.owner, s.cpHealth = "http://"+ownerAddr, "http://"+health
+	s.cp = start(t, "familiar-control", s.cpArgs...)
+	waitHTTP(t, s.cpHealth+"/livez")
+
+	gateAddr := freePort(t)
+	cfg := map[string]any{
+		"upstream": s.up.srv.URL, "state_file": filepath.Join(s.dir, "gate", "state.json"),
+		"prices":   map[string]any{"claude-opus-5-5": map[string]float64{"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5, "cache_write_1h": 8}},
+		"roles": []any{map[string]any{"name": "v3-reasoning", "listen": gateAddr, "key_file": w("gate/upstream.key", "sk-upstream-test"),
+			"models": []string{"claude-opus-5-5"}, "max_tokens_per_request": 8000, "allowed_betas": []string{},
+			"hourly_usd": 100, "daily_usd": 100, "execution_tokens": true}},
+		"control_plane": map[string]any{"decide_url": "http://" + brokerAddr + "/b/decide", "broker_key_file": w("gate/broker.key", gateBrokerKey),
+			"destination": "frontier-api", "live_check_seconds": 1},
+	}
+	b, _ := json.Marshal(cfg)
+	s.gateURL = "http://" + gateAddr
+	s.gate = start(t, "model-gate", "-config", w("gate/config.json", string(b)))
+	waitHTTP(t, s.gateURL+"/")
+	return s
+}
+
+func (s *stack) ownerDo(method, path, body string) (int, map[string]any) {
+	if s.csrf == "" {
+		r, err := http.DefaultClient.Do(req("GET", s.owner+"/api/csrf", "", map[string]string{"Remote-User": "owner1"}))
+		if err == nil {
+			var m map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&m)
+			r.Body.Close()
+			s.csrf = m["token"]
+		}
+	}
+	r, err := http.DefaultClient.Do(req(method, s.owner+path, body, map[string]string{"Remote-User": "owner1", "Origin": "https://x",
+		"X-CSRF-Token": s.csrf, "Content-Type": "application/json"}))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var m map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&m)
+	return r.StatusCode, m
+}
+
+func req(method, u, body string, h map[string]string) *http.Request {
+	r, _ := http.NewRequest(method, u, strings.NewReader(body))
+	for k, v := range h {
+		r.Header.Set(k, v)
+	}
+	return r
+}
+
+// assignment creates and starts one; returns the worker and broker tokens.
+func (s *stack) assignment(id string, budget float64) (string, string) {
+	s.t.Helper()
+	code, b := s.ownerDo("POST", "/api/assignments", fmt.Sprintf(`{"id":%q,"project":"e2e","context_class":"internal-private","objective":"e2e",
+	 "deadline_hours":1,"budget_usd":%v,"scope":{"actions":["model.invoke"],"resources":["model:*"]}}`, id, budget))
+	if code != 201 {
+		s.t.Fatalf("create %s: %d %v", id, code, b)
+	}
+	return s.cluster.tokens(s.t, id)
+}
+
+func (s *stack) spent(id string) float64 {
+	_, m := s.ownerDo("GET", "/api/assignments/"+id, "")
+	return m["assignment"].(map[string]any)["SpentUSD"].(float64)
+}
+
+func (s *stack) model(tok, prompt string) (int, string) {
+	body := fmt.Sprintf(`{"model":"claude-opus-5-5","max_tokens":1000,"stream":%v,"messages":[{"role":"user","content":%q}]}`,
+		strings.Contains(prompt, "SLOW") || strings.Contains(prompt, "CUT"), prompt)
+	r, err := http.DefaultClient.Do(req("POST", s.gateURL+"/v1/messages", body, map[string]string{"X-Api-Key": tok, "Content-Type": "application/json"}))
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer r.Body.Close()
+	b, _ := io.ReadAll(r.Body)
+	return r.StatusCode, string(b)
+}
+
+// gateAudit returns the gate's audit lines.
+func (s *stack) gateAudit() []map[string]any {
+	var out []map[string]any
+	sc := bufio.NewScanner(strings.NewReader(s.gate.out.String()))
+	for sc.Scan() {
+		var m map[string]any
+		if json.Unmarshal(sc.Bytes(), &m) == nil && m["msg"] == "request" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+var _ = url.Values{}

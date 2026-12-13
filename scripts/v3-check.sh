@@ -12,7 +12,7 @@ race=()
 fail=0
 step() { printf '\n== %s\n' "$*"; }
 
-for m in tools model-gate frontdoor controlplane; do
+for m in tools model-gate frontdoor controlplane e2e; do
 	step "go: $m"
 	(cd "$m" && go vet ./... && go test -count=1 "${race[@]}" ./...) || fail=1
 done
