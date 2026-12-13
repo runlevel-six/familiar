@@ -448,7 +448,8 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {
-			Code string `json:"code"`
+			Code  string `json:"code"`
+			Error string `json:"error"` // an exception's type name, never its text
 		}
 		if !decode(w, r, &in) {
 			return
@@ -458,7 +459,15 @@ func (s *Service) WorkerHandler() http.Handler {
 			fail(w, 400, "code must be done, needs_owner or cannot_complete")
 			return
 		}
-		if err := s.Ctl.Finish(r.Context(), wc.claims.Fence, to, "worker: "+in.Code); err != nil {
+		reason := "worker: " + in.Code
+		if in.Error != "" {
+			if !errorTypeRe.MatchString(in.Error) {
+				fail(w, 400, "error: an exception type name")
+				return
+			}
+			reason += " (" + in.Error + ")"
+		}
+		if err := s.Ctl.Finish(r.Context(), wc.claims.Fence, to, reason); err != nil {
 			fail(w, 409, "execution no longer live")
 			return
 		}
@@ -474,13 +483,17 @@ func (s *Service) WorkerHandler() http.Handler {
 				to = controller.Completed
 			}
 		}
-		s.Audit.Emit(audit.Event{Kind: "worker.finished", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Outcome: in.Code})
+		s.Audit.Emit(audit.Event{Kind: "worker.finished", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Outcome: in.Code, Reason: in.Error})
 		s.events.clearDraft(wc.claims.Assignment)
 		s.changed(wc.claims.Assignment)
 		writeJSON(w, 200, map[string]string{"state": string(to)})
 	}))
 	return mux
 }
+
+// errorTypeRe: what a worker may say about a failure (a Python exception's
+// type name): no spaces, so no free text reaches the owner's view.
+var errorTypeRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,79}$`)
 
 // StartExecution admits nothing by itself: it starts an attempt of an
 // already admitted assignment (the provisioner calls it when the sandbox is

@@ -184,6 +184,55 @@ class Turn(unittest.TestCase):
         self.assertIn("/w/resources/patches?days=14&workload=workload%2Fshop%2F", paths)
         self.assertEqual(sum(1 for p in paths if p.startswith("/w/resources/patches")), 1)  # never all at once
 
+    def _limited_agent(self, cutoffs):
+        """An Agent stand-in whose first `cutoffs` runs end at the output limit (FunctionModel's stream
+        can't carry finish_reason, so the real agent's IncompleteToolCall is raised here)."""
+        from pydantic_ai.exceptions import IncompleteToolCall
+        calls = []
+
+        class Result:
+            output = "short now"
+
+            class usage:
+                input_tokens = output_tokens = 0
+
+            def new_messages(self):
+                return []
+
+        class LimitedAgent:
+            def __init__(self, *a, **k):
+                pass
+
+            def run_sync(self, prompt, **k):
+                calls.append(prompt)
+                if len(calls) <= cutoffs:
+                    raise IncompleteToolCall("cut off")
+                return Result()
+
+        orig = w.Agent
+        w.Agent = LimitedAgent
+        self.addCleanup(setattr, w, "Agent", orig)
+        return calls
+
+    def test_output_limit_retries_once_told_why(self):
+        f = FakeCP([U("write the report")], cls="internal-private")
+        self.addCleanup(f.close)
+        calls = self._limited_agent(1)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(lambda m, i: None), None, "b", "", "")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("cut off", calls[0])
+        self.assertIn("output limit", calls[1])
+        self.assertEqual(f.appended[-1]["content"]["text"], "short now")
+
+    def test_output_limit_twice_fails_the_turn(self):
+        from pydantic_ai.exceptions import OutputTokenLimitExceeded
+        f = FakeCP([U("write the report")], cls="internal-private")
+        self.addCleanup(f.close)
+        calls = self._limited_agent(2)
+        with self.assertRaises(OutputTokenLimitExceeded):
+            w.run_turn(ControlPlane(f.url, "t"), w.function_model(lambda m, i: None), None, "b", "", "")
+        self.assertEqual(len(calls), 2)
+
     def test_scheduled_work_reports_and_ends(self):
         f = FakeCP([], origin="responsibility:deps-report")
         self.addCleanup(f.close)

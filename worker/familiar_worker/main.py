@@ -34,6 +34,7 @@ import threading
 import time
 
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import OutputTokenLimitExceeded
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import UsageLimits
@@ -57,6 +58,11 @@ SCHEDULED_INSTRUCTIONS = (
     "you found, and what needs the owner's decision. Save a longer report with `save_document` (kind report). "
     "Your budget covers only a few model calls: gather what you need in few calls, save the report before optional "
     "extras (classification proposals, research requests), and don't fetch the same data twice."
+)
+OUTPUT_LIMIT_NOTE = (
+    "(An earlier attempt at this turn was cut off: a response reached the output limit of about 8000 tokens, "
+    "mid-tool-call. Keep every response short enough, including save_document markdown under about 20,000 "
+    "characters; save a long document in parts.)"
 )
 SUMMARIZE_AT = int(os.environ.get("FAMILIAR_SUMMARIZE_AT_CHARS", "150000"))  # compact the conversation past this
 KEEP_RECENT = 8  # entries kept verbatim after a summary
@@ -334,8 +340,15 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     scheduled = origin.startswith("responsibility:")
     agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else ""), tools=tools)
     drafts = Drafts(cp)
-    result = agent.run_sync(prompt, message_history=msgs or None, model_settings=settings,
-                            usage_limits=UsageLimits(request_limit=12), event_stream_handler=drafts.handler)
+    try:
+        result = agent.run_sync(prompt, message_history=msgs or None, model_settings=settings,
+                                usage_limits=UsageLimits(request_limit=12), event_stream_handler=drafts.handler)
+    except OutputTokenLimitExceeded as e:
+        # A response cut off at the output limit (often mid-tool-call, writing a long document): once more,
+        # told why. A second cut-off fails the turn.
+        log("output_limit", error=type(e).__name__)
+        result = agent.run_sync(prompt + "\n\n" + OUTPUT_LIMIT_NOTE, message_history=msgs or None, model_settings=settings,
+                                usage_limits=UsageLimits(request_limit=12), event_stream_handler=drafts.handler)
     text = str(result.output)[:MAX_REPLY_CHARS]
     entries = tool_entries(result.new_messages())
     # The control plane takes at most 64 entries per append.
@@ -432,7 +445,7 @@ def main():
     except Exception as e:
         log("error", error=type(e).__name__, detail=str(e)[:300])
         try:
-            cp.finish("cannot_complete")
+            cp.finish("cannot_complete", type(e).__name__)
         except Exception:
             pass
         return 1
