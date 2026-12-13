@@ -135,10 +135,9 @@ type RunReport struct {
 
 // RunOnce plans and runs one bounded, idempotent collection pass: record
 // irrecoverable gaps, then collect missing days oldest first, a few per run.
-func (c *Collector) RunOnce(ctx context.Context) RunReport {
+func (c *Collector) RunOnce(ctx context.Context) (r RunReport) {
 	c.queries, c.samples = 0, 0
-	var r RunReport
-	defer func() { r.Queries, r.Samples = c.queries, c.samples }()
+	defer func() { r.Queries, r.Samples = c.queries, c.samples }() // named result: the caller sees the counts
 	if c.Admit != nil {
 		if ok, why := c.Admit(); !ok {
 			r.Deferred, r.Stopped = why, ErrDeferred
