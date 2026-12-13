@@ -8,3 +8,4 @@ resources:
   - 00-namespace.yaml
   - 10-brokers.yaml
   - 20-network.yaml
+  - 40-monitoring.yaml

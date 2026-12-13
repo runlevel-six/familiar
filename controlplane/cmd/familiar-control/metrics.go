@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/admission"
 	"github.com/runlevel-six/familiar/controlplane/internal/db"
@@ -64,8 +66,41 @@ func writeMetrics(w io.Writer, adm *admission.Admitter, d *db.DB) {
 		}
 		fmt.Fprintf(w, "familiar_control_admission_state{state=%q} %d\n", s, v)
 	}
+	writeWorkMetrics(w, d.R)
 	if f.AllocatableBytes > 0 {
 		fmt.Fprintf(w, "# TYPE familiar_control_node_memory_requested_ratio gauge\nfamiliar_control_node_memory_requested_ratio %g\n", f.RequestedFrac())
 		fmt.Fprintf(w, "# TYPE familiar_control_node_memory_used_ratio gauge\nfamiliar_control_node_memory_used_ratio %g\n", f.UsedFrac)
+	}
+}
+
+// writeWorkMetrics: what the alerts on v3's own work need (2026-12-13):
+// assignments by state and origin kind (a scheduled run that failed shows
+// as familiar_control_assignments{origin="responsibility",state="failed"}
+// rising), and when resource history and the inventory last moved. Read
+// connections only; a query that fails leaves its series out.
+func writeWorkMetrics(w io.Writer, r *sql.DB) {
+	rows, err := r.Query(`SELECT state, CASE WHEN origin LIKE 'responsibility:%' THEN 'responsibility'
+		WHEN origin LIKE 'release:%' THEN 'release' ELSE 'owner' END AS kind, count(*) FROM assignments GROUP BY 1, 2 ORDER BY 1, 2`)
+	if err == nil {
+		fmt.Fprintf(w, "# TYPE familiar_control_assignments gauge\n")
+		for rows.Next() {
+			var state, kind string
+			var n int64
+			if rows.Scan(&state, &kind, &n) == nil {
+				fmt.Fprintf(w, "familiar_control_assignments{state=%q,origin=%q} %d\n", state, kind, n)
+			}
+		}
+		rows.Close()
+	}
+	var day sql.NullString
+	if r.QueryRow(`SELECT max(day) FROM history_collection WHERE kind='workload' AND status='complete'`).Scan(&day) == nil && day.Valid {
+		if t, err := time.Parse("2006-01-02", day.String); err == nil {
+			// The end of the newest complete day.
+			fmt.Fprintf(w, "# TYPE familiar_control_history_last_complete_day_timestamp gauge\nfamiliar_control_history_last_complete_day_timestamp %d\n", t.AddDate(0, 0, 1).Unix())
+		}
+	}
+	var started sql.NullInt64
+	if r.QueryRow(`SELECT max(started_ns) FROM inventory_collections`).Scan(&started) == nil && started.Valid {
+		fmt.Fprintf(w, "# TYPE familiar_control_inventory_last_collection_timestamp gauge\nfamiliar_control_inventory_last_collection_timestamp %d\n", started.Int64/1e9)
 	}
 }

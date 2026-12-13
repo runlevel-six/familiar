@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# v3's own monitoring (2026-12-13): Prometheus scrapes the control plane
+# (health port, /metrics), and these alerts cover v3's components and work.
+# Targets that vanish entirely still alert: "down" is absent(up == 1).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: familiar-control, namespace: familiar-v3, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {familiar/metrics: "true"}}
+  endpoints: [{port: health, path: /metrics, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: familiar-v3, namespace: familiar-v3, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  groups:
+    - name: familiar-v3-components
+      rules:
+        - alert: FamiliarControlDown
+          expr: absent(up{namespace="familiar-v3", job="familiar-control-metrics"} == 1)
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "The familiar v3 control plane isn't answering Prometheus: no conversations, scheduled work or worker reads."}
+        - alert: FamiliarModelGateDown
+          expr: absent(up{namespace="familiar-v3-gate", job="model-gate"} == 1)
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "familiar v3's model gateway is down: GIDEON can't think."}
+        - alert: FamiliarWebSearchDown
+          expr: absent(up{namespace="familiar-v3-research", job="web-search"} == 1)
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "familiar v3's web-search broker is down: released research can't search."}
+        - alert: FamiliarWebReadDown
+          expr: absent(up{namespace="familiar-v3-research", job="web-read"} == 1)
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "familiar v3's web-read broker is down: released research can't read pages."}
+    - name: familiar-v3-work
+      rules:
+        - alert: FamiliarScheduledRunFailed
+          expr: delta(familiar_control_assignments{origin="responsibility", state="failed"}[2h]) > 0
+          labels: {severity: warning}
+          annotations: {summary: "A scheduled familiar run (responsibility) failed in the last 2 hours; its reason is on the assignment."}
+        - alert: FamiliarResourceHistoryStale
+          expr: time() - familiar_control_history_last_complete_day_timestamp > 30 * 3600
+          for: 1h
+          labels: {severity: warning}
+          annotations: {summary: "familiar's resource history hasn't completed a day in over 30 hours (Prometheus source, admission or budget)."}
+        - alert: FamiliarAdmissionStale
+          expr: familiar_control_admission_state{state="stale"} == 1
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "familiar's resource admission has no fresh node data: new work is held."}
+        - alert: FamiliarStoreWALLarge
+          expr: familiar_control_db_wal_bytes > 256 * 1024 * 1024
+          for: 30m
+          labels: {severity: warning}
+          annotations: {summary: "The control plane's SQLite WAL is over 256 MiB for 30 minutes (checkpoints not keeping up)."}
+        - alert: FamiliarModelGateUnpricedModel
+          expr: increase(model_gate_unpriced_total{namespace="familiar-v3-gate"}[1h]) > 0
+          labels: {severity: warning}
+          annotations: {summary: "The model gateway served a model it has no price for: spend is charged at the highest rates."}
+        - alert: FamiliarModelGateSettleFailures
+          expr: increase(model_gate_control_plane_settle_failures_total{namespace="familiar-v3-gate"}[1h]) > 0
+          labels: {severity: warning}
+          annotations: {summary: "The model gateway couldn't settle spend with the control plane: reservations stay charged until it can."}
+        - alert: FamiliarResearchAuthorizationUnavailable
+          expr: increase(web_search_v3_requests_total{outcome="authorization_unavailable"}[30m]) > 0
+          labels: {severity: warning}
+          annotations: {summary: "The web-search broker couldn't reach the control plane's decision API: searches are refused."}

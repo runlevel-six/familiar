@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
+	"github.com/runlevel-six/familiar/tools/internal/promtext"
 	"github.com/runlevel-six/familiar/tools/internal/v3broker"
 )
 
@@ -26,6 +27,23 @@ type v3server struct {
 	cp  *v3broker.Client
 	lim *v3broker.Limiter
 	now func() time.Time
+	m   *promtext.Registry // nil: no metrics
+}
+
+// newV3Metrics: requests by outcome (Prometheus, :9100 in v3 mode).
+func newV3Metrics() *promtext.Registry {
+	m := promtext.New()
+	m.Counter("web_search_v3_requests_total", "v3 search requests by outcome")
+	for _, o := range []string{"ok", "no_token", "bad_request", "authorization_unavailable", "denied", "rate_limited", "upstream_failed"} {
+		m.Zero("web_search_v3_requests_total", "outcome", o)
+	}
+	return m
+}
+
+func (v *v3server) count(outcome string) {
+	if v.m != nil {
+		v.m.Inc("web_search_v3_requests_total", "outcome", outcome)
+	}
 }
 
 func (v *v3server) handler() http.Handler {
@@ -37,6 +55,7 @@ func (v *v3server) handler() http.Handler {
 func (v *v3server) search(w http.ResponseWriter, r *http.Request) {
 	tok := v3broker.BearerToken(r)
 	if tok == "" {
+		v.count("no_token")
 		v3broker.WriteJSON(w, 401, map[string]string{"error": "execution token required"})
 		return
 	}
@@ -47,6 +66,7 @@ func (v *v3server) search(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
+		v.count("bad_request")
 		v3broker.WriteJSON(w, 400, map[string]string{"error": "body: {query, limit?, page?, time_range?, operation_id?}"})
 		return
 	}
@@ -60,6 +80,7 @@ func (v *v3server) search(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &te) {
 			msg = te.Msg
 		}
+		v.count("bad_request")
 		v3broker.WriteJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
@@ -73,20 +94,25 @@ func (v *v3server) search(w http.ResponseWriter, r *http.Request) {
 		Resource: map[string]any{"id": "search:web"}, DestinationID: "public-search", ResultClass: "public"})
 	switch {
 	case err != nil:
+		v.count("authorization_unavailable")
 		v3broker.WriteJSON(w, 503, map[string]string{"error": "authorization unavailable; nothing was searched"})
 		return
 	case d.Outcome != "allow":
+		v.count("denied")
 		v3broker.WriteJSON(w, 403, map[string]string{"error": "searching is not permitted for this execution"})
 		return
 	}
 	if !v.lim.Allow(d.Execution, v.now()) {
+		v.count("rate_limited")
 		v3broker.WriteJSON(w, 429, map[string]string{"error": "this execution has used its searches for the last hour"})
 		return
 	}
 	res, err := v.s.run(r.Context(), q, limit, page, in.TimeRange)
 	if err != nil {
+		v.count("upstream_failed")
 		v3broker.WriteJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}
+	v.count("ok")
 	v3broker.WriteJSON(w, 200, res)
 }

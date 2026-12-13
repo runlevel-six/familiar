@@ -38,7 +38,8 @@ spec:
             - {name: V3_SEARCHES_PER_HOUR, value: "100"}
             - {name: SEARXNG_URL, value: http://searxng.searxng.svc.cluster.local:8080}
             - {name: DENYLIST_FILE, value: /secrets/denylist/terms}
-          ports: [{name: v3, containerPort: 8090}]
+            - {name: METRICS_LISTEN, value: ":9100"}
+          ports: [{name: v3, containerPort: 8090}, {name: metrics, containerPort: 9100}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
           readinessProbe: {tcpSocket: {port: v3}, periodSeconds: 15}
@@ -56,7 +57,7 @@ kind: Service
 metadata: {name: web-search, namespace: familiar-v3-research, labels: {app.kubernetes.io/name: web-search}}
 spec:
   selector: {app.kubernetes.io/name: web-search}
-  ports: [{name: v3, port: 8090, targetPort: v3}]
+  ports: [{name: v3, port: 8090, targetPort: v3}, {name: metrics, port: 9100, targetPort: metrics}]
 ---
 apiVersion: apps/v1
 kind: Deployment

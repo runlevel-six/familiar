@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Prometheus scrapes the gateway's metrics (:9090; the ingress policy admits
+# Prometheus). Alerts: control-plane/40-monitoring.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: model-gate, namespace: familiar-v3-gate, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: model-gate}}
+  endpoints: [{port: metrics, interval: 60s}]
