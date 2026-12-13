@@ -176,7 +176,7 @@ class Builder(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
 
     def test_goose_runtime_commits_and_submits(self):
-        self.fake_goose('test "$ANTHROPIC_API_KEY" = broker-token || exit 9; '
+        self.fake_goose('test "$ANTHROPIC_API_KEY" = broker-token || exit 9; test "$GOOSE_MAX_TOKENS" = 8000 || exit 8; '
                         'echo "package main" > z.go && git add z.go && git commit -q -m "add z"')
         build = dict(self.build, runtime="goose")
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add z"}, "build": build, "history": []})

@@ -174,7 +174,9 @@ def run_goose(cp, ctx, git, build, where, broker_token, model_name, turns):
                 "owner's commands on it.\n")
     env = {k: os.environ[k] for k in ("PATH", "LANG", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR")
            if k in os.environ}
-    env.update({"HOME": os.path.join(WORK, "home"), "GOOSE_DISABLE_KEYRING": "1", "GOOSE_MODE": "auto",
+    # GOOSE_MAX_TOKENS: the same output cap as Familiar's builder (the gateway
+    # refuses Goose's default of 128000).
+    env.update({"HOME": os.path.join(WORK, "home"), "GOOSE_DISABLE_KEYRING": "1", "GOOSE_MODE": "auto", "GOOSE_MAX_TOKENS": "8000",
                 "GOOSE_TELEMETRY_ENABLED": "false", "DO_NOT_TRACK": "1",
                 "ANTHROPIC_HOST": gate, "ANTHROPIC_API_KEY": broker_token})
     cmd = ["goose", "run", "--no-session", "--no-profile", "--with-builtin", "developer", "--provider", "anthropic",
