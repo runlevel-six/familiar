@@ -82,6 +82,11 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `POST /api/assignments` | `{id, project, responsibility?, objective, deadline_hours, budget_usd, max_attempts?, light?, scope: {actions, resources, namespaces}}`; the project must hold a grant in the active policy; the scope can only narrow what grants allow (empty scope: every action denied); 201, 409 if the id exists |
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
+| `GET /api/knowledge[?project=&status=]` | Knowledge records (M1.3): project, kind (decision, rejected, fact, preference, question, observation, profile), title, body, rationale, status (proposed, accepted, superseded, retracted), class, source (owner, execution, import) |
+| `POST /api/knowledge` | `{project, class, kind, title, body, rationale?, supersedes?, observed?}`: the owner's record, accepted at once (superseding an accepted record of the project marks it superseded); a shareable record may not carry a private worker's text (R4) |
+| `POST /api/knowledge/{id}/decide` | `{action}`: `accept` or `reject` a proposal (accepting one that supersedes another supersedes it), `retract` an accepted record; audited |
+| `POST /api/knowledge/import` | `{name, version, class, sections:[{title, body}]}`: the site profile as `profile` records of the reserved project `_site` (private classes only; the previous version superseded; the same version again is a no-op) |
+| `GET /api/models`, `POST /api/assignments/{id}/model` | The models the owner may choose per conversation (`-models`), and setting one (`model` also on creation); the gateway and policy still decide every call |
 | `POST /api/assignments/{id}/budget` | `{budget_usd}`: raises the budget (never lowers it; at most $100). A model call whose reservation doesn't fit the remaining budget is refused and **suspends** the assignment (reason `budget: the next call needs up to $X; $Y of $Z left`, its worker fenced) instead of failing it; raising the budget so the call fits queues it again, and a new execution answers the waiting message. Other suspensions stay. Audited `assignment.budget_raised` |
 | `GET /api/assignments/{id}/history[?after=seq]` | The assignment's history (500 per call) |
 | `POST /api/assignments/{id}/messages` | `{text}`: the owner's message, stored as a `user` entry at the assignment's class; an assignment waiting for the owner (`blocked`, e.g. a worker finished with `needs_owner`) is queued again so a new execution takes the turn; 409 once finished |
@@ -193,3 +198,8 @@ deleted and the start aborted (`worker.start_failed`; back to the queue with bac
 pass deletes any worker-labelled pod (and its Secret) whose fence isn't live in the current epoch for the
 assignment it names (`worker.reaped`); cancel, lease loss and restore also kill at once. Tokens die with the fence
 whether or not the pod is gone.
+
+## Knowledge (M1.3)
+
+Workers propose (`POST /w/knowledge`, at their assignment's class; 422 on quota or conflict, never 409, which means "fenced") and search (`GET /w/knowledge?q=`, every word must match, any status). Their context carries the records they may see: same project (and, for private classes, the site profile), class at most the assignment's, accepted and proposed, owner decisions first, at most 60 records / 48 KiB. Knowledge never reaches policy; workers show it to the model as data. Text proposed from a private context is indexed for the release check (ADR-0010 R4).
+

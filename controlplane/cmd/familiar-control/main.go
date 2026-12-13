@@ -86,6 +86,7 @@ func main() {
 	workerPolicyTemplate := flag.String("worker-policy-template", "tmpl-reasoning", "execution template id in the owner's policy")
 	searchURL := flag.String("worker-search-url", "", "web-search's v3 endpoint as workers reach it (fully qualified name)")
 	fetchURL := flag.String("worker-fetch-url", "", "web-read's v3 endpoint as workers reach it (fully qualified name)")
+	models := flag.String("models", "claude-opus-5-5", "comma-separated models the owner may choose per conversation (the gateway role must offer them; policy decides each call)")
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
@@ -179,6 +180,11 @@ func main() {
 	}
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
+	for _, m := range strings.Split(*models, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			svc.Models = append(svc.Models, m)
+		}
+	}
 	var prov *provisioner.Provisioner
 	if *workerImage != "" {
 		var kc *http.Client

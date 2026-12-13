@@ -70,6 +70,19 @@ func TestResearchAndRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("T-09: knowledge survives a control plane restart", func(t *testing.T) {
+		if c, b := s.ownerDo("POST", "/api/knowledge", `{"project":"e2e","class":"internal-private","kind":"decision","title":"Keep state in SQLite","body":"One writer."}`); c != 201 {
+			t.Fatalf("record: %d %v", c, b)
+		}
+		s.cp.stop()
+		s.restartCP(t)
+		_, b := s.ownerDo("GET", "/api/knowledge?project=e2e", "")
+		ks := b["knowledge"].([]any)
+		if len(ks) != 1 || ks[0].(map[string]any)["Title"] != "Keep state in SQLite" || ks[0].(map[string]any)["Status"] != "accepted" {
+			t.Fatalf("after restart: %v", b)
+		}
+	})
+
 	// Three independent layers refuse a token from before a restore: recovery
 	// ends every open execution, suspends active assignments until the owner
 	// resumes them, and bumps the epoch tokens carry. Disabling any one (or
@@ -84,8 +97,7 @@ func TestResearchAndRestore(t *testing.T) {
 		backup := t.TempDir()
 		s.cp.stop()
 		copyDB(t, db, backup)
-		s.cp = start(t, "familiar-control", s.cpArgs...)
-		waitHTTP(t, s.cpHealth+"/livez")
+		s.restartCP(t)
 		if c, b := s.ownerDo("POST", "/api/assignments", `{"id":"r-after","project":"e2e","context_class":"internal-shareable","objective":"e2e","deadline_hours":1,"budget_usd":1}`); c != 201 {
 			t.Fatalf("create after backup: %d %v", c, b)
 		}
@@ -99,8 +111,7 @@ func TestResearchAndRestore(t *testing.T) {
 			_ = os.Remove(db + suf)
 		}
 		copyDB(t, filepath.Join(backup, filepath.Base(db)), filepath.Dir(db))
-		s.cp = start(t, "familiar-control", s.cpArgs...)
-		waitHTTP(t, s.cpHealth+"/livez")
+		s.restartCP(t)
 		if !strings.Contains(s.cp.out.String(), "restore") {
 			t.Fatalf("restore not detected:\n%s", s.cp.out.String())
 		}
@@ -143,4 +154,14 @@ func copyDB(t *testing.T, db, dir string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// restartCP starts the control plane again and waits for its owner API too.
+func (s *stack) restartCP(t *testing.T) {
+	t.Helper()
+	// Owned by the whole test, not the subtest that restarts it (a
+	// subtest's cleanup would stop it when the subtest ends).
+	s.cp = start(s.t, "familiar-control", s.cpArgs...)
+	waitHTTP(t, s.cpHealth+"/livez")
+	waitHTTP(t, s.owner+"/api/csrf")
 }

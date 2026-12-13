@@ -7,6 +7,7 @@ provisioner): `worker` for this API, `broker` for model-gate and brokers.
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -60,6 +61,19 @@ class ControlPlane:
     def request_release(self, brief, destinations):
         try:
             return self._call("POST", "/w/releases", {"brief": brief, "destinations": destinations})
+        except ProtocolError as e:
+            return {"error": str(e)}
+
+    def propose_knowledge(self, record):
+        """A proposed knowledge record (the owner confirms); errors come back as data."""
+        try:
+            return self._call("POST", "/w/knowledge", record)
+        except ProtocolError as e:
+            return {"error": str(e)}
+
+    def search_knowledge(self, query):
+        try:
+            return self._call("GET", "/w/knowledge?" + urllib.parse.urlencode({"q": query}))
         except ProtocolError as e:
             return {"error": str(e)}
 

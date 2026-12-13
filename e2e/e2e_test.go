@@ -421,3 +421,20 @@ func (s *stack) gateAudit() []map[string]any {
 }
 
 var _ = url.Values{}
+
+// auditFor waits for the gateway's newest audit record for an assignment
+// (the gateway writes it after the client has seen the stream end).
+func (s *stack) auditFor(t *testing.T, assignment string) map[string]any {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		a := s.gateAudit()
+		for j := len(a) - 1; j >= 0; j-- {
+			if a[j]["assignment"] == assignment {
+				return a[j]
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("no gateway audit for %s", assignment)
+	return nil
+}

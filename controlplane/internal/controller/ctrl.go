@@ -206,6 +206,7 @@ type Spec struct {
 	MaxAttempts    int
 	Deadline       time.Duration
 	BudgetUSD      float64
+	Model          string // owner's model choice ("" = the worker's default); policy and the gateway still decide
 }
 
 func (c *Controller) Submit(ctx context.Context, s Spec) error {
@@ -246,9 +247,12 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 	if len(s.Objective) > 8000 {
 		return fmt.Errorf("%w: objective over 8000 bytes", ErrPolicy)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,context_class,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, contextClass(s.ContextClass), s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
-		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano())
+	if !modelRe.MatchString(s.Model) {
+		return fmt.Errorf("%w: model id", ErrPolicy)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,context_class,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns,model)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, contextClass(s.ContextClass), s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
+		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano(), s.Model)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
@@ -847,20 +851,20 @@ func (c *Controller) RevokeApproval(ctx context.Context, approvalID, by string) 
 // --- reads ---
 
 type Assignment struct {
-	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project, Responsibility, ContextClass string
-	Scope                                                                                           Scope
-	Attempt, MaxAttempts, Corrections                                                               int
-	BudgetUSD, SpentUSD, ChildrenUSD                                                                float64
-	Heavy                                                                                           bool // runs in a sandbox (a worker pod)
+	ID, State, Reason, Checkpoint, Parent, Origin, Objective, Project, Responsibility, ContextClass, Model string
+	Scope                                                                                                  Scope
+	Attempt, MaxAttempts, Corrections                                                                      int
+	BudgetUSD, SpentUSD, ChildrenUSD                                                                       float64
+	Heavy                                                                                                  bool // runs in a sandbox (a worker pod)
 }
 
 func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
 	var scope string
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model
 		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
-		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD)
+		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -1093,3 +1097,28 @@ func contextClass(c string) string {
 
 // DB is the controller's database handle (tests and tools only).
 func (c *Controller) DB() *sql.DB { return c.db }
+
+// modelRe: an empty choice (the worker's default) or a provider model id.
+var modelRe = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]{0,63})?$`)
+
+// SetModel changes the owner's model choice for a live assignment; the next
+// execution uses it. Policy and the gateway still decide every call.
+func (c *Controller) SetModel(ctx context.Context, id, model string) error {
+	if !modelRe.MatchString(model) {
+		return fmt.Errorf("%w: model id", ErrPolicy)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var state string
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM assignments WHERE id=?`, id).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if State(state).Terminal() {
+			return fmt.Errorf("%w: assignment is %s", ErrTransition, state)
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE assignments SET model=? WHERE id=?`, model, id)
+		return err
+	})
+}
