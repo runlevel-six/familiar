@@ -5,8 +5,6 @@
 # holds each request's reservation against the assignment's budget. The role
 # caps below are the gateway's own backstop (owner, 2026-12-13); the provider
 # workspace limit is the last one.
-# allowed_betas: thinking-binding-controls-2026-08-01, which Goose sends with its
-# adaptive thinking (owner, 2026-12-13, for the ADR-0014 comparison).
 #
 # Secrets (site overlay, sealed):
 #   model-gate-v3-anthropic  key api-key: the v3 Anthropic API key (OD-15)
@@ -33,7 +31,7 @@ data:
           "key_file": "/etc/model-gate/keys/api-key",
           "models": ["claude-opus-5-5"],
           "max_tokens_per_request": 16000,
-          "allowed_betas": ["thinking-binding-controls-2026-08-01"],
+          "allowed_betas": [],
           "hourly_usd": 5,
           "daily_usd": 25,
           "max_concurrent_requests": 4,

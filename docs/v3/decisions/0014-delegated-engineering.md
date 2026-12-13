@@ -1,6 +1,6 @@
 # ADR-0014: Delegated software engineering (builder, forge, verification)
 
-- Status: proposed. Direction accepted (owner, OD-17, 2026-12-13); runtime selection pending the spike (§3).
+- Status: proposed. Direction accepted (owner, OD-17, 2026-12-13); comparison done, runtime selected (Familiar's builder), for owner acceptance.
 - Date: 2026-12-13
 - Settles / affects: design §7.2–7.4, M3.1–M3.5; R-03, R-05; S-06, S-10; T-12, T-14, T-16, T-21, T-25, T-26;
   ADR-0009 (reasoning runtime, unchanged), ADR-0010 (information flow), v2 D42/D43/D52
@@ -72,6 +72,58 @@ decommissioned on 2026-12-13 except the code.
    by the broker after verification, and the owner merges.
 6. **Pilot: stormkeep** (owner, OD-17). It's a public GitHub repository, so its build assignments are
    public-class: no private context reaches them, and publication follows ADR-0010.
+
+## Comparison result (2026-12-13; §3, owner chose the small version)
+
+Three stormkeep tasks on the same master commit:
+- **bug:** clamp relative humidity above 100%;
+- **feature:** `GET /api/version`;
+- **refactor:** move the unit conversions into `internal/units`.
+
+Each task ran once on Familiar's builder and once on Goose v1.63.0. Both runs used the same sandbox, model (Opus 5.5
+with adaptive thinking), 8000-token output cap, gateway and budget. Both had the same owner criteria and the same
+clean-room verifier (gofmt, `go vet ./...`, `go test ./...`).
+
+| Task | Runtime | Verified | Rounds | Spend | Minutes | Builder peak | Verifier peak |
+|---|---|---|---|---|---|---|---|
+| bug | builder | passed | 1 | $0.09 | 7.6 | 1089Mi | 1076Mi |
+| bug | Goose | passed | 1 | $0.12 | 7.6 | 1364Mi | 1090Mi |
+| feature | builder | passed | 1 | $0.17 | 8.1 | 1065Mi | 1129Mi |
+| feature | Goose | passed | 1 | $0.17 | 8.3 | 1217Mi | 1088Mi |
+| refactor | builder | passed | 1 | $0.14 | 7.3 | 1110Mi | 1275Mi |
+| refactor | Goose | passed | 1 | $0.26 | 10.1 | 1318Mi | 1175Mi |
+| **Total** | builder | 3/3 | 3 | **$0.40** | 23.0 | | |
+| **Total** | Goose | 3/3 | 3 | **$0.54** | 26.0 | | |
+
+**Review against the criteria:** all six diffs meet them, and none edited an existing test.
+- The bug fixes are near-identical. Goose also updated both functions' doc comments.
+- The features are equivalent. Goose also updated `docs/reference/api.md` unprompted.
+- In the refactors, Goose named its conversion factors as documented constants; Familiar's builder inlined them.
+- On style both are good. Goose was slightly more thorough on documentation in two of three tasks.
+
+**Integration:**
+- Goose needed two accommodations before it could run through the gateway:
+  - an output cap (`GOOSE_MAX_TOKENS`), since its default asks for 128000;
+  - a gateway allowlist entry for a beta header it always sends with adaptive thinking, with no setting to turn it off.
+- It makes one extra model call per run (probably a session title), adds a 60 MB binary with its own session
+  machinery, and can't use Familiar's tools: Familiar had to do its push and submit for it.
+- Familiar's builder needed nothing beyond the image.
+- The comparison also found a gateway bug that predates it: refused betas were charged.
+
+**Limits:**
+- One run per task per runtime, on small tasks.
+- Cost, time and code-style differences are within what sampling variance can explain. Memory and the extra call
+  are probably harness effects.
+- Interruption, recovery and adversarial content weren't tested (the small version).
+
+**Selection: Familiar's own Pydantic AI builder** (rule in §3: prefer it if broadly comparable).
+- Equal verified completion (3/3, first round each).
+- About 25% less spend, similar time, and about 15–25% less peak memory per builder.
+- No gateway exceptions, and no second runtime to look after.
+
+No material advantage for Goose appeared. Goose is removed after the comparison: no `-build-runtimes`, the plain
+builder image, and the beta allowance withdrawn. Its runtime code stays, disabled, for a later re-run if a larger
+evaluation is wanted.
 
 ## Deployment decisions (owner, 2026-12-13)
 

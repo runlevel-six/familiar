@@ -1004,3 +1004,17 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   request is too low for this repository; a request near 1Gi is to be proposed to the owner.
 - **stormkeep PR #15 merged by the owner**, after `go test ./internal/tempest/` passed on macOS: the first
   delegated change Familiar shipped. The blocked earlier attempt (stormkeep-reuseport-2) was cancelled.
+- **ADR-0014 §3 comparison done.** Three stormkeep tasks: a bug, a feature and a refactor. Each ran on Familiar's
+  builder and on Goose, with the same sandbox, model (adaptive thinking), gateway, budget, criteria and verifier.
+  - Both passed 3/3 on the first round, and every diff met its criteria.
+  - Familiar's builder: $0.40 and 23 minutes in total; Goose: $0.54 and 26 minutes. Goose's builder pods peaked
+    15–25% higher.
+  - Goose needed two gateway accommodations (output cap, a thinking beta) and an extra model call per run.
+  - Selected: Familiar's builder (broadly comparable, the rule in §3). The comparison setup is removed (Goose flag,
+    Goose image, beta allowance).
+  - Getting it to run found four real problems:
+    - /tmp eviction of builds: TMPDIR now on the workspace, and evicted verifiers restart;
+    - an evicted verifier recorded as a failed candidate;
+    - Goose's 128000-token default;
+    - the gateway charging refused requests (fixed in f54e97b).
+  - Spend for the whole comparison, failed attempts included: about $2.3.
