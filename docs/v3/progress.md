@@ -1002,3 +1002,5 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - submit couldn't adopt the commits GitHub re-signed (45146f1, with a regression test).
 - **Builder memory, measured:** about 1.0 GiB at peak for stormkeep's full test compile (twice). The 768Mi
   request is too low for this repository; a request near 1Gi is to be proposed to the owner.
+- **stormkeep PR #15 merged by the owner**, after `go test ./internal/tempest/` passed on macOS: the first
+  delegated change Familiar shipped. The blocked earlier attempt (stormkeep-reuseport-2) was cancelled.

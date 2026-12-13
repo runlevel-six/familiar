@@ -245,3 +245,17 @@ func TestProposeBuilds(t *testing.T) {
 		t.Fatalf("moved head: %s", a.State)
 	}
 }
+
+func TestPRTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		"Make internal/tempest's TestListenSharesThePort portable. On macOS it fails: the second listener's bind": "Make internal/tempest's TestListenSharesThePort portable",
+		"return 404 for unknown stations": "return 404 for unknown stations",
+		"Fix it\nmore detail":             "Fix it",
+		"A very long objective without any sentence break that keeps going and going well past the seventy-two character mark": "A very long objective without any sentence break that keeps going and…",
+		"Version 1.2 of the API. Next": "Version 1.2 of the API",
+	} {
+		if got := prTitle(in); got != want {
+			t.Errorf("%q: got %q", in, got)
+		}
+	}
+}
