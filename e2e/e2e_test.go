@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,7 +36,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	for mod, bin := range map[string]string{"../controlplane": "./cmd/familiar-control", "../model-gate": "."} {
+	for mod, bin := range map[string]string{"../controlplane": "./cmd/familiar-control", "../model-gate": ".", "../tools": "./cmd/web-search"} {
 		name := filepath.Base(bin)
 		if bin == "." {
 			name = "model-gate"
@@ -214,7 +215,15 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 
 func start(t *testing.T, name string, args ...string) *proc {
 	t.Helper()
+	return startEnv(t, name, nil, args...)
+}
+
+func startEnv(t *testing.T, name string, env []string, args ...string) *proc {
+	t.Helper()
 	p := &proc{cmd: exec.Command(filepath.Join(bins, name), args...), out: &syncBuf{}}
+	if env != nil {
+		p.cmd.Env = append(os.Environ(), env...)
+	}
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.out
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -242,7 +251,10 @@ func waitHTTP(t *testing.T, url string) {
 	t.Fatalf("%s never came up", url)
 }
 
-const gateBrokerKey = "e2e-gate-broker-key-0123456789"
+const (
+	gateBrokerKey   = "e2e-gate-broker-key-0123456789"
+	searchBrokerKey = "e2e-search-broker-key-0123456789"
+)
 
 type stack struct {
 	t                        *testing.T
@@ -253,6 +265,9 @@ type stack struct {
 	cpArgs                   []string
 	owner, gateURL, cpHealth string
 	csrf                     string
+	search                   *proc
+	searchURL                string
+	searxHits                atomic.Int64
 }
 
 func newStack(t *testing.T) *stack {
@@ -269,16 +284,19 @@ func newStack(t *testing.T) *stack {
 		return p
 	}
 	sum := sha256.Sum256([]byte(gateBrokerKey))
+	ssum := sha256.Sum256([]byte(searchBrokerKey))
 	policy := `{"version":"e2e-1","resource_attributes":{},"grant_params":{},"heavy_actions":["sandbox.start"],
  "transfer_actions":["model.invoke"],"data":{"admission":{"max_memory_requested_frac":0.92,"max_memory_used_frac":0.85,"max_metrics_age_seconds":120}},
- "templates":[{"id":"tmpl-reasoning","actions":["model.invoke"]}],
- "destinations":[{"id":"frontier-api","kind":"model","max_class":"internal-private","enabled":true}],
- "skills":[],"grants":[{"id":"g1","project":"e2e","responsibility":"*","authority":"A1","actions":["model.invoke"],"resources":["model:*"]}],
- "conditions":{},"rules":[{"id":"models","actions":["model.invoke"],"effect":"allow"}]}`
+ "templates":[{"id":"tmpl-reasoning","actions":["model.invoke","research.search"]}],
+ "destinations":[{"id":"frontier-api","kind":"model","max_class":"internal-private","enabled":true},
+   {"id":"public-search","kind":"search","max_class":"internal-shareable","enabled":true}],
+ "skills":[],"grants":[{"id":"g1","project":"e2e","responsibility":"*","authority":"A1","actions":["model.invoke","research.search"],"resources":["model:*","search:*"]}],
+ "conditions":{},"rules":[{"id":"models","actions":["model.invoke","research.search"],"effect":"allow"}]}`
 	ownerAddr, workerAddr, brokerAddr, health := freePort(t), freePort(t), freePort(t), freePort(t)
 	s.cpArgs = []string{"-db", filepath.Join(s.dir, "state", "c.db"), "-witness-file", filepath.Join(s.dir, "wit", "w"),
 		"-policy", w("policy.json", policy), "-health", health, "-owner-listen", ownerAddr, "-worker-listen", workerAddr,
-		"-broker-listen", brokerAddr, "-brokers-file", w("brokers.json", `{"brokers":[{"name":"model-gate","token_sha256":"`+hex.EncodeToString(sum[:])+`","actions":["model.invoke"]}]}`),
+		"-broker-listen", brokerAddr, "-brokers-file", w("brokers.json", `{"brokers":[{"name":"model-gate","token_sha256":"`+hex.EncodeToString(sum[:])+`","actions":["model.invoke"]},`+
+			`{"name":"web-search","token_sha256":"`+hex.EncodeToString(ssum[:])+`","actions":["research.search"]}]}`),
 		"-owner", "owner1", "-origin", "https://x", "-exec-key-file", w("exec.key", strings.Repeat("e", 48)), "-csrf-key-file", w("csrf.key", strings.Repeat("c", 48)),
 		"-node", "n1", "-prom-url", s.cluster.srv.URL + "/prom", "-kube-api", s.cluster.srv.URL, "-kube-token-file", "",
 		"-worker-image", "ghcr.io/runlevel-six/familiar-worker@sha256:" + strings.Repeat("ab", 32), "-tick", "200ms", "-admission-interval", "500ms"}
@@ -300,7 +318,32 @@ func newStack(t *testing.T) *stack {
 	s.gateURL = "http://" + gateAddr
 	s.gate = start(t, "model-gate", "-config", w("gate/config.json", string(b)))
 	waitHTTP(t, s.gateURL+"/")
+
+	// The real web-search broker in v3-only mode, in front of a fake SearXNG
+	// that counts what reaches it.
+	searx := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		s.searxHits.Add(1)
+		rw.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(rw, `{"results":[{"title":"Result","url":"https://example.com/a","content":"snippet"}]}`)
+	}))
+	t.Cleanup(searx.Close)
+	searchAddr := freePort(t)
+	s.searchURL = "http://" + searchAddr
+	s.search = startEnv(t, "web-search", []string{"V3_ONLY=true", "V3_DECIDE_URL=http://" + brokerAddr + "/b/decide",
+		"V3_BROKER_KEY_FILE=" + w("search/broker.key", searchBrokerKey), "V3_LISTEN=" + searchAddr, "SEARXNG_URL=" + searx.URL})
+	waitHTTP(t, s.searchURL+"/")
 	return s
+}
+
+// searchAs runs a v3 search with an execution's broker token.
+func (s *stack) searchAs(tok, q string) int {
+	r, err := http.DefaultClient.Do(req("POST", s.searchURL+"/v3/search", fmt.Sprintf(`{"query":%q}`, q),
+		map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"}))
+	if err != nil {
+		return 0
+	}
+	r.Body.Close()
+	return r.StatusCode
 }
 
 func (s *stack) ownerDo(method, path, body string) (int, map[string]any) {
@@ -334,9 +377,13 @@ func req(method, u, body string, h map[string]string) *http.Request {
 
 // assignment creates and starts one; returns the worker and broker tokens.
 func (s *stack) assignment(id string, budget float64) (string, string) {
+	return s.assignmentClass(id, "internal-private", budget)
+}
+
+func (s *stack) assignmentClass(id, class string, budget float64) (string, string) {
 	s.t.Helper()
-	code, b := s.ownerDo("POST", "/api/assignments", fmt.Sprintf(`{"id":%q,"project":"e2e","context_class":"internal-private","objective":"e2e",
-	 "deadline_hours":1,"budget_usd":%v,"scope":{"actions":["model.invoke"],"resources":["model:*"]}}`, id, budget))
+	code, b := s.ownerDo("POST", "/api/assignments", fmt.Sprintf(`{"id":%q,"project":"e2e","context_class":%q,"objective":"e2e",
+	 "deadline_hours":1,"budget_usd":%v,"scope":{"actions":["model.invoke","research.search"],"resources":["model:*","search:*"]}}`, id, class, budget))
 	if code != 201 {
 		s.t.Fatalf("create %s: %d %v", id, code, b)
 	}
