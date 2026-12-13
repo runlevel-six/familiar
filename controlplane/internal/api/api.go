@@ -205,6 +205,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	}))
 	s.ownerArtifacts(mux)
 	s.ownerHistory(mux)
+	s.ownerReleases(mux)
 	mux.HandleFunc("GET /api/approvals", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.Approvals(r.Context(), r.URL.Query().Get("status"))
 		if err != nil {
@@ -302,6 +303,9 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
 	}
+	if s.privateCopy(w, r, in.ContextClass, in.Objective) {
+		return
+	}
 	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
 		Responsibility: in.Responsibility, ContextClass: in.ContextClass, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
 		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light})
@@ -392,6 +396,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	}))
 	mux.HandleFunc("GET /w/context", s.worker(s.workerContext))
 	mux.HandleFunc("POST /w/history", s.worker(s.workerHistory))
+	mux.HandleFunc("POST /w/releases", s.worker(s.workerRelease))
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
@@ -409,6 +414,18 @@ func (s *Service) WorkerHandler() http.Handler {
 		if err := s.Ctl.Finish(r.Context(), wc.claims.Fence, to, "worker: "+in.Code); err != nil {
 			fail(w, 409, "execution no longer live")
 			return
+		}
+		// Released research (ADR-0010): its result goes back to the
+		// conversation as evidence; it had no effects to verify.
+		if in.Code == "done" {
+			if a, err := s.Ctl.Get(r.Context(), wc.claims.Assignment); err == nil && strings.HasPrefix(a.Origin, "release:") {
+				if err := s.Ctl.DeliverResearch(r.Context(), a.ID, s.historyLimits()); err != nil {
+					fail(w, 500, "internal error")
+					return
+				}
+				s.Audit.Emit(audit.Event{Kind: "release.delivered", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: a.ID, Resource: a.Parent})
+				to = controller.Completed
+			}
 		}
 		s.Audit.Emit(audit.Event{Kind: "worker.finished", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Outcome: in.Code})
 		writeJSON(w, 200, map[string]string{"state": string(to)})

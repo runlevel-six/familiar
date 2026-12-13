@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
@@ -136,6 +137,11 @@ func (c *Controller) PutArtifact(ctx context.Context, fence int64, content []byt
 			return fmt.Errorf("%w: assignment holds %d bytes in %d artifacts", ErrQuota, used, n)
 		}
 		a.Created = c.Now()
+		if utf8.Valid(content) {
+			if err := indexPrivateText(ctx, tx, id, a.Class, string(content), a.Created.UnixNano()); err != nil {
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO artifacts(assignment_id,digest,class,producer,media_type,size,content,created_ns) VALUES(?,?,?,?,?,?,?,?)`,
 			id, a.Digest, a.Class, a.Producer, mediaType, a.Size, content, a.Created.UnixNano())
 		return err
