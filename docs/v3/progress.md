@@ -891,3 +891,34 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   1.3 GiB build margin); no request-less system pods remain apart from static pods (not scheduled; owner: leave
   them). Next: the weekly review measures the realized effect (T-19/T-23) and closes M2.6. Open gap: v3's
   gateway and brokers have no Prometheus scrape monitoring yet.
+
+## Session 2026-12-13 / v3 monitoring; M4.1 alert intake
+- **Owner:** static pods excluded from right-sizing; then v3 monitoring, then the next batches in order: alert
+  intake (M4.1), live cluster reads (finish M2.2), delegated engineering (M3). "Get as far as possible today."
+- **Static pods** (cb576fb): excluded from the right-sizing report, with the reason. Their rows keep the
+  measured use; history and usage reads are unchanged.
+- **v3 monitoring** (f4f5867, deploy PR #27, deployed):
+  - ServiceMonitors for the control plane, gateway and both research brokers. web-search gained v3 request
+    metrics and a metrics port.
+  - The control plane exports assignments by state and origin kind, and history and inventory freshness.
+  - Alerts: each component down via `absent(up == 1)`; a scheduled run failed; history stale; admission stale;
+    WAL large; an unpriced model; spend settle failures; search authorization unavailable.
+  - Rules validated by the Prometheus operator. All four targets up, no Familiar alerts firing.
+- **M4.1 alert intake** (395826c, ac8983e; ADR-0013 accepted by the owner: warning and critical routed
+  in-cluster; $0.75 a run, 6 a day, 6 h cooldown):
+  - `POST /b/alerts` from a broker identity with `alerts.ingest` only. Alerts are stored by fingerprint with
+    projected, bounded labels and annotations (migration 13).
+  - `on_alert` responsibilities:
+    - deduplicated per fingerprint by the cooldown, one at a time, capped per day;
+    - never for alerts about familiar itself;
+    - the alert is untrusted evidence, written in the creating transaction and labelled by the worker.
+  - Found while wiring Alertmanager: its repeat notifications would have re-investigated a long-firing alert
+    every cooldown. Only a new occurrence (new `startsAt`, or firing after resolved) re-fires now.
+  - Tests mutation-checked.
+  - Deployed from familiar-deploy branch `alert-intake` (stacked on #27): the Alertmanager key was generated
+    and sealed in a pipe, never displayed; the broker list keeps its three brokers plus `alertmanager-v3`.
+  - Alertmanager (monitoring release revision 5): the chart's default config plus one in-cluster webhook route
+    for warning and critical. The decoded config diff is exactly that.
+  - The policy entry `alert-check` is policy PR #28, for the owner.
+- **Local build VM** raised from 2 to 4 GiB: 2 GiB had OOM-killed the SQLite package's compile three times
+  today.
