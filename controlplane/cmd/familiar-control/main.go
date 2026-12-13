@@ -244,6 +244,7 @@ func main() {
 	}()
 	go func() {
 		for {
+			svc.RunResponsibilities(ctx) // due responsibilities queue first, then admission
 			rep, err := ctl.Tick(ctx, adm.Admit)
 			if err != nil && ctx.Err() == nil {
 				log.Error("scheduler", "err", err)
