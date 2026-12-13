@@ -25,7 +25,7 @@
       <div id="facts" class="muted small"></div>
       <div class="bar-actions">
         <select id="model-pick" title="Model for the next turn"></select>
-        <button type="button" id="side-btn">Waiting, notes &amp; documents</button>
+        <button type="button" id="side-btn">Notes &amp; documents</button>
         <button type="button" id="end-btn" class="quiet">End</button>
       </div>
     </header>
@@ -48,8 +48,7 @@
   <aside id="side" hidden>
     <section>
       <h2>Waiting for you</h2>
-      <ul id="releases"></ul>
-      <ul id="approvals"></ul>
+      <button type="button" id="review-open">Review ›</button>
     </section>
     <section>
       <h2>Documents</h2>
@@ -92,6 +91,12 @@
     <label>First message <textarea id="new-text" rows="5" maxlength="60000" required></textarea></label>
     <div class="row"><button type="submit" class="primary" value="start">Start</button> <button type="button" id="new-cancel" class="quiet">Cancel</button></div>
   </form>
+</dialog>
+
+<dialog id="review-dialog">
+  <div class="doc-head"><strong>Waiting for you</strong> <span class="muted small">GIDEON's requests and proposals: nothing happens until you decide</span>
+    <button type="button" id="review-close" class="quiet">Close</button></div>
+  <div id="review-body"></div>
 </dialog>
 
 <dialog id="site-dialog">

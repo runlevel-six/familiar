@@ -62,6 +62,7 @@ async function loadWaiting() {
   if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
   $("waiting").textContent = "Waiting for you: " + parts.join(", ") + " · review ›";
+  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length);
 }
 
 // ---------- one conversation ----------
@@ -176,66 +177,93 @@ function when(iso) {
 }
 const firstSentence = (t) => { const m = (t || "").match(/^.{0,180}?[.;](\s|$)/s); return m ? m[0].trim() : (t || "").slice(0, 180) + ((t || "").length > 180 ? "…" : ""); };
 
-async function loadSide() {
-  const [{ releases }, { approvals }] = await Promise.all([api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending")]);
-  const rl = $("releases"); rl.replaceChildren();
+// ---------- waiting for you: a wide review of everything that needs the owner ----------
+
+function reviewCard(kind, title, meta) {
+  const c = el("section", "rcard"); const h = el("div", "rhead");
+  h.append(el("span", "rkind", kind), el("strong", "", title)); if (meta) h.append(el("span", "muted small", meta));
+  c.append(h); return c;
+}
+function actions(...pairs) {
+  const row = el("div", "ractions");
+  for (const [label, fn, cls] of pairs) { const b = el("button", cls || "", label); b.type = "button"; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { say(e.message); } await refreshAll(); if ($("review-dialog").open) openReview(); }; row.append(b); }
+  return row;
+}
+
+async function openReview() {
+  const body = $("review-body");
+  if (!$("review-dialog").open) { body.replaceChildren(el("p", "muted", "loading…")); $("review-dialog").showModal(); }
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { endorsements: accepted }] = await Promise.all([
+    api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
+    api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted")]);
+  body.replaceChildren();
+  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+
+  if (releases.length) body.append(el("h3", "", "Research to release"),
+    el("p", "muted small", "A brief GIDEON wrote in private work. Released, it goes to public search and web pages: check it holds nothing private."));
   for (const r of releases) {
-    const li = el("li");
-    li.append(el("span", "k", "Research brief to release (goes to public search; check it holds nothing private)"), el("span", "b", r.Brief));
-    const budget = el("input"); budget.type = "number"; budget.step = "0.05"; budget.value = "0.50"; budget.title = "research budget (USD)"; budget.className = "narrow";
-    const ok = el("button", "", "Release"); ok.type = "button";
-    ok.onclick = () => decideRelease(r, true, parseFloat(budget.value));
-    const no = el("button", "", "Reject"); no.type = "button"; no.onclick = () => decideRelease(r, false, 0);
-    li.append(budget, ok, no); rl.append(li);
+    const c = reviewCard("Research brief", "from " + r.Origin.replace(/^assignment:/, ""), "asked " + when(r.Created));
+    const brief = el("div", "rtext"); brief.append(mdRender(r.Brief)); c.append(brief);
+    const budget = el("input"); budget.type = "number"; budget.step = "0.05"; budget.min = "0.05"; budget.value = "0.50"; budget.className = "narrow";
+    const lab = el("label", "rbudget", "Budget (USD) "); lab.append(budget);
+    const acts = actions(["Release", () => decideRelease(r, true, parseFloat(budget.value)), "primary"], ["Reject", () => decideRelease(r, false, 0)]);
+    acts.prepend(lab); c.append(acts); body.append(c);
   }
-  const al = $("approvals"); al.replaceChildren();
+
+  if ((approvals || []).length) body.append(el("h3", "", "Approvals"));
   for (const a of approvals || []) {
-    const li = el("li"); li.append(el("span", "k", "Approval · " + a.Assignment), el("span", "b", a.Summary));
-    for (const [label, ok] of [["Approve", true], ["Reject", false]]) {
-      const b = el("button", "", label); b.type = "button";
-      b.onclick = async () => { try { await api("POST", "/api/approvals/" + a.ID + "/decide", { approve: ok, fingerprint: a.Fingerprint }); } catch (e) { say(e.message); } refreshAll(); };
-      li.append(b);
-    }
-    al.append(li);
+    const c = reviewCard("Approval", a.Assignment, "");
+    c.append(el("div", "rtext", a.Summary));
+    c.append(actions(["Approve", () => api("POST", "/api/approvals/" + a.ID + "/decide", { approve: true, fingerprint: a.Fingerprint }), "primary"],
+      ["Reject", () => api("POST", "/api/approvals/" + a.ID + "/decide", { approve: false, fingerprint: a.Fingerprint })]));
+    body.append(c);
   }
-  // Inventory classifications GIDEON proposed (M2.3): they shape proposals,
-  // never grant anything. Grouped by subject; each opens to its full
-  // rationale, what is confirmed now, and the run that proposed it.
-  const [{ endorsements }, { endorsements: accepted }] = await Promise.all([api("GET", "/api/inventory/endorsements?status=proposed"),
-    api("GET", "/api/inventory/endorsements?status=accepted")]);
-  const confirmed = {}; for (const x of accepted) confirmed[x.subject + "\u0000" + x.key] = x.value;
-  const bySubject = new Map();
-  for (const x of endorsements) { if (!bySubject.has(x.subject)) bySubject.set(x.subject, []); bySubject.get(x.subject).push(x); }
-  for (const [subject, xs] of bySubject) {
-    const li = el("li", "endorse");
-    const [kind, ...rest] = subject.split("/");
-    li.append(el("span", "k", "Classification to confirm · " + kind), el("strong", "", rest.join("/")));
-    for (const x of xs) {
-      const d = el("details", "prop");
-      const now = confirmed[subject + "\u0000" + x.key];
-      const sum = el("summary");
-      const row = el("span", "row"); row.append(el("span", "kv", x.key + " → " + x.value), el("span", "when", "proposed " + when(x.created)));
-      sum.append(row, el("span", "first", firstSentence(x.rationale)));
-      d.append(sum);
-      const more = el("div", "more");
-      more.append(el("p", "", "Confirmed now: " + (now ? x.key + " = " + now : "nothing yet")));
-      more.append(el("p", "why", x.rationale));
-      if (x.assignment) {
-        const link = el("a", "", "Open the run that proposed it (" + x.assignment + ")"); link.href = "#c=" + encodeURIComponent(x.assignment);
-        link.onclick = (ev) => { ev.preventDefault(); openConvo(x.assignment); };
-        more.append(link);
-      }
-      d.append(more);
-      for (const [label, ok] of [["Confirm", true], ["Reject", false]]) {
-        const btn = el("button", "", label); btn.type = "button";
-        btn.onclick = async () => { try { await api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: ok }); } catch (e) { say(e.message); } refreshAll(); };
-        d.append(btn);
-      }
-      li.append(d);
-    }
-    al.append(li);
+
+  if (knowledge.length) body.append(el("h3", "", "Notes to confirm"),
+    el("p", "muted small", "Project notes GIDEON proposed. Confirmed, they're in every later conversation of the project."));
+  for (const k of knowledge) {
+    const c = reviewCard(k.Kind + " · " + k.Project, k.Title, "proposed " + when(k.Created) + " · " + k.Class);
+    const t = el("div", "rtext"); t.append(mdRender(k.Body)); c.append(t);
+    if (k.Rationale) c.append(el("p", "rwhy", "Why: " + k.Rationale));
+    c.append(actions(["Confirm", () => api("POST", "/api/knowledge/" + k.ID + "/decide", { action: "accept" }), "primary"],
+      ["Reject", () => api("POST", "/api/knowledge/" + k.ID + "/decide", { action: "reject" })]));
+    body.append(c);
   }
-  if (!releases.length && !(approvals || []).length && !endorsements.length) rl.append(el("li", "muted", "nothing"));
+
+  if (endorsements.length) {
+    body.append(el("h3", "", "Classifications to confirm"),
+      el("p", "muted small", "How the right-sizing review should treat each namespace. They shape its proposals and grant nothing. Confirming one value closes the others for that setting."));
+    const confirmed = {}; for (const x of accepted) confirmed[x.subject + "\u0000" + x.key] = x.value;
+    const t = el("table", "rtable"); const head = el("tr");
+    for (const h of ["namespace", "setting", "value", "confirmed now", "why", "when", ""]) head.append(el("th", "", h));
+    t.append(head);
+    const sorted = [...endorsements].sort((a, b) => (a.subject + a.key).localeCompare(b.subject + b.key) || b.created.localeCompare(a.created));
+    let last = "";
+    for (const x of sorted) {
+      const tr = el("tr", x.subject === last ? "" : "first");
+      const name = x.subject.replace(/^namespace\//, "");
+      tr.append(el("td", "subj", x.subject === last ? "" : name), el("td", "", x.key), el("td", "val", x.value),
+        el("td", "muted", confirmed[x.subject + "\u0000" + x.key] || "–"));
+      const why = el("td", "why"); const d = el("details"); d.append(el("summary", "", firstSentence(x.rationale)));
+      if (x.rationale.length > firstSentence(x.rationale).length) d.append(el("p", "", x.rationale));
+      if (x.assignment) { const link = el("a", "", "open the run that proposed it"); link.href = "#c=" + encodeURIComponent(x.assignment);
+        link.onclick = (ev) => { ev.preventDefault(); $("review-dialog").close(); openConvo(x.assignment); }; d.append(link); }
+      why.append(d);
+      const act = el("td", "act"); act.append(actions(["Confirm", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: true }), "primary"],
+        ["Reject", () => api("POST", "/api/inventory/endorsements/" + x.id + "/decide", { accept: false })]));
+      tr.append(why, el("td", "muted small nowrap", when(x.created)), act);
+      t.append(tr); last = x.subject;
+    }
+    body.append(t);
+  }
+}
+
+async function loadSide() {
+  // What waits for the owner is reviewed in its own wide view; the panel
+  // only says how much and opens it.
+  const n = $("waiting").dataset.count || "0";
+  $("review-open").textContent = n === "0" ? "Nothing waiting" : "Review " + n + " waiting ›";
+  $("review-open").disabled = n === "0";
   await loadResponsibilities();
   const nl = $("notes"); nl.replaceChildren();
   if (!current) { nl.append(el("li", "muted", "open a conversation")); return; }
@@ -389,10 +417,9 @@ async function start() {
   $("composer").onsubmit = (ev) => { ev.preventDefault(); send($("text").value); };
   $("text").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send($("text").value); } });
   $("side-btn").onclick = () => { $("side").hidden = !$("side").hidden; if (!$("side").hidden) loadSide().catch((e) => say(e.message)); };
-  $("waiting").onclick = () => {
-    $("side").hidden = false;
-    loadSide().then(() => $("releases").scrollIntoView({ block: "start" })).catch((e) => say(e.message));
-  };
+  $("waiting").onclick = () => openReview().catch((e) => say(e.message));
+  $("review-open").onclick = () => openReview().catch((e) => say(e.message));
+  $("review-close").onclick = () => $("review-dialog").close();
   $("waiting").onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); $("waiting").onclick(); } };
   $("end-btn").onclick = async () => {
     if (!current || !confirm("End this conversation? Its notes and documents stay.")) return;

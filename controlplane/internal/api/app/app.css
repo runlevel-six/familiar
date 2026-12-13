@@ -96,3 +96,26 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #side details.prop[open] .first { display: none; }
 #side details.prop .more p { margin: .3em 0; }
 #side details.prop .why { white-space: pre-wrap; }
+#review-dialog { width: 94vw; max-width: 68rem; max-height: 90vh; }
+#review-close { margin-left: auto; }
+#review-body h3 { margin: 1.2rem 0 .2rem; }
+#review-body .rcard { border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; margin: .6rem 0; }
+#review-body .rhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .6em; margin-bottom: .4em; }
+#review-body .rkind { font-size: .78em; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#review-body .rtext { max-width: 75ch; line-height: 1.5; overflow-wrap: anywhere; }
+#review-body .rtext code { overflow-wrap: anywhere; }
+#review-body .rwhy { color: var(--muted); max-width: 75ch; }
+#review-body .ractions { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-top: .6em; }
+#review-body .rbudget { display: flex; align-items: center; gap: .4em; margin: 0; white-space: nowrap; }
+#review-body .rbudget input { width: 6em; }
+#review-body .rtable { border-collapse: collapse; width: 100%; font-size: .9em; }
+#review-body .rtable th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: .3em .4em; }
+#review-body .rtable td { padding: .35em .4em; vertical-align: top; }
+#review-body .rtable tr.first td { border-top: 1px solid var(--line); }
+#review-body .rtable td.subj { font-weight: 600; white-space: nowrap; }
+#review-body .rtable td.val { font-weight: 600; white-space: nowrap; }
+#review-body .rtable td.why { max-width: 32rem; }
+#review-body .rtable td.why summary { cursor: pointer; }
+#review-body .rtable td.act .ractions { margin: 0; flex-wrap: nowrap; }
+#review-body .nowrap { white-space: nowrap; }
+#side #review-open { width: 100%; }
