@@ -945,3 +945,16 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 - **Admission pressure:** today's protections took memory requests to 92.7% (use 48%), past the owner's 92%
   guard, so new work was deferred (the live-read test conversation waited). Owner: raise to 95% (policy
   site-5, PR #30, stacked on #29 with the reload image); the used-memory guard (85%) is unchanged.
+- **Owner merged #29–#31.**
+  - Deployed main: the brokers-file reload (875ee0d) and policy site-5, then site-6 (admission 0.96).
+  - At 0.95 a worker still deferred: the check counts the worker's own request (92.7% → 95.3%), and my estimate
+    had measured against the build margin instead of the threshold. The owner chose 0.96.
+- **Live reads verified end to end** (conversation `m22-live-1`, private, project architecture): GIDEON called
+  `list_pods` (unhealthy only: none; familiar's namespaces invisible, as designed) and `read_configmap` on
+  kube-system/cilium-config (allowlisted: VXLAN tunnel). Each call was an `ops.read` decision, allowed under
+  site-4's rule.
+  - Its first execution was suspended on budget ($0.25 too small: a call reserves up to $0.27 with the longer
+    tool list). Raised to $0.75 and resumed. Admission briefly saw 98.3% (stale requests from the ended pod)
+    and admitted on the next check.
+- **M2 status:** M2.1–M2.5 done; M2.6 changes applied, with their effect to be measured at the next weekly
+  review. M2.2 is complete: live reads plus the in-cluster collector. **M4.1** (alert intake) is live.
