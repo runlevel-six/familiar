@@ -203,3 +203,10 @@ whether or not the pod is gone.
 
 Workers propose (`POST /w/knowledge`, at their assignment's class; 422 on quota or conflict, never 409, which means "fenced") and search (`GET /w/knowledge?q=`, every word must match, any status). Their context carries the records they may see: same project (and, for private classes, the site profile), class at most the assignment's, accepted and proposed, owner decisions first, at most 60 records / 48 KiB. Knowledge never reaches policy; workers show it to the model as data. Text proposed from a private context is indexed for the release check (ADR-0010 R4).
 
+## Live conversation and documents (M1.4)
+
+- `GET /api/assignments/{id}/events` (owner, SSE): `entry` events (history; `id` = seq, so the browser resumes with `Last-Event-ID`, or `?after=`), `state` (state, reason, class, model, spend, budget, project) when it changes, `draft` (the reply being written, with the tool in use; empty text when the final entry replaced it). Keepalive every 15 s; the stream ends after 30 minutes and the browser reconnects.
+- `POST /w/draft` (worker): `{text, tool?}`, the reply so far (at most 64 KiB), for the live execution's own assignment; in memory only.
+- Document entries: a worker stores Markdown as an artifact, then appends `{"kind":"document","content":{title, kind (design, scope, notes, report), digest}}`; the control plane accepts it only if the digest is one of the assignment's own artifacts. The owner reads it through `GET /api/assignments/{id}/artifacts/{digest}`.
+- The front door: `GET /app/` (owner; `/` redirects to it). Static files embedded in the binary (ADR-0007 amendment 1).
+

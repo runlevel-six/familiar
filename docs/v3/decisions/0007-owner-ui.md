@@ -35,3 +35,19 @@ reaches workers. v2 sanctum keeps running unchanged until the v3 UI replaces it 
 ## Rollback / migration
 
 v3 UI is a new build of the same code base; v2 sanctum stays deployable from `main` until retired.
+
+## Amendment 1 (2026-12-13, implementer; for owner review at M1 exit)
+
+The v3 front door is served **by the control plane's owner listener** (`/app/`, static files embedded in
+the binary), not by a separate sanctum process calling the owner API. Decisions 1 and 3–6 stand (sanctum's
+web layer: owner identity from the proxy, Origin + CSRF, strict CSP, `md.js` drawing through the DOM only,
+SSE with `Last-Event-ID`; no profile picker; approvals bound to id + fingerprint; class and model shown).
+Decision 2's intent stands too: the UI is a thin client of the control plane API.
+
+Why: a separate process would have to assert the owner's identity to the control plane on every call (a
+second trusted hop for `Remote-User`, or a new credential), and add a deployment, an image and a network
+path, for static files. Served by the control plane, the page has the same origin and the same owner
+check as the API, and nothing new is trusted. The files carry no server-side logic.
+
+Reversible: the page uses only the public owner API; moving it into its own process later changes no API.
+v2 sanctum keeps running until v3's page is accepted (migration rule).
