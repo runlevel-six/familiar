@@ -261,13 +261,16 @@ async function openSite() {
   const body = $("site-body"); body.replaceChildren(el("p", "muted", "loading…"));
   $("site-dialog").showModal();
   try {
-    const [{ collections }, { days }, rep] = await Promise.all([api("GET", "/api/inventory/collections"),
-      api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease")]);
+    const [{ collections }, { days }, rep, drift] = await Promise.all([api("GET", "/api/inventory/collections"),
+      api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease"), api("GET", "/api/inventory/drift")]);
     body.replaceChildren();
     const c = collections[0];
     body.append(el("h3", "", "Inventory"), el("p", "", c ? (c.entities + " entities, " + c.relations + " relations, " + c.unknown.length +
       " unknown · " + (c.complete ? "complete" : "partial: " + c.kinds.length + " kinds read") + " · " + new Date(c.started).toLocaleString() +
       " · " + c.source) : "no collection yet (scripts/v3-inventory-collect.py)"));
+    body.append(el("p", "", "Classifications: " + drift.unclassified_namespaces.length + " namespaces unclassified" +
+      (drift.unclassified_namespaces.length ? " (" + drift.unclassified_namespaces.slice(0, 12).join(", ") + (drift.unclassified_namespaces.length > 12 ? ", …" : "") + ")" : "") +
+      " · " + drift.endorsed_but_missing.length + " endorsed but missing · " + drift.endorsed_but_stale.length + " endorsed but stale"));
     const complete = days.filter((d) => d.status === "complete" && d.kind === "workload").length;
     body.append(el("h3", "", "Resource history"), el("p", "", complete + " days collected" + (days.length ? " · newest " + days[0].day : "")));
     body.append(el("h3", "", "Right-sizing (" + rep.from + " to " + rep.to + ")"),
