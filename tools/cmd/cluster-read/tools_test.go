@@ -27,6 +27,9 @@ func (f *fakeAPI) Get(_ context.Context, path string, out any) error {
 	if !ok {
 		return kube.ErrNotFound
 	}
+	if body == "403" {
+		return kube.ErrForbidden
+	}
 	return json.Unmarshal([]byte(body), out)
 }
 
@@ -257,5 +260,40 @@ func TestIngressAccess(t *testing.T) {
 		if strings.Contains(string(b), leak) {
 			t.Errorf("annotation value %q returned: %s", leak, b)
 		}
+	}
+}
+
+// read_configmap (owner, 2026-12-13): only ConfigMaps the owner allowlisted
+// in RBAC are readable; the rest come back as out of scope, familiar's own
+// namespaces stay hidden, and values are bounded.
+func TestReadConfigMap(t *testing.T) {
+	big := strings.Repeat("x", 9000)
+	api := &fakeAPI{objects: map[string]string{
+		"/api/v1/namespaces/kube-system/configmaps/cilium-config": `{"metadata":{"name":"cilium-config","namespace":"kube-system"},
+			"data":{"tunnel-protocol":"vxlan","kube-proxy-replacement":"true","big":"` + big + `"},"binaryData":{"blob":"AAAA"}}`,
+		"/api/v1/namespaces/kube-system/configmaps/coredns": "403",
+	}}
+	h := newHandlers(api, time.Now)
+	ctx := context.Background()
+	out, err := h.readConfigMap(ctx, json.RawMessage(`{"namespace":"kube-system","name":"cilium-config"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := out.(map[string]any)
+	data := m["data"].(map[string]string)
+	if data["tunnel-protocol"] != "vxlan" || len(data["big"]) != 8<<10 || m["truncated"] != true {
+		t.Fatalf("data: %v truncated=%v", len(data["big"]), m["truncated"])
+	}
+	if _, has := m["binaryData"]; has {
+		t.Fatal("binary data passed through")
+	}
+	if _, err := h.readConfigMap(ctx, json.RawMessage(`{"namespace":"kube-system","name":"coredns"}`)); err == nil || !strings.Contains(err.Error(), "allowlist") {
+		t.Fatalf("not allowlisted: %v", err)
+	}
+	if _, err := h.readConfigMap(ctx, json.RawMessage(`{"namespace":"familiar-v3","name":"familiar-policy"}`)); err == nil {
+		t.Fatal("familiar's own namespace was readable")
+	}
+	if _, err := h.readConfigMap(ctx, json.RawMessage(`{"namespace":"kube-system","name":"../secrets/x"}`)); err == nil {
+		t.Fatal("a bad name was accepted")
 	}
 }

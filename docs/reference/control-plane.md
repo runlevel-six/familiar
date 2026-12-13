@@ -140,6 +140,9 @@ assignment comes from the token; request bodies can't name one.
 `{execution_token (the execution's broker token), operation_id, action, resource: {id, ...declared attributes}, artifact_digest?, destination_id?, context_class?, skill?: {id, digest}}`.
 
 - The broker must be listed and the action inside its domain (else 401/403, audited `broker.refused`).
+- `POST /b/inventory` (same listener): the in-cluster collector's collections (`{source, lists}`, as the
+  owner's `POST /api/inventory/collections`), from a broker identity holding `inventory.collect` only. The
+  collector (`deploy/v3/ops/30-collector.yaml`) runs every 6 hours with a list-only identity.
 - `POST /b/alerts` (same listener): Alertmanager's webhook (version 4), from a broker identity holding
   `alerts.ingest` only. Alerts are stored by fingerprint, with projected, bounded labels and annotations
   (ADR-0013; see "Alert intake" below).

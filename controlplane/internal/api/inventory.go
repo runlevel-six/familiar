@@ -29,42 +29,7 @@ var sourceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._:/-]{0,99}$`)
 
 func (s *Service) ownerInventory(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/inventory/collections", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
-		var in struct {
-			Source string                     `json:"source"` // e.g. kubectl@<context>
-			Lists  map[string]json.RawMessage `json:"lists"`
-		}
-		if !decodeLimit(w, r, &in, maxCollection) {
-			return
-		}
-		if !sourceRe.MatchString(in.Source) {
-			fail(w, 400, "source: 1-100 characters, letters, digits and @._:/-")
-			return
-		}
-		var kinds []string
-		for k := range in.Lists {
-			if !slices.Contains(inventory.Kinds, k) {
-				fail(w, 400, "unknown kind "+strconv.Quote(k)+"; kinds: namespaces, deployments, statefulsets, daemonsets, cronjobs, services, ingresses, persistentvolumeclaims, storageclasses, pods, applications")
-				return
-			}
-			kinds = append(kinds, k)
-		}
-		if len(kinds) == 0 {
-			fail(w, 400, "no lists")
-			return
-		}
-		res, err := inventory.Normalize(in.Lists)
-		if err != nil {
-			fail(w, 400, "lists: "+err.Error())
-			return
-		}
-		col, err := s.Ctl.ApplyInventory(r.Context(), "owner:"+user+" via "+in.Source, kinds, res, s.now())
-		if err != nil {
-			fail(w, 500, "internal error")
-			return
-		}
-		s.Audit.Emit(audit.Event{Kind: "inventory.collected", Actor: "owner:" + user, Resource: col.ID,
-			Outcome: fmt.Sprintf("complete=%t entities=%d relations=%d unknown=%d", col.Complete, col.Entities, col.Relations, len(col.Unknown))})
-		writeJSON(w, 201, col)
+		s.collect(w, r, "owner:"+user)
 	}))
 	mux.HandleFunc("GET /api/inventory/collections", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		cols, err := s.Ctl.Collections(r.Context(), 20)
@@ -344,4 +309,61 @@ func (s *Service) workerEndorsementRoutes(mux *http.ServeMux) {
 			Assignment: e.Assignment, Resource: e.Subject, Outcome: e.Key + "=" + e.Value})
 		writeJSON(w, 201, map[string]string{"id": e.ID, "status": e.Status})
 	}))
+}
+
+// collect applies one collection ({source, lists}) from the owner or the
+// in-cluster collector (M2.2): the control plane keeps only its projection
+// of whatever arrives.
+func (s *Service) collect(w http.ResponseWriter, r *http.Request, actor string) {
+	var in struct {
+		Source string                     `json:"source"` // e.g. kubectl@<context>
+		Lists  map[string]json.RawMessage `json:"lists"`
+	}
+	if !decodeLimit(w, r, &in, maxCollection) {
+		return
+	}
+	if !sourceRe.MatchString(in.Source) {
+		fail(w, 400, "source: 1-100 characters, letters, digits and @._:/-")
+		return
+	}
+	var kinds []string
+	for k := range in.Lists {
+		if !slices.Contains(inventory.Kinds, k) {
+			fail(w, 400, "unknown kind "+strconv.Quote(k)+"; kinds: namespaces, deployments, statefulsets, daemonsets, cronjobs, services, ingresses, persistentvolumeclaims, storageclasses, pods, applications")
+			return
+		}
+		kinds = append(kinds, k)
+	}
+	if len(kinds) == 0 {
+		fail(w, 400, "no lists")
+		return
+	}
+	res, err := inventory.Normalize(in.Lists)
+	if err != nil {
+		fail(w, 400, "lists: "+err.Error())
+		return
+	}
+	col, err := s.Ctl.ApplyInventory(r.Context(), actor+" via "+in.Source, kinds, res, s.now())
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	s.Audit.Emit(audit.Event{Kind: "inventory.collected", Actor: actor, Resource: col.ID,
+		Outcome: fmt.Sprintf("complete=%t entities=%d relations=%d unknown=%d", col.Complete, col.Entities, col.Relations, len(col.Unknown))})
+	writeJSON(w, 201, col)
+}
+
+// collectFromBroker: the in-cluster collector's collections (M2.2, owner
+// 2026-12-13), from a broker identity holding inventory.collect only.
+func (s *Service) collectFromBroker(w http.ResponseWriter, r *http.Request) {
+	br := s.brokerAuth(w, r)
+	if br == nil {
+		return
+	}
+	if !slices.Contains(br.Actions, "inventory.collect") {
+		s.refuse(audit.Event{Kind: "inventory.refused", Actor: "broker:" + br.Name, Reason: "this broker may not send collections"})
+		fail(w, http.StatusForbidden, "this broker may not send collections")
+		return
+	}
+	s.collect(w, r, "broker:"+br.Name)
 }
