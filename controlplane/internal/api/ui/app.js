@@ -89,7 +89,11 @@ async function open(id) {
 async function loadHistory() {
   if (!current) return;
   const { assignment } = await api("GET", "/api/assignments/" + current);
-  $("head").textContent = assignment.ID + " · " + assignment.State + " · " + assignment.ContextClass + " · " + assignment.Objective;
+  $("head").textContent = assignment.ID + " · " + assignment.State + " · " + assignment.ContextClass +
+    " · $" + assignment.SpentUSD.toFixed(4) + " of $" + assignment.BudgetUSD.toFixed(2) + " · " + assignment.Objective;
+  const parked = assignment.State === "suspended" && assignment.Reason.startsWith("budget: ");
+  $("parked").hidden = !parked;
+  $("parked-reason").textContent = parked ? "Paused: " + assignment.Reason.slice(8) + "." : "";
   const { history } = await api("GET", "/api/assignments/" + current + "/history?after=" + after);
   for (const e of history) {
     const d = el("div", "entry " + e.kind);
@@ -124,6 +128,14 @@ async function start() {
     ev.preventDefault();
     const text = $("text").value.trim(); if (!text) return;
     try { await api("POST", "/api/assignments/" + current + "/messages", { text }); $("text").value = ""; } catch (e) { status(e.message); }
+    refresh();
+  };
+  $("raise").onclick = async () => {
+    const v = parseFloat($("new-budget").value);
+    try {
+      const out = await api("POST", "/api/assignments/" + current + "/budget", { budget_usd: v });
+      status(out.resumed ? "budget raised; continuing" : "budget raised");
+    } catch (e) { status(e.message); }
     refresh();
   };
   $("cancel").onclick = async () => {

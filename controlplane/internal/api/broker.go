@@ -266,6 +266,9 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		case err == nil:
 		case errors.Is(err, controller.ErrBudget):
 			d = policy.Decision{Outcome: policy.Deny, Reason: "assignment budget exhausted", PolicyVersion: d.PolicyVersion}
+			// Don't fail the work: park it for the owner, who can raise the
+			// budget (POST /api/assignments/{id}/budget) to resume it.
+			s.suspendForBudget(r, a, actor, c.Fence, in.ReserveUSD)
 		case errors.Is(err, controller.ErrConflict):
 			d = policy.Decision{Outcome: policy.Deny, Reason: "operation already reserved", PolicyVersion: d.PolicyVersion}
 		case errors.Is(err, controller.ErrPolicy):
@@ -424,4 +427,22 @@ func (s *Service) live(w http.ResponseWriter, r *http.Request) {
 		live = err == nil && id == c.Assignment && s.currentEpoch(r, c)
 	}
 	writeJSON(w, 200, map[string]bool{"live": live})
+}
+
+// suspendForBudget parks an assignment whose next call doesn't fit its budget.
+func (s *Service) suspendForBudget(r *http.Request, a controller.Assignment, actor string, fence int64, need float64) {
+	cur, err := s.Ctl.Get(r.Context(), a.ID)
+	if err != nil {
+		return
+	}
+	left := max(cur.BudgetUSD-cur.SpentUSD-cur.ChildrenUSD, 0)
+	reason := fmt.Sprintf("%sthe next call needs up to $%.2f; $%.2f of $%.2f left", controller.BudgetSuspension, need, left, cur.BudgetUSD)
+	kill, err := s.Ctl.Suspend(r.Context(), a.ID, reason)
+	if err != nil {
+		return // already elsewhere (finished, cancelled): nothing to park
+	}
+	s.Audit.Emit(audit.Event{Kind: "assignment.suspended", Actor: actor, Assignment: a.ID, Execution: fence, Reason: reason})
+	if s.Terminate != nil {
+		s.Terminate(kill)
+	}
 }
