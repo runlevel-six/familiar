@@ -469,6 +469,17 @@ const BUILD_WORDS = { queued: ["starting", ""], admitted: ["starting", ""], defe
   verifying: ["being checked", ""], blocked: ["needs you", "you"], suspended: ["paused: budget", "you"], completed: ["done", "ok"], failed: ["failed", "bad"],
   cancelled: ["cancelled", ""] };
 
+// Why a build stopped, in words for whoever reads the list.
+function buildReason(b) {
+  const r = b.reason || "";
+  if (r === "worker: needs_owner" || r.startsWith("builder finished without")) return "GIDEON stopped without a change to check: open it to read why";
+  if (r.startsWith("worker: cannot_complete")) return "GIDEON couldn't continue" + (r.match(/\((.+)\)/) ? " (" + r.match(/\((.+)\)/)[1] + ")" : "") + ": open it for details";
+  if (r.startsWith("verification failed; corrections exhausted")) return "the check still failed after every correction: open it for the output";
+  if (r.startsWith("budget")) return "the spend limit was reached: open it to raise the limit";
+  if (r.startsWith("deadline")) return "it ran out of time";
+  return r;
+}
+
 async function openBuilds() {
   const body = $("builds-body"); body.replaceChildren(el("p", "muted", "loading…"));
   if (!$("builds-dialog").open) $("builds-dialog").showModal();
@@ -513,13 +524,13 @@ async function openBuilds() {
     for (const b of builds) {
       const tr = el("tr");
       const [word, tone] = BUILD_WORDS[b.state] || [b.state, ""];
-      const st = el("td", "st " + tone, word); if (b.state === "blocked" || b.state === "failed") st.title = b.reason;
+      const st = el("td", "st " + tone, word);
       const res = el("td");
       if (b.pr_url) { const a = el("a", "", "pull request ›"); a.href = b.pr_url; a.target = "_blank"; a.rel = "noopener"; res.append(a); }
       else if (b.verification === "passed") res.append(el("span", "", b.no_pr ? "checked; no pull request asked" : "checked; opening pull request"));
       else if (b.verification === "failed") res.append(el("span", "", "check failed: GIDEON corrects it"));
       else if (b.candidate) res.append(el("span", "muted", "candidate " + b.candidate.slice(0, 7)));
-      if ((b.state === "blocked" || b.state === "failed") && b.reason) res.append(el("div", "muted small", b.reason));
+      if (["blocked", "failed", "suspended"].includes(b.state) && b.reason) res.append(el("div", "muted small", buildReason(b)));
       const open = el("button", "quiet", "Open"); open.type = "button";
       open.onclick = () => { $("builds-dialog").close(); openConvo(b.assignment); };
       const ot = el("td"); ot.append(open);
