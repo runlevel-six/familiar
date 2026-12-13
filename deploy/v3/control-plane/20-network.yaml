@@ -21,10 +21,10 @@ spec:
             familiar/v3-role: worker
       toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
     # Broker API: credential-holding brokers only (each also needs its key in
-    # familiar-brokers). model-gate's v3 role first.
+    # familiar-brokers). The v3 model gateway (v2's gateway never talks to v3).
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-system
+            k8s:io.kubernetes.pod.namespace: familiar-v3-gate
             app.kubernetes.io/name: model-gate
       toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
     # Metrics: Prometheus.

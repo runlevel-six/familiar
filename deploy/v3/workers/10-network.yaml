@@ -19,8 +19,7 @@ spec:
             dns:
               - matchName: familiar-control-worker.familiar-v3.svc
               - matchName: familiar-control-worker.familiar-v3.svc.cluster.local
-              - matchName: model-gate.familiar-v3.svc
-              - matchName: model-gate.familiar-v3.svc.cluster.local
+              - matchName: model-gate.familiar-v3-gate.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3
@@ -28,6 +27,6 @@ spec:
       toPorts: [{ports: [{port: "8082", protocol: TCP}]}]
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: familiar-v3
+            k8s:io.kubernetes.pod.namespace: familiar-v3-gate
             app.kubernetes.io/name: model-gate
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
