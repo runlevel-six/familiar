@@ -131,7 +131,7 @@ assignment comes from the token; request bodies can't name one.
 | `POST /w/artifacts` | Raw body (≤ 8 MiB; ≤ 64 MiB and 1000 artifacts per assignment, else 413/507), `Content-Type` = media type, optional `X-Artifact-Class`. Returns `{digest, class, size}`. The class is the higher of the assignment's and the requested one; a higher one raises the assignment's class too. Labels never go down |
 | `GET /w/artifacts/{digest}` | Only the worker's own assignment's artifacts (another assignment's is a 404, like a missing one) |
 | `POST /w/checkpoint` | `{artifact}`: the digest of a stored artifact of this assignment |
-| `POST /w/finish` | `{code}`: `done` (→ verifying), `needs_owner` (→ blocked) or `cannot_complete` (→ failed); no free text |
+| `POST /w/finish` | `{code, error?}`: `done` (→ verifying; → completed when the scope names only read actions, since there is nothing to verify), `needs_owner` (→ blocked) or `cannot_complete` (→ failed). `error` is an exception's type name (an identifier); no free text |
 
 ## Broker decision API (`-broker-listen`)
 

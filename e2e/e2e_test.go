@@ -287,6 +287,7 @@ type stack struct {
 	cp, gate                 *proc
 	cpArgs                   []string
 	owner, gateURL, cpHealth string
+	workerURL                string
 	csrf                     string
 	search                   *proc
 	searchURL                string
@@ -323,7 +324,7 @@ func newStack(t *testing.T) *stack {
 		"-owner", "owner1", "-origin", "https://x", "-exec-key-file", w("exec.key", strings.Repeat("e", 48)), "-csrf-key-file", w("csrf.key", strings.Repeat("c", 48)),
 		"-node", "n1", "-prom-url", s.cluster.srv.URL + "/prom", "-kube-api", s.cluster.srv.URL, "-kube-token-file", "",
 		"-worker-image", "ghcr.io/runlevel-six/familiar-worker@sha256:" + strings.Repeat("ab", 32), "-tick", "200ms", "-admission-interval", "500ms"}
-	s.owner, s.cpHealth = "http://"+ownerAddr, "http://"+health
+	s.owner, s.cpHealth, s.workerURL = "http://"+ownerAddr, "http://"+health, "http://"+workerAddr
 	s.cp = start(t, "familiar-control", s.cpArgs...)
 	waitHTTP(t, s.cpHealth+"/livez")
 
