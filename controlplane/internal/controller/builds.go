@@ -31,12 +31,22 @@ CREATE TABLE IF NOT EXISTS builds(
   created_ns INTEGER NOT NULL);
 `
 
+// BuildsRuntimeSchema is migration 15 (ADR-0014 §3): a build's coding
+// runtime ('' = the builder's own; 'goose' only for the comparison) and
+// whether a verified candidate becomes a pull request.
+const BuildsRuntimeSchema = `
+ALTER TABLE builds ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
+ALTER TABLE builds ADD COLUMN no_pr INTEGER NOT NULL DEFAULT 0;
+`
+
 // BuildSpec is the owner's part of a build assignment.
 type BuildSpec struct {
 	Repo       string   `json:"repo"`
 	BaseBranch string   `json:"base_branch"`
 	Criteria   string   `json:"criteria"`
 	Verify     []string `json:"verify"`
+	Runtime    string   `json:"runtime,omitempty"` // '' (the builder) or a comparison runtime
+	NoPR       bool     `json:"no_pr,omitempty"`   // verified candidates complete without a pull request
 }
 
 type Build struct {
@@ -86,15 +96,15 @@ func (c *Controller) insertBuild(ctx context.Context, tx *sql.Tx, id string, b B
 		return fmt.Errorf("%w: %v", ErrPolicy, err)
 	}
 	v, _ := json.Marshal(b.Verify)
-	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,created_ns) VALUES(?,?,?,?,?,?,?)`,
-		id, b.Repo, b.BaseBranch, BuildBranch(id), b.Criteria, string(v), now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,created_ns) VALUES(?,?,?,?,?,?,?,?,?)`,
+		id, b.Repo, b.BaseBranch, BuildBranch(id), b.Criteria, string(v), b.Runtime, b.NoPR, now)
 	return err
 }
 
 func scanBuild(row interface{ Scan(...any) error }) (Build, error) {
 	var b Build
 	var v string
-	err := row.Scan(&b.Assignment, &b.Repo, &b.BaseBranch, &b.Branch, &b.Criteria, &v, &b.Candidate, &b.VerifyPod, &b.VerifyDetail, &b.PRURL)
+	err := row.Scan(&b.Assignment, &b.Repo, &b.BaseBranch, &b.Branch, &b.Criteria, &v, &b.Candidate, &b.VerifyPod, &b.VerifyDetail, &b.PRURL, &b.Runtime, &b.NoPR)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotBuild
 	}
@@ -104,7 +114,7 @@ func scanBuild(row interface{ Scan(...any) error }) (Build, error) {
 	return b, err
 }
 
-const buildCols = `assignment_id,repo,base_branch,branch,criteria,verify,candidate,verify_pod,verify_detail,pr_url`
+const buildCols = `assignment_id,repo,base_branch,branch,criteria,verify,candidate,verify_pod,verify_detail,pr_url,runtime,no_pr`
 
 // GetBuild returns an assignment's build (ErrNotBuild if it is none).
 func (c *Controller) GetBuild(ctx context.Context, id string) (Build, error) {
@@ -139,7 +149,7 @@ func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit st
 // BuildsToVerify lists verifying builds with a candidate and no verdict on
 // it yet: the provisioner starts or watches their verifiers.
 func (c *Controller) BuildsToVerify(ctx context.Context) ([]Build, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url
+	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.candidate<>''
 		  AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate)
@@ -201,7 +211,7 @@ func (c *Controller) VerifyDone(ctx context.Context, id, candidate string, passe
 // BuildsToPropose lists verifying builds whose current candidate passed and
 // have no pull request yet.
 func (c *Controller) BuildsToPropose(ctx context.Context) ([]Build, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url
+	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
 		JOIN verifications v ON v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate AND v.status='passed'
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.pr_url=''
@@ -246,4 +256,9 @@ func (c *Controller) BlockVerifying(ctx context.Context, id, reason string) erro
 		}
 		return c.move(ctx, tx, id, Blocked, reason, "")
 	})
+}
+
+// BuildVerifiedNoPR completes a verified build that opens no pull request.
+func (c *Controller) BuildVerifiedNoPR(ctx context.Context, id, candidate string) error {
+	return c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; no pull request (requested at creation)")
 }

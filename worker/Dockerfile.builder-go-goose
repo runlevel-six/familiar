@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The builder image plus Goose, for the ADR-0014 §3 comparison only: same
+# image, same worker (FAMILIAR runtime "goose" runs it), Goose's static musl
+# build v1.63.0, pinned by sha256. Not for normal builds.
+ARG BUILDER
+FROM ${BUILDER}
+ARG TARGETARCH
+USER 0:0
+RUN python -I - <<'PY'
+import hashlib, io, os, tarfile, urllib.request
+arch = {"amd64": "x86_64", "arm64": "aarch64"}[os.environ["TARGETARCH"]]
+want = {"x86_64": "802eb4904901987f5e1729dcc71af9c40be4f4adc42c26d17b8f2551cb7d80f6",
+        "aarch64": "57a07d3ab07b18437fa2f85ad3a92157976564b6492f1e22bafcd494fa33bd77"}[arch]
+url = f"https://github.com/block/goose/releases/download/v1.63.0/goose-{arch}-unknown-linux-musl.tar.gz"
+data = urllib.request.urlopen(url, timeout=300).read()
+assert hashlib.sha256(data).hexdigest() == want, "goose tarball checksum mismatch"
+with tarfile.open(fileobj=io.BytesIO(data)) as t:
+    m = t.getmember("./goose")
+    open("/usr/local/bin/goose", "wb").write(t.extractfile(m).read())
+os.chmod("/usr/local/bin/goose", 0o755)
+PY
+RUN HOME=/tmp GOOSE_DISABLE_KEYRING=1 goose --version
+LABEL org.opencontainers.image.title="familiar-builder-go (with goose, comparison only)"
+USER 65532:65532

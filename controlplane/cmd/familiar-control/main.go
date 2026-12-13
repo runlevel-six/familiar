@@ -104,6 +104,7 @@ func main() {
 	forgeURL := flag.String("forge-url", "", "the forge broker's push role as builders and verifiers reach it (fully qualified name)")
 	goProxy := flag.String("go-proxy-url", "", "the in-cluster Go module proxy builders and verifiers use (fully qualified name)")
 	verifierDeadline := flag.Duration("verifier-deadline", 30*time.Minute, "a verifier pod's whole life")
+	buildRuntimes := flag.String("build-runtimes", "", "comparison runtimes builds may name besides the builder's own, comma-separated (ADR-0014 §3; e.g. goose)")
 	proposeURL := flag.String("propose-url", "", "the forge broker's propose role (…/v3/pull); empty: verified builds wait")
 	proposeKey := flag.String("propose-key-file", "/secrets/forge-propose/key", "the control plane's key for the propose role")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
@@ -250,6 +251,11 @@ func main() {
 				return ok, why
 			}
 			log.Info("builder and verifier", "template", b.Describe())
+		}
+		for _, r := range strings.Split(*buildRuntimes, ",") {
+			if r = strings.TrimSpace(r); r != "" {
+				svc.BuildRuntimes = append(svc.BuildRuntimes, r)
+			}
 		}
 		if *proposeURL != "" {
 			svc.Propose = &api.ForgeProposer{URL: *proposeURL, Key: strings.TrimSpace(string(readKey(*proposeKey))),
