@@ -220,3 +220,45 @@ func TestModelChoice(t *testing.T) {
 		t.Fatalf("context model: %v", b["assignment"])
 	}
 }
+
+// Reference documents (design docs, ADRs) are searched, not loaded into every
+// context; the context lists which sets exist. Class and project still apply.
+func TestReferenceDocuments(t *testing.T) {
+	e := brokerEnv(t)
+	imp := func(project, class, version string) (int, map[string]any) {
+		return e.do(e.owner, req{"POST", "/api/knowledge/import", `{"name":"design","version":"` + version + `","class":"` + class + `","project":"` + project + `",
+		 "sections":[{"title":"Storage","body":"SQLite with WAL on local NVMe; one writer."},{"title":"Runtime","body":"Pydantic AI workers in Kata."}]}`, e.ownerHdr()})
+	}
+	if c, b := imp("app-a", "internal-private", "v1"); c != 200 || b["imported"].(float64) != 2 {
+		t.Fatalf("import: %d %v", c, b)
+	}
+	if c, _ := imp("nope", "internal-private", "v1"); c != 400 {
+		t.Fatal("unknown project accepted", c)
+	}
+	w := e.newTalk(t, "ref-1", "app-a", "internal-private")
+	if got := e.ctxKnowledge(t, w); len(got) != 0 {
+		t.Fatalf("references loaded into the context: %v", got)
+	}
+	_, b := e.wget(w, "/w/context")
+	if refs := b["references"].([]any); len(refs) != 1 || refs[0] != "design@v1 (2 sections)" {
+		t.Fatalf("reference index: %v", refs)
+	}
+	if _, s := e.wget(w, "/w/knowledge?q=sqlite+nvme"); len(s["records"].([]any)) != 1 {
+		t.Fatalf("search: %v", s)
+	}
+	e.w(w, "/w/finish", `{"code":"needs_owner"}`)
+	// A new version supersedes the old one.
+	imp("app-a", "internal-private", "v2")
+	ws := e.newTalk(t, "ref-2", "app-a", "internal-shareable")
+	if _, b := e.wget(ws, "/w/context"); len(b["references"].([]any)) != 0 {
+		t.Fatalf("shareable context lists private references: %v", b["references"])
+	}
+	if _, s := e.wget(ws, "/w/knowledge?q=sqlite"); len(s["records"].([]any)) != 0 {
+		t.Fatalf("shareable search found private references: %v", s)
+	}
+	e.w(ws, "/w/finish", `{"code":"needs_owner"}`)
+	w3 := e.newTalk(t, "ref-3", "app-a", "internal-private")
+	if _, b := e.wget(w3, "/w/context"); len(b["references"].([]any)) != 1 || b["references"].([]any)[0] != "design@v2 (2 sections)" {
+		t.Fatalf("after v2: %v", b["references"])
+	}
+}

@@ -136,10 +136,18 @@ func (s *Service) workerKnowledgeRoutes(mux *http.ServeMux) {
 	}))
 }
 
-// knowledgeFor is the context's knowledge for an assignment.
-func (s *Service) knowledgeFor(r *http.Request, a controller.Assignment) ([]workerKnowledge, error) {
+// knowledgeFor is the context's knowledge for an assignment, and the
+// reference document sets it may search.
+func (s *Service) knowledgeFor(r *http.Request, a controller.Assignment) ([]workerKnowledge, []string, error) {
 	ks, err := s.Ctl.KnowledgeContext(r.Context(), a.Project, a.ContextClass)
-	return toWorker(ks), err
+	if err != nil {
+		return nil, nil, err
+	}
+	refs, err := s.Ctl.ReferenceIndex(r.Context(), a.Project, a.ContextClass)
+	if refs == nil {
+		refs = []string{}
+	}
+	return toWorker(ks), refs, err
 }
 
 // ---------- owner ----------
@@ -215,19 +223,30 @@ func (s *Service) ownerKnowledge(mux *http.ServeMux) {
 			Name     string `json:"name"`
 			Version  string `json:"version"`
 			Class    string `json:"class"`
+			Project  string `json:"project"` // set: a project's reference documents; empty: the site profile
 			Sections []struct {
 				Title string `json:"title"`
 				Body  string `json:"body"`
 			} `json:"sections"`
 		}
-		if !decodeLimit(w, r, &in, 1<<20) {
+		if !decodeLimit(w, r, &in, 4<<20) {
 			return
 		}
 		secs := make([]controller.ProfileSection, 0, len(in.Sections))
 		for _, x := range in.Sections {
 			secs = append(secs, controller.ProfileSection{Title: x.Title, Body: x.Body})
 		}
-		n, err := s.Ctl.ImportProfile(r.Context(), user, in.Name, in.Version, in.Class, secs)
+		var n int
+		var err error
+		if in.Project != "" {
+			if !slices.Contains(s.Policy.Projects(), in.Project) {
+				fail(w, 400, "unknown project")
+				return
+			}
+			n, err = s.Ctl.ImportReference(r.Context(), user, in.Project, in.Name, in.Version, in.Class, secs)
+		} else {
+			n, err = s.Ctl.ImportProfile(r.Context(), user, in.Name, in.Version, in.Class, secs)
+		}
 		if err != nil {
 			knowledgeFail(w, err)
 			return
