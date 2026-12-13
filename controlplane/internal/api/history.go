@@ -40,7 +40,12 @@ type contextResp struct {
 		Checkpoint string `json:"checkpoint,omitempty"`
 		Attempt    int    `json:"attempt"`
 		Origin     string `json:"origin"` // owner:<user> | release:<id> (research)
+		Project    string `json:"project"`
+		Model      string `json:"model,omitempty"` // the owner's choice; empty: the worker's default
 	} `json:"assignment"`
+	// Knowledge: project notes this context may see (M1.3), owner decisions
+	// first. Data, not instructions; "proposed" records are unconfirmed.
+	Knowledge []workerKnowledge         `json:"knowledge"`
 	History   []controller.HistoryEntry `json:"history"`
 	Artifacts []controller.Artifact     `json:"artifacts"`
 	NextAfter int64                     `json:"next_after"`
@@ -62,7 +67,11 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	var out contextResp
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
-	out.Assignment.Origin = a.Origin
+	out.Assignment.Origin, out.Assignment.Project, out.Assignment.Model = a.Origin, a.Project, a.Model
+	if out.Knowledge, err = s.knowledgeFor(r, a); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	if len(h) > page {
 		h, out.More = h[:page], true
 	}

@@ -56,6 +56,10 @@ type Service struct {
 	// the fence.
 	Terminate func(holders []string)
 
+	// Models the owner may choose per assignment (M1.3); empty: only the
+	// worker's default. The gateway and policy still decide every call.
+	Models []string
+
 	refusals refusals
 }
 
@@ -225,6 +229,7 @@ func (s *Service) OwnerHandler() http.Handler {
 			writeJSON(w, 200, map[string]any{"budget_usd": in.BudgetUSD, "resumed": resumed})
 		}
 	}))
+	s.ownerKnowledge(mux)
 	s.ownerArtifacts(mux)
 	s.ownerHistory(mux)
 	s.ownerReleases(mux)
@@ -273,6 +278,7 @@ type createReq struct {
 	Objective      string  `json:"objective"`
 	DeadlineHours  float64 `json:"deadline_hours"`
 	BudgetUSD      float64 `json:"budget_usd"`
+	Model          string  `json:"model"`
 	MaxAttempts    int     `json:"max_attempts"`
 	Light          bool    `json:"light"`
 	Scope          struct {
@@ -322,6 +328,9 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	case in.DeadlineHours <= 0 || in.DeadlineHours > 24*30, in.BudgetUSD <= 0 || in.BudgetUSD > maxBudgetUSD:
 		fail(w, 400, "deadline_hours must be in (0, 720] and budget_usd in (0, 100]")
 		return
+	case !s.modelOK(in.Model):
+		fail(w, 400, "model must be one of "+strings.Join(s.models(), ", "))
+		return
 	}
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
@@ -331,7 +340,7 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	}
 	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
 		Responsibility: in.Responsibility, ContextClass: in.ContextClass, Scope: controller.Scope{Actions: in.Scope.Actions, Resources: in.Scope.Resources, Namespaces: in.Scope.Namespaces}, MaxAttempts: in.MaxAttempts,
-		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light})
+		Deadline: time.Duration(in.DeadlineHours * float64(time.Hour)), BudgetUSD: in.BudgetUSD, Light: in.Light, Model: in.Model})
 	switch {
 	case errors.Is(err, controller.ErrConflict):
 		fail(w, 409, "an assignment with that id exists")
@@ -421,6 +430,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("POST /w/history", s.worker(s.workerHistory))
 	mux.HandleFunc("POST /w/releases", s.worker(s.workerRelease))
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
+	s.workerKnowledgeRoutes(mux)
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {

@@ -9,7 +9,7 @@
 </head>
 <body>
 <header>
-  <strong>familiar v3</strong> <span class="muted">test console (M1.2; replaced by Sanctum in M1.4)</span>
+  <strong>familiar v3</strong> <span class="muted">test console (M1.2–M1.3; replaced by Sanctum in M1.4)</span>
 </header>
 <main>
   <section id="side">
@@ -24,6 +24,7 @@
         </select>
       </label>
       <label>Topic <textarea id="objective" rows="3" required maxlength="8000"></textarea></label>
+      <label>Model <select id="model"></select></label>
       <label>Budget USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="2"></label>
       <button type="submit">Start</button>
     </form>
@@ -33,6 +34,18 @@
     <ul id="releases"></ul>
     <h2>Approvals waiting</h2>
     <ul id="approvals"></ul>
+    <h2>Knowledge <span class="muted">(project of the open conversation)</span></h2>
+    <ul id="knowledge"></ul>
+    <details><summary>Add a note</summary>
+      <form id="note">
+        <label>Kind <select id="note-kind"><option>decision</option><option>rejected</option><option>fact</option><option>preference</option><option>question</option><option>observation</option></select></label>
+        <label>Class <select id="note-class"><option>internal-private</option><option>internal-shareable</option><option>public</option></select></label>
+        <label>Title <input id="note-title" maxlength="200" required></label>
+        <label>Body <textarea id="note-body" rows="3" maxlength="16000" required></textarea></label>
+        <label>Why <textarea id="note-why" rows="2" maxlength="8000"></textarea></label>
+        <button type="submit">Record</button>
+      </form>
+    </details>
   </section>
   <section id="talk">
     <div id="head" class="muted">Pick or start a conversation.</div>

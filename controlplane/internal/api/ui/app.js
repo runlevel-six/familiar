@@ -3,7 +3,7 @@
 // Authelia-protected origin. Everything from models, tools or the web is
 // shown with textContent only: never parsed as HTML.
 "use strict";
-let csrf = "", current = "", after = 0;
+let csrf = "", current = "", after = 0, currentProject = "";
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const status = (t) => { $("status").textContent = t; };
@@ -89,7 +89,8 @@ async function open(id) {
 async function loadHistory() {
   if (!current) return;
   const { assignment } = await api("GET", "/api/assignments/" + current);
-  $("head").textContent = assignment.ID + " · " + assignment.State + " · " + assignment.ContextClass +
+  currentProject = assignment.Project;
+  $("head").textContent = assignment.ID + " · " + assignment.State + " · " + assignment.ContextClass + " · " + (assignment.Model || "default model") +
     " · $" + assignment.SpentUSD.toFixed(4) + " of $" + assignment.BudgetUSD.toFixed(2) + " · " + assignment.Objective;
   const parked = assignment.State === "suspended" && assignment.Reason.startsWith("budget: ");
   $("parked").hidden = !parked;
@@ -103,8 +104,29 @@ async function loadHistory() {
   }
 }
 
+async function loadKnowledge() {
+  const ul = $("knowledge"); ul.replaceChildren();
+  if (!currentProject) { ul.append(el("li", "muted", "open a conversation")); return; }
+  const { knowledge } = await api("GET", "/api/knowledge?project=" + encodeURIComponent(currentProject));
+  const live = knowledge.filter((k) => k.Status === "proposed" || k.Status === "accepted");
+  if (!live.length) { ul.append(el("li", "muted", "none yet")); return; }
+  for (const k of live) {
+    const li = el("li");
+    const by = k.Source.startsWith("owner:") ? "you" : (k.Source.startsWith("import:") ? "site profile" : "GIDEON");
+    li.append(el("span", "meta", k.Kind + " · " + k.Status + " · " + by + " · " + k.Class + (k.Supersedes ? " · replaces " + k.Supersedes : "")),
+      el("strong", "", k.Title), el("span", "brief", k.Body + (k.Rationale ? "\n(why: " + k.Rationale + ")" : "")));
+    const acts = k.Status === "proposed" ? [["Accept", "accept"], ["Reject", "reject"]] : [["Retract", "retract"]];
+    for (const [label, action] of acts) {
+      const b = el("button", "", label); b.type = "button";
+      b.onclick = async () => { try { await api("POST", "/api/knowledge/" + k.ID + "/decide", { action }); } catch (e) { status(e.message); } refresh(); };
+      li.append(b);
+    }
+    ul.append(li);
+  }
+}
+
 async function refresh() {
-  try { await Promise.all([loadList(), loadReleases(), loadApprovals(), loadHistory()]); }
+  try { await Promise.all([loadList(), loadReleases(), loadApprovals(), loadHistory(), loadKnowledge()]); }
   catch (e) { status(e.message); }
 }
 
@@ -112,13 +134,24 @@ async function start() {
   csrf = (await api("GET", "/api/csrf")).token;
   const { projects } = await api("GET", "/api/projects");
   for (const p of projects) $("project").append(el("option", "", p));
+  const { models } = await api("GET", "/api/models");
+  for (const m of models) $("model").append(el("option", "", m));
+  $("note").onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!currentProject) { status("open a conversation first: notes belong to its project"); return; }
+    try {
+      await api("POST", "/api/knowledge", { project: currentProject, class: $("note-class").value, kind: $("note-kind").value,
+        title: $("note-title").value, body: $("note-body").value, rationale: $("note-why").value });
+      $("note-title").value = ""; $("note-body").value = ""; $("note-why").value = ""; refresh();
+    } catch (e) { status(e.message); }
+  };
   $("new").onsubmit = async (ev) => {
     ev.preventDefault();
     const id = "c-" + new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
     try {
       await api("POST", "/api/assignments", {
         id, project: $("project").value, responsibility: "conversation", context_class: $("class").value,
-        objective: $("objective").value, deadline_hours: 168, budget_usd: parseFloat($("budget").value),
+        objective: $("objective").value, deadline_hours: 168, budget_usd: parseFloat($("budget").value), model: $("model").value,
         scope: { actions: ["model.invoke", "research.search", "research.fetch"], resources: ["model:*", "search:*", "web:*"] },
       });
       $("objective").value = ""; await open(id); refresh();

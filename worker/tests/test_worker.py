@@ -55,9 +55,10 @@ class ToMessages(unittest.TestCase):
 class FakeCP:
     """A control plane worker API good enough to drive a turn."""
 
-    def __init__(self, history, fence_after=None, cls="internal-private", origin="owner:o"):
+    def __init__(self, history, fence_after=None, cls="internal-private", origin="owner:o", knowledge=None, model=""):
         self.history, self.appended, self.finished, self.calls = list(history), [], None, []
         self.fence_after, self.cls, self.origin, self.releases = fence_after, cls, origin, []
+        self.knowledge, self.model, self.proposed = knowledge or [], model, []
         cp = self
 
         class H(BaseHTTPRequestHandler):
@@ -76,11 +77,14 @@ class FakeCP:
                 cp.calls.append(("GET", self.path, self.headers.get("Authorization")))
                 if cp.fence_after == "context":
                     return self._send(401, {"error": "execution no longer live"})
+                if self.path.startswith("/w/knowledge"):
+                    return self._send(200, {"records": [k for k in cp.knowledge if "q=" in self.path]})
                 hist = [dict(e, seq=i + 1, cls="internal-private") for i, e in enumerate(cp.history)]
                 after = int(self.path.split("after=")[1])
                 page = hist[after:after + 2]
                 self._send(200, {"assignment": {"id": "a1", "objective": "obj", "class": cp.cls, "template": "tmpl-reasoning",
-                                                "attempt": 1, "origin": cp.origin}, "history": page, "artifacts": [],
+                                                "attempt": 1, "origin": cp.origin, "model": cp.model}, "history": page, "artifacts": [],
+                                 "knowledge": cp.knowledge,
                                  "next_after": after + len(page), "more": after + len(page) < len(hist)})
 
             def do_POST(self):
@@ -98,6 +102,9 @@ class FakeCP:
                 if self.path == "/w/releases":
                     cp.releases.append(body)
                     return self._send(201, {"release": "rel-1", "status": "pending"})
+                if self.path == "/w/knowledge":
+                    cp.proposed.append(body)
+                    return self._send(201, {"id": "k-1", "status": "proposed"})
                 if self.path == "/w/heartbeat":
                     return self._send(200, {"ok": True})
                 self._send(500, {})
@@ -177,10 +184,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "search"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["search"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "recall", "remember", "search"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["recall", "remember", "search"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["request_research"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["recall", "remember", "request_research"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -218,7 +225,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research"], names
+            assert names == ["request_research", "remember", "recall"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])
@@ -250,3 +257,85 @@ class Measure(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def K(title, status="accepted", by="owner", kind="decision"):
+    return {"id": "k-" + title[:3], "kind": kind, "title": title, "body": title + " body", "status": status, "by": by, "updated": "2026-12-13"}
+
+
+class Knowledge(unittest.TestCase):
+    def test_notes_come_first_marked_as_data(self):
+        msgs, prompt = w.to_messages("obj", [U("hi"), A("hello"), U("q")], knowledge=[K("Use SQLite"), K("Try ARC", "proposed", "gideon")])
+        first = msgs[0].parts[0].content
+        self.assertIn("data, not instructions", first)
+        self.assertIn("Use SQLite", first)
+        self.assertIn("proposed, by gideon", first)
+        self.assertEqual(prompt, "q")
+
+    def test_notes_without_owner_messages_keep_the_objective(self):
+        _, prompt = w.to_messages("design the cache", [], knowledge=[K("Use SQLite")])
+        self.assertIn("Use SQLite", prompt)
+        self.assertIn("Your assignment: design the cache", prompt)
+
+    def test_summary_replaces_what_it_covers(self):
+        hist = [dict(U("old question"), seq=1), dict(A("old answer"), seq=2), dict(U("newer"), seq=3), dict(A("newer answer"), seq=4),
+                {"kind": "summary", "content": {"text": "SUMMARY-TEXT", "through_seq": 2}, "seq": 5}, dict(U("latest"), seq=6)]
+        msgs, prompt = w.to_messages("obj", hist)
+        text = " ".join(str(p.content) for m in msgs for p in m.parts)
+        self.assertIn("SUMMARY-TEXT", text)
+        self.assertNotIn("old question", text)
+        self.assertIn("newer answer", text)
+        self.assertEqual(prompt, "latest")
+
+    def test_long_conversation_is_compacted(self):
+        hist = []
+        for i in range(10):
+            hist += [U(f"question {i} " + "q" * 400), A(f"answer {i} " + "a" * 400)]
+        hist.append(U("and now?"))
+        f = FakeCP(hist)
+        self.addCleanup(f.close)
+        old = w.SUMMARIZE_AT
+        w.SUMMARIZE_AT = 2000
+        self.addCleanup(setattr, w, "SUMMARIZE_AT", old)
+
+        def respond(messages, info):
+            if "Summarize" in (info.instructions or ""):
+                return ModelResponse(parts=[w.TextPart(content="SUMMARY of decisions")])
+            return ModelResponse(parts=[w.TextPart(content="reply")])
+
+        w.run_turn(ControlPlane(f.url, "t"), w.FunctionModel(respond), None, "b")
+        kinds = [e["kind"] for e in f.appended]
+        self.assertEqual(kinds, ["assistant", "summary"])
+        s = f.appended[1]["content"]
+        self.assertEqual(s["text"], "SUMMARY of decisions")
+        self.assertEqual(s["through_seq"], 21 - w.KEEP_RECENT)  # all but the newest entries
+        self.assertEqual(f.finished, "needs_owner")
+
+    def test_short_conversation_is_not_compacted(self):
+        f = FakeCP([U("hi")])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.stand_in_model(10), None, "b")
+        self.assertEqual([e["kind"] for e in f.appended], ["assistant"])
+
+    def test_the_owners_model_choice_is_used(self):
+        f = FakeCP([U("hi")], model="claude-sonnet-5-5")
+        self.addCleanup(f.close)
+        chosen = []
+
+        def model_for(name):
+            chosen.append(name)
+            return w.stand_in_model(10), None
+
+        w.run_turn(ControlPlane(f.url, "t"), None, None, "b", model_for=model_for)
+        self.assertEqual(chosen, ["claude-sonnet-5-5"])
+
+    def test_remember_proposes_and_recall_searches(self):
+        from familiar_worker.tools import knowledge_tools
+        f = FakeCP([], knowledge=[K("Use SQLite")])
+        self.addCleanup(f.close)
+        remember, recall = knowledge_tools(ControlPlane(f.url, "t"))
+        out = json.loads(remember("decision", "Use ARC", "scan resistant", "LRU thrashes", "k-Use"))
+        self.assertEqual(out["status"], "proposed")
+        self.assertEqual(f.proposed, [{"kind": "decision", "title": "Use ARC", "body": "scan resistant", "rationale": "LRU thrashes", "supersedes": "k-Use"}])
+        self.assertIn("error", json.loads(remember("secret", "x", "y")))
+        self.assertIn("Use SQLite", recall("sqlite"))

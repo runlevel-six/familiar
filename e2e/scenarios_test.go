@@ -75,10 +75,9 @@ func TestControlPlaneAndGateTogether(t *testing.T) {
 		case <-time.After(8 * time.Second):
 			t.Fatal("stream still running 8 s after the cancel")
 		}
-		a := s.gateAudit()
-		last := a[len(a)-1]
+		last := s.auditFor(t, "e2e-b")
 		if last["error"] != "execution_revoked" {
-			t.Fatalf("last audit %v", last)
+			t.Fatalf("audit %v", last)
 		}
 		// No final usage: the assignment keeps the full reservation (IR-04).
 		time.Sleep(300 * time.Millisecond)
@@ -129,9 +128,8 @@ func TestControlPlaneAndGateTogether(t *testing.T) {
 		case <-time.After(8 * time.Second):
 			t.Fatal("stream kept running with the control plane down")
 		}
-		a := s.gateAudit()
-		if last := a[len(a)-1]; last["error"] != "execution_revoked" || !strings.HasPrefix(fmt.Sprint(last["detail"]), "liveness check failed") {
-			t.Fatalf("last audit %v", last)
+		if last := s.auditFor(t, "e2e-e"); last["error"] != "execution_revoked" || !strings.HasPrefix(fmt.Sprint(last["detail"]), "liveness check failed") {
+			t.Fatalf("audit %v", last)
 		}
 		if code, body := s.model(b5, "hello"); code != 503 || !strings.Contains(body, "authorization unavailable") {
 			t.Fatalf("with the control plane down: %d %s", code, body)
