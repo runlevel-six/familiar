@@ -124,6 +124,18 @@ class FakeCP:
         self.srv.shutdown()
 
 
+class ToolEntries(unittest.TestCase):
+    def test_streamed_string_args_are_recorded_as_a_dict(self):
+        from pydantic_ai.messages import ToolCallPart
+        m = ModelResponse(parts=[ToolCallPart(tool_name="recall", args='{"query": "storage"}', tool_call_id="c1")])
+        self.assertEqual(w.tool_entries([m])[0]["content"]["args"], {"query": "storage"})
+
+    def test_unparseable_args_are_kept_raw(self):
+        from pydantic_ai.messages import ToolCallPart
+        m = ModelResponse(parts=[ToolCallPart(tool_name="recall", args="{not json", tool_call_id="c1")])
+        self.assertEqual(w.tool_entries([m])[0]["content"]["args"], {"raw": "{not json"})
+
+
 class Turn(unittest.TestCase):
     def test_a_turn_reads_pages_appends_and_waits_for_the_owner(self):
         f = FakeCP([U("hello"), A("hi"), U("what about the cache?")])
