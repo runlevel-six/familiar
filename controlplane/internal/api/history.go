@@ -138,6 +138,9 @@ func (s *Service) ownerHistory(mux *http.ServeMux) {
 		}
 		content, _ := json.Marshal(map[string]string{"text": in.Text})
 		id := r.PathValue("id")
+		if a, err := s.Ctl.Get(r.Context(), id); err == nil && s.privateCopy(w, r, a.ContextClass, in.Text) {
+			return
+		}
 		seq, err := s.Ctl.OwnerMessage(r.Context(), id, user, content, s.historyLimits())
 		switch {
 		case errors.Is(err, controller.ErrNotFound):

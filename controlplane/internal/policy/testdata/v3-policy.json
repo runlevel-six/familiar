@@ -36,6 +36,7 @@
     {"id": "frontier-api", "kind": "model", "max_class": "internal-private", "enabled": true},
     {"id": "local-model", "kind": "model", "max_class": "confidential", "enabled": true},
     {"id": "public-search", "kind": "search", "max_class": "internal-shareable", "enabled": true},
+    {"id": "public-web", "kind": "web", "max_class": "internal-shareable", "enabled": true},
     {"id": "push-notify", "kind": "notification", "max_class": "internal-shareable", "enabled": false}
   ],
   "skills": [

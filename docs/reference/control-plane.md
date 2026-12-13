@@ -82,6 +82,9 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
 | `GET /api/assignments/{id}/history[?after=seq]` | The assignment's history (500 per call) |
 | `POST /api/assignments/{id}/messages` | `{text}`: the owner's message, stored as a `user` entry at the assignment's class; an assignment waiting for the owner (`blocked`, e.g. a worker finished with `needs_owner`) is queued again so a new execution takes the turn; 409 once finished |
+| `GET /api/releases[?status=]` | Research releases (ADR-0010): the brief verbatim, its SHA-256, destinations, origin conversation, who asked, status, the research assignment it created |
+| `POST /api/releases/{id}/decide` | `{approve, brief_sha256, budget_usd?, deadline_hours?}`: bound to the exact brief; approving (budget ≤ 20, deadline ≤ 24 h, taken from the conversation's budget) creates one research assignment (`research-…`, internal-shareable, child of the conversation, scope research + models, objective = the brief, no access to the conversation's history); single use; 409 if used, rejected, revoked, expired (7 days) or the digest differs |
+| `POST /api/releases/{id}/revoke` | Withdraws a pending release, or a used one (its research is cancelled and its worker stopped) |
 | `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
 | `GET /api/assignments/{id}/artifacts` | The assignment's artifacts: digest, class, producer, media type, size, time |
 | `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
@@ -102,6 +105,7 @@ assignment comes from the token; request bodies can't name one.
 | `POST /w/heartbeat` | `{}`; renews the lease |
 | `GET /w/context[?after=seq]` | The assignment's objective, class, template, checkpoint and attempt; its history after `seq` (200 per page, `more`, `next_after`), each entry with kind, content, class and source; its artifacts' metadata. Only the token's assignment, ever |
 | `POST /w/history` | `{entries: [{kind, content, op_id?, class?}]}` (≤ 64 entries, ≤ 64 KiB JSON content each, ≤ 8 MiB per assignment, else 400/507). Kinds a worker may write: `assistant`, `tool_call`, `tool_result`, `summary` (never `user`: the owner's words come only from the owner API). Each entry is labelled the higher of the assignment's class and the declared one; a higher one raises the assignment |
+| `POST /w/releases` | `{brief, destinations: ["public-search"|"public-web"]}` from a private conversation: proposes research for the owner to release (≤ 8000 bytes; ≤ 10 pending; refused in a shareable conversation, which researches directly). Nothing leaves until the owner releases it |
 | `POST /w/artifacts` | Raw body (≤ 8 MiB; ≤ 64 MiB and 1000 artifacts per assignment, else 413/507), `Content-Type` = media type, optional `X-Artifact-Class`. Returns `{digest, class, size}`. The class is the higher of the assignment's and the requested one; a higher one raises the assignment's class too. Labels never go down |
 | `GET /w/artifacts/{digest}` | Only the worker's own assignment's artifacts (another assignment's is a 404, like a missing one) |
 | `POST /w/checkpoint` | `{artifact}`: the digest of a stored artifact of this assignment |
@@ -143,6 +147,16 @@ assignment comes from the token; request bodies can't name one.
   `POST /b/live` `{execution_token}` → `{live}` lets a broker stop work whose execution ended.
 - A decision authorizes nothing by itself: the broker still enforces its own credential's scope. Every
   decision is audited (`policy.decision`, with the operation id as correlation).
+
+## Releases and the private-text index (ADR-0010)
+
+Paragraphs (≥ 40 normalized characters, and the whole text) of everything a worker writes in a private
+conversation (history entries, text artifacts) are indexed by SHA-256 of their normalized form (case and whitespace
+folded). Creating a public or internal-shareable assignment whose objective, or sending a message to one whose text,
+contains such a paragraph is refused (`release.bypass_refused`): private text becomes shareable only through a
+release. When released research finishes `done`, its last answer is appended to the conversation as an `evidence`
+entry (source `research:<id>`, labelled with the research's class; only the control plane writes these) and the
+research completes. Audit: `release.requested`, `release.decided`, `release.revoked`, `release.delivered`.
 
 ## Policy activation
 

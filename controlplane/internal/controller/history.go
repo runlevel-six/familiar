@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS history(
 CREATE INDEX IF NOT EXISTS hist_assignment ON history(assignment_id, seq);
 `
 
-// WorkerKinds are the entry kinds a worker may append.
+// WorkerKinds are the entry kinds a worker may append. ("evidence" entries
+// are written by the control plane when released research returns.)
 var WorkerKinds = map[string]bool{"assistant": true, "tool_call": true, "tool_result": true, "summary": true}
 
 type HistoryEntry struct {
@@ -132,6 +134,11 @@ func (c *Controller) appendTx(ctx context.Context, tx *sql.Tx, id, source string
 			id, e.Kind, string(e.Content), e.OpID, class, source, now)
 		if err != nil {
 			return nil, err
+		}
+		if strings.HasPrefix(source, "execution:") {
+			if err := indexPrivateText(ctx, tx, id, class, textOf(e.Content), now); err != nil {
+				return nil, err
+			}
 		}
 		seq, _ := res.LastInsertId()
 		seqs = append(seqs, seq)
