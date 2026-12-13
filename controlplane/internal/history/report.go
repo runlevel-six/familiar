@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/rightsize"
@@ -108,7 +109,13 @@ func (s *Store) Report(ctx context.Context, from, to time.Time, p rightsize.Poli
 		}
 		st := Stats(win)
 		r := rightsize.RecommendFromStats(w.ID, st, w, p)
-		if u.Request == nil {
+		if strings.Contains(k.w, "/StaticPod/") {
+			// The kubelet runs static pods from node manifests: never
+			// scheduled and never evicted (critical), so a request only
+			// takes schedulable room. Their use stays in the row.
+			r = rightsize.Recommendation{Workload: r.Workload, Action: rightsize.Exclude, CurrentBytes: r.CurrentBytes, Stats: r.Stats,
+				Reasons: []string{"kubelet-managed static pod: never scheduled or evicted, so a memory request would only take schedulable room (not right-sized; its use is still reported)"}}
+		} else if u.Request == nil {
 			r.Reasons = append(r.Reasons, "no memory request is set (kube-state-metrics reports none)")
 		}
 		rep.Proposals = append(rep.Proposals, Proposal{Workload: k.w, Container: k.c, Recommendation: r, SpanDays: st.Span.Hours() / 24})
