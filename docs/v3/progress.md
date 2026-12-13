@@ -1027,3 +1027,28 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - M3.4: branch and PR brokering are done. Still open:
     - the exact-effect approval interface for consequential effects;
     - deployment-repository (private, Gitea) changes prepared without an unintended sync.
+- **M4.2, part 1 (familiar-deploy #43, #44):**
+  - `vuln-read` and `ceph-health` became v3 read brokers.
+  - alert-check can propose fixes as builds.
+  - A weekly vulnerability-review was added; its first run found a KEV brotli CVE (EPSS 0.9999) in 8 containers and
+    gave per-container tiers and fixes.
+  - Admission now follows the owner's rule: heavy work may go above the requested-memory guard while measured use is
+    at most 70%, up to 100% requested.
+  - Fixed: `ops.read` was missing from the read-only actions, which left read-only runs in verifying (a sweep now
+    completes them); vuln-read had no Prometheus.
+- **M3.4: builds on the app deploy repos (familiar-deploy #45; policy site-10).**
+  - Gitea bot `familiar-builder` (not an admin), created with the admin kubeconfig on the owner's go-ahead. Its token
+    went straight from the CLI into a sealed secret. It is a Write collaborator on the 19 apps/*-deploy repos; main
+    is push and merge jason-only, with one approval required.
+  - The forge broker has a Gitea mode. The check is a kustomize render.
+  - Project `apps` has 18 repos, listed explicitly; stormkeep-deploy is excluded because of its remote base.
+  - Gitea's network policy now admits the forge brokers instead of the three decommissioned v2 clients (owner
+    approved the apply).
+  - Smoke build on scryglass-deploy, no PR: fetch, branch push, render verified, main untouched ($0.08); test branch
+    deleted.
+- **CI was red from 8d79141 to 8225bee** (the owner noticed); fixed in 76e7b63:
+  - a data race in the forge-broker test (only CI runs `-race`);
+  - a startup race: the scheduler could run before the first admission reading and defer heavy work for a minute,
+    which made the e2e responsibility test flaky.
+
+  `scripts/v3-check.sh -race` now passes locally. Lesson: run the race check before pushing test changes.
