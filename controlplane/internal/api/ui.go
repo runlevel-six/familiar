@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package api
+
+import (
+	"embed"
+	"net/http"
+)
+
+// The M1.2 test console: a static page on the owner API (behind the same
+// identity proxy), replaced by Sanctum in M1.4. Same-origin scripts only;
+// no inline script; model and web text is rendered as text.
+//
+//go:embed ui/index.html ui/app.js ui/app.css
+var uiFiles embed.FS
+
+var uiTypes = map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}
+
+func (s *Service) ownerUI(mux *http.ServeMux) {
+	serve := func(name string) http.HandlerFunc {
+		return s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
+			b, err := uiFiles.ReadFile("ui/" + name)
+			if err != nil {
+				fail(w, 404, "not found")
+				return
+			}
+			h := w.Header()
+			h.Set("Content-Type", uiTypes[name])
+			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Cache-Control", "no-store")
+			_, _ = w.Write(b)
+		})
+	}
+	mux.HandleFunc("GET /api/ui/{$}", serve("index.html"))
+	mux.HandleFunc("GET /api/ui/app.js", serve("app.js"))
+	mux.HandleFunc("GET /api/ui/app.css", serve("app.css"))
+	mux.HandleFunc("GET /api/projects", s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		p := s.Policy.Projects()
+		if p == nil {
+			p = []string{}
+		}
+		writeJSON(w, 200, map[string]any{"projects": p})
+	}))
+}
