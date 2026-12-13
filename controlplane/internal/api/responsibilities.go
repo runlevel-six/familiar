@@ -70,8 +70,8 @@ func (c *schedule) forget(id string) {
 func (s *Service) RunResponsibilities(ctx context.Context) {
 	now := s.now()
 	for _, r := range s.Policy.Responsibilities() {
-		if r.Suspended {
-			continue
+		if r.Suspended || r.OnAlert != nil {
+			continue // alert-triggered ones run from RunAlertResponsibilities
 		}
 		every, offset := r.Period()
 		start := period(now, every, offset)
@@ -97,7 +97,7 @@ func (s *Service) RunResponsibilities(ctx context.Context) {
 
 // triggerResponsibility creates one run; err is for the owner's request
 // (the scheduler only audits).
-func (s *Service) triggerResponsibility(ctx context.Context, r policy.Responsibility, id, fingerprint string, cooldown time.Duration, actor string) (string, bool, error) {
+func (s *Service) triggerResponsibility(ctx context.Context, r policy.Responsibility, id, fingerprint string, cooldown time.Duration, actor string, evidence ...controller.HistoryEntry) (string, bool, error) {
 	model := r.Model
 	if !s.modelOK(model) {
 		s.Audit.Emit(audit.Event{Kind: "responsibility.refused", Actor: actor, Resource: respOrigin(r), PolicyVersion: s.Policy.Version(),
@@ -110,7 +110,7 @@ func (s *Service) triggerResponsibility(ctx context.Context, r policy.Responsibi
 	}
 	spec := controller.Spec{ID: id, Origin: respOrigin(r), Objective: r.Objective, Project: r.Project, Responsibility: r.ID,
 		ContextClass: r.ContextClass, Scope: controller.Scope{Actions: r.Actions, Resources: r.Resources}, MaxAttempts: attempts,
-		Deadline: time.Duration(r.DeadlineHours * float64(time.Hour)), BudgetUSD: r.BudgetUSD, Model: model, Exclusive: true}
+		Deadline: time.Duration(r.DeadlineHours * float64(time.Hour)), BudgetUSD: r.BudgetUSD, Model: model, Exclusive: true, Evidence: evidence}
 	got, created, err := s.Ctl.Trigger(ctx, fingerprint, cooldown, spec)
 	switch {
 	case errors.Is(err, controller.ErrBusy):
@@ -143,17 +143,18 @@ type runView struct {
 }
 
 type responsibilityView struct {
-	ID            string    `json:"id"`
-	Project       string    `json:"project"`
-	Objective     string    `json:"objective"`
-	ContextClass  string    `json:"context_class"`
-	Every         string    `json:"every"`
-	Offset        string    `json:"offset"`
-	BudgetUSD     float64   `json:"budget_usd"`
-	DeadlineHours float64   `json:"deadline_hours"`
-	Suspended     bool      `json:"suspended"`
-	NextRun       string    `json:"next_run,omitempty"`
-	Runs          []runView `json:"runs"`
+	ID            string               `json:"id"`
+	Project       string               `json:"project"`
+	Objective     string               `json:"objective"`
+	ContextClass  string               `json:"context_class"`
+	Every         string               `json:"every"`
+	Offset        string               `json:"offset"`
+	BudgetUSD     float64              `json:"budget_usd"`
+	DeadlineHours float64              `json:"deadline_hours"`
+	Suspended     bool                 `json:"suspended"`
+	OnAlert       *policy.AlertTrigger `json:"on_alert,omitempty"`
+	NextRun       string               `json:"next_run,omitempty"`
+	Runs          []runView            `json:"runs"`
 }
 
 func (s *Service) ownerResponsibilities(mux *http.ServeMux) {
@@ -161,10 +162,10 @@ func (s *Service) ownerResponsibilities(mux *http.ServeMux) {
 		now := s.now()
 		out := []responsibilityView{}
 		for _, x := range s.Policy.Responsibilities() {
-			every, offset := x.Period()
 			v := responsibilityView{ID: x.ID, Project: x.Project, Objective: x.Objective, ContextClass: x.ContextClass, Every: x.Every,
-				Offset: x.Offset, BudgetUSD: x.BudgetUSD, DeadlineHours: x.DeadlineHours, Suspended: x.Suspended, Runs: []runView{}}
-			if !x.Suspended {
+				Offset: x.Offset, BudgetUSD: x.BudgetUSD, DeadlineHours: x.DeadlineHours, Suspended: x.Suspended, OnAlert: x.OnAlert, Runs: []runView{}}
+			if !x.Suspended && x.OnAlert == nil {
+				every, offset := x.Period()
 				v.NextRun = period(now, every, offset).Add(every).Format(time.RFC3339)
 			}
 			runs, err := s.Ctl.RunsByOrigin(r.Context(), respOrigin(x), 5)
@@ -190,6 +191,9 @@ func (s *Service) ownerResponsibilities(mux *http.ServeMux) {
 			return
 		case x.Suspended:
 			fail(w, 409, "suspended in the policy")
+			return
+		case x.OnAlert != nil:
+			fail(w, 409, "alert-triggered: it runs when a matching alert arrives")
 			return
 		}
 		now := s.now().UTC()

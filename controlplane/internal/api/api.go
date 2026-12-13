@@ -240,6 +240,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.ownerHistory(mux)
 	s.ownerReleases(mux)
 	s.ownerResponsibilities(mux)
+	s.ownerAlerts(mux)
 	s.ownerInventory(mux)
 	s.ownerEndorsements(mux)
 	s.ownerResources(mux)

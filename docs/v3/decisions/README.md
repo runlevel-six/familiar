@@ -30,6 +30,7 @@ in the design; an ADR that settles or changes one names it.
 | [0007](0007-owner-ui.md) | Evolve sanctum as v3's owner UI | accepted (implementer; usability = owner at M1); amendment 1 (served by the control plane) proposed | E-08, M1.4 |
 | [0011](0011-project-knowledge.md) | Project knowledge (what GIDEON carries between conversations) | proposed (implementer, for owner review at M1 exit) | §8, M1.3, IR-06 |
 | [0012](0012-site-operations-data.md) | Site operations data (responsibilities, inventory, resource history, endorsement) | proposed (implementer, for owner review) | §5, §6.3, §9.2, M2.1–M2.5 |
+| [0013](0013-alert-intake.md) | Alert intake (Alertmanager to alert-triggered responsibilities) | accepted (owner, 2026-12-13) | §6.1, M4.1, T-27 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 

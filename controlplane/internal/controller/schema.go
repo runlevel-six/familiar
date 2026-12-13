@@ -179,4 +179,5 @@ var Migrations = []string{
 	EndorsementSchema,        // 10: M2.3 inventory endorsement
 	history.RecollectCluster, // 11: cluster aggregates again, without finished pods' requests
 	WithdrawEndedReleases,    // 12: research requests of ended runs withdrawn
+	AlertsSchema,             // 13: M4.1 alerts from Alertmanager
 }

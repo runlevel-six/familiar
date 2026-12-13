@@ -96,6 +96,7 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/approvals[?status=]` | Approval records, each with the exact effect (`Summary`: action, resource, artifact, destination, rule, grant, operation) and the policy version |
 | `GET /api/assignments/{id}/artifacts` | The assignment's artifacts: digest, class, producer, media type, size, time |
 | `GET /api/assignments/{id}/artifacts/{digest}` | Content, always `application/octet-stream` as an attachment with `nosniff` and a sandboxing CSP, so the browser never renders it; class in `X-Artifact-Class`; audited `artifact.read` |
+| `GET /api/alerts` | The 50 newest alerts received from Alertmanager (M4.1, ADR-0013): projected labels and annotations, status, receipts, and what was decided (investigation started, cooldown, cap, about familiar itself, no match) |
 | `GET /api/responsibilities` | The active policy's responsibilities, each with its cadence, the next run and its five newest runs (id, state, reason, created, spend) |
 | `POST /api/responsibilities/{id}/run` | Starts a run now (`<id>-now-<yyyymmdd-hhmmss>`): 201; 409 while a run is live or if suspended; 404 if not in the active policy; 429 past the per-origin rate limit |
 | `POST /api/inventory/collections` | `{source, lists: {<kind>: <list JSON>}}` (≤ 48 MiB), kinds: namespaces, deployments, statefulsets, daemonsets, cronjobs, services, ingresses, persistentvolumeclaims, storageclasses, pods, applications; normalized and projected here (no env, commands, annotations, Secret or ConfigMap contents); 201 with the collection summary; audited `inventory.collected` |
@@ -139,6 +140,9 @@ assignment comes from the token; request bodies can't name one.
 `{execution_token (the execution's broker token), operation_id, action, resource: {id, ...declared attributes}, artifact_digest?, destination_id?, context_class?, skill?: {id, digest}}`.
 
 - The broker must be listed and the action inside its domain (else 401/403, audited `broker.refused`).
+- `POST /b/alerts` (same listener): Alertmanager's webhook (version 4), from a broker identity holding
+  `alerts.ingest` only. Alerts are stored by fingerprint, with projected, bounded labels and annotations
+  (ADR-0013; see "Alert intake" below).
 - The principal (execution, assignment, project, responsibility, scope, template) comes from the verified
   execution token and the control plane's records; a body naming a principal, approval or verification is
   refused. Verification facts come only from the trusted verifier's records.
@@ -358,3 +362,14 @@ The owner's curated facts about what the inventory observed (migration 10):
   criticality or management fact. The Site view shows it.
 - **Grants nothing (S-20):** "managed" makes a resource eligible for proposals, never permitted; policy
   decides every action.
+
+## Alert intake (M4.1, ADR-0013)
+
+Alertmanager routes warning and critical alerts to `POST /b/alerts` (in-cluster only). An alert-triggered
+responsibility (`on_alert` in the policy: `severities`, `exclude_alertnames`, `cooldown`, `per_day`) turns a
+matching new or re-fired alert into one report-only run:
+- deduplicated per alert fingerprint for the cooldown;
+- one run at a time, capped per 24 hours;
+- never for alerts about familiar itself.
+
+The alert reaches the run as an untrusted `evidence` entry written with the assignment.
