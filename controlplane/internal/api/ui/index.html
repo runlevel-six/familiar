@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>familiar v3 · test console</title>
+<link rel="stylesheet" href="/api/ui/app.css">
+<script src="/api/ui/app.js" defer></script>
+</head>
+<body>
+<header>
+  <strong>familiar v3</strong> <span class="muted">test console (M1.2; replaced by Sanctum in M1.4)</span>
+</header>
+<main>
+  <section id="side">
+    <h2>New conversation</h2>
+    <form id="new">
+      <label>Project <select id="project" required></select></label>
+      <label>Data class
+        <select id="class">
+          <option value="internal-private">internal-private (no public research; releases only)</option>
+          <option value="internal-shareable">internal-shareable (may research directly)</option>
+          <option value="public">public</option>
+        </select>
+      </label>
+      <label>Topic <textarea id="objective" rows="3" required maxlength="8000"></textarea></label>
+      <label>Budget USD <input id="budget" type="number" min="0.01" max="100" step="0.01" value="2"></label>
+      <button type="submit">Start</button>
+    </form>
+    <h2>Conversations</h2>
+    <ul id="list"></ul>
+    <h2>Releases waiting</h2>
+    <ul id="releases"></ul>
+    <h2>Approvals waiting</h2>
+    <ul id="approvals"></ul>
+  </section>
+  <section id="talk">
+    <div id="head" class="muted">Pick or start a conversation.</div>
+    <div id="history"></div>
+    <form id="send" hidden>
+      <textarea id="text" rows="4" maxlength="60000" placeholder="Message"></textarea>
+      <div><button type="submit">Send</button> <button type="button" id="cancel">End conversation</button></div>
+    </form>
+  </section>
+</main>
+<p id="status" class="muted"></p>
+</body>
+</html>

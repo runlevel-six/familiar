@@ -77,6 +77,8 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | Endpoint | |
 |---|---|
 | `GET /api/csrf` | The owner's CSRF token |
+| `GET /api/ui/` | **M1.2 test console** (until Sanctum, M1.4): start conversations, chat, end them, release research, decide approvals. Static, same-origin script, CSP `default-src 'none'`, everything from models/tools/web rendered as text |
+| `GET /api/projects` | The projects the active policy grants anything to |
 | `POST /api/assignments` | `{id, project, responsibility?, objective, deadline_hours, budget_usd, max_attempts?, light?, scope: {actions, resources, namespaces}}`; the project must hold a grant in the active policy; the scope can only narrow what grants allow (empty scope: every action denied); 201, 409 if the id exists |
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
 | `POST /api/assignments/{id}/cancel` | Fences any running execution; returns the sandboxes to terminate |
