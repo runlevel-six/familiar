@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Only the pinned gateway runs in familiar-v3-gate (it holds the API key).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: familiar-v3-gate-only}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: familiar-v3-gate}}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  validations:
+    - expression: "object.spec.serviceAccountName == 'model-gate' && has(object.metadata.labels) && object.metadata.labels['app.kubernetes.io/name'] == 'model-gate'"
+      message: "only the v3 model gateway runs here"
+    - expression: "object.spec.containers.size() == 1 && object.spec.containers[0].image.startsWith('ghcr.io/runlevel-six/model-gate@sha256:') && (!has(object.spec.initContainers) || object.spec.initContainers.size() == 0) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0)"
+      message: "one container, the model-gate image pinned by digest"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+      message: "no host paths"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: familiar-v3-gate-only}
+spec:
+  policyName: familiar-v3-gate-only
+  validationActions: [Deny]

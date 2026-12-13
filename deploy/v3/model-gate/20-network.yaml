@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: model-gate-ingress, namespace: familiar-v3-gate}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: model-gate}}
+  ingress:
+    # v3 workers only, on the role's port.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
+---
+# Out: the provider's API only, and the control plane's broker API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: model-gate-egress, namespace: familiar-v3-gate}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: model-gate}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: api.anthropic.com
+              - matchName: familiar-control-broker.familiar-v3.svc.cluster.local
+    - toFQDNs:
+        - matchName: api.anthropic.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]

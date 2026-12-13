@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# The v3 model gateway (OD-15: a separate instance with its own credential;
+# v2's gateway is untouched). Its own namespace: familiar-v3 holds the
+# control plane's database and admits only the control plane.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-v3-gate
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-v3-gate}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: model-gate, namespace: familiar-v3-gate}
+automountServiceAccountToken: false

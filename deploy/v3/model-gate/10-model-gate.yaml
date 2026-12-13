@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+# model-gate (model-gate/, docs/reference/model-gate.md) in token mode: v3
+# workers authenticate with their execution's broker token; the control plane
+# decides every model call (destination frontier-api, class ceiling) and
+# holds each request's reservation against the assignment's budget. The role
+# caps below are the gateway's own backstop (owner, 2026-12-13: $5/hour,
+# $25/day); the provider workspace limit is the last one.
+#
+# Secrets (site overlay, sealed):
+#   model-gate-v3-anthropic  key api-key: the v3 Anthropic API key (OD-15)
+#   model-gate-v3-broker     key key: this gateway's key to the control plane
+#                            (its SHA-256 is in familiar-v3/familiar-brokers)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: model-gate-config, namespace: familiar-v3-gate}
+data:
+  config.json: |
+    {
+      "upstream": "https://api.anthropic.com",
+      "metrics_listen": ":9090",
+      "state_file": "/var/lib/model-gate/state.json",
+      "prices": {
+        "claude-opus-5-5":   {"input": 4.0, "output": 20.0, "cache_read": 0.20,  "cache_write_5m": 5.0,   "cache_write_1h": 8.0},
+        "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.10,  "cache_write_5m": 2.5,   "cache_write_1h": 4.0}
+      },
+      "roles": [
+        {
+          "name": "v3-reasoning",
+          "listen": ":8080",
+          "key_file": "/etc/model-gate/keys/api-key",
+          "models": ["claude-opus-5-5"],
+          "max_tokens_per_request": 16000,
+          "allowed_betas": [],
+          "hourly_usd": 5,
+          "daily_usd": 25,
+          "max_concurrent_requests": 4,
+          "execution_tokens": true
+        }
+      ],
+      "control_plane": {
+        "decide_url": "http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide",
+        "broker_key_file": "/etc/model-gate/broker/key",
+        "destination": "frontier-api",
+        "live_check_seconds": 15
+      }
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: model-gate-state, namespace: familiar-v3-gate}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ceph-block
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-gate
+  namespace: familiar-v3-gate
+  labels: &mglabels {app.kubernetes.io/name: model-gate, app.kubernetes.io/part-of: familiar}
+spec:
+  replicas: 1 # kill switch: kubectl -n familiar-v3-gate scale deploy/model-gate --replicas=0
+  strategy: {type: Recreate} # one writer for the budget state file
+  selector: {matchLabels: {app.kubernetes.io/name: model-gate}}
+  template:
+    metadata: {labels: *mglabels}
+    spec:
+      serviceAccountName: model-gate
+      automountServiceAccountToken: false
+      priorityClassName: familiar-control # enforcement ranks with the control plane (OD-10)
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: model-gate
+          image: ghcr.io/runlevel-six/model-gate:unbuilt # site overlay pins the digest
+          args: ["-config", "/etc/model-gate/config.json"]
+          ports:
+            - {name: v3-reasoning, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 30}
+          volumeMounts:
+            - {name: config, mountPath: /etc/model-gate/config.json, subPath: config.json, readOnly: true}
+            - {name: api-key, mountPath: /etc/model-gate/keys, readOnly: true}
+            - {name: broker, mountPath: /etc/model-gate/broker, readOnly: true}
+            - {name: state, mountPath: /var/lib/model-gate}
+      volumes:
+        - name: config
+          configMap: {name: model-gate-config}
+        - name: api-key
+          secret: {secretName: model-gate-v3-anthropic, defaultMode: 0440, items: [{key: api-key, path: api-key}]}
+        - name: broker
+          secret: {secretName: model-gate-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: state
+          persistentVolumeClaim: {claimName: model-gate-state}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-gate, namespace: familiar-v3-gate, labels: {app.kubernetes.io/name: model-gate}}
+spec:
+  selector: {app.kubernetes.io/name: model-gate}
+  ports:
+    - {name: v3-reasoning, port: 8080, targetPort: v3-reasoning}
+    - {name: metrics, port: 9090, targetPort: metrics}

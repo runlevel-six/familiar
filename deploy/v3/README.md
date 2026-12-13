@@ -7,6 +7,7 @@ the image digest, as `overlays/example` does for v2.
 | Directory | What |
 |---|---|
 | [workers](workers/) | M1.2 worker namespace `familiar-v3-workers` (restricted): default deny, egress only to the control plane's worker API, the v3 model gateway and DNS; a token-less worker ServiceAccount; an admission policy fixing the worker pod shape (Kata, pinned image, its own token Secret only, ≤ 512Mi); the control plane provisioner's Role (pods and token Secrets here, nothing else). Apply before the control plane's provisioner is enabled |
+| [model-gate](model-gate/) | The v3 model gateway (OD-15): namespace `familiar-v3-gate`, model-gate in token mode (one role, `v3-reasoning`), ingress from v3 workers only, egress to the provider API and the control plane's broker port only, an admission policy pinning the gateway; site overlay: the sealed API key and broker key |
 | [control-plane](control-plane/) | The v3 control plane ([reference](../../docs/reference/control-plane.md)): namespace `familiar-v3` (restricted), its PriorityClass (above familiar's workers, never preempts), default deny, the Deployment with database and restore-witness volumes, one Service per listener, the owner Ingress behind the site's Authelia middleware, read-only admission RBAC, Cilium policies per listener, and an admission policy that lets only the control plane run in the namespace |
 
 What a site provides:
