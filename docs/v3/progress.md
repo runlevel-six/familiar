@@ -497,3 +497,41 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Smoke test `m21-smoke` ($0.10): `/api/responsibilities` is empty, as expected (none in the policy); a
     private turn used `recall` and its arguments were recorded as `{"query": "SQLite"}`, so 13675ae is live.
   - #10 and #11 await the owner's merge.
+
+## Session 2026-12-13 / M2.2 the living inventory (autonomous, continued)
+- **Work item:** M2.2's "inventory entity/relation schema and deterministic collector" (design §9.2, T-13).
+  The in-cluster collector's read identity is part of the pending owner decision on the v3 cluster-read
+  identity, so for now the owner collects with their own read-only credentials. The control plane normalizes
+  and projects whatever arrives.
+- **Code:**
+  - `internal/inventory`: a deterministic normalizer.
+    - Entities: namespace, workload (including static pods), image with its running digest, service,
+      ingress, pvc, storageclass, argoapp, repo.
+    - Relations: observed vs inferred; when the same link is both, the read one wins.
+    - A strict projection by type: no env, commands, annotations, Secret or ConfigMap contents.
+    - Unknowns are reported, never attributed.
+  - Migration 8, with per-list staleness: an entity is stale only when a later collection read every list
+    that produces it. This was found necessary because the read-only identity can't list Argo CD
+    Applications, so "complete" collections would never happen.
+  - Owner API: collections (≤ 48 MiB), entities, relations.
+  - Worker reads: private work only, the policy's `inventory.read` on `inventory:site` (denied by default,
+    audited), familiar's namespaces and evidence from them hidden. Worker tools `inventory` and
+    `inventory_relations`.
+  - The front door's private scope may include `inventory.read`; the policy decides.
+  - `scripts/v3-inventory-collect.py`.
+- **Tests:** normalizer (relations, projection, determinism, malformed lists, static pods, Jobs) and API
+  (per-list staleness including shared images, boundaries, large bodies, worker gates). Every guard was
+  mutation-checked; one dead guard was found and removed, and two weak tests were strengthened.
+- **Local dry run** on the site's lists (read-only): 11 unknowns found five static control-plane pods
+  (now workloads) and six one-off Jobs (named in unknowns).
+- **Deployed** at 05:19 UTC (deploy PR #13, which builds on #11): control plane and worker `v3-m2.2-06ca46e`.
+  - First collection (`inv-68233fafde9b`, owner's read-only kubeconfig): 457 entities, 689 relations,
+    6 unknowns (one-off Jobs). It was partial: Argo CD Applications are forbidden to the read-only identity.
+    No env-like content was stored.
+  - In-cluster gate check `m22-inv-deny` ($0.03): GIDEON's `inventory` tool was refused under `site-1`
+    (`action outside execution template`), and the decision was audited.
+- **Owner decisions:**
+  - Policy PR #12 (`site-2`) would let private conversations of project `architecture` read the inventory.
+    It is not deployed.
+  - Argo CD Applications are unreadable by the read-only identity: grant `list` on applications to it, or
+    accept partial collections.
