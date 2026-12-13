@@ -34,6 +34,17 @@ type fakeCP struct {
 	decided  []string
 }
 
+func (f *fakeCP) setDeny(v bool) { f.mu.Lock(); f.denyPush = v; f.mu.Unlock() }
+
+// lockedBuf is a log buffer the handler goroutines and the test share.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *lockedBuf) String() string               { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
 func (f *fakeCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
 	base := v3broker.Binding{Assignment: "b-1", Repo: "stormkeep", Upstream: "github:runlevel-six/stormkeep", BaseBranch: "main"}
 	switch tok {
@@ -140,9 +151,9 @@ func TestV3EndToEnd(t *testing.T) {
 	defer forge.Close()
 
 	cp := &fakeCP{}
-	var logBuf bytes.Buffer
+	logBuf := &lockedBuf{}
 	b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
-		log: slog.New(slog.NewJSONHandler(&logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
+		log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
 	srv := httptest.NewServer(b)
 	defer srv.Close()
 	remote := func(tok, repo, which string) string {
@@ -175,14 +186,14 @@ func TestV3EndToEnd(t *testing.T) {
 			t.Errorf("%s: succeeded\n%s", name, out)
 		}
 	}
-	cp.denyPush = true
+	cp.setDeny(true)
 	if out, err := git(ws, "push", pushURL, "HEAD:refs/heads/familiar/b-1"); err == nil {
 		t.Errorf("push the control plane denied succeeded\n%s", out)
 	}
 	if !strings.Contains(logBuf.String(), `"reason":"forge.push: deny: no grant"`) {
 		t.Errorf("denied push not logged:\n%s", logBuf.String())
 	}
-	cp.denyPush = false
+	cp.setDeny(false)
 	must(ws, "push", "-q", pushURL, "HEAD:refs/heads/familiar/b-1")
 	head := must(ws, "rev-parse", "HEAD")
 	if got := must(ws, "ls-remote", pushURL, "refs/heads/familiar/b-1"); !strings.Contains(got, head+"\trefs/heads/familiar/b-1") {

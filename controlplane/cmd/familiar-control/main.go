@@ -265,6 +265,16 @@ func main() {
 		svc.Terminate = func(holders []string) { prov.Kill(context.Background(), holders) }
 		log.Info("worker provisioner", "namespace", *workerNS, "template", t.Describe())
 	}
+	// One reading before the scheduler starts: otherwise its first pass can
+	// find no facts yet and defer heavy work for a whole retry interval after
+	// every restart (seen as a flaky e2e test, 2026-12-13).
+	{
+		rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := adm.Refresh(rctx); err != nil && *node != "" {
+			log.Warn("resource facts at start", "err", err)
+		}
+		cancel()
+	}
 	go func() {
 		lastState := ""
 		for {
