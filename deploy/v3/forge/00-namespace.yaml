@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# The forge brokers (M3): the only holders of GitHub credentials in v3. The
+# push role holds the push App (installed only on the forks org); the propose
+# role holds the PR App (pull requests on the owner's repositories, no
+# contents write). They never share a process (as v2, D42).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-v3-forge
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: forge-push, namespace: familiar-v3-forge}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: forge-propose, namespace: familiar-v3-forge}
+automountServiceAccountToken: false

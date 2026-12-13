@@ -11,6 +11,10 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [create, delete, get, list]
+  # A finished verifier's output (M3): its tail goes back to the builder.
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [create, delete]

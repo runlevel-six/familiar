@@ -100,6 +100,7 @@ const (
 	LabelFence      = "familiar/fence"
 	LabelEpoch      = "familiar/epoch"
 	LabelAssignment = "familiar/assignment"
+	LabelProfile    = "familiar/profile"
 	Selector        = LabelRole + "=worker"
 	TokensDir       = "/run/familiar"
 )
@@ -176,6 +177,10 @@ func (p *Provisioner) start(ctx context.Context, id string) error {
 	labels := map[string]string{
 		"app.kubernetes.io/name": "familiar-worker", "app.kubernetes.io/part-of": "familiar",
 		LabelRole: "worker", LabelFence: strconv.FormatInt(fence, 10), LabelEpoch: strconv.FormatInt(epoch, 10), LabelAssignment: id,
+	}
+	if t.Builder() {
+		// Network and admission policies tell builders apart by this label.
+		labels[LabelProfile] = "builder"
 	}
 	abort := func(reason string, cause error) error {
 		_ = p.Kube.Delete(ctx, "secrets", secretName(name))
