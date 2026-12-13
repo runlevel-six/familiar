@@ -49,6 +49,10 @@ type Template struct {
 	// Mode is the worker's FAMILIAR_WORKER_MODE: normal, or a test mode
 	// (synthetic, synthetic-measure) with a stand-in model.
 	Mode string
+	// SearchURL and FetchURL are the research brokers' v3 endpoints (the
+	// worker offers search/fetch only in shareable conversations, and each
+	// call is decided by the control plane).
+	SearchURL, FetchURL string
 }
 
 var digestImage = regexp.MustCompile(`^[a-z0-9.\-/:]+@sha256:[0-9a-f]{64}$`)
@@ -177,6 +181,8 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 		{"name": "FAMILIAR_MODEL_GATE_URL", "value": t.ModelGateURL},
 		{"name": "FAMILIAR_TOKENS_DIR", "value": TokensDir},
 		{"name": "FAMILIAR_WORKER_MODE", "value": t.mode()},
+		{"name": "FAMILIAR_SEARCH_URL", "value": t.SearchURL},
+		{"name": "FAMILIAR_FETCH_URL", "value": t.FetchURL},
 	}
 	return map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
