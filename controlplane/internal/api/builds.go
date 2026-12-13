@@ -3,9 +3,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -231,4 +234,113 @@ func (s *Service) VerifyToken(ctx context.Context, b controller.Build, project s
 	}
 	return s.Tokens.Sign(identity.Claims{Assignment: b.Assignment, Project: project, Template: b.Candidate, Audience: identity.AudVerify,
 		Expires: s.now().Add(ttl).Unix(), Epoch: epoch}, s.now())
+}
+
+// Proposer opens a pull request for a verified candidate.
+type Proposer interface {
+	Propose(ctx context.Context, p Proposal) (url string, err error)
+}
+
+type Proposal struct {
+	Assignment string `json:"assignment"`
+	Upstream   string `json:"upstream"`
+	Branch     string `json:"branch"`
+	BaseBranch string `json:"base_branch"`
+	Commit     string `json:"commit"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+}
+
+// ErrHeadMoved: the branch is not the verified commit.
+var ErrHeadMoved = errors.New("branch is not at the verified commit")
+
+// ForgeProposer calls the forge broker's propose role with the control
+// plane's key.
+type ForgeProposer struct {
+	URL  string // …/v3/pull
+	Key  string
+	HTTP *http.Client
+}
+
+func (f *ForgeProposer) Propose(ctx context.Context, p Proposal) (string, error) {
+	body, _ := json.Marshal(p)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.URL, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+f.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		URL   string `json:"url"`
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&out)
+	switch {
+	case resp.StatusCode == http.StatusConflict:
+		return "", fmt.Errorf("%w: %s", ErrHeadMoved, out.Error)
+	case resp.StatusCode != http.StatusOK || !strings.HasPrefix(out.URL, "https://"):
+		return "", fmt.Errorf("propose: status %d: %s", resp.StatusCode, out.Error)
+	}
+	return out.URL, nil
+}
+
+// proposal is what the pull request says: the owner's objective and
+// criteria, and what verified it. Everything in it is the owner's text or
+// the control plane's, and the build's class is its public repository's.
+func (s *Service) proposal(a controller.Assignment, b controller.Build, upstream string) Proposal {
+	title, _, _ := strings.Cut(strings.TrimSpace(a.Objective), "\n")
+	if len(title) > 100 {
+		title = title[:97] + "..."
+	}
+	if title == "" {
+		title = "Familiar build " + a.ID
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s\n\n### Success criteria\n\n%s\n\n### Verified\n\n", strings.TrimSpace(a.Objective), strings.TrimSpace(b.Criteria))
+	fmt.Fprintf(&sb, "In a fresh environment, on exactly %s, these commands passed:\n\n", b.Candidate)
+	for _, v := range b.Verify {
+		fmt.Fprintf(&sb, "- `%s`\n", strings.ReplaceAll(v, "`", "'"))
+	}
+	fmt.Fprintf(&sb, "\n---\nWritten by Familiar (build assignment `%s`). Review before merging: Familiar never merges.\n", a.ID)
+	return Proposal{Assignment: a.ID, Upstream: upstream, Branch: b.Branch, BaseBranch: b.BaseBranch, Commit: b.Candidate, Title: title, Body: sb.String()}
+}
+
+// ProposeBuilds opens pull requests for verified candidates (the scheduler
+// loop calls it). A branch that moved after verification goes to the owner.
+func (s *Service) ProposeBuilds(ctx context.Context) {
+	if s.Propose == nil {
+		return
+	}
+	bs, err := s.Ctl.BuildsToPropose(ctx)
+	if err != nil {
+		return
+	}
+	for _, b := range bs {
+		a, err := s.Ctl.Get(ctx, b.Assignment)
+		if err != nil {
+			continue
+		}
+		repo, ok := s.Policy.Repo(b.Repo)
+		if !ok {
+			continue
+		}
+		url, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))
+		switch {
+		case errors.Is(err, ErrHeadMoved):
+			_ = s.Ctl.BlockVerifying(ctx, a.ID, "the branch moved after verification: no pull request opened")
+			s.Audit.Emit(audit.Event{Kind: "build.propose_refused", Actor: "control-plane", Assignment: a.ID, Reason: err.Error()})
+		case err != nil:
+			s.Audit.Emit(audit.Event{Kind: "build.propose_failed", Actor: "control-plane", Assignment: a.ID, Reason: err.Error()})
+		default:
+			if err := s.Ctl.BuildPROpened(ctx, a.ID, b.Candidate, url); err == nil {
+				s.Audit.Emit(audit.Event{Kind: "build.proposed", Actor: "control-plane", Assignment: a.ID, Resource: url, Outcome: "git:" + b.Candidate})
+				s.changed(a.ID)
+			}
+		}
+	}
 }

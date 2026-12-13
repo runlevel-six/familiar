@@ -60,6 +60,10 @@ type Service struct {
 	// worker's default. The gateway and policy still decide every call.
 	Models []string
 
+	// Propose opens a verified build's pull request (the forge broker's
+	// propose role, M3); nil: verified builds wait.
+	Propose Proposer
+
 	refusals refusals
 	events   hub
 	sched    schedule

@@ -35,7 +35,7 @@ var transitions = map[State][]State{
 	Running:          {AwaitingApproval, Suspended, Verifying, Blocked, Failed, Cancelled, Queued /*amendment: lease lost, retry*/},
 	AwaitingApproval: {Queued, Blocked, Cancelled, Failed /*amendment: deadline*/},
 	Suspended:        {Queued, Cancelled, Failed /*amendment: deadline*/},
-	Verifying:        {Running, Completed, Failed, Queued /*amendment: correction needs a new execution*/, Cancelled /*amendment*/},
+	Verifying:        {Running, Completed, Failed, Queued /*amendment: correction needs a new execution*/, Cancelled /*amendment*/, Blocked /*amendment (M3): a build whose branch moved after verification*/},
 	Blocked:          {Queued /*amendment: owner unblocks*/, Cancelled /*amendment*/, Failed /*amendment: deadline*/},
 }
 

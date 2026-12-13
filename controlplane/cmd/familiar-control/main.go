@@ -93,6 +93,16 @@ func main() {
 	models := flag.String("models", "claude-opus-5-5", "comma-separated models the owner may choose per conversation (the gateway role must offer them; policy decides each call)")
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
+	// M3 (ADR-0014): build assignments.
+	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
+	builderMemory := flag.String("builder-memory", "1536Mi", "builder and verifier memory request and limit (to measure, ADR-0014)")
+	builderCPU := flag.String("builder-cpu", "500m", "builder and verifier CPU request")
+	builderWorkspace := flag.String("builder-workspace", "4Gi", "builder and verifier workspace size limit")
+	builderPolicyTemplate := flag.String("builder-policy-template", "tmpl-builder", "the builder's execution template id in the owner's policy")
+	forgeURL := flag.String("forge-url", "", "the forge broker's push role as builders and verifiers reach it (fully qualified name)")
+	verifierDeadline := flag.Duration("verifier-deadline", 30*time.Minute, "a verifier pod's whole life")
+	proposeURL := flag.String("propose-url", "", "the forge broker's propose role (…/v3/pull); empty: verified builds wait")
+	proposeKey := flag.String("propose-key-file", "/secrets/forge-propose/key", "the control plane's key for the propose role")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
 	flag.Parse()
@@ -211,6 +221,33 @@ func main() {
 		}
 		prov = &provisioner.Provisioner{Svc: svc, Ctl: ctl, T: t, Audit: au,
 			Kube: &provisioner.HTTPKube{APIServer: *kubeAPI, Namespace: *workerNS, TokenFile: *kubeToken, Client: kc}}
+		if *builderImage != "" {
+			b := t
+			b.Image, b.MemoryRequest, b.MemoryLimit, b.CPURequest = *builderImage, *builderMemory, *builderMemory, *builderCPU
+			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize = *builderPolicyTemplate, *forgeURL, *builderWorkspace
+			b.SearchURL, b.FetchURL, b.OpsURLs = "", "", "" // a build reaches the model and the forge, nothing else
+			if err := b.Validate(); err != nil {
+				log.Error("builder template", "err", err)
+				os.Exit(2)
+			}
+			v := provisioner.VerifierTemplate{Image: *builderImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
+				MemoryRequest: *builderMemory, MemoryLimit: *builderMemory, CPURequest: *builderCPU, ForgeURL: *forgeURL,
+				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace}
+			if err := v.Validate(); err != nil {
+				log.Error("verifier template", "err", err)
+				os.Exit(2)
+			}
+			prov.Builder, prov.Verifier = &b, &v
+			prov.AdmitVerifier = func() (bool, string) {
+				ok, _, why := adm.Admit("verifier", true)
+				return ok, why
+			}
+			log.Info("builder and verifier", "template", b.Describe())
+		}
+		if *proposeURL != "" {
+			svc.Propose = &api.ForgeProposer{URL: *proposeURL, Key: strings.TrimSpace(string(readKey(*proposeKey))),
+				HTTP: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
+		}
 		prov.Kill(ctx, restoreKill) // executions ended by restore recovery
 		svc.Terminate = func(holders []string) { prov.Kill(context.Background(), holders) }
 		log.Info("worker provisioner", "namespace", *workerNS, "template", t.Describe())
@@ -287,6 +324,10 @@ func main() {
 				if err := prov.Pass(ctx); err != nil && ctx.Err() == nil {
 					log.Error("provisioner", "err", err)
 				}
+				if err := prov.VerifyPass(ctx); err != nil && ctx.Err() == nil {
+					log.Error("verifiers", "err", err)
+				}
+				svc.ProposeBuilds(ctx)
 			}
 			if rep.Admitted+rep.Deferred+rep.LeasesExpired+rep.Failed+rep.DeadlinesHit+rep.ApprovalsExpired > 0 {
 				au.Emit(audit.Event{Kind: "scheduler.pass", Actor: "control-plane", Outcome: fmt.Sprintf(

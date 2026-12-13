@@ -29,12 +29,31 @@ type fakeKube struct {
 	pods    map[string]map[string]any
 	extra   []PodRef // pods someone else made
 	phase   map[string]string
+	status  map[string]PodStatus
+	logs    map[string]string
 	failPod bool
 	deleted []string
 }
 
+func (f *fakeKube) PodStatus(_ context.Context, n string) (PodStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.status[n]
+	if !ok {
+		return st, ErrNotFound
+	}
+	return st, nil
+}
+
+func (f *fakeKube) Logs(_ context.Context, pod, container string, _ int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.logs[pod+"/"+container], nil
+}
+
 func newFake() *fakeKube {
-	return &fakeKube{secrets: map[string]map[string]any{}, pods: map[string]map[string]any{}, phase: map[string]string{}}
+	return &fakeKube{secrets: map[string]map[string]any{}, pods: map[string]map[string]any{}, phase: map[string]string{},
+		status: map[string]PodStatus{}, logs: map[string]string{}}
 }
 
 func name(o map[string]any) string { return o["metadata"].(map[string]any)["name"].(string) }
