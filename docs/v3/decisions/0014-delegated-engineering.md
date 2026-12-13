@@ -1,0 +1,94 @@
+# ADR-0014: Delegated software engineering (builder, forge, verification)
+
+- Status: proposed. Direction accepted (owner, OD-17, 2026-12-13); runtime selection pending the spike (§3).
+- Date: 2026-12-13
+- Settles / affects: design §7.2–7.4, M3.1–M3.5; R-03, R-05; S-06, S-10; T-12, T-14, T-16, T-21, T-25, T-26;
+  ADR-0009 (reasoning runtime, unchanged), ADR-0010 (information flow), v2 D42/D43/D52
+
+## Context
+
+M3 asks for one useful software result through one assignment: an externally supplied or conversational
+scope, a builder in an approved Kata template that implements and iterates, clean-room verification, and a
+brokered branch and PR, with the owner needed only for genuine decisions and consequential approvals. v2 built
+a builder (Claude Code, then Goose chosen in D52), a forge broker (a git smart-HTTP proxy that inspects every
+push's ref updates) and a push identity (a GitHub App on a forks org, no `workflows` permission). All of it was
+decommissioned on 2026-12-13 except the code.
+
+## Decision
+
+1. **Runtime: v3's own Pydantic AI worker, in a distinct builder profile** (owner, OD-17), reusing Pydantic AI
+   Harness components (`FileSystem`, `Shell`, possibly `Coder` with delegation off) rather than writing coding
+   tools. Harness 0.81.0 pins `pydantic-ai-slim==2.81.0`, the worker's version; its dependencies are light
+   (genai-prices, httpx2; the coder extra adds json-repair, Pillow and ripgrep). Not enabled: upstream memory,
+   delegation, external sandbox providers, direct networking or background execution that outlives the run.
+   This is **subject to the spike in §3**: if Goose (or another runtime) shows a material advantage, the
+   evidence is surfaced and the selection reconsidered.
+2. **Requirements the builder meets whatever runtime wins** (owner, OD-17, B1–B13):
+   1. Familiar keeps authoritative ownership of assignments, conversation state, budgets, operation
+      records, checkpoints, approvals and audit; runtime state is at most a versioned, nonauthoritative
+      artifact.
+   2. Reasoning and builder profiles stay distinct: own images, toolsets, permissions and resource envelopes,
+      with toolchain-specific builder images.
+   3. A writable, assignment-scoped repository workspace: edit, search, local Git, run commands, compile,
+      lint and test, with no owner approval for routine local work.
+   4. All code in the builder (repository scripts, tests, dependencies) is assumed compromised. Shell
+      restrictions are defence in depth; containment is Kata, restricted workload configuration, network
+      policy, scoped mounts, resource limits and independent broker authorization.
+   5. Local Git (diff, status, history, commits) needs no broker; remote effects (fetch, push, PR, merge)
+      always go through scoped brokers.
+   6. No raw provider, Git, registry, SSH or Kubernetes credentials. Any execution-scoped Familiar token in the
+      sandbox is assumed usable by arbitrary code there, and its permissions are safe under that assumption.
+   7. Project information classes hold: public source and private deployment context stay separate, and
+      remote publication can't bypass information-flow policy (ADR-0010).
+   8. Dependencies come through bounded, authorized channels (prepopulated caches or approved package
+      mirrors), never broad egress added to make a build pass.
+   9. Cancellation, lease loss and termination stop the whole process tree and sandbox, not just the agent
+      loop. CPU, memory, disk, process count, command duration and output volume are bounded.
+   10. Workspace and execution checkpoints support recovery without a live worker during approval waits.
+       Checkpoints, repository metadata and generated code are untrusted; credentials and execution authority
+       are never restored from an old workspace.
+   11. OD-10's heavy-execution concurrency holds, with a measured, builder-specific resource envelope (not the
+       reasoning worker's allocation).
+   12. Independent verification in a fresh environment against the exact candidate revision or digest. The
+       builder controls neither the verification policy nor the acceptance criteria nor the result;
+       candidate-controlled tests and CI definitions are accounted for.
+   13. One narrow runtime adapter; no general multi-agent framework, and not several production coding
+       runtimes without a demonstrated need.
+3. **The spike** (bounded, before M3.2 is called done): the Pydantic AI builder against Goose, with Claude Code
+   headless as a quality reference only if it's practical through the model gateway.
+   - **Fairness:** identical repository revisions, the same model, comparable budgets.
+   - **Tasks:** bug diagnosis, a feature, a multi-file refactor, test iteration, scope adherence,
+     interruption and recovery, and adversarial repository content.
+   - **Measures:** independently verified completion, correctness, human intervention, cost, context growth,
+     peak resources, recovery behaviour and integration complexity.
+   - **Rule:** prefer Pydantic AI if it's broadly comparable. The evidence and the final selection are
+     recorded here.
+4. **Success criteria are owner-set** (M3.1): a build assignment carries its criteria and its verification
+   commands from the owner (or the owner's accepted scope), never from the builder or from a document's text
+   alone.
+5. **Forge: v2's forge broker gains a v3 mode.** Each request is decided by the control plane (fetch or push
+   on `repo:<id>`, branch `familiar/<assignment>`, expected base head). The broker keeps its push inspection:
+   one branch, no tag, no delete, no second ref. It never pushes a `.github/workflows/` change. PRs are created
+   by the broker after verification, and the owner merges.
+6. **Pilot: stormkeep** (owner, OD-17). It's a public GitHub repository, so its build assignments are
+   shareable-class: no private context reaches them, and publication follows ADR-0010.
+
+## Open (owner decisions before deployment)
+
+- **Forge identity:** reuse v2's push App on the forks org (its key re-sealed for v3), or a new App.
+- **Go dependencies:** an approved-mirror route (FQDN-restricted egress to the Go module proxy and checksum
+  database), a prepopulated cache, or an in-cluster proxy.
+- **Builder envelope:** a builder needs more memory than the reasoning worker, and memory requests are near the
+  admission guard (96%). Where the headroom comes from (measured first).
+
+## Trade-offs and security / operational impact
+
+- **Reuse:** one runtime and state model, at the cost of depending on Harness's 0.x API (pinned exactly).
+- **Containment:** the builder runs untrusted code by design. Containment is the sandbox, network policy and
+  brokers, not the tools' allowlists (Harness says the same of itself).
+- **New effect surface:** a push identity; T-12, T-16 and T-21 cover it.
+
+## Rollback / migration
+
+Builder templates and the forge broker's v3 mode are additive; disabling the template or removing the broker's
+identity stops M3 without touching reasoning work.

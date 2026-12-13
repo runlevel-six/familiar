@@ -110,6 +110,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
 | OD-14 | Release from private to public context (research briefs) | **decided 2026-12-12 (owner): approved with R1–R7** — ADR-0010 |
 | OD-15 | v3 model gateway: separate instance vs shared redeploy; frontier data ceiling; prompt caching | **decided 2026-12-12 (owner): separate v3 instance, own credential/workspace; Anthropic ≤ internal-private; restricted never to any model; caching on; internal budgets mandatory; architecture only, no spend limit or deployment** — ADR-0003 amendment |
 | OD-16 | Node capacity for v3 workers (requests above the 92% admission threshold) | **decided 2026-12-12 (owner): investigate and prepare a separate owner-reviewed right-sizing plan; no storage change, v2 scale-down or threshold raise yet** — m1.2-plan.md |
+| OD-17 | M3 builder runtime and direction | **decided 2026-12-13 (owner): v3's own Pydantic AI worker in a distinct builder profile, reusing Pydantic AI Harness components, subject to a bounded spike against Goose (prefer Pydantic AI if broadly comparable; reconsider on material evidence); builder requirements B1–B13; pilot stormkeep; as far as possible today** — ADR-0014 |
 
 ## Session notes
 
