@@ -103,6 +103,7 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/inventory/relations?id=` | Relations from or to an entity, with freshness |
 | `GET /api/inventory/collections` | The 20 newest collections (source, kinds read, counts, unknowns) |
 | `GET /api/resources/usage[?days=&workload=]` | Per workload container over the last `days` (default 14): memory working set and CPU quantiles from merged histograms, coverage, the latest request and limit, restarts, OOM days, throttling (null = unavailable) |
+| `GET /api/resources/rightsizing[?days=&action=]` | The deterministic right-sizing assessment (ADR-0006) over the last `days` (default 14, from the first collected day at the earliest): per workload container an action, current, target and next-step memory request, evidence and reasons, plus a summary (actions, requests freed and added, cluster peaks). `action=` filters the listed proposals |
 | `GET /api/resources/collections` | The resource history's day records (complete or gap, queries and samples spent) |
 | `POST /api/approvals/{id}/decide` | `{approve, fingerprint}`; refused (409) unless the fingerprint is the one on the record and the approval is pending and unexpired |
 
@@ -296,4 +297,15 @@ its tests).
   - workers: `GET /w/resources/usage` and the worker tool `resource_usage`, private work only, under the
     policy's `history.read` on `history:site` (denied by default, audited), without familiar's own
     namespaces.
+- **Right-sizing report** (`/api/resources/rightsizing`, `GET /w/resources/rightsizing`, the worker tool
+  `rightsizing_report`):
+  - **Method:** ADR-0006 applied to the merged histograms. It sizes memory requests only; limits are never
+    changed but are flagged; reductions are stepped; increases are never suppressed; restarts and OOMs
+    block reductions; short or sparse history defers.
+  - **Values:** the endorsed ones, each overridable in the policy document's `data.rightsizing`
+    (`margin`, `peak_margin`, `floor_mib`, `max_step_down`, `min_change`, `min_days`, `min_coverage`,
+    `cycle_days`, `short_history_margin`).
+  - **Criticality:** until M2.3's endorsement, every workload is "unendorsed" (proposal-only) and
+    familiar's own are excluded.
+  - Proposals never apply themselves, and freed requests aren't Familiar's (T-23).
 - **Evidence only:** nothing here reaches policy, admission or grants (H11).

@@ -99,6 +99,15 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def rightsizing(self, days=14, actions="increase,decrease"):
+        params = {"days": str(days)}
+        if actions and actions != "all":
+            params["action"] = actions
+        try:
+            return self._call("GET", "/w/resources/rightsizing?" + urllib.parse.urlencode(params))
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def put_artifact(self, data, media_type):
         """Store bytes as this assignment's artifact; returns {digest, class, size}."""
         req = urllib.request.Request(self.base + "/w/artifacts", data=data, method="POST")

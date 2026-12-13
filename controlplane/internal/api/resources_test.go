@@ -87,6 +87,9 @@ func TestResourceUsage(t *testing.T) {
 	if c != 200 || len(b["usage"].([]any)) != 1 || strings.Contains(mustJSON(b), "familiar-") {
 		t.Fatalf("worker view: %d %s", c, mustJSON(b))
 	}
+	if c, b := e.wget(w, "/w/resources/rightsizing?days=3"); c != 200 || strings.Contains(mustJSON(b), "familiar-") || len(b["proposals"].([]any)) != 1 {
+		t.Fatalf("worker report: %d %s", c, mustJSON(b))
+	}
 	e.do(e.owner, req{"POST", "/api/assignments/res-ok/cancel", "{}", e.ownerHdr()})
 	body = strings.Replace(strings.Replace(body, "res-ok", "res-share", 1), "internal-private", "internal-shareable", 1)
 	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
@@ -114,5 +117,81 @@ func historyPolicy(t *testing.T, e *env) {
 	b, _ := json.Marshal(doc)
 	if err := e.svc.Policy.Load(b); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func seedDays(t *testing.T, e *env, workload string, days int, request float64) {
+	t.Helper()
+	st := history.NewStore(e.svc.Ctl.DB())
+	today := e.clk.UTC().Truncate(24 * time.Hour)
+	for d := 1; d <= days; d++ {
+		day := today.AddDate(0, 0, -d).Format("2006-01-02")
+		h := history.New(history.MemV1)
+		steps := history.NewSteps(288)
+		for i := range 288 {
+			h.Add(float64(100<<20 + (i%50)*(1<<20)))
+			steps.Set(i)
+		}
+		rows := []history.DayRow{{Day: day, Workload: workload, Container: "c", Revision: "r1", Metric: "mem_ws", Hist: h, Steps: steps, StepSeconds: 300, Query: "q"}}
+		facts := []history.DayFacts{{Workload: workload, Container: "c", Revision: "r1", RequestBytes: &request}}
+		if err := st.WriteDay(context.Background(), day, rows, facts, 1, 1, e.clk); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRightsizingReport(t *testing.T) {
+	e := brokerEnv(t)
+	e.clk = time.Date(2026, 12, 20, 6, 0, 0, 0, time.UTC)
+	seedDays(t, e, "workload/shop/Deployment/web", 10, 1<<30) // 1 GiB request, peak ~150 MiB
+	get := func() map[string]any {
+		c, b := e.do(e.owner, req{"GET", "/api/resources/rightsizing?days=14", "", e.ownerHdr()})
+		if c != 200 {
+			t.Fatal(c, b)
+		}
+		return b
+	}
+	b := get()
+	p := b["proposals"].([]any)[0].(map[string]any)
+	if p["action"] != "decrease" || p["owner_review"] != true || p["proposed_bytes"].(float64) < 0.7*(1<<30)-1 {
+		t.Fatalf("proposal: %v", p)
+	}
+	if p["target_bytes"].(float64) > 256<<20 {
+		t.Fatalf("target should follow the evidence (~150 MiB × margins): %v", p["target_bytes"])
+	}
+	if c, b := e.do(e.owner, req{"GET", "/api/resources/rightsizing?action=increase,decrease", "", e.ownerHdr()}); c != 200 || len(b["proposals"].([]any)) != 1 {
+		t.Fatalf("action filter: %v", b)
+	}
+	// Short history defers.
+	e2 := brokerEnv(t)
+	e2.clk = e.clk
+	seedDays(t, e2, "workload/shop/Deployment/new", 3, 1<<30)
+	c, b2 := e2.do(e2.owner, req{"GET", "/api/resources/rightsizing", "", e2.ownerHdr()})
+	if c != 200 || b2["proposals"].([]any)[0].(map[string]any)["action"] != "defer" {
+		t.Fatalf("short history: %v", b2)
+	}
+	// Familiar's own workloads are excluded.
+	e3 := brokerEnv(t)
+	e3.clk = e.clk
+	seedDays(t, e3, "workload/familiar-v3/Deployment/familiar-control", 10, 1<<30)
+	_, b3 := e3.do(e3.owner, req{"GET", "/api/resources/rightsizing", "", e3.ownerHdr()})
+	if b3["proposals"].([]any)[0].(map[string]any)["action"] != "exclude" {
+		t.Fatalf("familiar's workload: %v", b3)
+	}
+	// The owner's policy data changes the method (Q1): with min_days 30,
+	// ten days defer.
+	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["data"].(map[string]any)["rightsizing"] = map[string]any{"min_days": 30}
+	nb, _ := json.Marshal(doc)
+	if err := e.svc.Policy.Load(nb); err != nil {
+		t.Fatal(err)
+	}
+	if a := get()["proposals"].([]any)[0].(map[string]any)["action"]; a != "defer" {
+		t.Fatalf("min_days from the policy ignored: %v", a)
+	}
+	if c, b := e.do(e.owner, req{"GET", "/api/resources/rightsizing?action=increase,decrease", "", e.ownerHdr()}); c != 200 || len(b["proposals"].([]any)) != 0 {
+		t.Fatalf("a deferred proposal passed the action filter: %v", b)
 	}
 }
