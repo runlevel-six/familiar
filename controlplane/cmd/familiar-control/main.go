@@ -328,6 +328,7 @@ func main() {
 		for {
 			svc.RunResponsibilities(ctx) // due responsibilities queue first, then admission
 			svc.RunAlertResponsibilities(ctx)
+			svc.SweepReadOnlyVerifying(ctx)
 			rep, err := ctl.Tick(ctx, adm.Admit)
 			if err != nil && ctx.Err() == nil {
 				log.Error("scheduler", "err", err)

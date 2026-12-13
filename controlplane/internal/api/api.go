@@ -532,7 +532,31 @@ func (s *Service) WorkerHandler() http.Handler {
 // (documents and knowledge proposals need no grant and change nothing on the
 // site).
 var readOnlyActions = map[string]bool{"model.invoke": true, "research.search": true, "research.fetch": true,
-	"inventory.read": true, "history.read": true}
+	"inventory.read": true, "history.read": true, "ops.read": true}
+
+// SweepReadOnlyVerifying completes verifying assignments with nothing to
+// verify (read-only scope, not a build): finished before their scope's
+// actions were all known to be read-only, they would otherwise wait forever
+// (found 2026-12-13: ops.read was missing from the list). The scheduler
+// loop calls it.
+func (s *Service) SweepReadOnlyVerifying(ctx context.Context) {
+	as, err := s.Ctl.List(ctx, string(controller.Verifying), 100)
+	if err != nil {
+		return
+	}
+	for _, a := range as {
+		if !readOnlyScope(a.Scope.Actions) {
+			continue
+		}
+		if _, err := s.Ctl.GetBuild(ctx, a.ID); !errors.Is(err, controller.ErrNotBuild) {
+			continue
+		}
+		if err := s.Ctl.Verified(ctx, a.ID, true, "no effects to verify (read-only scope)"); err == nil {
+			s.Audit.Emit(audit.Event{Kind: "assignment.completed", Actor: "control-plane", Assignment: a.ID, Reason: "no effects to verify (read-only scope)"})
+			s.changed(a.ID)
+		}
+	}
+}
 
 // readOnlyScope: every action named exactly and read-only (a pattern could
 // grow to cover an effect; an empty scope says nothing).

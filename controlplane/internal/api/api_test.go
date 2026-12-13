@@ -385,3 +385,29 @@ func TestReadOnlyRunCompletes(t *testing.T) {
 		}
 	}
 }
+
+// ops.read is read-only (found 2026-12-13: a vulnerability review with
+// ops.read in its scope waited in verifying forever), and the sweep
+// completes such runs left verifying.
+func TestOpsReadRunCompletesAndSweep(t *testing.T) {
+	e := newEnv(t)
+	body := strings.Replace(create, `"objective":"update go.sum"`, `"objective":"review","scope":{"actions":["model.invoke","ops.read"]}`, 1)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	toks := e.startBoth(t, "deps-1", "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	if c, b := e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh}); c != 200 || b["state"] != "completed" {
+		t.Fatalf("finish: %d %v", c, b)
+	}
+	// A run left verifying (before the fix) is completed by the sweep.
+	body2 := strings.Replace(body, `"id":"deps-1"`, `"id":"deps-2"`, 1)
+	_, _ = e.do(e.owner, req{"POST", "/api/assignments", body2, e.ownerHdr()})
+	toks2 := e.startBoth(t, "deps-2", "tmpl-reasoning")
+	c2, _ := e.svc.Tokens.Verify(toks2.Worker, identity.AudControl, e.clk)
+	_ = e.svc.Ctl.Finish(context.Background(), c2.Fence, controller.Verifying, "worker: done")
+	e.svc.SweepReadOnlyVerifying(context.Background())
+	if a, _ := e.svc.Ctl.Get(context.Background(), "deps-2"); a.State != "completed" {
+		t.Fatalf("sweep left %s", a.State)
+	}
+}
