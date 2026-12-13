@@ -56,7 +56,14 @@ type Template struct {
 	// OpsURLs are read brokers' v3 endpoints (M2.2, comma-separated): the
 	// worker lists their tools; the control plane decides every call.
 	OpsURLs string
+	// Builder profile (M3, ADR-0014): a workspace volume and the forge
+	// broker. Set only on the builder template.
+	ForgeURL      string // the forge broker's push role (git over /v3/git/)
+	WorkspaceSize string // the /work emptyDir's size limit, e.g. 4Gi
 }
+
+// Builder reports whether this is the builder profile.
+func (t Template) Builder() bool { return t.ForgeURL != "" }
 
 var digestImage = regexp.MustCompile(`^[a-z0-9.\-/:]+@sha256:[0-9a-f]{64}$`)
 
@@ -82,6 +89,8 @@ func (t Template) Validate() error {
 		return errors.New("worker template needs the control URL and policy template")
 	case t.TokenTTL <= 0 || t.TokenTTL > 12*time.Hour:
 		return errors.New("token TTL must be in (0, 12h]")
+	case t.Builder() && t.WorkspaceSize == "":
+		return errors.New("builder template needs a workspace size")
 	}
 	return nil
 }
@@ -101,6 +110,15 @@ type Provisioner struct {
 	Kube  Kube
 	T     Template
 	Audit *audit.Emitter
+	// Builder is the template build assignments start from (M3); nil: a
+	// build can't start (its start aborts, and it backs off).
+	Builder *Template
+	// Verifier runs the owner's commands on a build's candidate (M3); nil:
+	// candidates wait.
+	Verifier *VerifierTemplate
+	// AdmitVerifier: whether a verifier may start now (the same resource
+	// admission as heavy work). nil admits.
+	AdmitVerifier func() (bool, string)
 	// NewName returns a fresh pod name (tests make it predictable).
 	NewName func() string
 }
@@ -138,7 +156,16 @@ func (p *Provisioner) start(ctx context.Context, id string) error {
 	if p.NewName != nil {
 		name = p.NewName()
 	}
-	toks, fence, err := p.Svc.StartExecution(ctx, id, name, p.T.PolicyTemplate, p.T.TokenTTL)
+	t, isBuild := p.T, false
+	if _, err := p.Ctl.GetBuild(ctx, id); err == nil {
+		isBuild = true
+		if p.Builder != nil {
+			t = *p.Builder
+		}
+	} else if !errors.Is(err, controller.ErrNotBuild) {
+		return err
+	}
+	toks, fence, err := p.Svc.StartExecution(ctx, id, name, t.PolicyTemplate, t.TokenTTL)
 	if err != nil {
 		return err
 	}
@@ -166,10 +193,13 @@ func (p *Provisioner) start(ctx context.Context, id string) error {
 			"broker": base64.StdEncoding.EncodeToString([]byte(toks.Broker)),
 		},
 	}
+	if isBuild && p.Builder == nil {
+		return abort("no builder template configured", nil)
+	}
 	if err := p.Kube.CreateSecret(ctx, sec); err != nil {
 		return abort("token secret: "+err.Error(), err)
 	}
-	if err := p.Kube.CreatePod(ctx, p.T.Pod(name, labels)); err != nil {
+	if err := p.Kube.CreatePod(ctx, t.Pod(name, labels)); err != nil {
 		return abort("pod: "+err.Error(), err)
 	}
 	p.Audit.Emit(audit.Event{Kind: "worker.started", Actor: "control-plane", Assignment: id, Execution: fence, Resource: "pod:" + name})
@@ -187,6 +217,23 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 		{"name": "FAMILIAR_SEARCH_URL", "value": t.SearchURL},
 		{"name": "FAMILIAR_FETCH_URL", "value": t.FetchURL},
 		{"name": "FAMILIAR_OPS_URLS", "value": t.OpsURLs},
+	}
+	mounts := []map[string]any{
+		{"name": "tokens", "mountPath": TokensDir, "readOnly": true},
+		{"name": "tmp", "mountPath": "/tmp"},
+	}
+	volumes := []map[string]any{
+		{"name": "tokens", "secret": map[string]any{"secretName": secretName(name), "defaultMode": 0o440}},
+		{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "64Mi"}},
+	}
+	if t.Builder() {
+		// The repository workspace and the toolchain's caches: writable,
+		// bounded, gone with the pod (checkpoints go to the control plane).
+		env = append(env, toolchainEnv...)
+		env = append(env, map[string]string{"name": "FAMILIAR_WORKER_PROFILE", "value": "builder"},
+			map[string]string{"name": "FAMILIAR_FORGE_URL", "value": t.ForgeURL})
+		mounts = append(mounts, map[string]any{"name": "work", "mountPath": WorkDir})
+		volumes = append(volumes, map[string]any{"name": "work", "emptyDir": map[string]any{"sizeLimit": t.WorkspaceSize}})
 	}
 	return map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
@@ -211,15 +258,9 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 					"requests": map[string]string{"memory": t.MemoryRequest, "cpu": t.CPURequest},
 					"limits":   map[string]string{"memory": t.MemoryLimit},
 				},
-				"volumeMounts": []map[string]any{
-					{"name": "tokens", "mountPath": TokensDir, "readOnly": true},
-					{"name": "tmp", "mountPath": "/tmp"},
-				},
+				"volumeMounts": mounts,
 			}},
-			"volumes": []map[string]any{
-				{"name": "tokens", "secret": map[string]any{"secretName": secretName(name), "defaultMode": 0o440}},
-				{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "64Mi"}},
-			},
+			"volumes": volumes,
 		},
 	}
 }
@@ -236,6 +277,9 @@ func (p *Provisioner) Reap(ctx context.Context) error {
 		return err
 	}
 	for _, pod := range pods {
+		if pod.Labels[LabelRole] != "worker" { // the selector says so too; verifiers have their own pass
+			continue
+		}
 		why := p.deadReason(ctx, pod, epoch)
 		if why == "" {
 			continue
@@ -289,5 +333,5 @@ func (p *Provisioner) kill(ctx context.Context, name string) {
 
 // Describe is for logs.
 func (t Template) Describe() string {
-	return fmt.Sprintf("image=%s runtime=%s memory=%s/%s mode=%s", t.Image, t.RuntimeClass, t.MemoryRequest, t.MemoryLimit, t.mode())
+	return fmt.Sprintf("image=%s runtime=%s memory=%s/%s mode=%s policy=%s builder=%v", t.Image, t.RuntimeClass, t.MemoryRequest, t.MemoryLimit, t.mode(), t.PolicyTemplate, t.Builder())
 }

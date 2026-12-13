@@ -177,3 +177,71 @@ func TestRepoValidation(t *testing.T) {
 		}
 	}
 }
+
+type fakeProposer struct {
+	got []Proposal
+	err error
+}
+
+func (f *fakeProposer) Propose(_ context.Context, p Proposal) (string, error) {
+	f.got = append(f.got, p)
+	if f.err != nil {
+		return "", f.err
+	}
+	return "https://github.example/pull/3", nil
+}
+
+func verifiedBuild(t *testing.T, e *env, id string) string {
+	t.Helper()
+	body := strings.Replace(createBuild, `"id":"b-1"`, `"id":"`+id+`"`, 1)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	toks := e.startBoth(t, id, "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	commit := strings.Repeat("d", 40)
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + commit + `"}`, wh})
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh})
+	if err := e.svc.Ctl.VerifyDone(context.Background(), id, commit, true, "ok", "v"); err != nil {
+		t.Fatal(err)
+	}
+	return commit
+}
+
+func TestProposeBuilds(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	commit := verifiedBuild(t, e, "b-1")
+	e.svc.ProposeBuilds(ctx) // no proposer: waits
+	if a, _ := e.svc.Ctl.Get(ctx, "b-1"); a.State != "verifying" {
+		t.Fatalf("state %s", a.State)
+	}
+	fp := &fakeProposer{}
+	e.svc.Propose = fp
+	e.svc.ProposeBuilds(ctx)
+	if len(fp.got) != 1 {
+		t.Fatalf("proposals %d", len(fp.got))
+	}
+	p := fp.got[0]
+	if p.Commit != commit || p.Branch != "familiar/b-1" || p.BaseBranch != "main" || p.Upstream != "github:example/app-a" ||
+		p.Title != "return 404 for unknown stations" || !strings.Contains(p.Body, "`go test ./...`") || !strings.Contains(p.Body, "GET /station/x returns 404") {
+		t.Fatalf("proposal %+v", p)
+	}
+	a, _ := e.svc.Ctl.Get(ctx, "b-1")
+	b, _ := e.svc.Ctl.GetBuild(ctx, "b-1")
+	if a.State != "completed" || b.PRURL != "https://github.example/pull/3" {
+		t.Fatalf("after: %s %q", a.State, b.PRURL)
+	}
+	e.svc.ProposeBuilds(ctx)
+	if len(fp.got) != 1 {
+		t.Fatal("proposed twice")
+	}
+
+	verifiedBuild(t, e, "b-2")
+	fp.err = ErrHeadMoved
+	e.svc.ProposeBuilds(ctx)
+	if a, _ := e.svc.Ctl.Get(ctx, "b-2"); a.State != "blocked" {
+		t.Fatalf("moved head: %s", a.State)
+	}
+}

@@ -233,3 +233,17 @@ func (c *Controller) BuildPROpened(ctx context.Context, id, candidate, url strin
 	}
 	return c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; pull request "+url)
 }
+
+// BlockVerifying hands a verifying assignment to the owner.
+func (c *Controller) BlockVerifying(ctx context.Context, id, reason string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM assignments WHERE id=?`, id).Scan(&st); err != nil {
+			return err
+		}
+		if st != Verifying {
+			return ErrTransition
+		}
+		return c.move(ctx, tx, id, Blocked, reason, "")
+	})
+}

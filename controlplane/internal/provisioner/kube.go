@@ -21,6 +21,18 @@ type Kube interface {
 	CreatePod(ctx context.Context, obj map[string]any) error
 	Delete(ctx context.Context, kind, name string) error // kind: pods | secrets
 	ListPods(ctx context.Context, selector string) ([]PodRef, error)
+	// PodStatus and Logs read a finished verifier (M3).
+	PodStatus(ctx context.Context, name string) (PodStatus, error)
+	Logs(ctx context.Context, pod, container string, limitBytes int) (string, error)
+}
+
+// PodStatus: containers' exit codes as the kubelet reported them (nil: not
+// terminated), and the pod's reason (e.g. DeadlineExceeded).
+type PodStatus struct {
+	Phase    string
+	Reason   string
+	InitExit map[string]int
+	Exit     map[string]*int
 }
 
 type PodRef struct {
@@ -134,6 +146,64 @@ func (k *HTTPKube) ListPods(ctx context.Context, selector string) ([]PodRef, err
 		out = append(out, PodRef{Name: p.Metadata.Name, Labels: p.Metadata.Labels, Phase: p.Status.Phase})
 	}
 	return out, nil
+}
+
+func (k *HTTPKube) PodStatus(ctx context.Context, name string) (PodStatus, error) {
+	var out PodStatus
+	b, code, err := k.do(ctx, http.MethodGet, k.base("pods")+"/"+url.PathEscape(name), nil)
+	switch {
+	case err != nil:
+		return out, err
+	case code == http.StatusNotFound:
+		return out, ErrNotFound
+	case code != http.StatusOK:
+		return out, fmt.Errorf("get pod: status %d: %s", code, apiMessage(b))
+	}
+	type cs struct {
+		Name  string `json:"name"`
+		State struct {
+			Terminated *struct {
+				ExitCode int `json:"exitCode"`
+			} `json:"terminated"`
+		} `json:"state"`
+	}
+	var p struct {
+		Status struct {
+			Phase  string `json:"phase"`
+			Reason string `json:"reason"`
+			Init   []cs   `json:"initContainerStatuses"`
+			Main   []cs   `json:"containerStatuses"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return out, err
+	}
+	out.Phase, out.Reason = p.Status.Phase, p.Status.Reason
+	out.InitExit, out.Exit = map[string]int{}, map[string]*int{}
+	for _, c := range p.Status.Init {
+		if c.State.Terminated != nil {
+			out.InitExit[c.Name] = c.State.Terminated.ExitCode
+		}
+	}
+	for _, c := range p.Status.Main {
+		if c.State.Terminated != nil {
+			code := c.State.Terminated.ExitCode
+			out.Exit[c.Name] = &code
+		}
+	}
+	return out, nil
+}
+
+func (k *HTTPKube) Logs(ctx context.Context, pod, container string, limitBytes int) (string, error) {
+	q := url.Values{"container": {container}, "tailLines": {"400"}, "limitBytes": {fmt.Sprint(limitBytes * 4)}}
+	b, code, err := k.do(ctx, http.MethodGet, k.base("pods")+"/"+url.PathEscape(pod)+"/log?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	if code != http.StatusOK {
+		return "", fmt.Errorf("logs: status %d", code)
+	}
+	return string(b), nil
 }
 
 func apiMessage(b []byte) string {
