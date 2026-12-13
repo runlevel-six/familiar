@@ -77,6 +77,27 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def put_artifact(self, data, media_type):
+        """Store bytes as this assignment's artifact; returns {digest, class, size}."""
+        req = urllib.request.Request(self.base + "/w/artifacts", data=data, method="POST")
+        req.add_header("Authorization", "Bearer " + self.token)
+        req.add_header("Content-Type", media_type)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 409):
+                raise Fenced(f"POST /w/artifacts: {e.code}") from None
+            raise ProtocolError(f"POST /w/artifacts: {e.code} {e.read()[:300]!r}") from None
+
+    def draft(self, text, tool=""):
+        """The reply so far, for the owner's live view. Best effort, except
+        that a dead execution (Fenced) stops the turn."""
+        try:
+            self._call("POST", "/w/draft", {"text": text[-65000:], "tool": tool[:64]})
+        except ProtocolError:
+            pass
+
     def finish(self, code):
         return self._call("POST", "/w/finish", {"code": code})
 

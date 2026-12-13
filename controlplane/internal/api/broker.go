@@ -442,6 +442,8 @@ func (s *Service) suspendForBudget(r *http.Request, a controller.Assignment, act
 		return // already elsewhere (finished, cancelled): nothing to park
 	}
 	s.Audit.Emit(audit.Event{Kind: "assignment.suspended", Actor: actor, Assignment: a.ID, Execution: fence, Reason: reason})
+	s.events.clearDraft(a.ID)
+	s.changed(a.ID)
 	if s.Terminate != nil {
 		s.Terminate(kill)
 	}

@@ -58,7 +58,7 @@ class FakeCP:
     def __init__(self, history, fence_after=None, cls="internal-private", origin="owner:o", knowledge=None, model=""):
         self.history, self.appended, self.finished, self.calls = list(history), [], None, []
         self.fence_after, self.cls, self.origin, self.releases = fence_after, cls, origin, []
-        self.knowledge, self.model, self.proposed = knowledge or [], model, []
+        self.knowledge, self.model, self.proposed, self.drafts, self.artifacts = knowledge or [], model, [], [], []
         cp = self
 
         class H(BaseHTTPRequestHandler):
@@ -89,7 +89,8 @@ class FakeCP:
 
             def do_POST(self):
                 n = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(n) or b"{}")
+                raw = self.rfile.read(n) or b"{}"
+                body = json.loads(raw) if self.headers.get("Content-Type", "").startswith("application/json") else raw.decode()
                 cp.calls.append(("POST", self.path, self.headers.get("Authorization")))
                 if cp.fence_after == "append" and self.path == "/w/history":
                     return self._send(409, {"error": "execution no longer live"})
@@ -102,6 +103,12 @@ class FakeCP:
                 if self.path == "/w/releases":
                     cp.releases.append(body)
                     return self._send(201, {"release": "rel-1", "status": "pending"})
+                if self.path == "/w/artifacts":
+                    cp.artifacts.append((self.headers.get("Content-Type"), body))
+                    return self._send(201, {"digest": "sha256:abc", "class": cp.cls, "size": 5})
+                if self.path == "/w/draft":
+                    cp.drafts.append(body)
+                    return self._send(200, {"ok": True})
                 if self.path == "/w/knowledge":
                     cp.proposed.append(body)
                     return self._send(201, {"id": "k-1", "status": "proposed"})
@@ -184,10 +191,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "recall", "remember", "search"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["recall", "remember", "search"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "recall", "remember", "save_document", "search"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["recall", "remember", "save_document", "search"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["recall", "remember", "request_research"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["recall", "remember", "request_research", "save_document"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -212,7 +219,7 @@ class Tools(unittest.TestCase):
                 return ModelResponse(parts=[ToolCallPart(tool_name="search", args={"query": "lru"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="LFU wins")])
 
-        w.run_turn(ControlPlane(f.url, "worker-tok"), w.FunctionModel(respond), None, "broker-tok", b.url, "")
+        w.run_turn(ControlPlane(f.url, "worker-tok"), w.function_model(respond), None, "broker-tok", b.url, "")
         kinds = [e["kind"] for e in f.appended]
         self.assertEqual(kinds, ["tool_call", "tool_result", "assistant"])
         self.assertEqual(f.appended[0]["content"]["tool"], "search")
@@ -225,12 +232,12 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall"], names
+            assert names == ["request_research", "remember", "recall", "save_document"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])
 
-        w.run_turn(ControlPlane(f.url, "t"), w.FunctionModel(respond), None, "b", "http://unused", "http://unused")
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "http://unused", "http://unused")
         self.assertEqual(f.releases, [{"brief": "compare cache eviction policies", "destinations": ["public-search", "public-web"]}])
         self.assertEqual(f.finished, "needs_owner")
 
@@ -303,7 +310,7 @@ class Knowledge(unittest.TestCase):
                 return ModelResponse(parts=[w.TextPart(content="SUMMARY of decisions")])
             return ModelResponse(parts=[w.TextPart(content="reply")])
 
-        w.run_turn(ControlPlane(f.url, "t"), w.FunctionModel(respond), None, "b")
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b")
         kinds = [e["kind"] for e in f.appended]
         self.assertEqual(kinds, ["assistant", "summary"])
         s = f.appended[1]["content"]
@@ -333,9 +340,42 @@ class Knowledge(unittest.TestCase):
         from familiar_worker.tools import knowledge_tools
         f = FakeCP([], knowledge=[K("Use SQLite")])
         self.addCleanup(f.close)
-        remember, recall = knowledge_tools(ControlPlane(f.url, "t"))
+        remember, recall, _ = knowledge_tools(ControlPlane(f.url, "t"))
         out = json.loads(remember("decision", "Use ARC", "scan resistant", "LRU thrashes", "k-Use"))
         self.assertEqual(out["status"], "proposed")
         self.assertEqual(f.proposed, [{"kind": "decision", "title": "Use ARC", "body": "scan resistant", "rationale": "LRU thrashes", "supersedes": "k-Use"}])
         self.assertIn("error", json.loads(remember("secret", "x", "y")))
         self.assertIn("Use SQLite", recall("sqlite"))
+
+
+class Drafts(unittest.TestCase):
+    def test_the_reply_streams_as_drafts_with_tool_calls(self):
+        from pydantic_ai.messages import ToolCallPart
+        b = Broker()
+        self.addCleanup(b.close)
+        f = FakeCP([U("research caches")], cls="internal-shareable")
+        self.addCleanup(f.close)
+
+        def respond(messages, info):
+            if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
+                return ModelResponse(parts=[w.TextPart(content="Let me look."), ToolCallPart(tool_name="search", args={"query": "lru"}, tool_call_id="c1")])
+            return ModelResponse(parts=[w.TextPart(content="LFU wins " + "z" * 1000)])
+
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", b.url, "")
+        self.assertTrue(f.drafts, "no drafts posted")
+        self.assertIn("search", [d["tool"] for d in f.drafts])
+        self.assertTrue(f.drafts[0]["text"].startswith("Let me look."))
+        self.assertEqual(f.appended[-1]["content"]["text"][:9], "LFU wins ")  # the record is the final entry
+
+
+class Documents(unittest.TestCase):
+    def test_save_document_stores_markdown_and_records_it(self):
+        from familiar_worker.tools import knowledge_tools
+        f = FakeCP([])
+        self.addCleanup(f.close)
+        save = knowledge_tools(ControlPlane(f.url, "t"))[2]
+        out = json.loads(save("scope", "Cache rewrite", "# Goal\nFaster."))
+        self.assertEqual(out["digest"], "sha256:abc")
+        self.assertEqual(f.artifacts, [("text/markdown; charset=utf-8", "# Goal\nFaster.")])
+        self.assertEqual(f.appended, [{"kind": "document", "content": {"title": "Cache rewrite", "kind": "scope", "digest": "sha256:abc", "size": 5}}])
+        self.assertIn("error", json.loads(save("poem", "x", "y")))

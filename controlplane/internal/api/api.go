@@ -61,6 +61,7 @@ type Service struct {
 	Models []string
 
 	refusals refusals
+	events   hub
 }
 
 const maxBody = 64 << 10
@@ -201,6 +202,8 @@ func (s *Service) OwnerHandler() http.Handler {
 			fail(w, 500, "internal error")
 		default:
 			s.Audit.Emit(audit.Event{Kind: "assignment.cancelled", Actor: "owner:" + user, Assignment: id, Outcome: fmt.Sprintf("%d executions fenced", len(kill))})
+			s.events.clearDraft(id)
+			s.changed(id)
 			if s.Terminate != nil {
 				s.Terminate(kill)
 			}
@@ -226,9 +229,11 @@ func (s *Service) OwnerHandler() http.Handler {
 		default:
 			s.Audit.Emit(audit.Event{Kind: "assignment.budget_raised", Actor: "owner:" + user, Assignment: id,
 				Outcome: fmt.Sprintf("$%.2f, resumed=%t", in.BudgetUSD, resumed)})
+			s.changed(id)
 			writeJSON(w, 200, map[string]any{"budget_usd": in.BudgetUSD, "resumed": resumed})
 		}
 	}))
+	mux.HandleFunc("GET /api/assignments/{id}/events", s.owner(s.ownerEvents))
 	s.ownerKnowledge(mux)
 	s.ownerArtifacts(mux)
 	s.ownerHistory(mux)
@@ -431,6 +436,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("POST /w/releases", s.worker(s.workerRelease))
 	mux.HandleFunc("POST /w/artifacts", s.worker(s.putArtifact))
 	s.workerKnowledgeRoutes(mux)
+	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {
@@ -461,6 +467,8 @@ func (s *Service) WorkerHandler() http.Handler {
 			}
 		}
 		s.Audit.Emit(audit.Event{Kind: "worker.finished", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Outcome: in.Code})
+		s.events.clearDraft(wc.claims.Assignment)
+		s.changed(wc.claims.Assignment)
 		writeJSON(w, 200, map[string]string{"state": string(to)})
 	}))
 	return mux

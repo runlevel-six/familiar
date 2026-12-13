@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS hist_assignment ON history(assignment_id, seq);
 
 // WorkerKinds are the entry kinds a worker may append. ("evidence" entries
 // are written by the control plane when released research returns.)
-var WorkerKinds = map[string]bool{"assistant": true, "tool_call": true, "tool_result": true, "summary": true}
+var WorkerKinds = map[string]bool{"assistant": true, "tool_call": true, "tool_result": true, "summary": true, "document": true}
 
 type HistoryEntry struct {
 	Seq     int64           `json:"seq"`
@@ -126,6 +126,20 @@ func (c *Controller) appendTx(ctx context.Context, tx *sql.Tx, id, source string
 		if used > lim.MaxTotalBytes {
 			return nil, fmt.Errorf("%w: history over %d bytes", ErrQuota, lim.MaxTotalBytes)
 		}
+		if e.Kind == "document" {
+			// A document entry names one of this assignment's own artifacts
+			// (M1.4): {title, kind, digest}; the artifact holds the content.
+			var d struct {
+				Title, Kind, Digest string
+			}
+			if json.Unmarshal(e.Content, &d) != nil || d.Title == "" || len(d.Title) > 200 || !documentKinds[d.Kind] {
+				return nil, fmt.Errorf("%w: document: {title (1..200), kind (design, scope, notes, report), digest}", ErrPolicy)
+			}
+			var one int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM artifacts WHERE assignment_id=? AND digest=?`, id, d.Digest).Scan(&one); err != nil {
+				return nil, fmt.Errorf("%w: document names no artifact of this assignment", ErrPolicy)
+			}
+		}
 		class, err := raiseClassTx(ctx, tx, id, e.Class)
 		if err != nil {
 			return nil, err
@@ -167,3 +181,6 @@ func (c *Controller) History(ctx context.Context, id string, after int64, limit 
 	}
 	return out, rows.Err()
 }
+
+// documentKinds a document entry may declare.
+var documentKinds = map[string]bool{"design": true, "scope": true, "notes": true, "report": true}
