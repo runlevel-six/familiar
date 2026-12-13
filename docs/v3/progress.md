@@ -463,3 +463,37 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - m13-c: a shareable conversation could not see the profile or the private decision.
 - **Fixed:** streamed tool calls were recorded as `{"raw": json}`; the worker now parses them (13675ae).
   This ships with the next worker image.
+
+## Session 2026-12-13 / M2.1 responsibilities (autonomous, continued)
+- **Work item:** M2.1, the durable assignment and trigger lifecycle. The E-03 controller already provides
+  leases, lost-worker retry with backoff, cancellation, approval waits, artifacts and trigger dedupe; this adds
+  scheduled responsibilities.
+- **Design choice, for the owner's review:** responsibilities live in the policy document (as with grants,
+  "everything that ordinarily changes is data here"), so adding one is an owner-reviewed policy PR.
+  - A responsibility grants nothing: its actions and resources only narrow the run's scope.
+  - Fields: id, project (must hold a grant), objective, class, `every` (1 h to 744 h), offset, actions,
+    resources, budget, deadline (at most one period), attempts, model, suspended.
+- **Code (e198ee5):**
+  - controller: `Spec.Exclusive`, checked in `Trigger`'s transaction (`ErrBusy`); `RunsByOrigin`;
+  - API: `RunResponsibilities` on every scheduler pass (one run per period, `<id>-<yyyymmdd-hhmm>`, the
+    fingerprint names the period; overlapping and missed periods skipped and audited);
+    `GET /api/responsibilities`; `POST /api/responsibilities/{id}/run`;
+  - worker: unattended instructions for scheduled runs, which end `done`;
+  - front door: a "Scheduled work" panel; runs are marked ⏱.
+- **Tests:**
+  - API: once per period across passes, restart and early end; skip while live; missed period; suspended;
+    no policy; owner run and list; grants nothing; validation; period arithmetic;
+  - worker: a scheduled run reports and ends;
+  - e2e: the real binary creates one run that is provisioned, and a restart doesn't double it.
+  - Every guard was mutation-checked: exclusivity, catch-up, cooldown, suspension, quiet skips, the
+    scheduler call in `main.go` and the worker's scheduled mode.
+- **Not in M2.1 here:**
+  - Alertmanager and collector event ingestion: a new authenticated external surface, which needs the
+    owner, and belongs with M4's proactive investigation.
+  - The site's first real responsibility: M2.4's right-sizing assessment, which needs M2.2's cluster reads
+    (owner decisions pending).
+- **Deployed:** M2.1 at 05:05 UTC, from deploy PR #11 (which builds on #10).
+  - Images: control plane and worker `v3-m2.1-e198ee5`; the rendered diff held only those two digests.
+  - Smoke test `m21-smoke` ($0.10): `/api/responsibilities` is empty, as expected (none in the policy); a
+    private turn used `recall` and its arguments were recorded as `{"query": "SQLite"}`, so 13675ae is live.
+  - #10 and #11 await the owner's merge.
