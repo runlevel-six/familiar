@@ -180,7 +180,7 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, length := io.ReadCloser(r.Body), r.ContentLength
 	if q.service == serviceReceive && r.Method == http.MethodPost {
-		ref, replay, n, err := b.checkPush(r, c.Branch)
+		ref, _, replay, n, err := b.checkPush(r, c.Branch)
 		a.ref = ref
 		if err != nil {
 			refuse(http.StatusForbidden, err.Error())
@@ -264,42 +264,42 @@ func (b *broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // after a NUL, ended by a flush packet. It allows exactly one command, on
 // refs/heads/<branch>, that doesn't delete it. It returns a reader that
 // replays the whole body for forwarding.
-func (b *broker) checkPush(r *http.Request, branch string) (string, io.ReadCloser, int64, error) {
+func (b *broker) checkPush(r *http.Request, branch string) (ref, newID string, replay io.ReadCloser, n int64, err error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, b.maxPush+1))
 	if err != nil {
-		return "", nil, 0, errors.New("reading the push")
+		return "", "", nil, 0, errors.New("reading the push")
 	}
 	if int64(len(raw)) > b.maxPush {
-		return "", nil, 0, fmt.Errorf("push larger than %d bytes", b.maxPush)
+		return "", "", nil, 0, fmt.Errorf("push larger than %d bytes", b.maxPush)
 	}
 	plain := raw
 	if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") {
 		zr, err := gzip.NewReader(bytes.NewReader(raw))
 		if err != nil {
-			return "", nil, 0, errors.New("push: bad gzip")
+			return "", "", nil, 0, errors.New("push: bad gzip")
 		}
 		// Only the commands are needed; they come first and are small.
 		plain, err = io.ReadAll(io.LimitReader(zr, 1<<20))
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return "", nil, 0, errors.New("push: bad gzip")
+			return "", "", nil, 0, errors.New("push: bad gzip")
 		}
 	}
 	cmds, err := readCommands(plain)
 	if err != nil {
-		return "", nil, 0, fmt.Errorf("push: %v", err)
+		return "", "", nil, 0, fmt.Errorf("push: %v", err)
 	}
 	if len(cmds) != 1 {
-		return "", nil, 0, fmt.Errorf("push: %d ref updates, only one is allowed", len(cmds))
+		return "", "", nil, 0, fmt.Errorf("push: %d ref updates, only one is allowed", len(cmds))
 	}
 	cmd := cmds[0]
 	want := "refs/heads/" + branch
 	if cmd.ref != want {
-		return cmd.ref, nil, 0, fmt.Errorf("push: only %s may be updated", want)
+		return cmd.ref, "", nil, 0, fmt.Errorf("push: only %s may be updated", want)
 	}
 	if isZero(cmd.new) {
-		return cmd.ref, nil, 0, errors.New("push: deleting the branch is not allowed")
+		return cmd.ref, "", nil, 0, errors.New("push: deleting the branch is not allowed")
 	}
-	return cmd.ref, io.NopCloser(bytes.NewReader(raw)), int64(len(raw)), nil
+	return cmd.ref, cmd.new, io.NopCloser(bytes.NewReader(raw)), int64(len(raw)), nil
 }
 
 type command struct{ old, new, ref string }
@@ -357,6 +357,10 @@ func main() {
 	fail := func(msg string, err error) {
 		log.Error("fatal", "msg", msg, "err", fmt.Sprint(err))
 		os.Exit(1)
+	}
+	// V3_ONLY (M3, ADR-0014): one v3 role, no v2 build tokens.
+	if mcp.Env("V3_ONLY", "") == "true" {
+		fail("v3", runV3(log))
 	}
 	key, err := os.ReadFile(mcp.Env("BUILD_TOKEN_KEY_FILE", "/secrets/build-token-key/key"))
 	if err != nil {

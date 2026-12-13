@@ -34,56 +34,68 @@ func (b *broker) signBranch(ctx context.Context, c buildtoken.Claims) (int, erro
 		return 0, err
 	}
 	api := b.apiAs(ctx, tok)
-
-	var cmp struct {
-		Status  string `json:"status"`
-		Commits []struct {
-			SHA     string `json:"sha"`
-			Parents []struct {
-				SHA string `json:"sha"`
-			} `json:"parents"`
-			Commit struct {
-				Message string `json:"message"`
-				Tree    struct {
-					SHA string `json:"sha"`
-				} `json:"tree"`
-				Verification struct {
-					Verified bool `json:"verified"`
-				} `json:"verification"`
-			} `json:"commit"`
-		} `json:"commits"`
-	}
+	var cmp comparison
 	if err := api(http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s?per_page=250", c.Push, c.Base, url.PathEscape(c.Branch)), nil, &cmp); err != nil {
 		return 0, err
 	}
-	if cmp.Status != "ahead" || len(cmp.Commits) == 0 {
+	if cmp.Status != "ahead" {
 		return 0, fmt.Errorf("branch is %q of its base, not only ahead", cmp.Status)
 	}
-	if len(cmp.Commits) >= 250 {
+	return recreate(api, c.Push, c.Branch, c.Base, cmp.Commits)
+}
+
+type comparison struct {
+	Status    string `json:"status"`
+	MergeBase struct {
+		SHA string `json:"sha"`
+	} `json:"merge_base_commit"`
+	Commits []compared `json:"commits"`
+}
+
+type compared struct {
+	SHA     string `json:"sha"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
+	Commit struct {
+		Message string `json:"message"`
+		Tree    struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+		Verification struct {
+			Verified bool `json:"verified"`
+		} `json:"verification"`
+	} `json:"commit"`
+}
+
+// recreate re-creates a straight line of commits on base through the API
+// (GitHub signs them) and force-points branch at the new tip.
+func recreate(api func(method, path string, in, out any) error, pushRepo, branch, base string, commits []compared) (int, error) {
+	if len(commits) == 0 {
+		return 0, errors.New("no commits past the base")
+	}
+	if len(commits) >= 250 {
 		return 0, errors.New("250 or more commits: left as pushed")
 	}
-	parent := c.Base
-	for i, cm := range cmp.Commits {
-		if len(cm.Parents) != 1 || (i == 0 && cm.Parents[0].SHA != c.Base) || (i > 0 && cm.Parents[0].SHA != cmp.Commits[i-1].SHA) {
+	for i, cm := range commits {
+		if len(cm.Parents) != 1 || (i == 0 && cm.Parents[0].SHA != base) || (i > 0 && cm.Parents[0].SHA != commits[i-1].SHA) {
 			return 0, errors.New("not a straight line of commits from the base: left as pushed")
 		}
 	}
-	if allVerified := func() bool {
-		for _, cm := range cmp.Commits {
-			if !cm.Commit.Verification.Verified {
-				return false
-			}
-		}
-		return true
-	}(); allVerified {
+	allVerified := true
+	for _, cm := range commits {
+		allVerified = allVerified && cm.Commit.Verification.Verified
+	}
+	if allVerified {
 		return 0, nil // already signed (a second push of the same commits)
 	}
-	for _, cm := range cmp.Commits {
+	parent := base
+	for _, cm := range commits {
 		var out struct {
 			SHA string `json:"sha"`
 		}
 		// No author or committer: GitHub fills both in and signs the commit.
-		if err := api(http.MethodPost, "/repos/"+c.Push+"/git/commits", map[string]any{
+		if err := api(http.MethodPost, "/repos/"+pushRepo+"/git/commits", map[string]any{
 			"message": cm.Commit.Message, "tree": cm.Commit.Tree.SHA, "parents": []string{parent},
 		}, &out); err != nil {
 			return 0, err
@@ -93,10 +105,10 @@ func (b *broker) signBranch(ctx context.Context, c buildtoken.Claims) (int, erro
 		}
 		parent = out.SHA
 	}
-	if err := api(http.MethodPatch, "/repos/"+c.Push+"/git/refs/heads/"+c.Branch, map[string]any{"sha": parent, "force": true}, nil); err != nil {
+	if err := api(http.MethodPatch, "/repos/"+pushRepo+"/git/refs/heads/"+branch, map[string]any{"sha": parent, "force": true}, nil); err != nil {
 		return 0, err
 	}
-	return len(cmp.Commits), nil
+	return len(commits), nil
 }
 
 // apiAs returns a GitHub API caller authenticated with tok (an installation
