@@ -16,6 +16,8 @@ import json
 import urllib.error
 import urllib.request
 
+from .protocol import ProtocolError
+
 SHAREABLE = ("public", "internal-shareable")
 MAX_RESULT_CHARS = 60000  # under the history entry limit
 
@@ -43,6 +45,7 @@ def _cap(v):
 
 
 KINDS = ("decision", "rejected", "fact", "preference", "question", "observation")
+DOC_KINDS = ("design", "scope", "notes", "report")
 
 
 def knowledge_tools(cp):
@@ -67,7 +70,22 @@ def knowledge_tools(cp):
         marked as such: they are history, not current truth."""
         return _cap(cp.search_knowledge(query))
 
-    return [remember, recall]
+    def save_document(kind: str, title: str, markdown: str) -> str:
+        """Save a document the owner can read, review and export: kind design (a design or architecture
+        document), scope (an actionable scope of work: goal, context, success criteria, constraints, steps),
+        notes or report. Write it in Markdown. Saving again with the same title makes a new version."""
+        if kind not in DOC_KINDS:
+            return json.dumps({"error": "kind must be one of " + ", ".join(DOC_KINDS)})
+        if not title.strip() or len(title) > 200 or not markdown.strip():
+            return json.dumps({"error": "title (1..200 characters) and markdown are required"})
+        try:
+            a = cp.put_artifact(markdown.encode(), "text/markdown; charset=utf-8")
+            cp.append([{"kind": "document", "content": {"title": title.strip(), "kind": kind, "digest": a["digest"], "size": a["size"]}}])
+        except ProtocolError as e:
+            return json.dumps({"error": str(e)})
+        return json.dumps({"saved": title.strip(), "kind": kind, "digest": a["digest"]})
+
+    return [remember, recall, save_document]
 
 
 def build(cls, broker_token, cp, search_url="", fetch_url=""):

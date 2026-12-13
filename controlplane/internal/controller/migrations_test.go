@@ -26,6 +26,27 @@ func TestMigration2Frozen(t *testing.T) {
 // sha256 of migration 2 as deployed in v3-m1.1-1c24689.
 const frozenMigration2 = "2235923f09a01c9baf6011853b217f3493358634f706d2a6ffb929ef2d8a5443"
 
+// Every deployed migration is frozen: forward-only migrations never re-run,
+// so an edited one silently diverges from live databases (found in M1.2:
+// migration 2 had been edited after deployment). Add a migration instead;
+// pin it here once it has run on the site.
+var frozenMigrations = map[int]string{
+	2: frozenMigration2,
+	3: "4ecf537571f3c1cb6da11316795342b6aa4bd6eee360430b7ea91bd81e9bad12", // v3-m1.2 (history)
+	4: "2ae8a234de10ff75f934d9115f00cfcf29b8377f34129f87ab4d289a151952ec", // v3-m1.2-907ad8a (failures)
+	5: "94db84fa7f3d92b9d68cece0a7a227c31ec6cad1ec8ac41102c1a324f71751ba", // v3-m1.2-907ad8a (spend)
+	6: "2f3c0fc6d1caacb9b5c539920a41f3b5649435ec66809f35caa6289d54b61578", // v3-m1.2-907ad8a (releases)
+}
+
+func TestDeployedMigrationsFrozen(t *testing.T) {
+	for v, want := range frozenMigrations {
+		sum := sha256.Sum256([]byte(Migrations[v-2]))
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("migration %d changed (sha256 %s): add a new migration instead", v, got)
+		}
+	}
+}
+
 // A database the first deployment created (migration 2 only) gains the
 // history table when the current binary opens it.
 func TestUpgradeFromFirstDeployment(t *testing.T) {

@@ -120,6 +120,12 @@ func (s *Service) workerHistory(w http.ResponseWriter, r *http.Request, wc worke
 	case err != nil:
 		fail(w, 500, "internal error")
 	default:
+		for _, e := range entries {
+			if e.Kind == "assistant" {
+				s.events.clearDraft(wc.claims.Assignment) // the final reply replaces the draft
+			}
+		}
+		s.changed(wc.claims.Assignment)
 		writeJSON(w, 201, map[string]any{"seqs": seqs})
 	}
 }
@@ -164,6 +170,7 @@ func (s *Service) ownerHistory(mux *http.ServeMux) {
 			fail(w, 500, "internal error")
 		default:
 			s.Audit.Emit(audit.Event{Kind: "owner.message", Actor: "owner:" + user, Assignment: id, Outcome: fmt.Sprintf("seq=%d", seq)})
+			s.changed(id)
 			writeJSON(w, 201, map[string]int64{"seq": seq})
 		}
 	}))
