@@ -535,3 +535,33 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     It is not deployed.
   - Argo CD Applications are unreadable by the read-only identity: grant `list` on applications to it, or
     accept partial collections.
+
+## Session 2026-12-13 / M2.4 resource history collector (autonomous, continued)
+- **Work item:** M2.4's deterministic utilization collector (ADR-0008, accepted as OD-3), started early because
+  H1 says to backfill what Prometheus still keeps: with 15-day retention, every day of delay loses history.
+- **Code (b3fdc67):**
+  - E-07's `history` and `rightsize` packages ported into the control plane with their tests; migration 9.
+  - A Prometheus range source with timeouts and a byte limit.
+  - A per-day ownership resolver from kube-state-metrics:
+    - stable workload ids, the same as the inventory's;
+    - a Deployment's ReplicaSets are its revisions, kept apart;
+    - StatefulSets, DaemonSets and static pods are workloads;
+    - Jobs and pause containers are skipped.
+  - An hourly, bounded, idempotent backfill loop:
+    - a few days per run, then every 5 minutes until caught up;
+    - deferred unless admission is normal or pressure; the first run waits for admission's first sample
+      (the e2e test found the first run deferred as "stale" for an hour);
+    - daily retention pruning.
+  - Owner API `/api/resources/usage` and `/api/resources/collections`.
+  - Worker reads `/w/resources/usage` under `history.read` (private work only, familiar's namespaces
+    hidden); worker tool `resource_usage`.
+- **Tests:** the spike's suites; Prometheus source and ownership end to end; limits; API with null facts;
+  worker gates; e2e with the real binary and a fake Prometheus. Gates mutation-checked.
+- Policy PR #12 now proposes `history.read` too, still for the owner to decide.
+- **Deployed** at 05:30 UTC (deploy PR #14, which builds on #13): control plane and worker `v3-m2.4-b3fdc67`.
+  Migration 9 ran and is now pinned (`1e227826…`).
+  - The first run, right after start, collected 2026-11-29: 10 workload queries (≈248k samples), 20 cluster
+    queries, 106 containers attributed to stable workloads.
+  - The backfill continues every 5 minutes.
+  - Found: the audit line said `queries=0 samples=0`. The spike's deferred counter assignment didn't reach the
+    returned report; fixed in b274bb6 (ships with the next image).
