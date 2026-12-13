@@ -801,3 +801,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   with a sentence ("Suggestion: set <namespace>'s criticality to low (not set today)."), with labelled parts
   (why GIDEON suggests it; what confirming changes) and the two scales explained once (976c91a, deploy PR
   #25, stacked on #24 and #23).
+- **Owner reviewed everything waiting** and merged deploy PRs #23–#25: 12 classifications accepted, 8
+  closed as superseded (accepting closes the other values for a setting), the note confirmed, none
+  pending. Owner: "all was clear". The report's action counts are unchanged, as expected: the accepted
+  values flag the same changes for review, and the two low-criticality namespaces have nothing running.
+- **Next:**
+  - The scheduled review on 2026-12-14 14:00 UTC is the first unattended run. It should complete on
+    `done`, with no research tool, and use the confirmed classifications.
+  - Then M2.6: the owner's decisions on the review's §6 changes, applied through GitOps by the owner, and
+    measured afterwards (T-19/T-23).
