@@ -113,7 +113,15 @@ def inventory_tools(cp):
         zero. Evidence for right-sizing proposals; it changes nothing."""
         return _cap(cp.resource_usage(workload, days))
 
-    return [inventory, inventory_relations, resource_usage]
+    def rightsizing_report(days: int = 14, actions: str = "increase,decrease") -> str:
+        """The deterministic right-sizing assessment (ADR-0006 method, the owner's policy values) over the last
+        `days`: per workload container an action (increase, decrease, keep, defer, exclude), current, target and
+        next-step memory request, the evidence and the reasons. Every proposal needs the owner's approval; you
+        explain, prioritize and question it, you don't apply it. Freed capacity is not Familiar's. actions filters
+        the proposals listed (comma-separated, or "all"; the summary always counts every action)."""
+        return _cap(cp.rightsizing(days, actions))
+
+    return [inventory, inventory_relations, resource_usage, rightsizing_report]
 
 
 def _get(url, timeout=10):

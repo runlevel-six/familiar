@@ -70,12 +70,12 @@ var DefaultClusterQueries = map[string][2]string{
 }
 
 type Collector struct {
-	Store           *Store
-	Src             Source
-	Resolve         Resolver
+	Store   *Store
+	Src     Source
+	Resolve Resolver
 	// ResolveFrom, when set, builds each day's resolver from ownership
 	// records read through the collector's budget (production: Owners).
-	ResolveFrom func(ctx context.Context, q func(query string) ([]Series, error)) (Resolver, error)
+	ResolveFrom     func(ctx context.Context, q func(query string) ([]Series, error)) (Resolver, error)
 	Lim             Limits
 	SourceRetention time.Duration // how far back the source still has data
 	FirstDay        time.Time     // nothing is expected before this (first deployment's backfill start)

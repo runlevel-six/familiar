@@ -89,26 +89,29 @@ const (
 )
 
 type Stats struct {
-	Samples            int
-	Coverage           float64 // fraction of steps with at least one pod sample
-	Span               time.Duration
-	P50, P95, P99, Max float64
-	Pods               int
-	MaxConcurrentPods  int
+	Samples           int           `json:"samples"`
+	Coverage          float64       `json:"coverage"` // fraction of steps with at least one pod sample
+	Span              time.Duration `json:"-"`
+	P50               float64       `json:"p50"`
+	P95               float64       `json:"p95"`
+	P99               float64       `json:"p99"`
+	Max               float64       `json:"max"`
+	Pods              int           `json:"revisions_or_pods"`
+	MaxConcurrentPods int           `json:"-"`
 }
 
 type Recommendation struct {
-	Workload        string
-	Action          Action
-	CurrentBytes    float64 // request (+ overhead when pod-level)
-	TargetBytes     float64 // where the evidence points (request, without overhead)
-	ProposedBytes   float64 // next incremental request (without overhead)
-	Stats           Stats
-	Reasons         []string
-	OwnerReview     bool    // proposal-only criticality, QoS change, limit change
-	QoSChange       bool    // Guaranteed → Burstable if only the request drops
-	LimitReview     bool    // the limit would be below the proposal or must change with it
-	SchedulingDelta float64 // bytes of requests freed (positive) or added (negative)
+	Workload        string   `json:"-"`
+	Action          Action   `json:"action"`
+	CurrentBytes    float64  `json:"current_bytes"`  // request (+ overhead when pod-level)
+	TargetBytes     float64  `json:"target_bytes"`   // where the evidence points (request, without overhead)
+	ProposedBytes   float64  `json:"proposed_bytes"` // next incremental request (without overhead)
+	Stats           Stats    `json:"stats"`
+	Reasons         []string `json:"reasons"`
+	OwnerReview     bool     `json:"owner_review"`     // proposal-only criticality, QoS change, limit change
+	QoSChange       bool     `json:"qos_change"`       // Guaranteed → Burstable if only the request drops
+	LimitReview     bool     `json:"limit_review"`     // the limit would be below the proposal or must change with it
+	SchedulingDelta float64  `json:"scheduling_delta"` // bytes of requests freed (positive) or added (negative)
 }
 
 // Analyze computes statistics over the pooled samples of all the workload's
