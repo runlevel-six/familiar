@@ -332,3 +332,20 @@ func TestApprovalReplayAndRevival(t *testing.T) {
 		}
 	})
 }
+
+// A changed brokers file replaces the whole set: the new broker is known and
+// a removed one isn't (no restart needed to add a broker).
+func TestBrokerSetReplace(t *testing.T) {
+	a, _ := NewBrokerSet([]Broker{{Name: "model", TokenSHA256: hashKey(modelKey), Actions: []string{"model.invoke"}}})
+	b, _ := NewBrokerSet([]Broker{{Name: "forge", TokenSHA256: hashKey(forgeKey), Actions: []string{"forge.*"}}})
+	if a.identify(modelKey) == nil || a.identify(forgeKey) != nil {
+		t.Fatal("before")
+	}
+	a.Replace(b)
+	if a.identify(forgeKey) == nil || a.identify(modelKey) != nil {
+		t.Fatal("after replace")
+	}
+	if n := a.Names(); len(n) != 1 || n[0] != "forge" {
+		t.Fatalf("names: %v", n)
+	}
+}
