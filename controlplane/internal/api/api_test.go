@@ -354,3 +354,34 @@ func TestFinishErrorType(t *testing.T) {
 		t.Fatalf("%v %q", err, a.Reason)
 	}
 }
+
+// A run whose scope holds only read actions has no effects to verify: done
+// completes it (as released research does). Otherwise it waits in verifying,
+// and a responsibility whose run never completed would never run again.
+func TestReadOnlyRunCompletes(t *testing.T) {
+	e := newEnv(t)
+	for id, actions := range map[string]string{
+		"ro-1":   `["model.invoke","inventory.read","history.read"]`,
+		"fx-1":   `["model.invoke","forge.merge"]`,
+		"pat-1":  `["model.invoke","inventory.*"]`, // a pattern could grow: not read-only
+		"none-1": ``,
+	} {
+		body := strings.Replace(create, `"deps-1"`, `"`+id+`"`, 1)
+		if actions != "" {
+			body = strings.Replace(body, `"budget_usd":2}`, `"budget_usd":2,"scope":{"actions":`+actions+`,"resources":["*"]}}`, 1)
+		}
+		if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+			t.Fatal(id, c, b)
+		}
+		tok, _ := e.start(t, id)
+		c, b := e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, map[string]string{"Authorization": "Bearer " + tok}})
+		want := "verifying"
+		if id == "ro-1" {
+			want = "completed"
+		}
+		a, _ := e.svc.Ctl.Get(context.Background(), id)
+		if c != 200 || b["state"] != want || string(a.State) != want {
+			t.Errorf("%s: %d %v %s", id, c, b, a.State)
+		}
+	}
+}

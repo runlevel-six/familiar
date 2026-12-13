@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,5 +64,20 @@ func TestResponsibilitySchedule(t *testing.T) {
 	}
 	if c, b := s.ownerDo("POST", "/api/responsibilities/hourly-check/run", "{}"); c != 409 {
 		t.Fatalf("owner run beside a live one: %d %v", c, b)
+	}
+	// The run finishes: read-only, so it completes (nothing to verify), and
+	// the responsibility can run again. Found in the cluster: a run left in
+	// verifying blocked every later one.
+	r2, err := http.DefaultClient.Do(req("POST", s.workerURL+"/w/finish", `{"code":"done"}`,
+		map[string]string{"Authorization": "Bearer " + worker, "Content-Type": "application/json"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if c, b := s.ownerDo("GET", "/api/assignments/"+id, ""); c != 200 || b["assignment"].(map[string]any)["State"] != "completed" {
+		t.Fatalf("finished run: %d %v", c, b)
+	}
+	if c, b := s.ownerDo("POST", "/api/responsibilities/hourly-check/run", "{}"); c != 201 {
+		t.Fatalf("the next run after a completed one: %d %v", c, b)
 	}
 }

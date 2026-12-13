@@ -481,6 +481,15 @@ func (s *Service) WorkerHandler() http.Handler {
 				}
 				s.Audit.Emit(audit.Event{Kind: "release.delivered", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: a.ID, Resource: a.Parent})
 				to = controller.Completed
+			} else if err == nil && readOnlyScope(a.Scope.Actions) {
+				// Nothing it could do needs verifying: complete, or a
+				// responsibility's next run would wait on this one forever.
+				if err := s.Ctl.Verified(r.Context(), a.ID, true, "no effects to verify (read-only scope)"); err != nil {
+					fail(w, 500, "internal error")
+					return
+				}
+				s.Audit.Emit(audit.Event{Kind: "assignment.completed", Actor: "control-plane", Assignment: a.ID, Reason: "no effects to verify (read-only scope)"})
+				to = controller.Completed
 			}
 		}
 		s.Audit.Emit(audit.Event{Kind: "worker.finished", Actor: fmt.Sprintf("execution:%d", wc.claims.Fence), Assignment: wc.claims.Assignment, Outcome: in.Code, Reason: in.Error})
@@ -489,6 +498,26 @@ func (s *Service) WorkerHandler() http.Handler {
 		writeJSON(w, 200, map[string]string{"state": string(to)})
 	}))
 	return mux
+}
+
+// readOnlyActions can't change anything outside Familiar's own records
+// (documents and knowledge proposals need no grant and change nothing on the
+// site).
+var readOnlyActions = map[string]bool{"model.invoke": true, "research.search": true, "research.fetch": true,
+	"inventory.read": true, "history.read": true}
+
+// readOnlyScope: every action named exactly and read-only (a pattern could
+// grow to cover an effect; an empty scope says nothing).
+func readOnlyScope(actions []string) bool {
+	if len(actions) == 0 {
+		return false
+	}
+	for _, a := range actions {
+		if !readOnlyActions[a] {
+			return false
+		}
+	}
+	return true
 }
 
 // errorTypeRe: what a worker may say about a failure (a Python exception's
