@@ -645,3 +645,10 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   line lacked `--origin`.
 - **Stored days:** the 14 days already collected keep the old OOM and throttle facts. No current proposal is
   affected: none cites an OOM kill, and the method sizes memory only. New days are collected correctly.
+- **Deployed** at 06:33 UTC: control plane `03a14c4` (the review fixes), on the PR #17 branch. No errors
+  since.
+- **State at the end of the autonomous session:**
+  - Deploy PRs #10, #11, #13, #14, #16 and #17 are deployed from branches and wait for the owner's merge.
+    Merging #17 includes the rest.
+  - Policy PRs #12 (reads) and #15 (the weekly review) wait for the owner; they are not deployed.
+  - See `docs/v3/owner-briefing-2026-12-13.md`.

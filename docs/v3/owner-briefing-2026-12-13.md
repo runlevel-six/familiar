@@ -37,6 +37,9 @@ GIDEON's reads of the inventory and the history are **denied** until you decide 
 ## Worth knowing
 
 - **Real model spend this session:** about $0.50 (verification turns: $0.33, $0.10 and $0.03).
+- **An independent code review of the session's range** found 7 issues (history facts, a rollout-day request,
+  observe-only handling, a lost responsibility period, a budget loop). All were fixed with tests and deployed
+  at 06:33 UTC.
 - **Bugs found by testing in the cluster and fixed:**
   - streamed tool arguments recorded as raw JSON;
   - the first history run deferred an hour;
