@@ -88,6 +88,8 @@ spec:
             - {name: V3_CALLS_PER_HOUR, value: "120"}
             - {name: V3_RESULT_CLASS, value: internal-private}
             - {name: INTEL_NAMESPACE, value: trivy-system}
+            # priority_findings needs it (exposure from the router's port forwards).
+            - {name: PROMETHEUS_URL, value: http://kps-prometheus.monitoring.svc.cluster.local:9090}
           ports: [{name: v3, containerPort: 8090}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 192Mi}}
@@ -151,7 +153,7 @@ spec:
   ports: [{name: v3, port: 8090, targetPort: v3}]
 ---
 # Egress beyond ops-egress (DNS, the broker API): vuln-read reads the API
-# server; ceph-health reads Prometheus.
+# server and Prometheus; ceph-health reads Prometheus.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: vuln-read-egress, namespace: familiar-v3-ops}
@@ -160,6 +162,11 @@ spec:
   egress:
     - toEntities: [kube-apiserver]
       toPorts: [{ports: [{port: "6443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
