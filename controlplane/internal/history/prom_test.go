@@ -82,7 +82,7 @@ func TestPromOwnersEndToEnd(t *testing.T) {
 		SourceRetention: 15 * 24 * time.Hour, FirstDay: now.AddDate(0, 0, -1), Now: func() time.Time { return now },
 		Queries: DefaultQueries, ClusterQueries: DefaultClusterQueries}
 	rep := c.RunOnce(context.Background())
-	if rep.Stopped != nil || rep.DaysCollected != 1 {
+	if rep.Stopped != nil || rep.DaysCollected != 1 || rep.Queries == 0 || rep.Samples == 0 {
 		t.Fatalf("%+v", rep)
 	}
 	day := now.Truncate(24 * time.Hour)
