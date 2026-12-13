@@ -689,3 +689,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     or native sidecar, which history measures like any other). Strategic merge would have added it as a new,
     imageless container. Patches now render only for containers the inventory lists in the template; the
     rest are skipped with why (ce46cbd). Follow-up: inventory and patches for init and sidecar containers.
+- **Deployed** control plane `v3-m2.5-ce46cbd` at 12:12 UTC (PR #18 branch). 75 patches, 6 skipped.
+- **Review rerun** (`rightsizing-review-now-20261213-121305`; the suspended run was cancelled, since a
+  responsibility runs one at a time): 3 model calls, $0.35, then `cannot_complete`. The third call ran
+  71 s and cost $0.22, consistent with a response cut off at the 8000-token output limit while writing the
+  report into `save_document` (pydantic-ai raises `IncompleteToolCall`). The worker's log went with its pod,
+  so the cause is inferred, not read.
+- **Fixes (992f22d):** such a turn retries once, telling the model why; `save_document` says how long a
+  document fits and to save in parts; `/w/finish` takes the exception's type name (an identifier only, no
+  free text), shown in the assignment's reason and audited. Tested with a stub agent: FunctionModel's
+  stream can't carry `finish_reason`.
