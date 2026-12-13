@@ -5,6 +5,8 @@
 // passed in, every state change a transaction on the ADR-0004 database.
 package controller
 
+import "github.com/runlevel-six/familiar/controlplane/internal/history"
+
 // State is an assignment state (design §6.1).
 type State string
 
@@ -173,4 +175,5 @@ var Migrations = []string{
 	ReleaseSchema,   // 6: M1.2-S5 releases (ADR-0010) and the private-text index
 	KnowledgeSchema, // 7: M1.3 project knowledge, the site profile, model per assignment
 	InventorySchema, // 8: M2.2 the living inventory
+	history.Schema,  // 9: M2.4 resource history (ADR-0008)
 }

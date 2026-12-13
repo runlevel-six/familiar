@@ -271,7 +271,7 @@ async function startConversation() {
       deadline_hours: 168, budget_usd: parseFloat($("new-budget-usd").value), model: $("new-model").value,
       // The scope only narrows: each action still needs the policy's grant.
       scope: shareable ? { actions: ["model.invoke", "research.search", "research.fetch"], resources: ["model:*", "search:*", "web:*"] }
-        : { actions: ["model.invoke", "inventory.read"], resources: ["model:*", "inventory:*"] },
+        : { actions: ["model.invoke", "inventory.read", "history.read"], resources: ["model:*", "inventory:*", "history:*"] },
     });
     await api("POST", "/api/assignments/" + id + "/messages", { text });
     $("new-text").value = "";

@@ -122,10 +122,16 @@ func hiddenEvidence(ev string) bool {
 	return len(parts) == 3 && strings.HasPrefix(parts[1], "familiar-")
 }
 
-// inventoryRead decides whether this execution may read the inventory: a
-// private (or higher) assignment, and the policy allows inventory.read on
-// inventory:site for it. A refusal is written here (false).
+// inventoryRead: may this execution read the inventory?
 func (s *Service) inventoryRead(w http.ResponseWriter, r *http.Request, wc workerCtx) bool {
+	return s.siteRead(w, r, wc, "inventory.read", "inventory:site", "the inventory")
+}
+
+// siteRead decides whether this execution may read internal-private site
+// data (the inventory, resource history): a private (or higher) assignment,
+// and the policy allows action on resource for it. A refusal is written
+// here (false); every decision is audited.
+func (s *Service) siteRead(w http.ResponseWriter, r *http.Request, wc workerCtx, action, resource, what string) bool {
 	a, err := s.Ctl.Get(r.Context(), wc.claims.Assignment)
 	if err != nil {
 		fail(w, 500, "internal error")
@@ -133,24 +139,24 @@ func (s *Service) inventoryRead(w http.ResponseWriter, r *http.Request, wc worke
 	}
 	actor := "execution:" + strconv.FormatInt(wc.claims.Fence, 10)
 	if policy.ClassRank(a.ContextClass) < policy.ClassRank("internal-private") {
-		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: "inventory.read",
-			Resource: "inventory:site", Decision: string(policy.Deny), Reason: "the inventory is internal-private"})
-		fail(w, 403, "the inventory is internal-private: only private work reads it")
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: action,
+			Resource: resource, Decision: string(policy.Deny), Reason: what + " is internal-private"})
+		fail(w, 403, what+" is internal-private: only private work reads it")
 		return false
 	}
 	req := &policy.Request{
 		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(wc.claims.Fence, 10), ProjectID: a.Project, Authenticated: true},
 		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
-		TemplateID: wc.claims.Template, Action: "inventory.read", Resource: map[string]any{"id": "inventory:site"}, ContextClass: a.ContextClass,
+		TemplateID: wc.claims.Template, Action: action, Resource: map[string]any{"id": resource}, ContextClass: a.ContextClass,
 	}
 	if s.Environment != nil {
 		req.Environment = s.Environment()
 	}
 	d := s.Policy.Evaluate(req)
-	s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: "inventory.read",
-		Resource: "inventory:site", Decision: string(d.Outcome), PolicyVersion: d.PolicyVersion, Reason: d.Reason})
+	s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: wc.claims.Fence, Action: action,
+		Resource: resource, Decision: string(d.Outcome), PolicyVersion: d.PolicyVersion, Reason: d.Reason})
 	if d.Outcome != policy.Allow {
-		fail(w, 403, "inventory.read: "+string(d.Outcome)+": "+d.Reason)
+		fail(w, 403, action+": "+string(d.Outcome)+": "+d.Reason)
 		return false
 	}
 	return true

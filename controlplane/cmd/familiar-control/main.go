@@ -72,6 +72,8 @@ func main() {
 	heavyMiB := flag.Int64("heavy-request-mib", 2048, "memory one heavy execution adds to node requests, incl. pod overhead")
 	admitEvery := flag.Duration("admission-interval", 30*time.Second, "resource facts refresh interval")
 	tickEvery := flag.Duration("tick", 5*time.Second, "scheduler pass interval")
+	historyEvery := flag.Duration("history-every", time.Hour, "resource history collection interval (ADR-0008); 0 disables")
+	historySource := flag.Duration("history-source-retention", 15*24*time.Hour, "how far back Prometheus keeps data (backfill horizon)")
 	workerImage := flag.String("worker-image", "", "worker image pinned by digest (empty: no worker pods are started)")
 	workerNS := flag.String("worker-namespace", "familiar-v3-workers", "namespace for worker pods and their token Secrets")
 	workerRuntime := flag.String("worker-runtime-class", "kata", "worker RuntimeClass")
@@ -242,6 +244,9 @@ func main() {
 			}
 		}
 	}()
+	if *historyEvery > 0 && *promURL != "" {
+		go runHistory(ctx, log, au, ctl.DB(), *promURL, *historyEvery, *historySource, adm)
+	}
 	go func() {
 		for {
 			svc.RunResponsibilities(ctx) // due responsibilities queue first, then admission
