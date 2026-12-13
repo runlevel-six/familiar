@@ -169,7 +169,8 @@ type decideResp struct {
 var (
 	opIDRe   = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	actionRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,4}$`)
-	digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// An artifact digest, or a build's candidate commit (M3).
+	digestRe = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|git:[0-9a-f]{40})$`)
 )
 
 // ApprovalTTL bounds how long a pending approval waits for the owner.
@@ -182,6 +183,7 @@ func (s *Service) BrokerHandler() http.Handler {
 	mux.HandleFunc("POST /b/live", s.live)
 	mux.HandleFunc("POST /b/alerts", s.ingestAlerts)
 	mux.HandleFunc("POST /b/inventory", s.collectFromBroker)
+	mux.HandleFunc("POST /b/build", s.buildBinding)
 	return mux
 }
 
@@ -206,7 +208,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "operation_id required: 1-128 of [A-Za-z0-9._:-]")
 		return
 	case in.ArtifactDigest != "" && !digestRe.MatchString(in.ArtifactDigest):
-		fail(w, 400, "artifact_digest must be sha256:<64 hex>")
+		fail(w, 400, "artifact_digest must be sha256:<64 hex> or git:<40 hex>")
 		return
 	case !policy.MatchAny(br.Actions, in.Action):
 		s.Audit.Emit(audit.Event{Kind: "broker.refused", Actor: actor, Action: in.Action, Reason: "action outside broker's domain"})

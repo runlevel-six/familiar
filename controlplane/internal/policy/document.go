@@ -36,6 +36,55 @@ type Document struct {
 	Rules           []RuleSpec                 `json:"rules"`
 	// Responsibilities are owner-defined recurring work (M2.1).
 	Responsibilities []Responsibility `json:"responsibilities,omitempty"`
+	// Repos are the source repositories build assignments may work on
+	// (M3, ADR-0014). A build names one; nothing else reaches a forge.
+	Repos []Repo `json:"repos,omitempty"`
+}
+
+// Repo is an owner-approved source repository. Its forge location is what
+// the forge broker fetches; pushes go only to the build's own branch of the
+// broker's push copy, never to the upstream.
+type Repo struct {
+	ID            string `json:"id"`
+	Project       string `json:"project"`
+	Upstream      string `json:"upstream"`       // "github:<owner>/<name>"
+	DefaultBranch string `json:"default_branch"` // the base when a build names none
+	// ContextClass is what the source is: a public repository is
+	// shareable, so a build on it carries no private context (ADR-0010).
+	ContextClass string `json:"context_class"`
+	Toolchain    string `json:"toolchain"` // the builder image family, e.g. "go"
+}
+
+var (
+	repoIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
+	repoUpstreamRe = regexp.MustCompile(`^github:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	branchRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+	Toolchains     = []string{"go"}
+)
+
+// ValidBranch: a plain branch name (no "..", no ref prefix, no trailing
+// slash or ".lock").
+func ValidBranch(b string) bool {
+	return branchRe.MatchString(b) && !strings.Contains(b, "..") && !strings.Contains(b, "//") &&
+		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock") && !strings.HasPrefix(b, "refs/")
+}
+
+func checkRepo(r Repo, projects map[string]bool) error {
+	switch {
+	case !repoIDRe.MatchString(r.ID):
+		return errors.New("id: 2-40 lowercase letters, digits and dashes")
+	case !projects[r.Project]:
+		return fmt.Errorf("project %q holds no grant", r.Project)
+	case !repoUpstreamRe.MatchString(r.Upstream) || strings.HasSuffix(r.Upstream, ".git"):
+		return errors.New(`upstream: "github:<owner>/<name>"`)
+	case !ValidBranch(r.DefaultBranch):
+		return errors.New("default_branch: a plain branch name")
+	case ClassRank(r.ContextClass) < 0:
+		return fmt.Errorf("context_class %q", r.ContextClass)
+	case !slices.Contains(Toolchains, r.Toolchain):
+		return fmt.Errorf("toolchain: one of %s", strings.Join(Toolchains, ", "))
+	}
+	return nil
 }
 
 // Responsibility is owner-defined recurring work (design §5, §6.3): what to
@@ -352,6 +401,19 @@ func (e *Engine) compile(src []byte) (*compiled, error) {
 		if err := checkResponsibility(r, projects); err != nil {
 			return nil, fmt.Errorf("responsibility %s: %w", r.ID, err)
 		}
+	}
+	upstreams := map[string]bool{}
+	for _, r := range d.Repos {
+		if err := uniq("repo", r.ID); err != nil {
+			return nil, err
+		}
+		if err := checkRepo(r, projects); err != nil {
+			return nil, fmt.Errorf("repo %s: %w", r.ID, err)
+		}
+		if upstreams[strings.ToLower(r.Upstream)] {
+			return nil, fmt.Errorf("repo %s: upstream listed twice", r.ID)
+		}
+		upstreams[strings.ToLower(r.Upstream)] = true
 	}
 	env := &CompileEnv{Schema: c.schema, Defs: d.Conditions}
 	for name, def := range d.Conditions {

@@ -33,6 +33,10 @@ const (
 	// which forward it to the broker decision API. It is no worker-API
 	// credential, so a broker can't act as the worker.
 	AudBroker = "broker"
+	// AudVerify: a verifier pod's fetch-only credential for one build's
+	// candidate (M3, ADR-0014). It names no execution (Fence 0): the
+	// verifier is no worker, and the candidate commit rides in Template.
+	AudVerify = "verify"
 )
 
 var (
@@ -70,7 +74,7 @@ func (s *Signer) mac(payload []byte) []byte {
 
 // Sign issues a token. Lifetimes over MaxLifetime are refused.
 func (s *Signer) Sign(c Claims, now time.Time) (string, error) {
-	if c.Fence <= 0 || c.Assignment == "" || c.Project == "" || c.Audience == "" {
+	if (c.Fence <= 0) != (c.Audience == AudVerify) || c.Fence < 0 || c.Assignment == "" || c.Project == "" || c.Audience == "" {
 		return "", fmt.Errorf("%w: incomplete claims", ErrMalformed)
 	}
 	if c.Expires <= now.Unix() || time.Unix(c.Expires, 0).Sub(now) > MaxLifetime {

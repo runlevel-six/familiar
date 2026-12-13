@@ -401,6 +401,22 @@ func (e *Engine) Responsibilities() []Responsibility {
 	return slices.Clone(c.doc.Responsibilities)
 }
 
+// Repo returns the active document's repository by id.
+func (e *Engine) Repo(id string) (Repo, bool) {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return Repo{}, false
+	}
+	for _, r := range c.doc.Repos {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Repo{}, false
+}
+
 // DataNumber reads a number from the active document's data registry by
 // dotted path (e.g. "admission.max_memory_used_frac"). ok=false when there
 // is no active policy or the value is missing or not a number.
