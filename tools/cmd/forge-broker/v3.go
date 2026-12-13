@@ -56,18 +56,23 @@ type v3Push struct {
 	cp        controlPlane
 	forksOrg  string
 	githubURL string
-	githubAPI string // empty: don't sign
-	push      tokenSource
-	http      *http.Client
-	log       *slog.Logger
-	now       func() time.Time
-	maxPush   int64
-	metrics   *promtext.Registry
+	// Gitea (M3.4): the owner's private deploy repositories. Branches go in
+	// the repository itself (no fork); the bot token is Write on the
+	// allowed repositories, and main's protection keeps it off main.
+	giteaURL   string
+	giteaToken func() (string, error)
+	githubAPI  string // empty: don't sign
+	push       tokenSource
+	http       *http.Client
+	log        *slog.Logger
+	now        func() time.Time
+	maxPush    int64
+	metrics    *promtext.Registry
 }
 
 var (
 	v3PathRe   = regexp.MustCompile(`^/v3/git/([a-z0-9][a-z0-9-]{1,39})/(upstream|work)\.git(/.*)$`)
-	upstreamRe = regexp.MustCompile(`^github:([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
+	upstreamRe = regexp.MustCompile(`^(github|gitea):([A-Za-z0-9][A-Za-z0-9_.-]{0,38})/([A-Za-z0-9._-]{1,100})$`)
 )
 
 func newV3Metrics() *promtext.Registry {
@@ -143,9 +148,14 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "repository not this build's")
 		return
 	}
-	target := um[1] + "/" + um[2] // upstream
-	if remote == "work" {
-		target = b.forksOrg + "/" + um[2]
+	forge, owner, name := um[1], um[2], um[3]
+	if forge == "gitea" && b.giteaURL == "" {
+		refuse(http.StatusNotImplemented, "no Gitea configured")
+		return
+	}
+	target := owner + "/" + name // upstream
+	if remote == "work" && forge == "github" {
+		target = b.forksOrg + "/" + name
 	}
 	if service == serviceReceive && (remote != "work" || bind.PushBranch == "") {
 		refuse(http.StatusForbidden, "only a builder may push, and only to its branch of the work copy")
@@ -169,13 +179,17 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, err.Error())
 			return
 		}
-		if !b.allowed(w, r, tok, "forge.push", repoID, "forge:github", "push:"+bind.Assignment+":"+newHead, refuse) {
+		if !b.allowed(w, r, tok, "forge.push", repoID, "forge:"+forge, "push:"+bind.Assignment+":"+newHead, refuse) {
 			return
 		}
 		body, length = replay, n
 	}
 
-	up, err := url.Parse(strings.TrimRight(b.githubURL, "/") + "/" + target + ".git" + suffix)
+	base := b.githubURL
+	if forge == "gitea" {
+		base = b.giteaURL
+	}
+	up, err := url.Parse(strings.TrimRight(base, "/") + "/" + target + ".git" + suffix)
 	if err != nil {
 		refuse(http.StatusInternalServerError, "upstream URL")
 		return
@@ -193,7 +207,17 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Header.Set("User-Agent", "familiar-forge-broker/"+version)
-	if remote == "work" {
+	switch {
+	case forge == "gitea":
+		// Private repositories: every request carries the bot's token.
+		t, err := b.giteaToken()
+		if err != nil {
+			b.log.Error("gitea credential", "assignment", assignment, "err", err.Error())
+			refuse(http.StatusBadGateway, "no Gitea credential")
+			return
+		}
+		out.SetBasicAuth("familiar-builder", t)
+	case remote == "work":
 		t, err := b.push.InstallationToken(r.Context(), b.forksOrg)
 		if err != nil {
 			b.log.Error("push credential", "assignment", assignment, "err", err.Error())
@@ -214,7 +238,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(h, v)
 		}
 	}
-	if service == serviceReceive && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK && b.githubAPI != "" {
+	if service == serviceReceive && r.Method == http.MethodPost && resp.StatusCode == http.StatusOK && b.githubAPI != "" && forge == "github" {
 		// Hold the (small) reply until the commits are signed, so the
 		// branch is final when git push returns.
 		reply, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -222,7 +246,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusBadGateway, "reading the forge's reply")
 			return
 		}
-		if n, err := b.sign(r.Context(), um[1], um[2], bind.BaseBranch, bind.PushBranch); err != nil {
+		if n, err := b.sign(r.Context(), owner, name, bind.BaseBranch, bind.PushBranch); err != nil {
 			b.log.Warn("signing", "assignment", assignment, "branch", bind.PushBranch, "err", err.Error())
 			b.metrics.Inc("forge_broker_v3_sign_errors_total")
 		} else if n > 0 {
@@ -284,9 +308,12 @@ type v3Propose struct {
 	forksOrg     string
 	githubAPI    string
 	pr           tokenSource // the PR App: pull requests, no contents write
-	http         *http.Client
-	log          *slog.Logger
-	metrics      *promtext.Registry
+	// Gitea (M3.4): the bot's token opens pull requests on the deploy repos.
+	giteaURL   string
+	giteaToken func() (string, error)
+	http       *http.Client
+	log        *slog.Logger
+	metrics    *promtext.Registry
 }
 
 type pullReq struct {
@@ -329,11 +356,15 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return
 	}
-	upstream, work := um[1]+"/"+um[2], p.forksOrg+"/"+um[2]
-	tok, err := p.pr.InstallationToken(r.Context(), um[1])
+	if um[1] == "gitea" {
+		p.giteaPull(w, r, in, um[2]+"/"+um[3], reply, &outcome)
+		return
+	}
+	upstream, work := um[2]+"/"+um[3], p.forksOrg+"/"+um[3]
+	tok, err := p.pr.InstallationToken(r.Context(), um[2])
 	if err != nil {
 		p.log.Error("pr credential", "assignment", in.Assignment, "err", err.Error())
-		reply(http.StatusBadGateway, map[string]string{"error": "no pull-request credential for " + um[1]})
+		reply(http.StatusBadGateway, map[string]string{"error": "no pull-request credential for " + um[2]})
 		return
 	}
 	api := apiCaller(r.Context(), p.http, p.githubAPI, tok)
@@ -384,6 +415,92 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply(http.StatusOK, map[string]string{"url": pr.HTMLURL})
 }
 
+// giteaPull opens the pull request on Gitea, from the build's branch in the
+// same repository, after checking the branch is exactly the verified commit.
+func (p *v3Propose) giteaPull(w http.ResponseWriter, r *http.Request, in pullReq, repo string, reply func(int, any), outcome *string) {
+	if p.giteaURL == "" {
+		reply(http.StatusNotImplemented, map[string]string{"error": "no Gitea configured"})
+		return
+	}
+	tok, err := p.giteaToken()
+	if err != nil {
+		reply(http.StatusBadGateway, map[string]string{"error": "no Gitea credential"})
+		return
+	}
+	call := func(method, path string, in, out any) (int, error) {
+		var body io.Reader
+		if in != nil {
+			j, _ := json.Marshal(in)
+			body = strings.NewReader(string(j))
+		}
+		req, err := http.NewRequestWithContext(r.Context(), method, strings.TrimRight(p.giteaURL, "/")+"/api/v1"+path, body)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Authorization", "token "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := p.http.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if resp.StatusCode/100 == 2 && out != nil {
+			return resp.StatusCode, json.Unmarshal(raw, out)
+		}
+		if resp.StatusCode/100 != 2 {
+			return resp.StatusCode, fmt.Errorf("%s %s: HTTP %d: %.200s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, raw)
+		}
+		return resp.StatusCode, nil
+	}
+	var br struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if _, err := call(http.MethodGet, "/repos/"+repo+"/branches/"+url.PathEscape(in.Branch), nil, &br); err != nil {
+		reply(http.StatusBadGateway, map[string]string{"error": "reading the branch: " + err.Error()})
+		return
+	}
+	if br.Commit.ID != in.Commit {
+		*outcome = "head_moved"
+		reply(http.StatusConflict, map[string]string{"error": "the branch is not at the verified commit"})
+		return
+	}
+	type pull struct {
+		HTMLURL string `json:"html_url"`
+		Head    struct {
+			Ref string `json:"ref"`
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	var pr pull
+	code, err := call(http.MethodPost, "/repos/"+repo+"/pulls", map[string]any{"title": in.Title, "body": in.Body, "head": in.Branch, "base": in.BaseBranch}, &pr)
+	if err != nil && (code == http.StatusConflict || code == http.StatusUnprocessableEntity) {
+		var open []pull
+		if _, err2 := call(http.MethodGet, "/repos/"+repo+"/pulls?state=open&limit=50", nil, &open); err2 == nil {
+			for _, o := range open {
+				if o.Head.Ref == in.Branch {
+					pr, err = o, nil
+				}
+			}
+		}
+	}
+	if err != nil {
+		p.log.Error("pull request", "assignment", in.Assignment, "err", err.Error())
+		reply(http.StatusBadGateway, map[string]string{"error": "opening the pull request failed"})
+		return
+	}
+	if pr.Head.SHA != in.Commit {
+		*outcome = "head_moved"
+		reply(http.StatusConflict, map[string]string{"error": "the pull request's head is not the verified commit", "url": pr.HTMLURL})
+		return
+	}
+	*outcome = "opened"
+	p.log.Info("pull request", "assignment", in.Assignment, "upstream", "gitea:"+repo, "url", pr.HTMLURL, "commit", in.Commit)
+	reply(http.StatusOK, map[string]string{"url": pr.HTMLURL})
+}
+
 var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
 
 func validBranch(b string) bool {
@@ -429,6 +546,21 @@ func runV3(log *slog.Logger) error {
 		}
 		return &githubapp.App{ID: id, Key: pk, API: mcp.Env("GITHUB_API", "https://api.github.com"), HTTP: &http.Client{Timeout: 30 * time.Second}}, nil
 	}
+	// Gitea (M3.4, optional): the in-cluster URL and the bot's token file,
+	// read on use (a rotated Secret takes effect without a restart).
+	giteaURL := mcp.Env("GITEA_URL", "")
+	giteaTokenFile := mcp.Env("GITEA_TOKEN_FILE", "/secrets/gitea/token")
+	giteaToken := func() (string, error) {
+		b, err := os.ReadFile(giteaTokenFile)
+		if err != nil {
+			return "", err
+		}
+		t := strings.TrimSpace(string(b))
+		if len(t) < 20 {
+			return "", errors.New("gitea token too short")
+		}
+		return t, nil
+	}
 	metrics := newV3Metrics()
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler())
@@ -454,6 +586,7 @@ func runV3(log *slog.Logger) error {
 		}
 		mux.Handle("/v3/git/", &v3Push{cp: cp, forksOrg: forksOrg, githubURL: mcp.Env("GITHUB_URL", "https://github.com"),
 			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, http: &http.Client{Timeout: 10 * time.Minute},
+			giteaURL: giteaURL, giteaToken: giteaToken,
 			log: log, now: time.Now, maxPush: maxPush, metrics: metrics})
 	case "propose":
 		sum, err := keyHash(os.Getenv("V3_CALLER_KEY_SHA256"))
@@ -465,7 +598,7 @@ func runV3(log *slog.Logger) error {
 			return err
 		}
 		mux.Handle("/v3/pull", &v3Propose{callerSHA256: sum, forksOrg: forksOrg, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
-			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics})
+			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken})
 	default:
 		return errors.New("V3_ROLE must be push or propose")
 	}

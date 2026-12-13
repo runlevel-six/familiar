@@ -299,3 +299,144 @@ func TestV3Propose(t *testing.T) {
 		t.Fatalf("retry: %d %v", c, out)
 	}
 }
+
+// fakeGiteaCP binds tokens to a Gitea deploy repository.
+type fakeGiteaCP struct{ fakeCP }
+
+func (f *fakeGiteaCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
+	b := v3broker.Binding{Assignment: "d-1", Repo: "web-deploy", Upstream: "gitea:apps/web-deploy", BaseBranch: "main"}
+	switch tok {
+	case "builder":
+		b.PushBranch, b.Execution = "familiar/d-1", 9
+	case "verifier":
+		b.Commit = strings.Repeat("a", 40)
+	default:
+		return b, fmt.Errorf("%w: execution not live", v3broker.ErrRefused)
+	}
+	return b, nil
+}
+
+// Gitea: branches in the repository itself, the bot's credentials on every
+// request, pushes decided to destination forge:gitea, main untouched.
+func TestV3GiteaPush(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	execPath, _ := exec.Command(gitBin, "--exec-path").Output()
+	backend := filepath.Join(strings.TrimSpace(string(execPath)), "git-http-backend")
+	if _, err := os.Stat(backend); err != nil {
+		t.Skip("no git-http-backend")
+	}
+	tmp := t.TempDir()
+	env := append(os.Environ(), "HOME="+tmp, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@invalid")
+	must := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(gitBin, args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	try := func(dir string, args ...string) error {
+		cmd := exec.Command(gitBin, args...)
+		cmd.Dir, cmd.Env = dir, env
+		return cmd.Run()
+	}
+	root := filepath.Join(tmp, "gitea")
+	seed := filepath.Join(tmp, "seed")
+	must(tmp, "init", "-q", "-b", "main", seed)
+	_ = os.WriteFile(filepath.Join(seed, "kustomization.yaml"), []byte("resources: []\n"), 0o644)
+	must(seed, "add", ".")
+	must(seed, "commit", "-q", "-m", "first")
+	repo := filepath.Join(root, "apps", "web-deploy.git")
+	must(tmp, "clone", "-q", "--bare", seed, repo)
+	must(repo, "config", "http.receivepack", "true")
+	mainBefore := must(repo, "rev-parse", "refs/heads/main")
+	cgiH := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
+	gitea := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "familiar-builder" || p != "gitea-bot-token-0123456789" {
+			http.Error(w, "auth", http.StatusUnauthorized)
+			return
+		}
+		cgiH.ServeHTTP(w, r)
+	}))
+	defer gitea.Close()
+	cp := &fakeGiteaCP{}
+	b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: "http://github.invalid", giteaURL: gitea.URL,
+		giteaToken: func() (string, error) { return "gitea-bot-token-0123456789", nil }, http: gitea.Client(),
+		log: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	remote := func(tok, which string) string {
+		u, _ := url.Parse(srv.URL + "/v3/git/web-deploy/" + which + ".git")
+		u.User = url.UserPassword("x", tok)
+		return u.String()
+	}
+	ws := filepath.Join(tmp, "ws")
+	must(tmp, "clone", "-q", remote("builder", "upstream"), ws)
+	_ = os.WriteFile(filepath.Join(ws, "patch.yaml"), []byte("x: 1\n"), 0o644)
+	must(ws, "add", ".")
+	must(ws, "commit", "-q", "-m", "patch")
+	if err := try(ws, "push", remote("builder", "work"), "HEAD:refs/heads/main"); err == nil {
+		t.Fatal("pushed main")
+	}
+	if err := try(ws, "push", remote("verifier", "work"), "HEAD:refs/heads/familiar/d-1"); err == nil {
+		t.Fatal("verifier pushed")
+	}
+	must(ws, "push", "-q", remote("builder", "work"), "HEAD:refs/heads/familiar/d-1")
+	if got := must(repo, "rev-parse", "refs/heads/familiar/d-1"); got != must(ws, "rev-parse", "HEAD") {
+		t.Fatalf("branch %s", got)
+	}
+	if now := must(repo, "rev-parse", "refs/heads/main"); now != mainBefore {
+		t.Fatal("main moved")
+	}
+	cp.mu.Lock()
+	decided := strings.Join(cp.decided, "\n")
+	cp.mu.Unlock()
+	if !strings.Contains(decided, "forge.push repo:web-deploy forge:gitea") {
+		t.Fatalf("push not decided to forge:gitea:\n%s", decided)
+	}
+}
+
+func TestV3GiteaPropose(t *testing.T) {
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	var opened map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "token gitea-bot-token-0123456789" {
+			http.Error(w, "auth", 401)
+			return
+		}
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/repos/apps/web-deploy/branches/familiar/d-1":
+			fmt.Fprintf(w, `{"commit":{"id":%q}}`, commit)
+		case r.Method == "POST" && r.URL.Path == "/api/v1/repos/apps/web-deploy/pulls":
+			_ = json.NewDecoder(r.Body).Decode(&opened)
+			fmt.Fprintf(w, `{"html_url":"https://git.example/apps/web-deploy/pulls/4","head":{"ref":"familiar/d-1","sha":%q}}`, commit)
+		default:
+			http.Error(w, "nope", 404)
+		}
+	}))
+	defer api.Close()
+	key := "control-plane-key-0123456789"
+	sum := sha256.Sum256([]byte(key))
+	hs, _ := keyHash(hex.EncodeToString(sum[:]))
+	p := &v3Propose{callerSHA256: hs, forksOrg: "forks-org", githubAPI: "http://github.invalid", pr: v3Tokens{"x"}, http: api.Client(),
+		giteaURL: api.URL, giteaToken: func() (string, error) { return "gitea-bot-token-0123456789", nil },
+		log: slog.New(slog.NewJSONHandler(io.Discard, nil)), metrics: newV3Metrics()}
+	body, _ := json.Marshal(map[string]string{"assignment": "d-1", "upstream": "gitea:apps/web-deploy", "branch": "familiar/d-1",
+		"base_branch": "main", "commit": commit, "title": "Raise web's memory request", "body": "Verified."})
+	r := httptest.NewRequest("POST", "/v3/pull", strings.NewReader(string(body)))
+	r.Header.Set("Authorization", "Bearer "+key)
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "pulls/4") {
+		t.Fatalf("propose: %d %s", w.Code, w.Body.String())
+	}
+	if opened["head"] != "familiar/d-1" || opened["base"] != "main" {
+		t.Fatalf("pull %v", opened)
+	}
+}

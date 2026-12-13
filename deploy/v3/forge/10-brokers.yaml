@@ -6,6 +6,8 @@
 #                           (its SHA-256 in familiar-v3/familiar-brokers, actions forge.*)
 #   github-push-app         key key.pem: the push App's private key
 #   github-pr-app           key key.pem: the PR App's private key
+#   gitea-builder-token     key token: the familiar-builder Gitea bot (Write on
+#                           the allowed deploy repos; main protected), M3.4
 # Site overlay env: GITHUB_PUSH_APP_ID, GITHUB_PR_APP_ID, FORKS_ORG, and
 # V3_CALLER_KEY_SHA256 (the SHA-256 of familiar-v3/forge-propose-caller's key).
 apiVersion: apps/v1
@@ -40,6 +42,8 @@ spec:
             - {name: GITHUB_PUSH_APP_KEY_FILE, value: /secrets/github-push-app/key.pem}
             - {name: MAX_PUSH_BYTES, value: "104857600"}
             - {name: LISTEN, value: ":8090"}
+            - {name: GITEA_URL, value: http://gitea.gitea.svc.cluster.local:3000}
+            - {name: GITEA_TOKEN_FILE, value: /secrets/gitea/token}
           ports: [{name: git, containerPort: 8090}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 256Mi}}
@@ -47,7 +51,10 @@ spec:
           volumeMounts:
             - {name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}
             - {name: push-app, mountPath: /secrets/github-push-app, readOnly: true}
+            - {name: gitea, mountPath: /secrets/gitea, readOnly: true}
       volumes:
+        - name: gitea
+          secret: {secretName: gitea-builder-token, defaultMode: 0440, items: [{key: token, path: token}]}
         - name: v3-broker
           secret: {secretName: forge-push-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
         - name: push-app
@@ -90,13 +97,18 @@ spec:
             - {name: V3_CALLER_KEY_SHA256, value: unset} # site overlay
             - {name: GITHUB_PR_APP_KEY_FILE, value: /secrets/github-pr-app/key.pem}
             - {name: LISTEN, value: ":8090"}
+            - {name: GITEA_URL, value: http://gitea.gitea.svc.cluster.local:3000}
+            - {name: GITEA_TOKEN_FILE, value: /secrets/gitea/token}
           ports: [{name: http, containerPort: 8090}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 5m, memory: 24Mi}, limits: {memory: 96Mi}}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 15}
           volumeMounts:
             - {name: pr-app, mountPath: /secrets/github-pr-app, readOnly: true}
+            - {name: gitea, mountPath: /secrets/gitea, readOnly: true}
       volumes:
+        - name: gitea
+          secret: {secretName: gitea-builder-token, defaultMode: 0440, items: [{key: token, path: token}]}
         - name: pr-app
           secret: {secretName: github-pr-app, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
 ---
