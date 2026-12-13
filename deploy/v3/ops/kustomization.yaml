@@ -11,3 +11,4 @@ resources:
   - 10-brokers.yaml
   - 20-network.yaml
   - 30-collector.yaml
+  - 40-vuln-ceph.yaml

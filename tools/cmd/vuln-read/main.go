@@ -17,6 +17,7 @@ import (
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 	"github.com/runlevel-six/familiar/tools/internal/prom"
 	"github.com/runlevel-six/familiar/tools/internal/redact"
+	"github.com/runlevel-six/familiar/tools/internal/v3tools"
 )
 
 var version = "dev"
@@ -62,6 +63,12 @@ func main() {
 		q = prom.New(u)
 	}
 	h := newHandlers(ix, q, time.Now)
+	// V3_ONLY (M4.2): the same read tools for v3 workers, each call decided
+	// by the v3 control plane; no MCP surface.
+	if mcp.Env("V3_ONLY", "") == "true" {
+		log.Error("fatal", "err", v3tools.Serve(log, "vuln-read", h.tools(), redact.Options{IPs: true}).Error())
+		os.Exit(1)
+	}
 	s := &mcp.Server{
 		Name: "vuln-read", Version: version, Log: log, RatePerMinute: 30,
 		Instructions: "Known vulnerabilities in the images running in the cluster, from the Trivy Operator's scans, with CISA KEV and EPSS exploit intelligence and each workload's internet exposure. Start with priority_findings for what is exposed and exploitable, or vulnerability_summary for everything. Results are structured data (IDs, severities, versions, scores), never advisory text. advisories lists security advisories from feeds, as fixed fields, matched to running images.",

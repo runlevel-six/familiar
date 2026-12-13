@@ -16,6 +16,7 @@ import (
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 	"github.com/runlevel-six/familiar/tools/internal/prom"
 	"github.com/runlevel-six/familiar/tools/internal/redact"
+	"github.com/runlevel-six/familiar/tools/internal/v3tools"
 )
 
 var version = "dev"
@@ -188,6 +189,12 @@ func (h *handlers) tools() []mcp.Tool {
 func main() {
 	log := mcp.NewLogger()
 	h := &handlers{q: prom.New(mcp.Env("PROMETHEUS_URL", "http://kps-prometheus.monitoring.svc:9090")), now: time.Now}
+	// V3_ONLY (M4.2): the same read tools for v3 workers, each call decided
+	// by the v3 control plane; no MCP surface.
+	if mcp.Env("V3_ONLY", "") == "true" {
+		log.Error("fatal", "err", v3tools.Serve(log, "ceph-health", h.tools(), redact.Options{IPs: true}).Error())
+		os.Exit(1)
+	}
 	s := &mcp.Server{
 		Name: "ceph-health", Version: version, Log: log, RatePerMinute: 30,
 		Instructions: "Read-only Ceph health from Prometheus metrics. No keyring; cannot change anything.",
