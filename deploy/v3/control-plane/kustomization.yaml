@@ -8,3 +8,4 @@ resources:
   - 10-control-plane.yaml
   - 20-network.yaml
   - 30-admission.yaml
+  - 40-monitoring.yaml

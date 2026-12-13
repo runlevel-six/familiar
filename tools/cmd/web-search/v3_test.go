@@ -94,3 +94,26 @@ func TestV3Search(t *testing.T) {
 		t.Fatalf("rate not limited: %d", code)
 	}
 }
+
+// Every v3 request is counted by outcome for Prometheus (v3 monitoring,
+// 2026-12-13): the broker's health and refusals are visible without logs.
+func TestV3SearchMetrics(t *testing.T) {
+	v, _, _, outcome := v3setup(t, 1)
+	v.m = newV3Metrics()
+	v.call("t", `{"query":"one"}`)         // ok
+	v.call("t", `{"query":"two"}`)         // rate limited
+	v.call("", `{"query":"x"}`)            // no token
+	v.call("t", `{"query":"on zorbhost"}`) // refused query
+	*outcome = "deny"
+	v.call("u", `{"query":"y"}`)
+	*outcome = "down"
+	v.call("u", `{"query":"z"}`)
+	var b strings.Builder
+	_ = v.m.Write(&b)
+	for _, want := range []string{`outcome="ok"} 1`, `outcome="rate_limited"} 1`, `outcome="no_token"} 1`, `outcome="bad_request"} 1`,
+		`outcome="denied"} 1`, `outcome="authorization_unavailable"} 1`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("metrics lack %s:\n%s", want, b.String())
+		}
+	}
+}

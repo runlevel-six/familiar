@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# In: v3 workers only (and Prometheus for web-read's metrics). Out: DNS, the
+# In: v3 workers only (and Prometheus for the brokers' metrics). Out: DNS, the
 # control plane's broker API, and each broker's destination: SearXNG for
 # search; public HTTPS addresses for fetch (private, shared, link-local and
 # documentation ranges cut out here as well as in the broker's dial check).
@@ -20,6 +20,18 @@ kind: CiliumNetworkPolicy
 metadata: {name: web-read-metrics, namespace: familiar-v3-research}
 spec:
   endpointSelector: {matchLabels: {app.kubernetes.io/name: web-read}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9100", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-search-metrics, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-search}}
   ingress:
     - fromEndpoints:
         - matchLabels:
