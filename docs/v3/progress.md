@@ -797,3 +797,7 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     setting at a time and was wrong for observe-only on an unclassified namespace; the live preview caught
     it.
   - One build was killed by the 2 GiB build VM's memory (the SQLite package); the retry passed.
+- **Owner:** "criticality → low" didn't make clear what change was suggested. Each suggestion now opens
+  with a sentence ("Suggestion: set <namespace>'s criticality to low (not set today)."), with labelled parts
+  (why GIDEON suggests it; what confirming changes) and the two scales explained once (976c91a, deploy PR
+  #25, stacked on #24 and #23).
