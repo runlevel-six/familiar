@@ -73,9 +73,23 @@ func RenderPatch(p Proposal, live Live) (Patch, error) {
 		// container: init containers and native sidecars aren't patched here.
 		return Patch{}, fmt.Errorf("%s/%s: the inventory doesn't list this container in the pod template's containers (an init container or sidecar, or no collection yet): change it by hand", p.Workload, p.Container)
 	}
+	// The history ends at midnight: the live request may have changed since.
+	var changed string
+	if lr, ok := ParseMemory(live.Request); ok {
+		if p.Action == rightsize.Decrease && lr <= p.ProposedBytes || p.Action == rightsize.Increase && lr >= p.ProposedBytes {
+			return Patch{}, fmt.Errorf("%s/%s: the live request %s already contradicts this %s (the request changed after the history window): re-evaluate next run",
+				p.Workload, p.Container, live.Request, p.Action)
+		}
+		if p.CurrentBytes > 0 && math.Abs(lr-p.CurrentBytes) > 0.05*p.CurrentBytes {
+			changed = fmt.Sprintf("the live request %s differs from the history's %s (changed after the window, or pod overhead): re-check the step", live.Request, mib(p.CurrentBytes))
+		}
+	}
 	req := mib(p.ProposedBytes)
 	out := Patch{Workload: p.Workload, Container: p.Container, Action: string(p.Action), Request: req,
 		Current: live.Request, Limit: live.Limit, App: live.App, Repo: live.Repo, Path: live.Path}
+	if changed != "" {
+		out.Notes = append(out.Notes, changed)
+	}
 	if p.OwnerReview {
 		out.Notes = append(out.Notes, "proposal-only: the owner reviews this change on its own")
 	}

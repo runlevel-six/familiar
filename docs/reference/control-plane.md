@@ -300,6 +300,9 @@ its tests).
   - Jobs and pause containers are skipped.
 - **Storage:** migration 9, mergeable daily histograms (memory working set, RSS, CPU), daily facts and
   15-minute cluster aggregates. Pruned daily (365 days for workloads, 180 for the cluster).
+- **Cluster requests** count only Pending and Running pods, as the scheduler does: kube-state-metrics keeps
+  exporting finished pods' requests. Migration 11 dropped the aggregates collected before this fix, so they
+  were collected again as far back as Prometheus kept them.
 - **Reads:**
   - owner: `/api/resources/*`;
   - workers: `GET /w/resources/usage` and the worker tool `resource_usage`, private work only, under the
@@ -323,7 +326,9 @@ its tests).
   the container's memory request only, with the live request and limit and the Argo CD application, repository
   and path from the inventory. Notes flag proposal-only changes, QoS changes and a limit below the new request
   (the limit is never patched). Static pods and other kinds without a GitOps object are listed under `skipped`
-  with why. Nothing applies a patch; the owner applies it through the source repository. The worker route needs
+  with why, and so are containers the inventory doesn't list in the pod template (init containers, sidecars) and
+  proposals the live request contradicts (it changed after the history window, which ends at midnight); a
+  live request that merely differs from the history is flagged. Nothing applies a patch; the owner applies it through the source repository. The worker route needs
   both `history.read` and `inventory.read` (it carries inventory facts) and never shows familiar's own.
 - **Evidence only:** nothing here reaches policy, admission or grants (H11).
 
