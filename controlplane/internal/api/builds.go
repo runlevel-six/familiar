@@ -293,10 +293,7 @@ func (f *ForgeProposer) Propose(ctx context.Context, p Proposal) (string, error)
 // criteria, and what verified it. Everything in it is the owner's text or
 // the control plane's, and the build's class is its public repository's.
 func (s *Service) proposal(a controller.Assignment, b controller.Build, upstream string) Proposal {
-	title, _, _ := strings.Cut(strings.TrimSpace(a.Objective), "\n")
-	if len(title) > 100 {
-		title = title[:97] + "..."
-	}
+	title := prTitle(a.Objective)
 	if title == "" {
 		title = "Familiar build " + a.ID
 	}
@@ -343,4 +340,25 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// prTitle: the objective's first sentence (or line), cut at a word within
+// 72 characters, without a closing period.
+func prTitle(objective string) string {
+	t, _, _ := strings.Cut(strings.TrimSpace(objective), "\n")
+	for i := 0; i < len(t)-1; i++ {
+		if (t[i] == '.' || t[i] == '?' || t[i] == '!') && t[i+1] == ' ' {
+			t = t[:i+1]
+			break
+		}
+	}
+	t = strings.TrimSpace(t)
+	if len(t) > 72 {
+		cut := strings.LastIndex(t[:70], " ")
+		if cut < 20 {
+			cut = 70
+		}
+		t = strings.TrimRight(t[:cut], " ,;:") + "…"
+	}
+	return strings.TrimSuffix(t, ".")
 }
