@@ -863,12 +863,21 @@ func (c *Controller) StartAborted(ctx context.Context, fence int64, reason strin
 // assignments admitted but not started, and heavy executions started at or
 // after since (metrics lag behind new pods).
 func (c *Controller) HeavyCommitted(ctx context.Context, since time.Time) (int, error) {
-	var n int
-	err := c.db.QueryRowContext(ctx, `SELECT
+	n, _, err := c.HeavyCommittedByKind(ctx, since)
+	return n, err
+}
+
+// HeavyCommittedByKind is HeavyCommitted split: all heavy work, and how much
+// of it is builds (larger pods, M3; admission counts them at their size).
+func (c *Controller) HeavyCommittedByKind(ctx context.Context, since time.Time) (all, builds int, err error) {
+	err = c.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM assignments WHERE heavy=1 AND state='admitted') +
 		(SELECT count(*) FROM executions e JOIN assignments a ON a.id=e.assignment_id
-		 WHERE a.heavy=1 AND e.ended_ns=0 AND e.started_ns>=?)`, since.UnixNano()).Scan(&n)
-	return n, err
+		 WHERE a.heavy=1 AND e.ended_ns=0 AND e.started_ns>=?),
+		(SELECT count(*) FROM assignments a JOIN builds b ON b.assignment_id=a.id WHERE a.heavy=1 AND a.state='admitted') +
+		(SELECT count(*) FROM executions e JOIN assignments a ON a.id=e.assignment_id JOIN builds b ON b.assignment_id=a.id
+		 WHERE a.heavy=1 AND e.ended_ns=0 AND e.started_ns>=?)`, since.UnixNano(), since.UnixNano()).Scan(&all, &builds)
+	return all, builds, err
 }
 
 // RevokeApproval revokes an approval, also one consumed by an operation that
