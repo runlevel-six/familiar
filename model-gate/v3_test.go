@@ -168,9 +168,10 @@ func TestExecutionTokenConfig(t *testing.T) {
 	}
 }
 
-// A client that cancels a stream after usage was seen is charged that usage
-// plus bounded output slack, not the whole reservation (E-01 finding).
-func TestClientCancelChargesObservedUsage(t *testing.T) {
+// A client that cancels a stream is charged its reservation: the
+// provider's final usage never arrived (owner decision 2026-12-13, which
+// supersedes the E-01 partial-charging follow-up).
+func TestClientCancelKeepsReservation(t *testing.T) {
 	start := `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n"
 	// 300 deltas of 20 text bytes: 6000 bytes, which is 2400 tokens at the
 	// default 2.5 bytes per token. As in the real API, no message_delta
@@ -241,18 +242,16 @@ func TestClientCancelChargesObservedUsage(t *testing.T) {
 				t.Fatalf("audit = %v", a)
 			}
 			reserved, cost := a["reserved_usd"].(float64), a["cost_usd"].(float64)
-			if !tc.wantSlack {
-				if a["charged_reservation"] != true || cost != reserved {
-					t.Fatalf("no usage seen: want reservation charged, audit = %v", a)
-				}
-				return
+			// No final usage: the reservation stands (owner, 2026-12-13); what
+			// was relayed is recorded, not charged.
+			if a["charged_reservation"] != true || cost != reserved {
+				t.Fatalf("cancelled stream not charged its reservation: %v", a)
 			}
-			wantCost := (1000*4 + float64(tc.wantOut)*20) / 1e6
-			if !near(cost, wantCost) || a["charged_reservation"] != nil {
-				t.Fatalf("cost %v want %v (reserved %v), audit = %v", cost, wantCost, reserved, a)
+			if tc.wantSlack && a["estimated_output_tokens"] == nil {
+				t.Fatalf("relayed content not recorded: %v", a)
 			}
-			if s := h.gate.budgets.Snapshot("watch-officer", time.Now()); !near(s.HourUSD, wantCost) {
-				t.Fatalf("spend %v want %v", s.HourUSD, wantCost)
+			if s := h.gate.budgets.Snapshot("watch-officer", time.Now()); !near(s.HourUSD, reserved) {
+				t.Fatalf("spend %v want %v", s.HourUSD, reserved)
 			}
 		})
 	}
@@ -281,8 +280,8 @@ func TestControlPlaneReservationAndSettlement(t *testing.T) {
 	}
 }
 
-// Review finding 7: a stream whose execution ends is cut, and charged
-// from what was seen, like a client cancel.
+// Review finding 7: a stream whose execution ends is cut, keeping its
+// reservation.
 func TestStreamCutWhenExecutionEnds(t *testing.T) {
 	cp := newFakeCP(t)
 	release := make(chan struct{})
@@ -319,14 +318,57 @@ func TestStreamCutWhenExecutionEnds(t *testing.T) {
 		t.Fatal("stream not cut after the execution ended")
 	}
 	a := h.lastAudit(t)
-	// 250 bytes / 2.5 = 100 estimated output tokens + 1024 slack.
-	want := (1000*4 + float64(100+1024)*20) / 1e6
-	if a["error"] != "execution_revoked" || !near(a["cost_usd"].(float64), want) {
+	want := a["reserved_usd"].(float64) // no final usage: the reservation stands
+	if a["error"] != "execution_revoked" || !near(a["cost_usd"].(float64), want) || a["detail"] != "execution no longer live" {
 		t.Fatalf("audit %v (want cost %v)", a, want)
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	if len(cp.settled) != 1 || !near(cp.settled[0]["charged_usd"].(float64), want) {
 		t.Fatalf("settled %v", cp.settled)
+	}
+}
+
+// Fail closed: if liveness can't be confirmed during a stream, the stream
+// is cut (owner, 2026-12-13).
+func TestStreamCutWhenLivenessUnconfirmed(t *testing.T) {
+	cp := newFakeCP(t)
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/b/live" {
+			w.WriteHeader(500)
+			return
+		}
+		cp.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(broken.Close)
+	release := make(chan struct{})
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":1}}}`+"\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}, func(c *Config) {
+		c.ControlPlane = &ControlPlane{DecideURL: broken.URL + "/b/decide", BrokerKeyFile: "unused", Destination: "frontier-api", LiveCheckSeconds: 1}
+		c.Roles[0].ExecutionTokens = true
+	})
+	defer close(release)
+	h.gate.cfg.ControlPlane.key = "broker-key"
+	h.gate.cpClient = broken.Client()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.do(t, "POST", "/v1/messages", `{"model":"claude-opus-5-5","max_tokens":100,"stream":true}`, map[string]string{"X-Api-Key": "e1.tok"})
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream kept running without confirmed liveness")
+	}
+	a := h.lastAudit(t)
+	if a["error"] != "execution_revoked" || !strings.HasPrefix(a["detail"].(string), "liveness check failed") || a["charged_reservation"] != true {
+		t.Fatalf("audit %v", a)
 	}
 }

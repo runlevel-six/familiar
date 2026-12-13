@@ -32,11 +32,8 @@ type Config struct {
 	Roles  []Role           `json:"roles"`
 	// ControlPlane authorizes requests of roles with execution_tokens (v3).
 	ControlPlane *ControlPlane `json:"control_plane,omitempty"`
-	// CancelOutputSlackTokens: when the client cancels a stream whose usage
-	// was seen up to the cut, the gate charges that usage plus this many
-	// output tokens (capped at max_tokens) for what the upstream may have
-	// generated before it noticed, instead of the whole reservation
-	// (default 1024; the gate closes the upstream at once).
+	// CancelOutputSlackTokens is no longer used (2026-12-13: a cancelled
+	// stream keeps its reservation); accepted so existing configs load.
 	CancelOutputSlackTokens int64 `json:"cancel_output_slack_tokens"`
 }
 
