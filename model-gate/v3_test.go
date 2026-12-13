@@ -257,6 +257,45 @@ func TestClientCancelKeepsReservation(t *testing.T) {
 	}
 }
 
+// A client that goes away before the upstream answers (its worker stopped
+// mid-call, as in the S7 cluster test) is recorded as a disconnect, not an
+// unreachable upstream, and the request stays charged its reservation.
+func TestClientGoneBeforeResponse(t *testing.T) {
+	release := make(chan struct{})
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		select { // never answers until the client goes
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}, nil)
+	defer close(release)
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		h.gate.handler(h.role).ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+"/v1/messages", strings.NewReader(`{"model":"claude-opus-5-5","max_tokens":1000,"stream":true}`))
+	if resp, err := srv.Client().Do(req); err == nil {
+		resp.Body.Close()
+		t.Fatal("request finished although the upstream never answered")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("gate did not finish after the client left")
+	}
+	a := h.lastAudit(t)
+	if a["error"] != "client_disconnected" {
+		t.Fatalf("audit = %v", a)
+	}
+	if a["charged_reservation"] != true || a["cost_usd"].(float64) != a["reserved_usd"].(float64) {
+		t.Fatalf("not charged its reservation: %v", a)
+	}
+}
+
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 // OD-15: the gate's reservation is held against the assignment in the

@@ -262,6 +262,16 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			charge = 0 // never connected, so never sent
 		}
 		rec.Status, rec.Error = http.StatusBadGateway, "upstream_unreachable"
+		switch {
+		case revoked.Load():
+			// Cut before the response started: the execution was revoked.
+			rec.Error = errRevoked
+		case req.Context().Err() != nil:
+			// The client went away (e.g. its worker was stopped) before the
+			// response started; the reservation stays charged unless the dial
+			// never happened.
+			rec.Error = errClientGone
+		}
 		rec.Detail = err.Error() // transport error: URL and cause only, never headers
 		g.metrics.Add("model_gate_requests_total", 1, "role", role.Name, "outcome", "upstream_error", "status", "5xx")
 		writeAPIError(w, http.StatusBadGateway, "model-gate: upstream unreachable")
