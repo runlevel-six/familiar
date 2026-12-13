@@ -121,7 +121,14 @@ def inventory_tools(cp):
         the proposals listed (comma-separated, or "all"; the summary always counts every action)."""
         return _cap(cp.rightsizing(days, actions))
 
-    return [inventory, inventory_relations, resource_usage, rightsizing_report]
+    def propose_classification(subject: str, key: str, value: str, rationale: str) -> str:
+        """Propose how an inventory entity (or "namespace/<ns>", for everything in it) should be treated, for the
+        owner to confirm: key criticality (low, medium, high, protected, excluded), management (managed,
+        observe-only, unmanaged) or protected (true, false). Give the evidence in rationale. A proposal changes
+        nothing until the owner accepts it, and an accepted one still grants nothing: it only shapes proposals."""
+        return _cap(cp.propose_endorsement({"subject": subject, "key": key, "value": value, "rationale": rationale}))
+
+    return [inventory, inventory_relations, resource_usage, rightsizing_report, propose_classification]
 
 
 def _get(url, timeout=10):

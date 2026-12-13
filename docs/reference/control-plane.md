@@ -102,6 +102,9 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `GET /api/inventory[?kind=&namespace=&q=&limit=]` | Entities with attributes, evidence, lists, first/last seen and `stale` |
 | `GET /api/inventory/relations?id=` | Relations from or to an entity, with freshness |
 | `GET /api/inventory/collections` | The 20 newest collections (source, kinds read, counts, unknowns) |
+| `GET /api/inventory/endorsements[?status=]` | Classifications: proposed (by GIDEON), accepted, rejected, superseded |
+| `POST /api/inventory/endorsements` | `{subject, key, value, rationale}`: the owner records a fact (accepted at once; supersedes the previous one) |
+| `POST /api/inventory/endorsements/{id}/decide` | `{accept}`: accept or reject a proposal, once |
 | `GET /api/resources/usage[?days=&workload=]` | Per workload container over the last `days` (default 14): memory working set and CPU quantiles from merged histograms, coverage, the latest request and limit, restarts, OOM days, throttling (null = unavailable) |
 | `GET /api/resources/rightsizing[?days=&action=]` | The deterministic right-sizing assessment (ADR-0006) over the last `days` (default 14, from the first collected day at the earliest): per workload container an action, current, target and next-step memory request, evidence and reasons, plus a summary (actions, requests freed and added, cluster peaks). `action=` filters the listed proposals |
 | `GET /api/resources/collections` | The resource history's day records (complete or gap, queries and samples spent) |
@@ -309,3 +312,25 @@ its tests).
     familiar's own are excluded.
   - Proposals never apply themselves, and freed requests aren't Familiar's (T-23).
 - **Evidence only:** nothing here reaches policy, admission or grants (H11).
+
+## Inventory endorsement (M2.3)
+
+The owner's curated facts about what the inventory observed (migration 10):
+
+- **Keys and values:**
+  - `criticality`: low, medium, high, protected or excluded;
+  - `management`: managed, observe-only or unmanaged;
+  - `protected`: true or false.
+- **Subject:** an inventory id, or `namespace/<ns>` for everything in it. An entity's own fact beats its
+  namespace's.
+- **Proposals:** GIDEON proposes (`POST /w/inventory/endorsements`, the worker tool
+  `propose_classification`) under the same gate as reading the inventory, never about familiar's own
+  namespaces, at most 200 waiting. The owner accepts or rejects in the front door ("Waiting for you").
+- **Supersession:** accepting a fact supersedes the previously accepted one; history is kept. Collections
+  never write here.
+- **Use:** the right-sizing report takes criticality from these facts:
+  - familiar's own namespaces and "unmanaged" are excluded;
+  - protected resources are proposal-only;
+  - no criticality means unendorsed, which is proposal-only too.
+- **Grants nothing (S-20):** "managed" makes a resource eligible for proposals, never permitted; policy
+  decides every action.

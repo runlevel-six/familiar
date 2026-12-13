@@ -108,6 +108,12 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def propose_endorsement(self, rec):
+        try:
+            return self._call("POST", "/w/inventory/endorsements", rec)
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def put_artifact(self, data, media_type):
         """Store bytes as this assignment's artifact; returns {digest, class, size}."""
         req = urllib.request.Request(self.base + "/w/artifacts", data=data, method="POST")

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"github.com/runlevel-six/familiar/controlplane/internal/history"
 	"github.com/runlevel-six/familiar/controlplane/internal/rightsize"
 )
@@ -110,13 +111,23 @@ func (s *Service) rightsizingPolicy() rightsize.Policy {
 	return p
 }
 
-// criticality until M2.3's endorsement: familiar's own namespaces are
-// excluded (T-23), everything else is unendorsed, so proposal-only.
-func criticality(workload string) string {
-	if history.HiddenWorkload(workload) {
-		return "excluded"
+// criticality from the owner's endorsements (M2.3): familiar's own
+// namespaces are always excluded (T-23); "unmanaged" is excluded; protected
+// resources are proposal-only; no accepted criticality means unendorsed,
+// which is proposal-only too (ADR-0006).
+func criticality(cu controller.Curated) history.Criticality {
+	return func(workload string) string {
+		switch {
+		case history.HiddenWorkload(workload), cu.Value(workload, "management") == "unmanaged":
+			return "excluded"
+		case cu.Value(workload, "protected") == "true":
+			return "protected"
+		}
+		if c := cu.Value(workload, "criticality"); c != "" {
+			return c
+		}
+		return "unendorsed"
 	}
-	return "unendorsed"
 }
 
 func (s *Service) rightsizingReport(w http.ResponseWriter, r *http.Request, hide bool) {
@@ -130,7 +141,12 @@ func (s *Service) rightsizingReport(w http.ResponseWriter, r *http.Request, hide
 		days = n
 	}
 	to := s.now().UTC().Truncate(24 * time.Hour)
-	rep, err := s.historyStore().Report(r.Context(), to.AddDate(0, 0, -days), to, s.rightsizingPolicy(), criticality)
+	cu, err := s.Ctl.Curated(r.Context())
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	rep, err := s.historyStore().Report(r.Context(), to.AddDate(0, 0, -days), to, s.rightsizingPolicy(), criticality(cu))
 	if err != nil {
 		fail(w, 500, "internal error")
 		return

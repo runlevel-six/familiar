@@ -171,9 +171,10 @@ var Migrations = []string{
 	// 4: retries are bounded by lost executions, not by conversation turns
 	// (found in the M1.2 in-cluster test: a fourth turn passed 3 of 3).
 	`ALTER TABLE assignments ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;`,
-	SpendSchema,     // 5: M1.2-S4 per-operation spend reservations
-	ReleaseSchema,   // 6: M1.2-S5 releases (ADR-0010) and the private-text index
-	KnowledgeSchema, // 7: M1.3 project knowledge, the site profile, model per assignment
-	InventorySchema, // 8: M2.2 the living inventory
-	history.Schema,  // 9: M2.4 resource history (ADR-0008)
+	SpendSchema,       // 5: M1.2-S4 per-operation spend reservations
+	ReleaseSchema,     // 6: M1.2-S5 releases (ADR-0010) and the private-text index
+	KnowledgeSchema,   // 7: M1.3 project knowledge, the site profile, model per assignment
+	InventorySchema,   // 8: M2.2 the living inventory
+	history.Schema,    // 9: M2.4 resource history (ADR-0008)
+	EndorsementSchema, // 10: M2.3 inventory endorsement
 }
