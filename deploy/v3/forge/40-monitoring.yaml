@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Prometheus scrapes both roles' metrics on their one port (the ingress
+# policies admit Prometheus).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: forge-push, namespace: familiar-v3-forge, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: forge-push}}
+  endpoints: [{port: git, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: forge-propose, namespace: familiar-v3-forge, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: forge-propose}}
+  endpoints: [{port: http, interval: 60s}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: familiar-v3-forge, namespace: familiar-v3-forge}
+spec:
+  groups:
+    - name: familiar-v3-forge
+      rules:
+        - alert: FamiliarForgeBrokerDown
+          expr: absent(up{namespace="familiar-v3-forge"} == 1) or (up{namespace="familiar-v3-forge"} == 0)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "A familiar v3 forge broker is down: builds can't fetch, push or open pull requests."
+        - alert: FamiliarForgeSignErrors
+          expr: increase(forge_broker_v3_sign_errors_total[1h]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "A build's pushed commits couldn't be signed: its pull request won't satisfy the signed-commits rule."

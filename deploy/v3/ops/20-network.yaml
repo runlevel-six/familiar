@@ -13,6 +13,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-workers
             familiar/v3-role: worker
+          matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 apiVersion: cilium.io/v2
@@ -65,7 +66,10 @@ apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: worker-egress-ops, namespace: familiar-v3-workers}
 spec:
-  endpointSelector: {matchLabels: {familiar/v3-role: worker}}
+  # Reasoning workers only: builders (M3) read no cluster state.
+  endpointSelector:
+    matchLabels: {familiar/v3-role: worker}
+    matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
   egress:
     - toEndpoints:
         - matchLabels:

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: Apache-2.0
+# forge-push: in from builders and verifiers (and Prometheus); out to GitHub
+# (git and the API, for signing) and the control plane's broker API.
+# forge-propose: in from the control plane only; out to GitHub's API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-push-ingress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-push}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+            familiar/profile: builder
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: verifier
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-push-egress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-push}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: github.com
+              - matchName: api.github.com
+              - matchName: familiar-control-broker.familiar-v3.svc.cluster.local
+    - toFQDNs:
+        - matchName: github.com
+        - matchName: api.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-propose-ingress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-propose}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-propose-egress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-propose}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: api.github.com
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+---
+# The control plane: forge-push may reach its broker API, and it may reach
+# forge-propose (additive to the control plane's own policies).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-forge, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: forge-push
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-propose.familiar-v3-forge.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: forge-propose
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

@@ -1,8 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# The only pod shape allowed in familiar-v3-workers (M1.2 A2): it mirrors
-# controlplane/internal/provisioner (Template.Pod); change both together.
-# Applied by hand, out of the control plane's reach (its Role can't touch
-# admission policies).
+# The only pod shapes allowed in familiar-v3-workers (M1.2 A2; M3 adds two):
+# they mirror controlplane/internal/provisioner (Template.Pod and
+# VerifierTemplate.pod); change both together. Applied by hand, out of the
+# control plane's reach (its Role can't touch admission policies).
+#
+#   reasoning worker  w-<12 hex>, familiar-worker image, one container, 512Mi
+#   builder (M3)      w-<12 hex> labelled familiar/profile=builder, the
+#                     familiar-builder-go image, plus a /work emptyDir
+#   verifier (M3)     v-<12 hex>-<6 hex>, the familiar-builder-go image: a
+#                     fetch step (the only one holding the token) and a
+#                     verify step (no token)
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: familiar-v3-worker-pods}
@@ -16,32 +23,60 @@ spec:
         operations: [CREATE]
         resources: [pods]
   variables:
-    - name: c
-      expression: "object.spec.containers[0]"
     - name: labels
       expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: role
+      expression: "'familiar/v3-role' in variables.labels ? variables.labels['familiar/v3-role'] : ''"
+    - name: builder
+      expression: "variables.role == 'worker' && 'familiar/profile' in variables.labels && variables.labels['familiar/profile'] == 'builder'"
+    - name: reasoning
+      expression: "variables.role == 'worker' && !('familiar/profile' in variables.labels)"
+    - name: verifier
+      expression: "variables.role == 'verifier'"
+    - name: inits
+      expression: "has(object.spec.initContainers) ? object.spec.initContainers : []"
+    - name: all
+      expression: "object.spec.containers + variables.inits"
+    - name: c
+      expression: "object.spec.containers[0]"
+    - name: builderImage
+      expression: "'ghcr.io/runlevel-six/familiar-builder-go@sha256:'"
   validations:
-    - expression: "object.metadata.name.matches('^w-[0-9a-f]{12}$') && variables.labels['familiar/v3-role'] == 'worker' && variables.labels['app.kubernetes.io/name'] == 'familiar-worker' && variables.labels['familiar/fence'].matches('^[0-9]{1,18}$') && variables.labels['familiar/epoch'].matches('^[0-9]{1,18}$') && variables.labels['familiar/assignment'].matches('^[a-z0-9][a-z0-9-]{2,62}$')"
-      message: "name and labels must be a worker's"
-    - expression: "variables.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of', 'familiar/v3-role', 'familiar/fence', 'familiar/epoch', 'familiar/assignment'])"
+    - expression: "variables.reasoning || variables.builder || variables.verifier"
+      message: "a reasoning worker, a builder or a verifier"
+    - expression: "variables.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of', 'familiar/v3-role', 'familiar/fence', 'familiar/epoch', 'familiar/assignment', 'familiar/profile', 'familiar/candidate'])"
       message: "no other labels (policies trust them)"
+    - expression: "!(variables.reasoning || variables.builder) || (object.metadata.name.matches('^w-[0-9a-f]{12}$') && variables.labels['app.kubernetes.io/name'] == 'familiar-worker' && variables.labels['familiar/fence'].matches('^[0-9]{1,18}$') && variables.labels['familiar/epoch'].matches('^[0-9]{1,18}$') && variables.labels['familiar/assignment'].matches('^[a-z0-9][a-z0-9-]{2,62}$') && !('familiar/candidate' in variables.labels))"
+      message: "name and labels must be a worker's"
+    - expression: "!variables.verifier || (object.metadata.name.matches('^v-[0-9a-f]{12}-[0-9a-f]{6}$') && variables.labels['app.kubernetes.io/name'] == 'familiar-verifier' && variables.labels['familiar/assignment'].matches('^[a-z0-9][a-z0-9-]{2,62}$') && variables.labels['familiar/candidate'].matches('^[0-9a-f]{40}$') && object.metadata.name.startsWith('v-' + variables.labels['familiar/candidate'].substring(0, 12)) && !('familiar/fence' in variables.labels) && !('familiar/epoch' in variables.labels) && !('familiar/profile' in variables.labels))"
+      message: "name and labels must be a verifier's"
     - expression: "object.spec.runtimeClassName == 'kata' && object.spec.serviceAccountName == 'familiar-worker' && object.spec.automountServiceAccountToken == false && object.spec.restartPolicy == 'Never'"
       message: "Kata, the worker ServiceAccount without a token, never restarted"
-    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
-      message: "no host network"
-    - expression: "object.spec.containers.size() == 1 && (!has(object.spec.initContainers) || object.spec.initContainers.size() == 0) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0)"
-      message: "one container"
-    - expression: "variables.c.image.startsWith('ghcr.io/runlevel-six/familiar-worker@sha256:') && (!has(variables.c.command) || variables.c.command.size() == 0) && (!has(variables.c.args) || variables.c.args.size() == 0)"
-      message: "the worker image pinned by digest, its own entrypoint"
-    - expression: "has(variables.c.securityContext) && variables.c.securityContext.readOnlyRootFilesystem == true && variables.c.securityContext.allowPrivilegeEscalation == false"
+    - expression: "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)"
+      message: "no host namespaces"
+    - expression: "object.spec.containers.size() == 1 && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.size() == 0) && (variables.verifier ? (variables.inits.size() == 1 && variables.inits[0].name == 'fetch' && variables.c.name == 'verify') : variables.inits.size() == 0)"
+      message: "one container (a verifier: a fetch step, then verify)"
+    - expression: "!variables.reasoning || (variables.c.image.startsWith('ghcr.io/runlevel-six/familiar-worker@sha256:') && (!has(variables.c.command) || variables.c.command.size() == 0) && (!has(variables.c.args) || variables.c.args.size() == 0))"
+      message: "a reasoning worker: the worker image pinned by digest, its own entrypoint"
+    - expression: "!variables.builder || (variables.c.image.startsWith(variables.builderImage) && (!has(variables.c.command) || variables.c.command.size() == 0) && (!has(variables.c.args) || variables.c.args.size() == 0))"
+      message: "a builder: the builder image pinned by digest, its own entrypoint"
+    - expression: "!variables.verifier || variables.all.all(x, x.image.startsWith(variables.builderImage))"
+      message: "a verifier: the builder image pinned by digest"
+    - expression: "variables.all.all(x, has(x.securityContext) && x.securityContext.readOnlyRootFilesystem == true && x.securityContext.allowPrivilegeEscalation == false && (!has(x.securityContext.privileged) || !x.securityContext.privileged))"
       message: "read-only root, no privilege escalation"
-    - expression: "has(variables.c.resources.limits) && 'memory' in variables.c.resources.limits && quantity(variables.c.resources.limits['memory']).isLessThan(quantity('513Mi'))"
-      message: "memory limit at most 512Mi (OD-10)"
-    # Volumes: exactly its own token Secret and an emptyDir (the provisioner
-    # bounds it; the policy schema has no type for emptyDir.sizeLimit).
-    - expression: "object.spec.volumes.size() == 2 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir))"
-      message: "only its own token Secret and an emptyDir"
-    - expression: "!has(variables.c.envFrom) && (!has(variables.c.env) || variables.c.env.all(e, !has(e.valueFrom)))"
+    - expression: "variables.all.all(x, has(x.resources.limits) && 'memory' in x.resources.limits && quantity(x.resources.limits['memory']).isLessThan(quantity(variables.reasoning ? '513Mi' : '2049Mi')))"
+      message: "memory limit at most 512Mi (OD-10), 2Gi for builders and verifiers (ADR-0014: measure, then the owner sets the envelope)"
+    # Volumes: exactly the pod's own token Secret and emptyDirs (the
+    # provisioner bounds them; the policy schema has no type for sizeLimit).
+    - expression: "!variables.reasoning || (object.spec.volumes.size() == 2 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir)))"
+      message: "a reasoning worker: only its own token Secret and an emptyDir"
+    - expression: "!variables.builder || (object.spec.volumes.size() == 3 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir)) && object.spec.volumes.exists(v, v.name == 'work' && has(v.emptyDir)))"
+      message: "a builder: only its own token Secret and emptyDirs"
+    - expression: "!variables.verifier || (object.spec.volumes.size() == 3 && object.spec.volumes.exists(v, v.name == 'token' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir)) && object.spec.volumes.exists(v, v.name == 'work' && has(v.emptyDir)))"
+      message: "a verifier: only its own token Secret and emptyDirs"
+    - expression: "!variables.verifier || !has(variables.c.volumeMounts) || variables.c.volumeMounts.all(m, m.name != 'token')"
+      message: "a verifier's token is mounted in the fetch step only"
+    - expression: "variables.all.all(x, !has(x.envFrom) && (!has(x.env) || x.env.all(e, !has(e.valueFrom))))"
       message: "no env from Secrets or other objects"
 ---
 apiVersion: admissionregistration.k8s.io/v1

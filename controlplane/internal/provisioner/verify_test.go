@@ -82,6 +82,9 @@ func TestBuildStartsFromBuilderTemplate(t *testing.T) {
 	for _, pod := range e.kube.pods {
 		c := containers(pod, "containers")[0]
 		env := envOf(c)
+		if pod["metadata"].(map[string]any)["labels"].(map[string]string)[LabelProfile] != "builder" {
+			t.Fatal("builder pod without its profile label")
+		}
 		if c["image"] != builderImg || env["FAMILIAR_WORKER_PROFILE"] != "builder" || env["FAMILIAR_FORGE_URL"] == "" || env["GOFLAGS"] != "-mod=readonly" {
 			t.Fatalf("builder container %v", c)
 		}

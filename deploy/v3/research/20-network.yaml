@@ -13,6 +13,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-workers
             familiar/v3-role: worker
+          matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 apiVersion: cilium.io/v2
