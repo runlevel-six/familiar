@@ -379,3 +379,11 @@ class Documents(unittest.TestCase):
         self.assertEqual(f.artifacts, [("text/markdown; charset=utf-8", "# Goal\nFaster.")])
         self.assertEqual(f.appended, [{"kind": "document", "content": {"title": "Cache rewrite", "kind": "scope", "digest": "sha256:abc", "size": 5}}])
         self.assertIn("error", json.loads(save("poem", "x", "y")))
+
+
+class References(unittest.TestCase):
+    def test_reference_sets_are_listed_not_loaded(self):
+        msgs, prompt = w.to_messages("obj", [U("q")], knowledge=[], references=["design@abc (40 sections)"])
+        text = prompt + " ".join(str(p.content) for m in msgs for p in m.parts)
+        self.assertIn("design@abc (40 sections)", text)
+        self.assertIn("recall", text)

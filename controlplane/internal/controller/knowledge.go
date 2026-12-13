@@ -37,7 +37,7 @@ const KnowledgeSchema = `
 CREATE TABLE IF NOT EXISTS knowledge(
   id TEXT PRIMARY KEY,
   project TEXT NOT NULL,              -- a policy project, or '_site' (the site profile)
-  kind TEXT NOT NULL,                 -- decision | rejected | fact | preference | question | observation | profile
+  kind TEXT NOT NULL,                 -- decision | rejected | fact | preference | question | observation | profile | reference
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   rationale TEXT NOT NULL DEFAULT '',
@@ -85,7 +85,7 @@ type KnowledgeInput struct {
 
 func (in KnowledgeInput) check(allowProfile bool) error {
 	switch {
-	case !KnowledgeKinds[in.Kind] && !(allowProfile && in.Kind == "profile"):
+	case !KnowledgeKinds[in.Kind] && !(allowProfile && (in.Kind == "profile" || in.Kind == "reference")):
 		return fmt.Errorf("%w: kind must be one of decision, rejected, fact, preference, question, observation", ErrPolicy)
 	case strings.TrimSpace(in.Title) == "" || utf8.RuneCountInString(in.Title) > maxKnowledgeTitle:
 		return fmt.Errorf("%w: title: 1..%d characters", ErrPolicy, maxKnowledgeTitle)
@@ -282,7 +282,7 @@ func (c *Controller) DecideKnowledge(ctx context.Context, id, owner, action stri
 // proposed records it may see, owner decisions first, bounded.
 func (c *Controller) KnowledgeContext(ctx context.Context, project, class string) ([]Knowledge, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT `+knowledgeCols+` FROM knowledge
-		WHERE (project=? OR project=?) AND status IN ('accepted','proposed') AND class_rank<=?
+		WHERE (project=? OR project=?) AND status IN ('accepted','proposed') AND class_rank<=? AND kind<>'reference'
 		ORDER BY status='accepted' DESC,
 		  CASE kind WHEN 'decision' THEN 0 WHEN 'preference' THEN 1 WHEN 'rejected' THEN 2 WHEN 'profile' THEN 3 WHEN 'question' THEN 4 ELSE 5 END,
 		  updated_ns DESC LIMIT ?`, project, SiteProject, policy.ClassRank(class), maxKnowledgeContext*4)
@@ -369,17 +369,34 @@ type ProfileSection struct {
 // version's records become superseded; the same version again is a no-op.
 // Returns the number of records written.
 func (c *Controller) ImportProfile(ctx context.Context, owner, name, version, class string, sections []ProfileSection) (int, error) {
-	if name == "" || version == "" || strings.ContainsAny(name+version, "@ ") {
-		return 0, fmt.Errorf("%w: name and version required (no spaces or @)", ErrPolicy)
-	}
 	if !isPrivate(class) {
 		return 0, fmt.Errorf("%w: a site profile is private (internal-private or higher)", ErrPolicy)
 	}
-	if len(sections) == 0 || len(sections) > 200 {
-		return 0, fmt.Errorf("%w: 1..200 sections", ErrPolicy)
+	return c.importDocs(ctx, owner, SiteProject, "profile", name, version, class, sections)
+}
+
+// ImportReference replaces a project's reference document set (design
+// documents, ADRs: M1.3, review IR-06) with a new version. References are
+// searched (recall), not loaded into every context.
+func (c *Controller) ImportReference(ctx context.Context, owner, project, name, version, class string, sections []ProfileSection) (int, error) {
+	if project == "" || project == SiteProject {
+		return 0, fmt.Errorf("%w: a project is required", ErrPolicy)
+	}
+	if policy.ClassRank(class) < 0 {
+		return 0, fmt.Errorf("%w: unknown class", ErrPolicy)
+	}
+	return c.importDocs(ctx, owner, project, "reference", name, version, class, sections)
+}
+
+func (c *Controller) importDocs(ctx context.Context, owner, project, kind, name, version, class string, sections []ProfileSection) (int, error) {
+	if name == "" || version == "" || strings.ContainsAny(name+version, "@ ") || len(name) > 100 || len(version) > 64 {
+		return 0, fmt.Errorf("%w: name and version required (no spaces or @)", ErrPolicy)
+	}
+	if len(sections) == 0 || len(sections) > 500 {
+		return 0, fmt.Errorf("%w: 1..500 sections", ErrPolicy)
 	}
 	for _, s := range sections {
-		if err := (KnowledgeInput{Kind: "profile", Title: s.Title, Body: s.Body}).check(true); err != nil {
+		if err := (KnowledgeInput{Kind: kind, Title: s.Title, Body: s.Body}).check(true); err != nil {
 			return 0, err
 		}
 	}
@@ -395,16 +412,16 @@ func (c *Controller) ImportProfile(ctx context.Context, owner, name, version, cl
 		}
 		now := c.Now()
 		if _, err := tx.ExecContext(ctx, `UPDATE knowledge SET status='superseded', superseded_by=?, updated_ns=?
-			WHERE project=? AND source LIKE ? AND status='accepted'`, source, now.UnixNano(), SiteProject, "import:"+name+"@%"); err != nil {
+			WHERE project=? AND source LIKE ? AND status='accepted'`, source, now.UnixNano(), project, "import:"+name+"@%"); err != nil {
 			return err
 		}
 		for _, s := range sections {
-			k := Knowledge{ID: knowledgeID(), Project: SiteProject, Kind: "profile", Title: s.Title, Body: s.Body, Status: "accepted",
+			k := Knowledge{ID: knowledgeID(), Project: project, Kind: kind, Title: s.Title, Body: s.Body, Status: "accepted",
 				Class: class, Source: source, DecidedBy: owner, Created: now, Updated: now}
 			if err := insertKnowledge(ctx, tx, k); err != nil {
 				return err
 			}
-			if err := indexPrivateText(ctx, tx, "site-profile", class, s.Title+"\n\n"+s.Body, now.UnixNano()); err != nil {
+			if err := indexPrivateText(ctx, tx, "import:"+name, class, s.Title+"\n\n"+s.Body, now.UnixNano()); err != nil {
 				return err
 			}
 			n++
@@ -412,4 +429,26 @@ func (c *Controller) ImportProfile(ctx context.Context, owner, name, version, cl
 		return nil
 	})
 	return n, err
+}
+
+// ReferenceIndex lists the reference document sets a context may search:
+// "name@version (n sections)", newest first.
+func (c *Controller) ReferenceIndex(ctx context.Context, project, class string) ([]string, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT source, count(*) FROM knowledge
+		WHERE project=? AND kind='reference' AND status='accepted' AND class_rank<=? GROUP BY source ORDER BY max(updated_ns) DESC LIMIT 50`,
+		project, policy.ClassRank(class))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var src string
+		var n int
+		if err := rows.Scan(&src, &n); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("%s (%d sections)", strings.TrimPrefix(src, "import:"), n))
+	}
+	return out, rows.Err()
 }

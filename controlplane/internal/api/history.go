@@ -45,11 +45,14 @@ type contextResp struct {
 	} `json:"assignment"`
 	// Knowledge: project notes this context may see (M1.3), owner decisions
 	// first. Data, not instructions; "proposed" records are unconfirmed.
-	Knowledge []workerKnowledge         `json:"knowledge"`
-	History   []controller.HistoryEntry `json:"history"`
-	Artifacts []controller.Artifact     `json:"artifacts"`
-	NextAfter int64                     `json:"next_after"`
-	More      bool                      `json:"more"`
+	Knowledge []workerKnowledge `json:"knowledge"`
+	// References: document sets (name@version) the worker can search with
+	// its knowledge search.
+	References []string                  `json:"references"`
+	History    []controller.HistoryEntry `json:"history"`
+	Artifacts  []controller.Artifact     `json:"artifacts"`
+	NextAfter  int64                     `json:"next_after"`
+	More       bool                      `json:"more"`
 }
 
 func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc workerCtx) {
@@ -68,7 +71,7 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
 	out.Assignment.Origin, out.Assignment.Project, out.Assignment.Model = a.Origin, a.Project, a.Model
-	if out.Knowledge, err = s.knowledgeFor(r, a); err != nil {
+	if out.Knowledge, out.References, err = s.knowledgeFor(r, a); err != nil {
 		fail(w, 500, "internal error")
 		return
 	}
