@@ -164,4 +164,17 @@ function mdRender(text) {
   return root;
 }
 
-if (typeof module !== "undefined") module.exports = { mdBlocks, mdInline };
+// layoutBrief: a research brief written as one paragraph with inline
+// "(1) … (2) …" questions is shown as a lead line and a numbered list. Only
+// line breaks are added: the words are the brief exactly as released.
+function layoutBrief(text) {
+  const t = String(text || "");
+  if (/^\s*(\d+[.)]|[-*])\s/m.test(t)) return t; // already a list
+  const marks = [...t.matchAll(/(^|\s)\((\d{1,2})\)\s/g)];
+  if (marks.length < 2 || marks.some((m, i) => Number(m[2]) !== i + 1)) return t;
+  const lead = t.slice(0, marks[0].index).trim();
+  const items = marks.map((m, i) => t.slice(m.index + m[0].length, i + 1 < marks.length ? marks[i + 1].index : t.length).trim());
+  return (lead ? lead + "\n\n" : "") + items.map((x, i) => (i + 1) + ". " + x).join("\n");
+}
+
+if (typeof module !== "undefined") module.exports = { mdBlocks, mdInline, layoutBrief };

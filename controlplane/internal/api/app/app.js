@@ -179,9 +179,11 @@ const firstSentence = (t) => { const m = (t || "").match(/^.{0,180}?[.;](\s|$)/s
 
 // ---------- waiting for you: a wide review of everything that needs the owner ----------
 
+const CLASS_WORDS = { "internal-private": "private: stays in private work", "internal-shareable": "shareable", public: "public" };
+
 function reviewCard(kind, title, meta) {
   const c = el("section", "rcard"); const h = el("div", "rhead");
-  h.append(el("span", "rkind", kind), el("strong", "", title)); if (meta) h.append(el("span", "muted small", meta));
+  h.append(el("span", "rkind", kind)); if (title) h.append(el("strong", "", title)); if (meta) h.append(el("span", "muted small", meta));
   c.append(h); return c;
 }
 function actions(...pairs) {
@@ -199,13 +201,19 @@ async function openReview() {
   body.replaceChildren();
   if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length) body.append(el("p", "muted", "Nothing is waiting for you."));
 
-  if (releases.length) body.append(el("h3", "", "Research to release"),
-    el("p", "muted small", "A brief GIDEON wrote in private work. Released, it goes to public search and web pages: check it holds nothing private."));
+  if (releases.length) {
+    body.append(el("h3", "", "Research to release"));
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "GIDEON wants to look something up on the public internet. Work on your private site can't search the web, so GIDEON wrote down what it wants to know."),
+      el("p", "", "If you release it, a separate search helper sends this exact text to a public search engine and reads public web pages. Only its findings come back to GIDEON."),
+      el("p", "", "Before releasing, check the text holds nothing you wouldn't type into a public search engine yourself: names, internal hostnames, private details. Rejecting is safe: GIDEON carries on without it."));
+    body.append(ex);
+  }
   for (const r of releases) {
-    const c = reviewCard("Research brief", "from " + r.Origin.replace(/^assignment:/, ""), "asked " + when(r.Created));
-    const brief = el("div", "rtext"); brief.append(mdRender(r.Brief)); c.append(brief);
+    const c = reviewCard("Research request", "", "asked " + when(r.Created) + " during " + r.Origin.replace(/^assignment:/, ""));
+    const brief = el("div", "rtext"); brief.append(mdRender(layoutBrief(r.Brief))); c.append(brief);
     const budget = el("input"); budget.type = "number"; budget.step = "0.05"; budget.min = "0.05"; budget.value = "0.50"; budget.className = "narrow";
-    const lab = el("label", "rbudget", "Budget (USD) "); lab.append(budget);
+    const lab = el("label", "rbudget", "Spend limit (USD) "); lab.title = "the most this lookup may spend"; lab.append(budget);
     const acts = actions(["Release", () => decideRelease(r, true, parseFloat(budget.value)), "primary"], ["Reject", () => decideRelease(r, false, 0)]);
     acts.prepend(lab); c.append(acts); body.append(c);
   }
@@ -222,7 +230,7 @@ async function openReview() {
   if (knowledge.length) body.append(el("h3", "", "Notes to confirm"),
     el("p", "muted small", "Project notes GIDEON proposed. Confirmed, they're in every later conversation of the project."));
   for (const k of knowledge) {
-    const c = reviewCard(k.Kind + " · " + k.Project, k.Title, "proposed " + when(k.Created) + " · " + k.Class);
+    const c = reviewCard(k.Kind + " · " + k.Project, k.Title, "proposed " + when(k.Created) + " · " + (CLASS_WORDS[k.Class] || k.Class));
     const t = el("div", "rtext"); t.append(mdRender(k.Body)); c.append(t);
     if (k.Rationale) c.append(el("p", "rwhy", "Why: " + k.Rationale));
     c.append(actions(["Confirm", () => api("POST", "/api/knowledge/" + k.ID + "/decide", { action: "accept" }), "primary"],
