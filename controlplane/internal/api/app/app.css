@@ -135,3 +135,8 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .pbadge.change { background: var(--warn); color: var(--fg); font-weight: 600; }
 #review-body .pbadge.same { border: 1px solid var(--line); color: var(--muted); }
 #review-body .rsummary { color: var(--fg); font-weight: 600; }
+#review-body .prop .pval { font-size: 1.15em; font-weight: 700; }
+#review-body .prop .psuggest { margin: 0 0 .5em; font-weight: 600; }
+#review-body .prop .plabel { font-size: .75em; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: .2em; }
+#review-body .rscale { margin: .2em 0 .4em; padding-left: 1.2em; }
+#review-body .rscale li { margin: .15em 0; }
