@@ -1,6 +1,6 @@
 # ADR-0014: Delegated software engineering (builder, forge, verification)
 
-- Status: proposed. Direction accepted (owner, OD-17, 2026-12-13); comparison done, runtime selected (Familiar's builder), for owner acceptance.
+- Status: accepted (owner, 2026-12-13). Direction OD-17; comparison done; Familiar's builder selected.
 - Date: 2026-12-13
 - Settles / affects: design §7.2–7.4, M3.1–M3.5; R-03, R-05; S-06, S-10; T-12, T-14, T-16, T-21, T-25, T-26;
   ADR-0009 (reasoning runtime, unchanged), ADR-0010 (information flow), v2 D42/D43/D52

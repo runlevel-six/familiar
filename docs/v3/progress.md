@@ -1018,3 +1018,5 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     - Goose's 128000-token default;
     - the gateway charging refused requests (fixed in f54e97b).
   - Spend for the whole comparison, failed attempts included: about $2.3.
+- **ADR-0014 accepted (owner, 2026-12-13)**, with Familiar's builder selected. The comparison setup is removed and
+  deployed (familiar-deploy #41).
