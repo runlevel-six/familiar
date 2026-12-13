@@ -18,6 +18,7 @@ package inventory
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -159,6 +160,16 @@ type builder struct {
 func (b *builder) ent(e Entity) { // every entity is read, not inferred
 	if e.Lists == nil {
 		e.Lists = b.cur
+	}
+	if old, ok := b.ents[e.ID]; ok { // seen again (an image two workloads run): keep what was learnt
+		for k, v := range old.Attrs {
+			if _, set := e.Attrs[k]; !set {
+				if e.Attrs == nil {
+					e.Attrs = map[string]any{}
+				}
+				e.Attrs[k] = v
+			}
+		}
 	}
 	b.ents[e.ID] = &e
 }
@@ -305,8 +316,27 @@ func Normalize(lists map[string]json.RawMessage) (Result, error) {
 	}
 	for _, p := range pods {
 		m := p.Metadata
-		owner := ""
+		owner, job := "", ""
 		for _, o := range m.OwnerReferences {
+			if o.Kind == "Node" {
+				// A static pod (the node's own control plane): a workload
+				// in its own right, read from the pod.
+				id, ev := WorkloadID(m.Namespace, "StaticPod", m.Name), evidence("pod", m.Namespace, m.Name)
+				b.cur = []string{KindPod}
+				var cs []map[string]any
+				for _, c := range p.Spec.Containers {
+					cs = append(cs, map[string]any{"name": c.Name, "image": c.Image, "resources": resources(c)})
+					b.ent(Entity{ID: ImageID(c.Image), Kind: "image", Name: c.Image, Status: Observed, Evidence: ev, Lists: append(slices.Clone(WorkloadLists), KindPod)})
+					b.rel(Relation{From: id, Rel: "runs", To: ImageID(c.Image), Status: Observed, Evidence: ev})
+				}
+				b.ent(Entity{ID: id, Kind: "workload", Namespace: m.Namespace, Name: m.Name, Attrs: map[string]any{"workload_kind": "StaticPod", "containers": cs},
+					Status: Observed, Evidence: ev})
+				b.rel(Relation{From: id, Rel: "in", To: NamespaceID(m.Namespace), Status: Observed, Evidence: ev})
+				owner = id
+			}
+			if o.Kind == "Job" {
+				job = o.Name
+			}
 			switch o.Kind {
 			case "ReplicaSet":
 				if i := strings.LastIndexByte(o.Name, '-'); i > 0 {
@@ -321,7 +351,11 @@ func Normalize(lists map[string]json.RawMessage) (Result, error) {
 			}
 		}
 		if owner == "" {
-			b.unknown = append(b.unknown, "pod "+m.Namespace+"/"+m.Name+": no known workload owns it")
+			why := "no known workload owns it"
+			if job != "" {
+				why = "a one-off Job (" + job + "), no CronJob"
+			}
+			b.unknown = append(b.unknown, "pod "+m.Namespace+"/"+m.Name+": "+why)
 			continue
 		}
 		ev := evidence("pod", m.Namespace, m.Name)
