@@ -256,3 +256,41 @@ func TestThresholdsFromPolicy(t *testing.T) {
 		t.Fatal("out-of-range threshold accepted")
 	}
 }
+
+// Over the requested-memory guard while real use is low (owner, 2026-12-13):
+// admitted up to the hard maximum; not when use is high; off unless set.
+func TestAdmitOverRequestWhileUseLow(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	th := Thresholds{MaxRequestedFrac: 0.96, MaxUsedFrac: 0.85, MaxAge: 120 * time.Second, OverRequestMaxUsed: 0.70, HardMaxRequested: 1.0}
+	src := &fixed{f: Facts{AllocatableBytes: 100 << 30, RequestedBytes: 95 << 30, UsedFrac: 0.48, SampleAge: 10 * time.Second, NodeHealthy: true}}
+	a := &Admitter{Source: src, HeavyRequestBytes: 2 << 30, Now: func() time.Time { return now },
+		Thresholds: func() (Thresholds, bool) { return th, true }}
+	_ = a.Refresh(context.Background())
+	if ok, _, why := a.Admit("x", true); !ok {
+		t.Fatalf("95%%+2 requested at 48%% use refused: %s", why)
+	}
+	src.f.RequestedBytes = 97 << 30 // over the guard already
+	_ = a.Refresh(context.Background())
+	if st, why, _ := a.State(); st != Normal {
+		t.Fatalf("state over the guard at low use: %s %s", st, why)
+	}
+	if ok, _, why := a.Admit("x", true); !ok {
+		t.Fatalf("97%%+2 at low use refused: %s", why)
+	}
+	src.f.RequestedBytes = 99 << 30 // 101% with the new execution
+	_ = a.Refresh(context.Background())
+	if ok, _, _ := a.Admit("x", true); ok {
+		t.Fatal("admitted past the hard maximum")
+	}
+	src.f.RequestedBytes, src.f.UsedFrac = 95<<30, 0.75 // use too high for the exception
+	_ = a.Refresh(context.Background())
+	if ok, _, why := a.Admit("x", true); ok || !strings.Contains(why, "use is 75.0%") {
+		t.Fatalf("admitted over the guard at 75%% use (%s)", why)
+	}
+	th.OverRequestMaxUsed, th.HardMaxRequested = 0, 0 // off
+	src.f.UsedFrac = 0.48
+	_ = a.Refresh(context.Background())
+	if ok, _, _ := a.Admit("x", true); ok {
+		t.Fatal("exception applied while off")
+	}
+}
