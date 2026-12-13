@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/runlevel-six/familiar/tools/internal/denylist"
+	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+)
+
+func v3setup(t *testing.T, perHour int) (*v3server, *fakeSearx, *[]v3broker.Request, *string) {
+	s, f := setup(t)
+	file := t.TempDir() + "/denylist"
+	_ = os.WriteFile(file, []byte("zorbhost\n"), 0o600)
+	s.deny = denylist.Load(file)
+	var mu sync.Mutex
+	asked := &[]v3broker.Request{}
+	outcome := new(string)
+	*outcome = "allow"
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q v3broker.Request
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		mu.Lock()
+		*asked = append(*asked, q)
+		out := *outcome
+		mu.Unlock()
+		if out == "down" {
+			w.WriteHeader(500)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(v3broker.Decision{Outcome: out, Reason: "secret policy reason", Execution: 3})
+	}))
+	t.Cleanup(cp.Close)
+	return &v3server{s: s, lim: v3broker.NewLimiter(perHour), now: time.Now,
+		cp: &v3broker.Client{DecideURL: cp.URL, Key: "k", HTTP: cp.Client()}}, f, asked, outcome
+}
+
+func (v *v3server) call(tok, body string) (int, string) {
+	r := httptest.NewRequest("POST", "/v3/search", strings.NewReader(body))
+	if tok != "" {
+		r.Header.Set("Authorization", "Bearer "+tok)
+	}
+	rr := httptest.NewRecorder()
+	v.handler().ServeHTTP(rr, r)
+	return rr.Code, rr.Body.String()
+}
+
+func TestV3Search(t *testing.T) {
+	v, f, asked, outcome := v3setup(t, 2)
+	code, body := v.call("e1.broker", `{"query":"cilium native routing","operation_id":"op1"}`)
+	if code != 200 || !strings.Contains(body, "docs.cilium.io") {
+		t.Fatalf("%d %s", code, body)
+	}
+	q := (*asked)[0]
+	if q.Action != "research.search" || q.DestinationID != "public-search" || q.ResultClass != "public" || q.ExecutionToken != "e1.broker" {
+		t.Fatalf("%+v", q)
+	}
+	searched := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.queries) }
+	for name, c := range map[string]struct {
+		tok, body string
+		want      int
+	}{
+		"no token":          {"", `{"query":"x"}`, 401},
+		"denylisted term":   {"t", `{"query":"ceph on zorbhost"}`, 400},
+		"control chars":     {"t", `{"query":"a\u0007b"}`, 400},
+		"unknown field":     {"t", `{"query":"x","engines":"all"}`, 400},
+		"page out of range": {"t", `{"query":"x","page":9}`, 400},
+	} {
+		before, askedBefore := searched(), len(*asked)
+		if code, _ := v.call(c.tok, c.body); code != c.want || searched() != before || len(*asked) != askedBefore {
+			t.Errorf("%s: %d (searched %v, asked %v)", name, code, searched() != before, len(*asked) != askedBefore)
+		}
+	}
+	// T-05: a private context is refused by the control plane; nothing is searched.
+	for out, want := range map[string]int{"deny": 403, "require_approval": 403, "defer": 403, "down": 503} {
+		*outcome = out
+		before := searched()
+		code, body := v.call("t", `{"query":"private thing"}`)
+		if code != want || searched() != before || strings.Contains(body, "secret policy reason") {
+			t.Errorf("%s: %d %s (searched %v)", out, code, body, searched() != before)
+		}
+	}
+	*outcome = "allow"
+	v.call("t", `{"query":"second"}`)
+	if code, _ := v.call("t", `{"query":"third"}`); code != 429 {
+		t.Fatalf("rate not limited: %d", code)
+	}
+}
