@@ -82,6 +82,29 @@ decommissioned on 2026-12-13 except the code.
   above the 96% requested-memory guard when measured actual use is low enough; the used-memory guard still
   applies.
 
+## Implementation (2026-12-13)
+
+- **M3.1** build assignments (6ce799f): policy `repos`; migration 14 `builds` (repo, base branch, owner-set
+  criteria and verification commands; the only push branch is `familiar/<assignment>`); `POST /w/candidate`;
+  the correction loop (a failed candidate returns to the builder with the verifier's output as untrusted
+  evidence, corrections bounded); `POST /b/build` binding for the forge broker; a fetch-only verifier token
+  (audience `verify`, no execution).
+- **M3.4 boundary** forge broker v3 (2887bde): `push` and `propose` roles, one App key each. Push takes
+  exactly one ref update of the build's branch on the work copy, decided per push (`forge.push` to destination
+  `forge:github`, class ceiling public). Builder fetches are decided too. Pushed commits are recreated through
+  the API so GitHub signs them. Propose opens the pull request only if the branch is exactly the verified commit.
+- **M3.2/M3.3** builder template, clean-room verifier, pull requests (e819998, 965fca0): the builder
+  profile's own image, policy template `tmpl-builder` and `/work`, with no research and no read brokers.
+  The verifier is a fresh pod whose fetch step alone holds the token; its verify step runs the owner's
+  commands with no credential, and its exit code from the kubelet is the verdict. The admission policy pins
+  all three pod shapes.
+- **Builder** (9c1ecd6): Pydantic AI Harness 0.81.0 `FileSystem` and `Shell` (`run_command` only),
+  `DetectLoops`, and `submit_candidate`. The pushed branch is the checkpoint between rounds. Harness adds one
+  package to the worker's locked set. Image `familiar-builder-go`: Go 1.27.4 and git; also the verifier image.
+- **Not yet:** the comparative spike (§3); measuring the builder envelope; admission's pending accounting
+  counts every heavy start at the reasoning worker's size (builds and verifiers are larger); gcc for
+  `go test -race`; checkpoints of uncommitted work (a lost builder loses only what it hadn't pushed).
+
 ## Trade-offs and security / operational impact
 
 - **Reuse:** one runtime and state model, at the cost of depending on Harness's 0.x API (pinned exactly).

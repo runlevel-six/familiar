@@ -959,3 +959,22 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     and admitted on the next check.
 - **M2 status:** M2.1–M2.5 done; M2.6 changes applied, with their effect to be measured at the next weekly
   review. M2.2 is complete: live reads plus the in-cluster collector. **M4.1** (alert intake) is live.
+- **M3 delegated engineering (OD-17; ADR-0014 proposed, direction accepted).** The owner chose v3's own Pydantic
+  AI worker in a builder profile, reusing Pydantic AI Harness, subject to a bounded comparison with Goose.
+  Pilot: stormkeep. Deployment decisions (2026-12-13):
+  - reuse v2's push and PR Apps (fresh keys, sealed in a pipe; downloads shredded);
+  - Go modules only through the module proxy and checksum database;
+  - measure the builder's memory envelope first. The owner accepts builds above the requested-memory guard
+    when measured use is low.
+- **Built and tested:** commits 6ce799f, 2887bde, e819998, 9c1ecd6 and 965fca0; see ADR-0014's Implementation
+  section.
+  - The control plane's tests cover the correction loop, the verifier binding and the verifier's pod shape and
+    verdict (mutation-checked).
+  - The forge broker's tests drive real git through it.
+  - The builder's tests run a whole stand-in build turn with the real Harness tools.
+  - Images `familiar-builder-go` and `familiar-tools` are at v3-m3-9c1ecd6.
+- **Slips today, caught before anything was committed or applied:**
+  - A sealing pipeline without `pipefail` sealed an empty broker list over the real one. The file was
+    restored, then resealed with the pipeline failing closed.
+  - The policy scenarios file was rewritten whole instead of appended to. It was reverted and appended as
+    text.
