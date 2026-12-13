@@ -20,6 +20,8 @@ spec:
               - matchName: familiar-control-worker.familiar-v3.svc
               - matchName: familiar-control-worker.familiar-v3.svc.cluster.local
               - matchName: model-gate.familiar-v3-gate.svc.cluster.local
+              - matchName: web-search.familiar-v3-research.svc.cluster.local
+              - matchName: web-read.familiar-v3-research.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3
@@ -30,3 +32,8 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-v3-gate
             app.kubernetes.io/name: model-gate
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-research
+            familiar/v3-role: research-broker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

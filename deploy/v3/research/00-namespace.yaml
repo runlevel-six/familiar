@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Credential-holding brokers for v3 research: each holds only its key to the
+# control plane's broker API, and every search or fetch is decided there
+# (destination, class ceiling, scope, release in force, rate).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: familiar-v3-research
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    familiar/managed: "true"
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {}
+  ingress: [{}]
+  egress: [{}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web-search, namespace: familiar-v3-research}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web-read, namespace: familiar-v3-research}
+automountServiceAccountToken: false

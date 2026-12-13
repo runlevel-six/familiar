@@ -483,13 +483,19 @@ func main() {
 		log.Error("fatal", "what", what, "err", err.Error())
 		os.Exit(1)
 	}
-	key, err := readSecret(mcp.Env("WEB_TOKEN_KEY_FILE", "/secrets/web-token-key/key"), webtoken.MinKeyBytes, "web-token key")
-	if err != nil {
-		fail("web-token key", err)
-	}
-	ownerTok, err := readSecret(mcp.Env("OWNER_TOKEN_FILE", "/secrets/owner/token"), 32, "owner token")
-	if err != nil {
-		fail("owner token", err)
+	// V3_ONLY: a v3 instance (M1.2): only the v3 listener (and metrics), no
+	// v2 keys, owner approvals or MCP surface. Every fetch is decided by the
+	// v3 control plane.
+	v3Only := mcp.Env("V3_ONLY", "") == "true"
+	var key, ownerTok []byte
+	var err error
+	if !v3Only {
+		if key, err = readSecret(mcp.Env("WEB_TOKEN_KEY_FILE", "/secrets/web-token-key/key"), webtoken.MinKeyBytes, "web-token key"); err != nil {
+			fail("web-token key", err)
+		}
+		if ownerTok, err = readSecret(mcp.Env("OWNER_TOKEN_FILE", "/secrets/owner/token"), 32, "owner token"); err != nil {
+			fail("owner token", err)
+		}
 	}
 	perHour, err := strconv.Atoi(mcp.Env("FETCHES_PER_HOUR", "120"))
 	if err != nil || perHour < 1 {
@@ -504,9 +510,11 @@ func main() {
 		}
 		standing = append(standing, h)
 	}
-	ap, err := loadApprovals(mcp.Env("APPROVALS_FILE", "/data/approvals.json"), standing, time.Now)
-	if err != nil {
-		fail("approvals", err)
+	var ap *approvals
+	if !v3Only {
+		if ap, err = loadApprovals(mcp.Env("APPROVALS_FILE", "/data/approvals.json"), standing, time.Now); err != nil {
+			fail("approvals", err)
+		}
 	}
 	deny := denylist.Load(os.Getenv("DENYLIST_FILE"))
 	if deny.Configured && !deny.OK {
@@ -516,17 +524,23 @@ func main() {
 	b := &broker{key: key, ap: ap, deny: deny, blocked: blocked, now: time.Now, log: log, metrics: m,
 		perHour: perHour, ownerTok: ownerTok, used: map[string][]time.Time{},
 		f: newFetcher("familiar-web-read/"+version+" (research assistant; one page at a time)", checkDial, nil, nil)}
-	go func() {
-		srv := &http.Server{Addr: mcp.Env("OWNER_LISTEN", ":8081"), Handler: b.ownerHandler(), ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
-		fail("owner listener", srv.ListenAndServe())
-	}()
+	if !v3Only {
+		go func() {
+			srv := &http.Server{Addr: mcp.Env("OWNER_LISTEN", ":8081"), Handler: b.ownerHandler(), ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+			fail("owner listener", srv.ListenAndServe())
+		}()
+	}
 	go func() {
 		srv := &http.Server{Addr: mcp.Env("METRICS_LISTEN", ":9100"), Handler: m.Handler(), ReadHeaderTimeout: 5 * time.Second}
 		fail("metrics listener", srv.ListenAndServe())
 	}()
 	// v3 mode (M1.2-S5): only when the v3 control plane is configured.
-	if decideURL := mcp.Env("V3_DECIDE_URL", ""); decideURL != "" {
+	decideURL := mcp.Env("V3_DECIDE_URL", "")
+	if v3Only && decideURL == "" {
+		fail("V3_ONLY", errors.New("needs V3_DECIDE_URL"))
+	}
+	if decideURL != "" {
 		cp, err := v3broker.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
 		if err != nil {
 			fail("v3 broker key", err)
@@ -536,11 +550,17 @@ func main() {
 			fail("V3_FETCHES_PER_HOUR", errors.New("must be a positive integer"))
 		}
 		v := &v3server{b: b, cp: cp, lim: v3broker.NewLimiter(v3PerHour), now: time.Now}
-		go func() {
+		listen := func() {
 			srv := &http.Server{Addr: mcp.Env("V3_LISTEN", ":8090"), Handler: v.handler(), ReadHeaderTimeout: 5 * time.Second,
 				ReadTimeout: 10 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}
 			fail("v3 listener", srv.ListenAndServe())
-		}()
+		}
+		if v3Only {
+			log.Info("starting v3 only", "version", version, "site_domains", len(blocked), "denylist_terms", len(deny.Terms))
+			listen()
+			return
+		}
+		go listen()
 	}
 	s := &mcp.Server{
 		Name: "web-read", Version: version, Log: log, RatePerMinute: 30,

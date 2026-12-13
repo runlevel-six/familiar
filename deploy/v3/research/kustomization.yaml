@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# v3 research brokers (M1.2-S5): separate v3-only instances of web-search and
+# web-read; v2's are untouched. A site overlay adds the sealed broker keys, the
+# image digest and the site's domains.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 10-brokers.yaml
+  - 20-network.yaml

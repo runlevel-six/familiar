@@ -27,6 +27,12 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-v3-gate
             app.kubernetes.io/name: model-gate
       toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+    # The v3 research brokers (M1.2-S5).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-research
+            familiar/v3-role: research-broker
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
     # Metrics: Prometheus.
     - fromEndpoints:
         - matchLabels:

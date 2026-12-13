@@ -393,9 +393,15 @@ func main() {
 		log.Error("fatal", "what", what, "err", err.Error())
 		os.Exit(1)
 	}
-	key, err := readKey(mcp.Env("WEB_TOKEN_KEY_FILE", "/secrets/web-token-key/key"))
-	if err != nil {
-		fail("web-token key", err)
+	// V3_ONLY: a v3 instance (M1.2): only the v3 listener, no v2 keys or
+	// MCP surface. Every search is decided by the v3 control plane.
+	v3Only := mcp.Env("V3_ONLY", "") == "true"
+	var key []byte
+	var err error
+	if !v3Only {
+		if key, err = readKey(mcp.Env("WEB_TOKEN_KEY_FILE", "/secrets/web-token-key/key")); err != nil {
+			fail("web-token key", err)
+		}
 	}
 	perHour, err := strconv.Atoi(mcp.Env("SEARCHES_PER_HOUR", "60"))
 	if err != nil || perHour < 1 {
@@ -416,8 +422,12 @@ func main() {
 		Redact:       redact.Options{},
 		CallTimeout:  25 * time.Second,
 	}
-	log.Info("starting", "version", version, "searxng", s.base, "per_hour", perHour, "denylist_terms", len(deny.Terms))
-	if decideURL := mcp.Env("V3_DECIDE_URL", ""); decideURL != "" {
+	log.Info("starting", "version", version, "searxng", s.base, "per_hour", perHour, "denylist_terms", len(deny.Terms), "v3_only", v3Only)
+	decideURL := mcp.Env("V3_DECIDE_URL", "")
+	if v3Only && decideURL == "" {
+		fail("V3_ONLY", errors.New("needs V3_DECIDE_URL"))
+	}
+	if decideURL != "" {
 		cp, err := v3broker.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
 		if err != nil {
 			fail("v3 broker key", err)
@@ -427,11 +437,16 @@ func main() {
 			fail("V3_SEARCHES_PER_HOUR", errors.New("must be a positive integer"))
 		}
 		v := &v3server{s: s, cp: cp, lim: v3broker.NewLimiter(v3PerHour), now: time.Now}
-		go func() {
+		listen := func() {
 			hs := &http.Server{Addr: mcp.Env("V3_LISTEN", ":8090"), Handler: v.handler(), ReadHeaderTimeout: 5 * time.Second,
 				ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 			fail("v3 listener", hs.ListenAndServe())
-		}()
+		}
+		if v3Only {
+			listen()
+			return
+		}
+		go listen()
 	}
 	if err := mcp.Serve(srv, mcp.Env("LISTEN", ":8080")); err != nil {
 		fail("serve", err)

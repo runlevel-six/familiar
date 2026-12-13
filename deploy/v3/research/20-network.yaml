@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# In: v3 workers only (and Prometheus for web-read's metrics). Out: DNS, the
+# control plane's broker API, and each broker's destination: SearXNG for
+# search; public HTTPS addresses for fetch (private, shared, link-local and
+# documentation ranges cut out here as well as in the broker's dial check).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: research-ingress, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {matchLabels: {familiar/v3-role: research-broker}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-read-metrics, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-read}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "9100", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-search-egress, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-search}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: searxng.searxng.svc.cluster.local
+              - matchName: familiar-control-broker.familiar-v3.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: searxng
+            app: searxng
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: web-read-egress, namespace: familiar-v3-research}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: web-read}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns: [{matchPattern: "*"}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+                   192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3]
+        - cidr: ::/0
+          except: ["::/8", "64:ff9b::/96", "100::/64", "2001::/32", "2001:db8::/32", "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8"]
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
