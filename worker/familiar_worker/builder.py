@@ -94,10 +94,10 @@ def prepare(git, build):
         git.run("config", "user.email", "builder@familiar.invalid")
         git.run("remote", "add", "origin", git.upstream)
         git.run("remote", "add", "work", git.work)
-    git.run("fetch", "-q", "origin", f"refs/heads/{base}:refs/remotes/origin/{base}", remote=True)
+    git.run("fetch", "-q", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}", remote=True)
     head = git.remote_head(branch)
     if head:
-        git.run("fetch", "-q", "work", f"refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
+        git.run("fetch", "-q", "work", f"+refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
         git.run("checkout", "-q", "-B", branch, f"refs/remotes/work/{branch}")
         return f"your branch {branch} as you last submitted it ({head[:12]}), on top of {base}"
     git.run("checkout", "-q", "-B", branch, f"refs/remotes/origin/{base}")
@@ -116,7 +116,8 @@ def submit(git, cp, branch):
         raise RuntimeError("the pushed branch isn't visible")
     if head != local:
         # The broker recreated the commits so GitHub signs them: same trees.
-        git.run("fetch", "-q", "work", f"refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
+        # Not a fast-forward of what push left in the tracking ref: force it.
+        git.run("fetch", "-q", "work", f"+refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
         if git.run("rev-parse", f"{head}^{{tree}}") != git.run("rev-parse", "HEAD^{tree}"):
             raise RuntimeError("the pushed branch's content differs from the workspace")
         git.run("reset", "-q", "--hard", head)
