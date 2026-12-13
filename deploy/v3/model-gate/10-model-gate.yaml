@@ -3,8 +3,8 @@
 # workers authenticate with their execution's broker token; the control plane
 # decides every model call (destination frontier-api, class ceiling) and
 # holds each request's reservation against the assignment's budget. The role
-# caps below are the gateway's own backstop (owner, 2026-12-13: $5/hour,
-# $25/day); the provider workspace limit is the last one.
+# caps below are the gateway's own backstop (owner, 2026-12-13); the provider
+# workspace limit is the last one.
 #
 # Secrets (site overlay, sealed):
 #   model-gate-v3-anthropic  key api-key: the v3 Anthropic API key (OD-15)

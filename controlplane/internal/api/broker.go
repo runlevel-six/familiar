@@ -205,6 +205,14 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "internal error")
 		return
 	}
+	// A released research assignment acts only while its release stands
+	// (review IR-01: an independent check, beside the cancel that revocation does).
+	if ok, err := s.Ctl.ReleaseInForce(r.Context(), a.Origin); err != nil || !ok {
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: c.Fence, Action: in.Action,
+			Decision: string(policy.Deny), Reason: "release no longer in force"})
+		writeJSON(w, 200, decideResp{Outcome: policy.Deny, Reason: "release no longer in force", PolicyVersion: s.Policy.Version(), Assignment: a.ID, Execution: c.Fence})
+		return
+	}
 	if a.Project != c.Project {
 		// Should be impossible (both written by the control plane); refuse.
 		fail(w, 500, "internal error")
@@ -258,6 +266,8 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		case err == nil:
 		case errors.Is(err, controller.ErrBudget):
 			d = policy.Decision{Outcome: policy.Deny, Reason: "assignment budget exhausted", PolicyVersion: d.PolicyVersion}
+		case errors.Is(err, controller.ErrConflict):
+			d = policy.Decision{Outcome: policy.Deny, Reason: "operation already reserved", PolicyVersion: d.PolicyVersion}
 		case errors.Is(err, controller.ErrPolicy):
 			d = policy.Decision{Outcome: policy.Deny, Reason: "invalid reservation", PolicyVersion: d.PolicyVersion}
 		default:

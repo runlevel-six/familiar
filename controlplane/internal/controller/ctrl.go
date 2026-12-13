@@ -691,22 +691,30 @@ func (c *Controller) Decide(ctx context.Context, approvalID string, approve bool
 func (c *Controller) Cancel(ctx context.Context, id, reason string) ([]string, error) {
 	var kill []string
 	err := c.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET cancel_requested=1 WHERE id=?`, id); err != nil {
-			return err
-		}
 		var err error
-		if kill, err = c.closeOpen(ctx, tx, id, "cancelled"); err != nil {
-			return err
-		}
-		if err := c.cancelOps(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
-			return err
-		}
-		return c.move(ctx, tx, id, Cancelled, reason, "")
+		kill, err = c.cancelTx(ctx, tx, id, reason)
+		return err
 	})
 	return kill, err
+}
+
+// cancelTx cancels inside a caller's transaction (release revocation uses
+// it so revoking and fencing commit together, review IR-01).
+func (c *Controller) cancelTx(ctx context.Context, tx *sql.Tx, id, reason string) ([]string, error) {
+	if _, err := tx.ExecContext(ctx, `UPDATE assignments SET cancel_requested=1 WHERE id=?`, id); err != nil {
+		return nil, err
+	}
+	kill, err := c.closeOpen(ctx, tx, id, "cancelled")
+	if err != nil {
+		return nil, err
+	}
+	if err := c.cancelOps(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status='cancelled' WHERE assignment_id=? AND status IN ('pending','approved')`, id); err != nil {
+		return nil, err
+	}
+	return kill, c.move(ctx, tx, id, Cancelled, reason, "")
 }
 
 func (c *Controller) cancelOps(ctx context.Context, tx *sql.Tx, id string) error {
@@ -1082,3 +1090,6 @@ func contextClass(c string) string {
 	}
 	return c
 }
+
+// DB is the controller's database handle (tests and tools only).
+func (c *Controller) DB() *sql.DB { return c.db }

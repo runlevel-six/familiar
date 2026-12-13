@@ -245,14 +245,14 @@ func waitHTTP(t *testing.T, url string) {
 const gateBrokerKey = "e2e-gate-broker-key-0123456789"
 
 type stack struct {
-	t                          *testing.T
-	dir                        string
-	cluster                    *cluster
-	up                         *upstream
-	cp, gate                   *proc
-	cpArgs                     []string
-	owner, gateURL, cpHealth   string
-	csrf                       string
+	t                        *testing.T
+	dir                      string
+	cluster                  *cluster
+	up                       *upstream
+	cp, gate                 *proc
+	cpArgs                   []string
+	owner, gateURL, cpHealth string
+	csrf                     string
 }
 
 func newStack(t *testing.T) *stack {
@@ -289,7 +289,7 @@ func newStack(t *testing.T) *stack {
 	gateAddr := freePort(t)
 	cfg := map[string]any{
 		"upstream": s.up.srv.URL, "state_file": filepath.Join(s.dir, "gate", "state.json"),
-		"prices":   map[string]any{"claude-opus-5-5": map[string]float64{"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5, "cache_write_1h": 8}},
+		"prices": map[string]any{"claude-opus-5-5": map[string]float64{"input": 4, "output": 20, "cache_read": 0.2, "cache_write_5m": 5, "cache_write_1h": 8}},
 		"roles": []any{map[string]any{"name": "v3-reasoning", "listen": gateAddr, "key_file": w("gate/upstream.key", "sk-upstream-test"),
 			"models": []string{"claude-opus-5-5"}, "max_tokens_per_request": 8000, "allowed_betas": []string{},
 			"hourly_usd": 100, "daily_usd": 100, "execution_tokens": true}},

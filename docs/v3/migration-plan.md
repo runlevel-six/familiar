@@ -15,7 +15,8 @@ and the laptop coding agent do, with the owner's approval per cluster change).
 | forge-broker, dispatcher, builder image | kept; admission policy for build Jobs; digest-bound approvals | M3 | previous digests; v2 label flow stays usable |
 | propose-change | folded into the GitOps broker | M2–M3 | keep v2 deployment until the GitOps broker passes T-12/T-16 |
 | Sanctum session service + session pods (familiar-sessions) | replaced by the v3 control plane + reasoning worker (ADR-0007) | M1 | v2 sanctum stays deployable from `main`; switch the ingress back |
-| GIDEON (Hermes) + memory-auditor + ARGUS + feed-reader | duties move to v3 responsibilities (watch, advisories) | M4 | scale v2 back up; memory audited in git |
+| GIDEON (Hermes) + memory-auditor | duties move to v3 responsibilities (watch) | M4 | scale v2 back up; memory audited in git |
+| ARGUS + quarantined feed-reader | **kept as they are in v3.0** (owner, 2026-12-13, review IR-08): send-only, independent of GIDEON, tool-less validated model runs; integration with v3 inventory/responsibilities is v3.1 at the earliest. Gate before retiring v2: their model-gate role, credentials, ConfigMaps and feed state, Matrix, network policies and scheduling survive the retirement of Hermes and the v2 gateway | — | nothing removed |
 | log-keeper | kept as the independent audit sink; coverage extended | M1 | — |
 | Work repos (Gitea `work` org), registry | kept as artifact/history stores; v3 references them | M1+ | — |
 

@@ -40,7 +40,10 @@ Approved, with these requirements:
    Text an owner API caller submits that matches (by digest) content produced by a private worker or present in
    a private assignment's history is refused as a shareable brief unless it carries a valid release. The owner
    API accepts shareable briefs only from the owner's own input path, and the control plane records the
-   provenance of every brief.
+   provenance of every brief. The digest index is defense in depth against verbatim copying only: an
+   unmatched digest proves nothing (paraphrases, edits and short identifiers pass it). The boundary is
+   authority: workers can't create assignments, write owner entries or choose a class; private text reaches
+   shareable work only as an exact brief the owner approves (review IR-03).
 4. Inside the research assignment, queries and URLs derive from the released brief and its own results;
    brokers (web-search, web-read) ask the control plane per call (`research.search`/`research.fetch`) under the
    assignment's class and destination ceilings.

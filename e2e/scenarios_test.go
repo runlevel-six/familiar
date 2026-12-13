@@ -76,8 +76,14 @@ func TestControlPlaneAndGateTogether(t *testing.T) {
 			t.Fatal("stream still running 8 s after the cancel")
 		}
 		a := s.gateAudit()
-		if last := a[len(a)-1]; last["error"] != "execution_revoked" {
+		last := a[len(a)-1]
+		if last["error"] != "execution_revoked" {
 			t.Fatalf("last audit %v", last)
+		}
+		// No final usage: the assignment keeps the full reservation (IR-04).
+		time.Sleep(300 * time.Millisecond)
+		if got, want := s.spent("e2e-b"), last["reserved_usd"].(float64); !near(got, want) {
+			t.Fatalf("cancelled stream charged %v, reservation %v", got, want)
 		}
 		// And the cancelled execution's token can't start anything new.
 		if code, _ := s.model(b2, "hello"); code != 403 {
@@ -113,8 +119,20 @@ func TestControlPlaneAndGateTogether(t *testing.T) {
 
 	_, b5 := s.assignment("e2e-e", 1)
 
-	t.Run("control plane down: the gate fails closed; back up: works again", func(t *testing.T) {
+	t.Run("control plane down: running streams are cut, new calls refused; back up: works again", func(t *testing.T) {
+		done := make(chan struct{})
+		go func() { s.model(b5, "SLOW stream"); close(done) }()
+		time.Sleep(500 * time.Millisecond)
 		s.cp.stop()
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			t.Fatal("stream kept running with the control plane down")
+		}
+		a := s.gateAudit()
+		if last := a[len(a)-1]; last["error"] != "execution_revoked" || !strings.HasPrefix(fmt.Sprint(last["detail"]), "liveness check failed") {
+			t.Fatalf("last audit %v", last)
+		}
 		if code, body := s.model(b5, "hello"); code != 503 || !strings.Contains(body, "authorization unavailable") {
 			t.Fatalf("with the control plane down: %d %s", code, body)
 		}
@@ -150,5 +168,4 @@ func TestControlPlaneAndGateTogether(t *testing.T) {
 			t.Fatalf("control plane released the reservation (%v → %v)", held, got)
 		}
 	})
-	_ = fmt.Sprint
 }
