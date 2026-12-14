@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# familiar builder, Go toolchain (M3, ADR-0014): the v3 worker in its builder
-# profile (Pydantic AI + Pydantic AI Harness file and shell capabilities),
-# git, Go, and kustomize (deploy repositories, M3.4). The same image runs the clean-room verifier (git fetch, then
-# the owner's commands). Non-root, read-only root: everything writable is
+# familiar builder (M3, ADR-0014): the v3 worker in its builder profile
+# (Pydantic AI + Pydantic AI Harness file and shell capabilities), git, Go,
+# kustomize (deploy repositories, M3.4), Node.js with npm (X-1) and Python
+# with venv and pip (X-2; the worker's own Python 3.13). One image for every
+# toolchain (ADR-0019); the name keeps "-go" from when it had one. The same
+# image runs the clean-room verifier (git fetch, then the owner's commands). Non-root, read-only root: everything writable is
 # the /work and /tmp volumes the pod mounts.
 # Bases pinned by digest: python:3.13.18-slim (bookworm, as the worker) and
 # golang:1.27.4 (bookworm, as tools/Dockerfile).
@@ -11,8 +13,9 @@ FROM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb1
 FROM docker.io/library/python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \
     PYDANTIC_AI_NO_VERSION_CHECK=1 PYDANTIC_AI_NO_BANNER=1 DO_NOT_TRACK=1 \
-    PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOTELEMETRY=off
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+    PATH=/usr/local/go/bin:/usr/local/node/bin:$PATH GOTOOLCHAIN=local GOTELEMETRY=off
+# libatomic1: Node.js needs it (absent from the slim base).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 # kustomize (M3.4: deploy repositories render as their check), v5.8.3, pinned
 # by the release's sha256.
@@ -29,6 +32,19 @@ with tarfile.open(fileobj=io.BytesIO(data)) as t:
     open("/usr/local/bin/kustomize", "wb").write(t.extractfile("kustomize").read())
 os.chmod("/usr/local/bin/kustomize", 0o755)
 PY
+# Node.js v26.15.0 (active LTS), pinned by the release's SHASUMS256.txt.
+RUN python -I - <<'PY'
+import hashlib, io, os, tarfile, urllib.request
+arch = {"amd64": "x64", "arm64": "arm64"}[os.environ["TARGETARCH"]]
+want = {"x64": "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6",
+        "arm64": "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"}[arch]
+name = f"node-v26.15.0-linux-{arch}"
+data = urllib.request.urlopen(f"https://nodejs.org/dist/v26.15.0/{name}.tar.xz", timeout=300).read()
+assert hashlib.sha256(data).hexdigest() == want, "node checksum mismatch"
+with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as t:
+    t.extractall("/usr/local", filter="data")
+os.rename(f"/usr/local/{name}", "/usr/local/node")
+PY
 COPY requirements-builder.lock /tmp/requirements.lock
 RUN pip install --require-hashes --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
 COPY familiar_worker /usr/local/lib/python3.13/site-packages/familiar_worker
@@ -37,11 +53,12 @@ WORKDIR /app
 # The unit tests (the builder's included: real git, real Harness tools) run
 # in the build, against the exact installed set.
 RUN HOME=/tmp python -I -m unittest discover -s tests -t . && rm -rf /app/tests && \
-    python -I -m compileall -q /usr/local/lib/python3.13/site-packages/familiar_worker && go version && git --version && kustomize version
+    python -I -m compileall -q /usr/local/lib/python3.13/site-packages/familiar_worker && go version && git --version && kustomize version && \
+    node --version && npm --version && python -m venv --help > /dev/null
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/runlevel-six/familiar" \
       org.opencontainers.image.title="familiar-builder-go" \
-      org.opencontainers.image.description="familiar v3 builder (Go toolchain): Pydantic AI worker in its builder profile, git, Go; also the clean-room verifier" \
+      org.opencontainers.image.description="familiar v3 builder (Go, kustomize, Node.js, Python): Pydantic AI worker in its builder profile, git and the toolchains; also the clean-room verifier" \
       org.opencontainers.image.version="${VERSION}"
 USER 65532:65532
 WORKDIR /work

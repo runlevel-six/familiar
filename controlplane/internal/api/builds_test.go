@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
 
 // buildPolicy adds a public repository for project app-a.
@@ -171,6 +172,19 @@ func TestRepoValidation(t *testing.T) {
 	if err := load(priv); err != nil {
 		t.Fatal("private github repo:", err)
 	}
+	for _, tc := range []string{"node", "python"} {
+		if err := load(good("toolchain", tc)); err != nil {
+			t.Fatalf("toolchain %s: %v", tc, err)
+		}
+	}
+	withVerify := func(cmds ...string) map[string]any {
+		r := good()
+		r["verify"] = cmds
+		return r
+	}
+	if err := load(withVerify("python tests/run_all.py")); err != nil {
+		t.Fatal("repo verify:", err)
+	}
 	privGitea := good("upstream", "gitea:apps/app-a-deploy", "toolchain", "kustomize", "context_class", "internal-private")
 	privGitea["private"] = true
 	for name, repos := range map[string][]map[string]any{
@@ -186,6 +200,9 @@ func TestRepoValidation(t *testing.T) {
 		"duplicate id":    {good(), good("upstream", "github:example/other")},
 		"same upstream":   {good(), good("id", "app-a2", "upstream", "github:Example/App-A")},
 		"private gitea":   {privGitea},
+		"empty verify":    {withVerify("")},
+		"two-line verify": {withVerify("go test\nrm -rf /")},
+		"nine verifies":   {withVerify("a", "b", "c", "d", "e", "f", "g", "h", "i")},
 	} {
 		if err := load(repos...); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -452,5 +469,25 @@ func TestPrivateRepoBindingAndProposal(t *testing.T) {
 	j, _ := json.Marshal(e.svc.proposal(a, bl, repo))
 	if strings.Contains(string(j), "private") {
 		t.Fatalf("public proposal carries the field (an older broker refuses unknown fields): %s", j)
+	}
+}
+
+// X-1, X-2: a repository's own verification commands replace its
+// toolchain's defaults.
+func TestRepoDefaultVerify(t *testing.T) {
+	if got := defaultVerify(policy.Repo{Toolchain: "node"}); len(got) == 0 || got[0] != "npm ci" {
+		t.Fatalf("node defaults %v", got)
+	}
+	if got := defaultVerify(policy.Repo{Toolchain: "python"}); len(got) == 0 || got[0] != "python -m venv "+PythonVenv {
+		t.Fatalf("python defaults %v", got)
+	}
+	own := []string{"python tests/run_all.py"}
+	if got := defaultVerify(policy.Repo{Toolchain: "python", Verify: own}); len(got) != 1 || got[0] != own[0] {
+		t.Fatalf("repo's own %v", got)
+	}
+	for _, tc := range policy.Toolchains {
+		if len(DefaultVerify[tc]) == 0 {
+			t.Errorf("toolchain %s has no default verification", tc)
+		}
 	}
 }

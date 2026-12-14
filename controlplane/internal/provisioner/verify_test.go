@@ -88,6 +88,22 @@ func TestBuildStartsFromBuilderTemplate(t *testing.T) {
 		if c["image"] != builderImg || env["FAMILIAR_WORKER_PROFILE"] != "builder" || env["FAMILIAR_FORGE_URL"] == "" || env["GOFLAGS"] != "-mod=readonly" || env["GOPROXY"] != "http://go-proxy.familiar-v3-forge.svc:8090" {
 			t.Fatalf("builder container %v", c)
 		}
+		// X-1, X-2: npm and pip only through the same proxy, npm without
+		// install scripts, the Python venv first on PATH.
+		for k, want := range map[string]string{
+			"NPM_CONFIG_REGISTRY":       "http://go-proxy.familiar-v3-forge.svc:8090/npm/",
+			"NPM_CONFIG_IGNORE_SCRIPTS": "true",
+			"NPM_CONFIG_AUDIT":          "false",
+			"PIP_INDEX_URL":             "http://go-proxy.familiar-v3-forge.svc:8090/pypi/simple/",
+			"PIP_TRUSTED_HOST":          "go-proxy.familiar-v3-forge.svc",
+		} {
+			if env[k] != want {
+				t.Errorf("%s = %q, want %q", k, env[k], want)
+			}
+		}
+		if !strings.HasPrefix(env["PATH"], "/work/venv/bin:") || !strings.Contains(env["PATH"], ":/usr/local/node/bin:") || !strings.Contains(env["PATH"], ":/usr/local/go/bin:") {
+			t.Errorf("PATH %q", env["PATH"])
+		}
 		data := e.kube.secrets[name(pod)+"-tokens"]["data"].(map[string]string)
 		raw, _ := base64.StdEncoding.DecodeString(data["broker"])
 		cl, err := e.svc.Tokens.Verify(string(raw), identity.AudBroker, e.clk)

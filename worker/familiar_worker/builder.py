@@ -46,6 +46,14 @@ BUILDER_INSTRUCTIONS = (
 )
 
 
+# The toolchains' settings (Go; npm and pip, X-1/X-2): the only variables
+# besides PATH that reach the builder's commands. No tokens; the URLs are the
+# in-cluster module proxy's.
+TOOLCHAIN_ENV = ("GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR",
+                 "NPM_CONFIG_REGISTRY", "NPM_CONFIG_CACHE", "NPM_CONFIG_IGNORE_SCRIPTS", "NPM_CONFIG_AUDIT", "NPM_CONFIG_FUND",
+                 "NPM_CONFIG_UPDATE_NOTIFIER", "PIP_INDEX_URL", "PIP_TRUSTED_HOST", "PIP_CACHE_DIR", "PIP_DISABLE_PIP_VERSION_CHECK")
+
+
 def log(event, **kw):
     from .main import log as _log
     _log(event, **kw)
@@ -172,8 +180,7 @@ def run_goose(cp, ctx, git, build, where, broker_token, model_name, turns):
         f.write(brief(ctx, where) + "\n\nWhen the verification commands pass locally, commit your change "
                 "(git add and git commit; don't push). Familiar then pushes it and an independent verifier runs the "
                 "owner's commands on it.\n")
-    env = {k: os.environ[k] for k in ("PATH", "LANG", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR")
-           if k in os.environ}
+    env = {k: os.environ[k] for k in ("PATH", "LANG") + TOOLCHAIN_ENV if k in os.environ}
     # GOOSE_MAX_TOKENS: the same output cap as Familiar's builder (the gateway
     # refuses Goose's default of 128000).
     env.update({"HOME": os.path.join(WORK, "home"), "GOOSE_DISABLE_KEYRING": "1", "GOOSE_MODE": "auto", "GOOSE_MAX_TOKENS": "8000",
@@ -272,8 +279,7 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         return f"Submitted {commit}. Stop now: end with your report."
 
     # Only the toolchain's settings reach the shell: no tokens, no URLs.
-    shell_env = {k: os.environ[k] for k in ("GOPATH", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN", "GOFLAGS", "GOPROXY", "GOSUMDB", "TMPDIR", "GOTMPDIR")
-                 if k in os.environ}
+    shell_env = {k: os.environ[k] for k in TOOLCHAIN_ENV if k in os.environ}
     shell_env["HOME"] = os.path.join(WORK, "home")
     agent = Agent(model, instructions=BUILDER_INSTRUCTIONS, tools=[submit_candidate], capabilities=[
         LocalWorkspace(SRC),

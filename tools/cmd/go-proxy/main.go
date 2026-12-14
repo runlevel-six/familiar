@@ -14,9 +14,24 @@
 //     under a size cap; lists, @latest and the checksum database aren't.
 //   - No credentials: public data, reachable only from builder and verifier
 //     pods (network policy).
+//
+// npm and PyPI (X-1, X-2; ADR-0019), each only when listed in ECOSYSTEMS:
+//
+//   - /npm/<package> (metadata, passed through) and /npm/<package>/-/<file>.tgz
+//     (cached) from the npm registry. npm replaces registry.npmjs.org in
+//     tarball URLs with its configured registry by default, and checks every
+//     tarball against the lockfile's integrity hash, so this proxy can't
+//     substitute content either.
+//   - /pypi/simple/<project>/ from PyPI's simple index (passed through, with
+//     file links rewritten to /pypi/files/...), and /pypi/files/packages/...
+//     (cached) from its file host. pip checks each file against the hash the
+//     index gives (and a hash-locked requirements file's, when there is one).
+//   - Package paths can't collide with Go module paths: a module path's first
+//     element always contains a dot.
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -42,20 +57,45 @@ var version = "dev"
 type proxy struct {
 	modURL, sumURL string // https://proxy.golang.org, https://sum.golang.org
 	redirectHosts  []string
-	http           *http.Client
-	cacheDir       string
-	cacheMax       int64 // bytes
-	maxBody        int64
-	log            *slog.Logger
-	metrics        *promtext.Registry
-	mu             sync.Mutex
+	// npm and PyPI (empty: that ecosystem is off).
+	npmURL, pypiURL, pypiFilesURL string // https://registry.npmjs.org, https://pypi.org, https://files.pythonhosted.org
+	http                          *http.Client
+	cacheDir                      string
+	cacheMax                      int64 // bytes
+	maxBody                       int64
+	log                           *slog.Logger
+	metrics                       *promtext.Registry
+	mu                            sync.Mutex
 }
 
 var (
 	// A version's immutable files: <module>/@v/<version>.{info,mod,zip}.
 	immutableRe = regexp.MustCompile(`^/[^?#]+/@v/[^/]+\.(info|mod|zip)$`)
 	pathRe      = regexp.MustCompile(`^/[A-Za-z0-9!._~/+@-]+$`)
+
+	// npm: a package's metadata, or one of its tarballs. Scoped names come
+	// with the slash escaped (@scope%2fname) for metadata, plain for tarballs.
+	npmMetaRe    = regexp.MustCompile(`^/npm/(@[A-Za-z0-9._~-]+%2[fF])?[A-Za-z0-9._~-]+$`)
+	npmTarballRe = regexp.MustCompile(`^/npm/(@[A-Za-z0-9._~-]+/)?[A-Za-z0-9._~-]+/-/[A-Za-z0-9._~@+-]+\.tgz$`)
+	// PyPI: one project's simple index page, or one file.
+	pypiIndexRe = regexp.MustCompile(`^/pypi/simple/[A-Za-z0-9._-]+/$`)
+	pypiFileRe  = regexp.MustCompile(`^/pypi/files/packages/[A-Za-z0-9._/+!-]+$`)
 )
+
+// maxRewrite bounds a passed-through body that is rewritten in memory (a
+// PyPI project's index page; the largest are a few MiB).
+const maxRewrite = 24 << 20
+
+// route is where one request goes upstream, and how it's served.
+type route struct {
+	kind      string
+	upstream  string
+	cacheable bool
+	accept    string              // forwarded Accept header (metadata formats)
+	redirects []string            // hosts a redirect may go to
+	rewrite   func([]byte) []byte // for passed-through bodies (PyPI index links)
+	ctype     string              // content type of a cached file
+}
 
 func newMetrics() *promtext.Registry {
 	m := promtext.New()
@@ -65,13 +105,13 @@ func newMetrics() *promtext.Registry {
 	return m
 }
 
-func (p *proxy) client() *http.Client {
+func (p *proxy) client(hosts []string) *http.Client {
 	c := *p.http
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
 			return errors.New("too many redirects")
 		}
-		for _, h := range p.redirectHosts {
+		for _, h := range hosts {
 			if req.URL.Scheme == "https" && req.URL.Host == h { // the exact host (and port, if any)
 				return nil
 			}
@@ -79,6 +119,52 @@ func (p *proxy) client() *http.Client {
 		return fmt.Errorf("redirect to %s refused", req.URL.Hostname())
 	}
 	return &c
+}
+
+// route maps a request to its upstream; ok false: refused, with why.
+func (p *proxy) route(r *http.Request) (route, string, bool) {
+	path := r.URL.Path
+	switch {
+	case strings.HasPrefix(path, "/npm/"):
+		esc := r.URL.EscapedPath()
+		if p.npmURL == "" {
+			return route{kind: "npm"}, "npm is not enabled", false
+		}
+		switch {
+		case strings.Contains(esc, ".."):
+		case npmTarballRe.MatchString(esc):
+			return route{kind: "npm-tarball", upstream: p.npmURL + strings.TrimPrefix(esc, "/npm"), cacheable: true, ctype: "application/octet-stream"}, "", true
+		case npmMetaRe.MatchString(esc):
+			return route{kind: "npm-meta", upstream: p.npmURL + strings.TrimPrefix(esc, "/npm"), accept: r.Header.Get("Accept")}, "", true
+		}
+		return route{kind: "npm"}, "not an npm package path", false
+	case strings.HasPrefix(path, "/pypi/"):
+		if p.pypiURL == "" {
+			return route{kind: "pypi"}, "PyPI is not enabled", false
+		}
+		switch {
+		case strings.Contains(path, ".."), strings.Contains(path, "//"):
+		case pypiIndexRe.MatchString(path):
+			from := []byte(p.pypiFilesURL + "/")
+			pu, _ := url.Parse(p.pypiURL)
+			return route{kind: "pypi-index", upstream: p.pypiURL + strings.TrimPrefix(path, "/pypi"), accept: r.Header.Get("Accept"),
+				redirects: []string{pu.Host}, rewrite: func(b []byte) []byte { return bytes.ReplaceAll(b, from, []byte("/pypi/files/")) }}, "", true
+		case pypiFileRe.MatchString(path):
+			return route{kind: "pypi-file", upstream: p.pypiFilesURL + strings.TrimPrefix(path, "/pypi/files"), cacheable: true, ctype: "application/octet-stream"}, "", true
+		}
+		return route{kind: "pypi"}, "not a PyPI project or file path", false
+	}
+	if !pathRe.MatchString(path) || strings.Contains(path, "..") || strings.Contains(path, "//") {
+		return route{kind: "module"}, "not a module path", false
+	}
+	if rest, ok := strings.CutPrefix(path, "/sumdb/sum.golang.org"); ok {
+		return route{kind: "sumdb", upstream: p.sumURL + rest}, "", true
+	}
+	if strings.HasPrefix(path, "/sumdb/") {
+		return route{kind: "sumdb"}, "only sum.golang.org", false
+	}
+	return route{kind: "module", upstream: p.modURL + path, redirects: p.redirectHosts,
+		cacheable: immutableRe.MatchString(path) && r.URL.RawQuery == "", ctype: contentType(path)}, "", true
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -89,32 +175,25 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		outcome = "refused"
 		return
 	}
-	path := r.URL.Path
-	if !pathRe.MatchString(path) || strings.Contains(path, "..") || strings.Contains(path, "//") {
-		http.Error(w, "not a module path", http.StatusNotFound)
+	if r.URL.Path == "/sumdb/sum.golang.org/supported" {
+		kind, outcome = "sumdb", "ok"
+		w.WriteHeader(http.StatusOK) // the go command then asks us for the checksum database
+		return
+	}
+	rt, why, ok := p.route(r)
+	kind = rt.kind
+	if !ok {
+		http.Error(w, why, http.StatusNotFound)
 		outcome = "refused"
 		return
 	}
-	upstream := p.modURL + path
-	if rest, ok := strings.CutPrefix(path, "/sumdb/sum.golang.org"); ok {
-		kind = "sumdb"
-		if rest == "/supported" {
-			w.WriteHeader(http.StatusOK) // the go command then asks us for the checksum database
-			outcome = "ok"
-			return
-		}
-		upstream = p.sumURL + rest
-	} else if strings.HasPrefix(path, "/sumdb/") {
-		http.Error(w, "only sum.golang.org", http.StatusNotFound)
-		outcome = "refused"
-		return
-	}
-	cacheable := kind == "module" && immutableRe.MatchString(path) && r.URL.RawQuery == ""
+	upstream, cacheable := rt.upstream, rt.cacheable && r.URL.RawQuery == ""
+	path := r.URL.EscapedPath()
 	if cacheable {
 		if f, err := os.Open(p.cachePath(path)); err == nil {
 			defer f.Close()
 			st, _ := f.Stat()
-			w.Header().Set("Content-Type", contentType(path))
+			w.Header().Set("Content-Type", rt.ctype)
 			w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 			n, _ := io.Copy(w, f)
 			p.metrics.Add("go_proxy_bytes_total", float64(n))
@@ -128,7 +207,10 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", "familiar-go-proxy/"+version)
-	resp, err := p.client().Do(req)
+	if rt.accept != "" {
+		req.Header.Set("Accept", rt.accept)
+	}
+	resp, err := p.client(rt.redirects).Do(req)
 	if err != nil {
 		p.log.Warn("upstream", "path", path, "err", err.Error())
 		http.Error(w, "upstream unavailable", http.StatusBadGateway)
@@ -148,6 +230,22 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := io.LimitReader(resp.Body, p.maxBody+1)
+	if rt.rewrite != nil {
+		// Held in memory to rewrite: its own, smaller cap (the pod's memory
+		// limit is far below maxBody).
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRewrite+1))
+		if err != nil || int64(len(raw)) > maxRewrite {
+			http.Error(w, "index page too large or unreadable", http.StatusBadGateway)
+			outcome = "too_large"
+			return
+		}
+		raw = rt.rewrite(raw)
+		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+		n, _ := w.Write(raw)
+		p.metrics.Add("go_proxy_bytes_total", float64(n))
+		outcome = "ok"
+		return
+	}
 	if !cacheable {
 		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 		n, _ := io.Copy(w, body)
@@ -184,7 +282,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", contentType(path))
+	w.Header().Set("Content-Type", rt.ctype)
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	m, _ := io.Copy(w, f)
 	p.metrics.Add("go_proxy_bytes_total", float64(m))
@@ -248,6 +346,19 @@ func main() {
 		http:          &http.Client{Timeout: 5 * time.Minute},
 		cacheDir:      mcp.Env("CACHE_DIR", "/cache"), cacheMax: maxMiB << 20, maxBody: bodyMiB << 20,
 		log: log, metrics: newMetrics(),
+	}
+	for _, e := range strings.Split(mcp.Env("ECOSYSTEMS", "go"), ",") {
+		switch strings.TrimSpace(e) {
+		case "go", "":
+		case "npm":
+			p.npmURL = strings.TrimRight(mcp.Env("UPSTREAM_NPM", "https://registry.npmjs.org"), "/")
+		case "pypi":
+			p.pypiURL = strings.TrimRight(mcp.Env("UPSTREAM_PYPI", "https://pypi.org"), "/")
+			p.pypiFilesURL = strings.TrimRight(mcp.Env("UPSTREAM_PYPI_FILES", "https://files.pythonhosted.org"), "/")
+		default:
+			log.Error("fatal", "err", "ECOSYSTEMS: go, npm, pypi")
+			os.Exit(1)
+		}
 	}
 	if err := os.MkdirAll(filepath.Join(p.cacheDir, "c"), 0o755); err != nil {
 		log.Error("fatal", "err", err.Error())

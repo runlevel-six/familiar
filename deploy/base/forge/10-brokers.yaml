@@ -148,6 +148,8 @@ spec:
             - {name: LISTEN, value: ":8090"}
             - {name: CACHE_DIR, value: /cache}
             - {name: CACHE_MAX_MIB, value: "1536"}
+            # npm and PyPI (X-1, X-2): off until the site overlay lists them.
+            - {name: ECOSYSTEMS, value: go}
           ports: [{name: http, containerPort: 8090}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
