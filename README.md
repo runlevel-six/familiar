@@ -34,40 +34,53 @@ built on. They were decommissioned on 2026-12-13; their design and retrospective
 
 ## What it's like to use
 
-One front door: a web page behind the site's single sign-on.
+One front door: a web page behind the site's single sign-on. Navigation and projects are on the left, the work in
+the middle, and the work's context on the right: its status, environment, evidence, budget, guardrails and the
+tools it may use.
 
-**Talk a design through.** GIDEON answers as an engineering partner, keeps project notes between conversations,
-and says what it isn't sure about.
+**Home: what needs you, and what's running.** Everything waiting for a decision is counted in one place. Nothing
+waits silently, and nothing happens until you decide.
 
-![A design conversation](docs/screenshots/conversation.png)
+![Home](docs/screenshots/home.png)
 
-**Notes, documents and scheduled work beside the conversation.** GIDEON proposes notes, and they persist once
-you confirm them. Scheduled responsibilities, such as a weekly resource review or a vulnerability review, run on
-their own and report.
+**Talk a design through.** GIDEON answers as an engineering partner and keeps project notes between conversations.
+When the conversation turns into a code change, GIDEON proposes a build. The context column shows that proposal's
+success criteria as a checklist, and **Review proposed build** takes you to approve it.
 
-![Project notes and scheduled work](docs/screenshots/conversation-with-notes.png)
+![A design conversation with a proposed build](docs/screenshots/conversation.png)
 
-**Everything that needs you is in one place, written for someone who didn't build the system.**
-- **Research briefs:** private work can't search the web, so GIDEON writes down exactly what it wants to know,
-  and you release it or not.
-- **Notes to confirm.**
-- **Builds GIDEON proposes:** you can edit them before approving.
-- **Skills:** reusable procedures, approved one exact version at a time.
-- **Deployments:** the exact change, the app, and what happens if it fails.
+**Review a build.** A builder works alone in a sandbox, and a separate verifier with no credentials runs your checks
+on exactly the commit it offers. Only a passing commit becomes a pull request. The build panel shows:
+- what changed;
+- which checks ran;
+- the verifier's verdict and its output;
+- the pull request.
 
-![Research to release, and notes to confirm](docs/screenshots/review-research-and-notes.png)
+![Build review: overview](docs/screenshots/build-review.png)
 
-![A skill and a build waiting for review](docs/screenshots/review-skills-and-builds.png)
+![Build review: the changes](docs/screenshots/build-changes.png)
 
-**Builds: code changes, verified.** You give a repository, an objective, checkable success criteria and the
-commands that verify them, or approve a build GIDEON proposed.
-1. A builder works alone in a sandbox.
-2. A fresh verifier runs your commands on exactly the commit it produced.
-3. Only a passing commit becomes a pull request.
+**Approve a deployment by its exact effect.** For an app you made deployable, a verified change becomes a deployment
+you approve. Your approval covers exactly this pull request, at this commit, onto this base. The panel shows:
+- the steps: verified, approved, merged, synced, healthy, deployed;
+- the health window;
+- the rollback plan;
+- the exact change.
 
-You review and merge it.
+If the app doesn't stay healthy, Familiar rolls back on its own and pauses that app until you resume it.
 
-![Starting and following builds](docs/screenshots/builds.png)
+![A deployment waiting for approval](docs/screenshots/deployment-approval.png)
+
+![A deployment being watched after the sync](docs/screenshots/deployment-watching.png)
+
+**Everything that needs you, in one list, written for someone who didn't build the system:**
+- deployments and builds to approve;
+- skills (reusable procedures, approved one exact version at a time);
+- research briefs to release (private work can't search the web, so GIDEON writes down exactly what it wants to
+  know);
+- notes to confirm.
+
+![Waiting for you](docs/screenshots/waiting.png)
 
 ![Starting a conversation](docs/screenshots/new-conversation.png)
 

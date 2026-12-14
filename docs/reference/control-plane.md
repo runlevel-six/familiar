@@ -402,7 +402,7 @@ verifiers restart without a verdict.
 | Endpoint | |
 |---|---|
 | `POST /api/assignments` with `build: {repo, base_branch, criteria, verify[]}` | Start a build (class must be the repo's) |
-| `GET /api/builds`, `GET /api/assignments/{id}/build`, `GET /api/repos` | Builds, one build, buildable repositories (with default checks per toolchain) |
+| `GET /api/builds`, `GET /api/assignments/{id}/build`, `GET /api/repos` | Builds, one build (with `verification`, the verifier's output tail and, once the pull request opened, its diff `pr_diff`: untrusted text, capped at 256 KiB; migration 19), buildable repositories (with default checks per toolchain) |
 | `GET /api/build-proposals`, `POST /api/build-proposals/{id}/decide` | Builds GIDEON proposed (`POST /w/build-proposals`); approving creates the build |
 | `POST /b/build` | For the forge broker: what a builder's or verifier's token may fetch or push |
 
@@ -437,3 +437,9 @@ starts nothing new, and declared capabilities narrow the actions (never widen).
 | `GET /api/skills` | Versions by status |
 | `POST /api/skills/{name}/{version}/decide` | `{approve, digest}` |
 | `POST /api/skills/{name}/{version}/revoke` | |
+
+## Site health (front door)
+
+`GET /api/site/health` (owner): the admission reading the scheduler and policy decisions use: `state` (`normal`,
+`pressure`, `degraded`, `stale`), and when there is a reading `memory_requested_frac`, `memory_used_frac` and
+`metrics_age_seconds`. Read-only; it makes no cluster call of its own.

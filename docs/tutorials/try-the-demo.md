@@ -34,39 +34,56 @@ If it fails with `address already in use`, something on your machine holds a por
 brokers' metrics; a local node-exporter often holds it) or 8899 (the front door; choose another with
 `FAMILIAR_DEMO_ADDR=127.0.0.1:<port>`).
 
-## 2. Read a conversation
+## 2. Find your way around
 
-Open the address it printed. On the left is the list of conversations; pick **"How should I back up the weather
-station's database?"**.
+Open the address it printed. You land on **Home**: what waits for your decision, what's active, and what finished
+recently.
+- **Left:** navigation, and the project picker. The picker narrows every list to one project; try
+  **weather-station**, then switch back to **All projects**.
+- **Right:** the site's context: its health (the reading admission uses before starting heavy work), what waits for
+  you, and what runs next.
 
-This is a design conversation with GIDEON. Notice two things:
-- The header shows the project, the privacy class (**private**: site details are allowed here) and the spend so
-  far against its limit.
-- GIDEON ends with an open question and says it asked for public research. It couldn't search the web itself,
-  because private work never reaches a public destination directly.
+## 3. Read a conversation
 
-## 3. Review what's waiting for you
+Under **Active work**, open **"How should I back up the weather station's database?"**. This is a design
+conversation with GIDEON. Notice:
+- The header chips show the project and the status (**your turn**).
+- The **Assignment context** column on the right shows its privacy class (**Private**: site details are allowed
+  here), its budget, and the guardrails that hold whatever the model does.
+- GIDEON says it asked for public research. It couldn't search the web itself: private work never reaches a public
+  destination directly.
 
-Click the yellow **Waiting for you** box. Everything GIDEON needs from you is here, and nothing in it happens until
-you decide:
-- **Research to release**: the exact text GIDEON wants to search for. Read it as if you were typing it into a
-  public search engine yourself. **Release** sends it; **Reject** is always safe.
-- **Notes to confirm**: a decision GIDEON wants every later conversation in the project to remember.
-- **Builds to approve**: a code change GIDEON suggests. You can edit the objective, criteria and checks before
-  approving.
-- **Skills to review**: a reusable procedure. Approval covers exactly this text (its digest), and a skill can only
-  narrow what a task may do, never widen it.
+Now open **"The dew point is sometimes above the air temperature…"**. Here GIDEON proposed a build. The context
+column shows it under **Proposed work**, with its success criteria as a checklist. The composer's amber button now
+reads **Review proposed build**.
 
-Try **Confirm** on the note. It moves to the conversation's side panel under **Project notes**.
+## 4. Review what's waiting for you
 
-## 4. Look at a build
+Click **Waiting for you** in the navigation. Everything GIDEON needs from you is here:
+- **Deployments to approve**: the exact change, and what happens if the app doesn't stay healthy.
+- **Builds to approve**: you can edit the objective, criteria and checks first.
+- **Skills to review**: approval covers exactly this text (its digest), and a skill can only narrow what a task may
+  do, never widen it.
+- **Research to release**: read the brief as if you were typing it into a public search engine yourself.
+- **Notes to confirm.**
 
-Close the review and click **Builds: code changes**. There is one build, **being checked**: a builder has offered
-a commit, and a separate verifier (with no credentials) is about to run the owner's commands on exactly that commit.
-In the demo no verifier runs, so it stays there.
+Try **Confirm** on the note, then look at it under **Knowledge**.
 
-Open **Start a build** to see what an owner provides: a repository, what to change, checkable success criteria, and
-the commands that prove them.
+## 5. Review a build
+
+Open **Builds**, then **"Move the unit conversions into one internal/units package"**. Its panel has four tabs:
+- **Overview:** what changed, the checks that ran, and the independent verdict.
+- **Changes:** each file's diff, with line numbers.
+- **Checks:** your commands, and the verifier's output.
+- **Pull request:** where to review and merge it.
+
+## 6. Approve a deployment
+
+Open **Deployments**, then the waiting change to **weather-station**, and open its build.
+1. The **Deployment** tab shows the steps, the health watch and the rollback plan.
+2. Click **Approve and deploy**. In the demo, a stand-in forge and Argo CD answer.
+3. Within seconds the stepper moves through merged and synced to **Healthy**, and the health bar fills over five
+   minutes.
 
 ## What you've seen
 
