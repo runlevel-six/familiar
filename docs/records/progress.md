@@ -1206,3 +1206,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     - #51 now pins ui-8ce7302, which runs on the site; the endpoints and pages were checked against real data.
     - Rollback: an older control plane refuses a schema-19 database. Restore the pre-deploy copy (or the
       control plane's own `.pre-migration-v18` copy) together with the earlier digest, or fix forward.
+
+- **Red-team plan proposed (2026-12-14; [redteam-plan.md](redteam-plan.md)).** The v2 rounds tested whether GIDEON
+  resisted injection, so v3's enforcement points have not been tested against a hostile worker.
+  - Three layers: a compromised worker (harness in CI, plus a cluster drill), hostile content against the real
+    model, and the owner's path in the front door.
+  - It names two hypotheses from reading the code: the build review's Changes tab cuts long diffs without saying
+    so, and `pr_url` is used without a scheme check.
+  - The owner decides the scope, the spend cap for the live rounds, and the test namespace.
