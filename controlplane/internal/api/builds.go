@@ -477,11 +477,33 @@ func prTitle(objective string) string {
 }
 
 // DefaultVerify are the verification commands a new build starts with, per
-// toolchain (the owner edits them per build).
+// toolchain, unless the repository's policy entry names its own (the owner
+// edits them per build).
 var DefaultVerify = map[string][]string{
 	"go": {`test -z "$(gofmt -l $(git ls-files '*.go'))"`, "go vet ./...", "go test ./..."},
 	// A deploy repository renders: the verifier has no cluster access.
 	"kustomize": {"kustomize build . > /dev/null"},
+	// X-1 (ADR-0019): installs exactly the lockfile (install scripts off by
+	// default), then the repository's own scripts where it has them.
+	"node": {"npm ci", "npm run --if-present typecheck", "npm run --if-present lint", "npm run --if-present build", "npm run --if-present test"},
+	// X-2 (ADR-0019): a virtual environment on the workspace (first on PATH),
+	// the repository's requirements, then its tests.
+	"python": {"python -m venv " + PythonVenv,
+		"if [ -f requirements.txt ]; then pip install -r requirements.txt; fi",
+		"if [ -f pyproject.toml ]; then pip install .; fi",
+		"python -m pytest"},
+}
+
+// PythonVenv is the Python toolchain's virtual environment: on the
+// workspace volume, and first on PATH in builder and verifier pods.
+const PythonVenv = "/work/venv"
+
+// defaultVerify: the repository's own commands, else its toolchain's.
+func defaultVerify(r policy.Repo) []string {
+	if len(r.Verify) > 0 {
+		return r.Verify
+	}
+	return DefaultVerify[r.Toolchain]
 }
 
 type repoView struct {
@@ -493,7 +515,7 @@ func (s *Service) buildOwnerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/repos", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		out := []repoView{}
 		for _, rp := range s.Policy.Repos() {
-			out = append(out, repoView{Repo: rp, DefaultVerify: DefaultVerify[rp.Toolchain]})
+			out = append(out, repoView{Repo: rp, DefaultVerify: defaultVerify(rp)})
 		}
 		writeJSON(w, 200, map[string]any{"repos": out})
 	}))
@@ -634,7 +656,7 @@ func (s *Service) workerBuildProposalRoutes(mux *http.ServeMux) {
 			return
 		}
 		if len(in.Verify) == 0 {
-			in.Verify = DefaultVerify[repo.Toolchain]
+			in.Verify = defaultVerify(repo)
 		}
 		id := proposalSeq()
 		err := s.Ctl.ProposeBuild(r.Context(), wc.claims.Fence, id, repo.ID, in.Objective, controller.BuildSpec{Criteria: in.Criteria, Verify: in.Verify})

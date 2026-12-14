@@ -91,8 +91,8 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 
 | Item | Status | Content | Next action |
 |---|---|---|---|
-| X-1 TypeScript toolchain | not-started | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
-| X-2 Python toolchain | not-started | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
+| X-1 TypeScript toolchain | implemented (not deployed; [ADR-0019](../decisions/0019-node-and-python-toolchains.md) proposed) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
+| X-2 Python toolchain | implemented (not deployed; ADR-0019 proposed) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
 | X-3 Private GitHub repositories | implemented (not deployed; [ADR-0018](../decisions/0018-private-github-repositories.md) proposed) | The push broker fetches GitHub upstreams anonymously (`tools/cmd/forge-broker/v3.go`), so it can't read private ones. Needed: fetch with an App installation token; a private push copy in the forks org; a destination for private GitHub repositories with an `internal-private` ceiling (`forge:github` allows `public` only), granted only after the broker confirms that the repository is private. PR text stays at the repository's class | Owner: create the read-only App and install it; approve private forks; then build, deploy and verify live (ADR-0018 Evidence lists what to check) |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
@@ -1265,3 +1265,16 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     mutations caught. `scripts/check.sh -race`: all passed.
   - Not deployed. Needs from the owner: the read-only App (created and installed), approval to fork the private
     repositories into the forks org, and then the deploy and policy PRs. Live checks are listed in the ADR.
+
+- **X-1 and X-2 Node.js and Python toolchains implemented (2026-12-14; [ADR-0019](../decisions/0019-node-and-python-toolchains.md),
+  proposed).**
+  - The module proxy serves npm and PyPI when `ECOSYSTEMS` lists them (base: `go` only); the base network policy
+    adds the three registry hosts.
+  - Toolchains `node` and `python`, with default checks. Repo entries may carry their own `verify`.
+  - Builder and verifier pods: npm and pip through the proxy, npm without install scripts, `/work/venv/bin` first
+    on PATH. The builder's shell allowlist includes them.
+  - Builder image: Node.js v26.15.0, pinned by checksum, plus `libatomic1` (found by the first local build).
+  - Live check on a laptop against the real registries: the owner's TypeScript repository `npm ci` (363 tarballs,
+    all through the proxy); the owner's Python repository installed and its tests passed (7 of 7).
+  - Not deployed. Needs from the owner: approval of the proxy's new egress and `ECOSYSTEMS`, the image build and
+    deploy PR, then policy entries (the Python repository needs its own `verify`).

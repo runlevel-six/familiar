@@ -202,6 +202,14 @@ class Builder(unittest.TestCase):
         self.assertEqual(cp.finished, "needs_owner")
         self.assertEqual(cp.candidates, [])
 
+    def test_toolchain_env_carries_no_secrets(self):
+        # X-1/X-2: npm and pip reach the builder's commands, tokens never do.
+        from familiar_worker import builder
+        for k in ("NPM_CONFIG_REGISTRY", "NPM_CONFIG_IGNORE_SCRIPTS", "PIP_INDEX_URL", "GOPROXY"):
+            self.assertIn(k, builder.TOOLCHAIN_ENV)
+        for k in builder.TOOLCHAIN_ENV:
+            self.assertNotRegex(k, "TOKEN|KEY|SECRET|PASSWORD|FAMILIAR_")
+
     def test_no_candidate_needs_owner(self):
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
         os.environ["FAMILIAR_FORGE_URL"] = self.forge

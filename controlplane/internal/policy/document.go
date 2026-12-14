@@ -58,6 +58,10 @@ type Repo struct {
 	// context class may be above public; the forge broker refuses unless
 	// GitHub says the repository and its push copy are both private.
 	Private bool `json:"private,omitempty"`
+	// Verify (optional) replaces the toolchain's default verification
+	// commands for this repository (the owner still edits them per build):
+	// 1-8 commands, each one line of at most 500 bytes, as a build's.
+	Verify []string `json:"verify,omitempty"`
 	// DeployApp makes verified PRs on this repository deployable (M4.3,
 	// ADR-0016): the Argo application a merge then syncs, after the owner
 	// approves the exact effect. Empty: Familiar never deploys it.
@@ -76,7 +80,7 @@ var (
 	repoIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
 	repoUpstreamRe = regexp.MustCompile(`^(github:[A-Za-z0-9][A-Za-z0-9-]{0,38}|gitea:[A-Za-z0-9][A-Za-z0-9_.-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
 	branchRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
-	Toolchains     = []string{"go", "kustomize"}
+	Toolchains     = []string{"go", "kustomize", "node", "python"}
 )
 
 // ValidBranch: a plain branch name (no "..", no ref prefix, no trailing
@@ -102,6 +106,10 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return fmt.Errorf("toolchain: one of %s", strings.Join(Toolchains, ", "))
 	case r.Private && !strings.HasPrefix(r.Upstream, "github:"):
 		return errors.New("private: only for a github repository (gitea ones are always private)")
+	case len(r.Verify) > 8 || slices.ContainsFunc(r.Verify, func(v string) bool {
+		return strings.TrimSpace(v) == "" || len(v) > 500 || strings.ContainsAny(v, "\x00\n\r")
+	}):
+		return errors.New("verify: at most 8 commands, each one line of 1-500 bytes")
 	case r.DeployApp != "" && (!appNameRe.MatchString(r.DeployApp) || !strings.HasPrefix(r.Upstream, "gitea:")):
 		return errors.New("deploy_app: an Argo application name, on a gitea repository")
 	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:

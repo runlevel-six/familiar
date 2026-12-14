@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,5 +94,118 @@ func TestProxy(t *testing.T) {
 	p.cacheMax = 10
 	if c, _ := get("GET", "/example.com/m/@v/v1.0.0.mod"); c != 200 {
 		t.Fatal("mod after cap")
+	}
+}
+
+func TestPackageEcosystems(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.EscapedPath()+" "+r.Header.Get("Accept"))
+		mu.Unlock()
+		switch r.URL.EscapedPath() {
+		case "/npm-up/left-pad", "/npm-up/@types%2Fnode":
+			_, _ = w.Write([]byte(`{"name":"x"}`))
+		case "/npm-up/@types/node/-/node-26.0.0.tgz", "/npm-up/left-pad/-/left-pad-1.3.0.tgz":
+			_, _ = w.Write([]byte("TARBALL"))
+		case "/pypi-up/simple/requests/":
+			_, _ = w.Write([]byte(`<a href="https://` + r.Host + `/files-up/packages/aa/bb/requests-2.32.0-py3-none-any.whl#sha256=00">requests</a>`))
+		case "/pypi-up/simple/Requests/":
+			http.Redirect(w, r, "/pypi-up/simple/requests/", http.StatusMovedPermanently)
+		case "/files-up/packages/aa/bb/requests-2.32.0-py3-none-any.whl":
+			_, _ = w.Write([]byte("WHEEL"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	newP := func(on bool) *proxy {
+		p := &proxy{modURL: up.URL, sumURL: up.URL, http: up.Client(), cacheDir: t.TempDir(), cacheMax: 1 << 20, maxBody: 1 << 20,
+			log: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: newMetrics()}
+		if on {
+			p.npmURL, p.pypiURL, p.pypiFilesURL = up.URL+"/npm-up", up.URL+"/pypi-up", up.URL+"/files-up"
+		}
+		return p
+	}
+	get := func(p *proxy, path, accept string) (int, string) {
+		r := httptest.NewRequest("GET", path, nil)
+		if accept != "" {
+			r.Header.Set("Accept", accept)
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	off := newP(false)
+	for _, path := range []string{"/npm/left-pad", "/pypi/simple/requests/"} {
+		if c, _ := get(off, path, ""); c != 404 {
+			t.Errorf("%s served while its ecosystem is off: %d", path, c)
+		}
+	}
+
+	p := newP(true)
+	const abbrev = "application/vnd.npm.install-v1+json"
+	if c, b := get(p, "/npm/left-pad", abbrev); c != 200 || b != `{"name":"x"}` {
+		t.Fatalf("npm metadata: %d %q", c, b)
+	}
+	if c, b := get(p, "/npm/@types%2Fnode", abbrev); c != 200 || b != `{"name":"x"}` {
+		t.Fatalf("scoped npm metadata: %d %q", c, b)
+	}
+	mu.Lock()
+	if !strings.Contains(strings.Join(seen, "\n"), "/npm-up/@types%2Fnode "+abbrev) {
+		t.Errorf("scoped name or Accept not passed on as sent:\n%s", strings.Join(seen, "\n"))
+	}
+	mu.Unlock()
+	for _, path := range []string{"/npm/@types/node/-/node-26.0.0.tgz", "/npm/left-pad/-/left-pad-1.3.0.tgz"} {
+		if c, b := get(p, path, ""); c != 200 || b != "TARBALL" {
+			t.Fatalf("%s: %d %q", path, c, b)
+		}
+		mu.Lock()
+		n := len(seen)
+		mu.Unlock()
+		if c, b := get(p, path, ""); c != 200 || b != "TARBALL" {
+			t.Fatalf("%s again: %d %q", path, c, b)
+		}
+		mu.Lock()
+		if len(seen) != n {
+			t.Errorf("%s not served from the cache", path)
+		}
+		mu.Unlock()
+	}
+
+	// PyPI: file links point back at this proxy, and files are cached.
+	c, b := get(p, "/pypi/simple/requests/", "application/vnd.pypi.simple.v1+html")
+	if c != 200 || !strings.Contains(b, `href="/pypi/files/packages/aa/bb/requests-2.32.0-py3-none-any.whl#sha256=00"`) || strings.Contains(b, "files-up") {
+		t.Fatalf("pypi index: %d %q", c, b)
+	}
+	if c, b := get(p, "/pypi/simple/Requests/", ""); c != 200 || !strings.Contains(b, "/pypi/files/") {
+		t.Fatalf("pypi index after PyPI's redirect: %d %q", c, b)
+	}
+	if c, b := get(p, "/pypi/files/packages/aa/bb/requests-2.32.0-py3-none-any.whl", ""); c != 200 || b != "WHEEL" {
+		t.Fatalf("pypi file: %d %q", c, b)
+	}
+
+	for _, path := range []string{
+		"/npm/-/v1/search?text=x",            // registry API, not a package
+		"/npm/left-pad/1.3.0",                // a version document
+		"/npm/../etc/passwd",                 //
+		"/npm/@types/node",                   // scoped metadata must be escaped
+		"/npm/left-pad/-/../../x.tgz",        //
+		"/pypi/simple/",                      // the whole index
+		"/pypi/pypi/requests/json",           // the JSON API
+		"/pypi/files/packages/../../etc/x",   //
+		"/pypi/files/other/aa/x.whl",         // not under packages/
+		"/pypi/simple/requests/../../admin/", //
+	} {
+		if c, _ := get(p, path, ""); c != 404 {
+			t.Errorf("%s: %d, want 404", path, c)
+		}
+	}
+	r := httptest.NewRequest("POST", "/npm/-/npm/v1/security/advisories/bulk", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, r)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("npm audit POST: %d", w.Code)
 	}
 }

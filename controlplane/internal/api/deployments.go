@@ -338,7 +338,7 @@ func (s *Service) openRevert(ctx context.Context, d controller.Deployment) strin
 		Scope:       controller.Scope{Actions: BuilderActions, Resources: []string{"model:*", "repo:" + repo.ID}},
 		MaxAttempts: 2, Deadline: 6 * time.Hour, BudgetUSD: 1,
 		Build: &controller.BuildSpec{Repo: repo.ID, BaseBranch: d.BaseBranch, Criteria: "1. The branch is " + d.BaseBranch + " plus one commit reverting " + d.MergeCommit + ".\n2. Nothing else changes.",
-			Verify: DefaultVerify[repo.Toolchain]}})
+			Verify: defaultVerify(repo)}})
 	if err != nil {
 		s.Audit.Emit(audit.Event{Kind: "deploy.revert_failed", Actor: "control-plane", Resource: "deployment:" + d.ID, Reason: err.Error()})
 		return ""

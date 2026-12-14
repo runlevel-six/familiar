@@ -116,7 +116,9 @@ spec:
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 # go-proxy: in from builders and verifiers (and Prometheus); out to the module
-# proxy, its storage (redirect target) and the checksum database only.
+# proxy, its storage (redirect target) and the checksum database only; and,
+# for npm and PyPI (X-1, X-2; ADR-0019), their registries. The proxy serves
+# npm and PyPI only when its ECOSYSTEMS list them.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: go-proxy-ingress, namespace: familiar-v3-forge}
@@ -155,10 +157,16 @@ spec:
               - matchName: proxy.golang.org
               - matchName: sum.golang.org
               - matchName: storage.googleapis.com
+              - matchName: registry.npmjs.org
+              - matchName: pypi.org
+              - matchName: files.pythonhosted.org
     - toFQDNs:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
         - matchName: storage.googleapis.com
+        - matchName: registry.npmjs.org
+        - matchName: pypi.org
+        - matchName: files.pythonhosted.org
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
 ---
 # Both roles reach Gitea in-cluster (M3.4): the deploy repositories.

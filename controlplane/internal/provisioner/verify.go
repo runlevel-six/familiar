@@ -21,10 +21,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/runlevel-six/familiar/controlplane/internal/api"
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 )
@@ -41,9 +43,32 @@ const (
 // emptyDir, no toolchain downloads, modules only as go.sum pins them, and
 // only through the in-cluster module proxy (go-proxy; owner, 2026-12-13),
 // with every module still checked against the checksum database.
+//
+// npm and pip (X-1, X-2; ADR-0019) use the same proxy, which serves them
+// only when its ECOSYSTEMS enable them. npm runs no install scripts unless
+// a command asks for them, and never audits or calls home; npm checks each
+// tarball against the lockfile, pip each file against the index's hash.
 func toolchainEnv(goProxy string) []map[string]string {
+	base := strings.TrimRight(goProxy, "/")
+	host := base
+	if u, err := url.Parse(base); err == nil {
+		host = u.Hostname()
+	}
 	return []map[string]string{
 		{"name": "HOME", "value": WorkDir + "/home"},
+		// The Python toolchain's venv first: once made, its python and pip
+		// are the ones commands find.
+		{"name": "PATH", "value": api.PythonVenv + "/bin:/usr/local/go/bin:/usr/local/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		{"name": "NPM_CONFIG_REGISTRY", "value": base + "/npm/"},
+		{"name": "NPM_CONFIG_CACHE", "value": WorkDir + "/cache/npm"},
+		{"name": "NPM_CONFIG_IGNORE_SCRIPTS", "value": "true"},
+		{"name": "NPM_CONFIG_AUDIT", "value": "false"},
+		{"name": "NPM_CONFIG_FUND", "value": "false"},
+		{"name": "NPM_CONFIG_UPDATE_NOTIFIER", "value": "false"},
+		{"name": "PIP_INDEX_URL", "value": base + "/pypi/simple/"},
+		{"name": "PIP_TRUSTED_HOST", "value": host},
+		{"name": "PIP_CACHE_DIR", "value": WorkDir + "/cache/pip"},
+		{"name": "PIP_DISABLE_PIP_VERSION_CHECK", "value": "1"},
 		{"name": "GOPATH", "value": WorkDir + "/go"},
 		{"name": "GOCACHE", "value": WorkDir + "/cache/go-build"},
 		{"name": "GOMODCACHE", "value": WorkDir + "/go/pkg/mod"},

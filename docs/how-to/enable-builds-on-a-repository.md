@@ -22,7 +22,8 @@ In the policy's `repos` list:
 | `upstream` | `github:<owner>/<name>` or `gitea:<owner>/<name>` |
 | `default_branch` | The base when a build names none |
 | `context_class` | What the source is. `public` means the objective and criteria appear in a public PR, so a build on it carries no private context |
-| `toolchain` | `go` or `kustomize`: the builder image family and the default checks |
+| `toolchain` | `go`, `kustomize`, `node` or `python`: the default checks (one builder image has them all) |
+| `verify` | Optional: this repository's own default checks, replacing the toolchain's (up to 8 one-line commands) |
 
 ## 2. Grant the project the build actions
 
@@ -43,6 +44,23 @@ Add a scenario for the new repository to your scenarios file, then run:
 
 It uses the control plane's own engine, so a policy that passes here loads there. An invalid policy is refused at
 load, and the control plane keeps the previous one.
+
+## Node.js and Python repositories
+
+npm and pip reach their registries only through the in-cluster module proxy
+([ADR-0019](../decisions/0019-node-and-python-toolchains.md)). Its `ECOSYSTEMS` setting must list them (`go,npm,pypi`),
+and its network policy must allow `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`.
+
+- **node:** npm with a committed `package-lock.json` (`npm ci`). Install scripts are off; a build that needs them
+  says so in a command (`npm ci --ignore-scripts=false`). Default checks: `npm ci`, then the `typecheck`, `lint`,
+  `build` and `test` scripts the repository has.
+- **python:** Python 3.13. Commands find the venv at `/work/venv` once it exists. Default checks make it, install
+  `requirements.txt` (or the project), then run `python -m pytest`. Give the repository its own `verify` when its
+  tests run differently:
+
+  ```json
+  "verify": ["python -m venv /work/venv", "pip install -r requirements.txt", "python tests/run_all.py"]
+  ```
 
 ## Private GitHub repositories
 
