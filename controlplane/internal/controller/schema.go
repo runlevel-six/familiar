@@ -186,4 +186,5 @@ var Migrations = []string{
 	DeploymentsSchema,        // 17: M4.3 deployments and suspensions (ADR-0016)
 	SkillsSchema,             // 18: M5.1 skill and runbook registry (ADR-0017)
 	BuildDiffSchema,          // 19: a build's pull-request diff, for the front door's review
+	DiffInfoSchema,           // 20: a diff's whole size, hash and files beside its kept text (red-team F-1)
 }

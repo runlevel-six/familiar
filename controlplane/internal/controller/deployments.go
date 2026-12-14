@@ -64,6 +64,7 @@ type Deployment struct {
 	Head         string `json:"head"`
 	App          string `json:"app"`
 	Diff         string `json:"diff"`
+	DiffInfo     string `json:"diff_info"` // JSON DiffInfo: the whole diff's size, hash and files ("" before migration 20)
 	Fingerprint  string `json:"fingerprint"`
 	ObserveNS    int64  `json:"observe_ns"`
 	Status       string `json:"status"`
@@ -81,13 +82,13 @@ type Deployment struct {
 }
 
 const depCols = `id,build,repo,upstream,pr_url,pr_number,base_branch,base_head,head,app,diff,fingerprint,observe_ns,status,merge_commit,
-prev_revision,prev_history_id,step_deadline_ns,healthy_since_ns,detail,decided_by,revert_build,created_ns,updated_ns,expires_ns`
+prev_revision,prev_history_id,step_deadline_ns,healthy_since_ns,detail,decided_by,revert_build,created_ns,updated_ns,expires_ns,diff_info`
 
 func scanDeployment(row interface{ Scan(...any) error }) (Deployment, error) {
 	var d Deployment
 	err := row.Scan(&d.ID, &d.Build, &d.Repo, &d.Upstream, &d.PRURL, &d.PRNumber, &d.BaseBranch, &d.BaseHead, &d.Head, &d.App, &d.Diff,
 		&d.Fingerprint, &d.ObserveNS, &d.Status, &d.MergeCommit, &d.PrevRev, &d.PrevHistory, &d.StepDL, &d.HealthySince, &d.Detail,
-		&d.DecidedBy, &d.RevertBuild, &d.Created, &d.Updated, &d.Expires)
+		&d.DecidedBy, &d.RevertBuild, &d.Created, &d.Updated, &d.Expires, &d.DiffInfo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, ErrNotFound
 	}
@@ -95,10 +96,19 @@ func scanDeployment(row interface{ Scan(...any) error }) (Deployment, error) {
 }
 
 // DeploymentFingerprint covers everything the owner approves.
+// From migration 20 (red-team F-1) it also covers the whole diff's
+// description: its size, its hash and every changed file, so an approval of
+// a diff shown only in part still names everything it lets through.
 func DeploymentFingerprint(d Deployment) string {
 	diff := sha256.Sum256([]byte(d.Diff))
-	h := sha256.Sum256([]byte(strings.Join([]string{"deploy-v1", d.Repo, d.Upstream, d.PRURL, fmt.Sprint(d.PRNumber), d.BaseBranch,
-		d.BaseHead, d.Head, d.App, hex.EncodeToString(diff[:]), fmt.Sprint(d.ObserveNS)}, "\x00")))
+	parts := []string{"deploy-v1", d.Repo, d.Upstream, d.PRURL, fmt.Sprint(d.PRNumber), d.BaseBranch,
+		d.BaseHead, d.Head, d.App, hex.EncodeToString(diff[:]), fmt.Sprint(d.ObserveNS)}
+	if d.DiffInfo != "" {
+		info := sha256.Sum256([]byte(d.DiffInfo))
+		parts[0] = "deploy-v2"
+		parts = append(parts, hex.EncodeToString(info[:]))
+	}
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "sha256:" + hex.EncodeToString(h[:])
 }
 
@@ -107,16 +117,14 @@ func (c *Controller) ProposeDeployment(ctx context.Context, d Deployment) (Deplo
 	if !commitRe.MatchString(d.Head) || !commitRe.MatchString(d.BaseHead) || d.PRNumber <= 0 || d.App == "" || d.ObserveNS <= 0 {
 		return d, fmt.Errorf("%w: incomplete deployment", ErrPolicy)
 	}
-	if len(d.Diff) > 64<<10 {
-		d.Diff = d.Diff[:64<<10]
-	}
+	d.Diff, d.DiffInfo = KeepDiff(d.Diff, d.DiffInfo, MaxDeployDiff)
 	now := c.Now()
 	d.Status, d.Created, d.Updated, d.Expires = "proposed", now.UnixNano(), now.UnixNano(), now.Add(24*time.Hour).UnixNano()
 	d.Fingerprint = DeploymentFingerprint(d)
 	_, err := c.db.ExecContext(ctx, `INSERT INTO deployments(id,build,repo,upstream,pr_url,pr_number,base_branch,base_head,head,app,diff,fingerprint,
-		observe_ns,status,created_ns,updated_ns,expires_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		observe_ns,status,created_ns,updated_ns,expires_ns,diff_info) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		d.ID, d.Build, d.Repo, d.Upstream, d.PRURL, d.PRNumber, d.BaseBranch, d.BaseHead, d.Head, d.App, d.Diff, d.Fingerprint,
-		d.ObserveNS, d.Status, d.Created, d.Updated, d.Expires)
+		d.ObserveNS, d.Status, d.Created, d.Updated, d.Expires, d.DiffInfo)
 	if err != nil {
 		return d, fmt.Errorf("%w: %v", ErrConflict, err)
 	}

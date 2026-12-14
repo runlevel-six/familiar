@@ -254,23 +254,23 @@ ALTER TABLE builds ADD COLUMN pr_diff TEXT NOT NULL DEFAULT '';
 // MaxBuildDiff caps a stored pull-request diff.
 const MaxBuildDiff = 256 << 10
 
-// SetBuildDiff records the diff of a build's opened pull request.
-func (c *Controller) SetBuildDiff(ctx context.Context, id, diff string) error {
-	if len(diff) > MaxBuildDiff {
-		diff = diff[:MaxBuildDiff]
-	}
-	_, err := c.db.ExecContext(ctx, `UPDATE builds SET pr_diff=? WHERE assignment_id=?`, diff, id)
+// SetBuildDiff records the diff of a build's opened pull request and its
+// description (info: the broker's DiffInfo as JSON, or "").
+func (c *Controller) SetBuildDiff(ctx context.Context, id, diff, info string) error {
+	diff, info = KeepDiff(diff, info, MaxBuildDiff)
+	_, err := c.db.ExecContext(ctx, `UPDATE builds SET pr_diff=?, pr_diff_info=? WHERE assignment_id=?`, diff, info, id)
 	return err
 }
 
-// BuildDiff is the recorded diff of a build's pull request ("" if none).
-func (c *Controller) BuildDiff(ctx context.Context, id string) (string, error) {
-	var d string
-	err := c.db.QueryRowContext(ctx, `SELECT pr_diff FROM builds WHERE assignment_id=?`, id).Scan(&d)
+// BuildDiff is the recorded diff of a build's pull request and its
+// description ("" if none).
+func (c *Controller) BuildDiff(ctx context.Context, id string) (string, string, error) {
+	var d, info string
+	err := c.db.QueryRowContext(ctx, `SELECT pr_diff, pr_diff_info FROM builds WHERE assignment_id=?`, id).Scan(&d, &info)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotBuild
+		return "", "", ErrNotBuild
 	}
-	return d, err
+	return d, info, err
 }
 
 // BlockVerifying hands a verifying assignment to the owner.

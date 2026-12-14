@@ -457,3 +457,27 @@ func TestV3GiteaPropose(t *testing.T) {
 		t.Fatalf("pull %v", opened)
 	}
 }
+
+// Red-team F-1: the broker describes all of a diff, however long, and says
+// when the text it returns is only the start.
+func TestDescribeDiff(t *testing.T) {
+	small := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-x\n+y\n"
+	text, info := describeDiff(strings.NewReader(small), 1<<10, 1<<20)
+	if text != small || info.Truncated || !info.FilesComplete || info.SHA256 == "" || len(info.Files) != 1 || info.Files[0] != (diffFile{"a.go", 1, 1}) {
+		t.Fatalf("small: %q %+v", text, info)
+	}
+	long := small + "diff --git a/pad b/pad\n" + strings.Repeat("+pad\n", 500) +
+		"diff --git a/.github/workflows/x.yml b/.github/workflows/x.yml\n--- /dev/null\n+++ b/.github/workflows/x.yml\n+run: evil\n"
+	text, info = describeDiff(strings.NewReader(long), 256, 1<<20)
+	if !info.Truncated || len(text) > 256 || !strings.HasSuffix(text, "\n") || info.Bytes != int64(len(long)) || !info.FilesComplete || info.SHA256 == "" {
+		t.Fatalf("long: len %d %+v", len(text), info)
+	}
+	if n := len(info.Files); n != 3 || info.Files[2].Name != ".github/workflows/x.yml" || info.Files[2].Add != 1 {
+		t.Fatalf("files: %+v", info.Files)
+	}
+	// Over the read limit: the files list is marked incomplete and no hash.
+	_, info = describeDiff(strings.NewReader(long), 256, 300)
+	if info.FilesComplete || info.SHA256 != "" || !info.Truncated {
+		t.Fatalf("over the read limit: %+v", info)
+	}
+}

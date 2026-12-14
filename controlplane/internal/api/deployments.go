@@ -152,7 +152,7 @@ func (s *Service) proposeDeployment(ctx context.Context, a controller.Assignment
 	}
 	dep := controller.Deployment{ID: "deploy-" + a.ID, Build: a.ID, Repo: repo.ID, Upstream: repo.Upstream,
 		PRURL: o.URL, PRNumber: o.Number, BaseBranch: b.BaseBranch, BaseHead: st.BaseHead, Head: b.Candidate, App: repo.DeployApp,
-		Diff: o.Diff, ObserveNS: int64(observe)}
+		Diff: o.Diff, DiffInfo: o.infoJSON(), ObserveNS: int64(observe)}
 	// A3 (M5.3): the owner's standing grant approves it, unless the repo is
 	// suspended (a failure returns it to the owner).
 	why, _ := s.Ctl.DeploymentsSuspended(ctx, repo.ID)
