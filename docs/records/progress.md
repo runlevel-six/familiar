@@ -1203,4 +1203,5 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     - Real data showed problems the demo did not: misaligned numeric headers, a right-sizing table wider than its
       column, a bare "next" for the alert responsibility, and lines cut mid-word. Fixed in 81cbc3d and ec959ad.
     - #51 now pins ui-8ce7302, which runs on the site; the endpoints and pages were checked against real data.
-    - Rollback: re-pin the earlier digest. Schema 19 only adds a column, which the earlier image ignores.
+    - Rollback: an older control plane refuses a schema-19 database. Restore the pre-deploy copy (or the
+      control plane's own `.pre-migration-v18` copy) together with the earlier digest, or fix forward.
