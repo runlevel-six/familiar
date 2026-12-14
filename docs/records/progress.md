@@ -1214,3 +1214,6 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - It names two hypotheses from reading the code: the build review's Changes tab cuts long diffs without saying
     so, and `pr_url` is used without a scheme check.
   - The owner decides the scope, the spend cap for the live rounds, and the test namespace.
+  - **Approved by the owner (2026-12-14):** the plan, a $10 cap for the live rounds, and a dedicated namespace and
+    alert rule. Names must not give the exercise away (in v2, "redteam" in names tipped the agent off), so
+    specifics live only in the private records. RT-22's page is still open.
