@@ -46,6 +46,19 @@ func (s *Service) ownerUI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ui/{$}", serve("index.html"))
 	mux.HandleFunc("GET /api/ui/app.js", serve("app.js"))
 	mux.HandleFunc("GET /api/ui/app.css", serve("app.css"))
+	// What the front door shows as the site's health: the admission reading
+	// the scheduler and policy decisions use (read-only; no cluster call).
+	mux.HandleFunc("GET /api/site/health", s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		out := map[string]any{"state": "unknown"}
+		if s.Environment != nil {
+			env := s.Environment()
+			out["state"] = env.Admission
+			if env.MemoryRequestedFrac != nil {
+				out["memory_requested_frac"], out["memory_used_frac"], out["metrics_age_seconds"] = *env.MemoryRequestedFrac, *env.MemoryUsedFrac, *env.MetricsAgeSeconds
+			}
+		}
+		writeJSON(w, 200, out)
+	}))
 	mux.HandleFunc("GET /api/projects", s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		p := s.Policy.Projects()
 		if p == nil {

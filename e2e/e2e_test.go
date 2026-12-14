@@ -58,10 +58,14 @@ func TestMain(m *testing.M) {
 // ---------- fakes ----------
 
 type cluster struct {
-	mu      sync.Mutex
-	secrets map[string]map[string]any
-	pods    map[string]map[string]any
-	srv     *httptest.Server
+	mu sync.Mutex
+	// finishVerifiers: verifier pods (v-…) report a finished verify step
+	// with exit 0 and verifyLog as its output (the screenshot demo).
+	finishVerifiers bool
+	verifyLog       string
+	secrets         map[string]map[string]any
+	pods            map[string]map[string]any
+	srv             *httptest.Server
 }
 
 func newCluster(t *testing.T) *cluster {
@@ -123,6 +127,18 @@ func newCluster(t *testing.T) *cluster {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if c.finishVerifiers && r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/pods/v-") {
+			if strings.HasSuffix(r.URL.Path, "/log") {
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = io.WriteString(w, c.verifyLog)
+				return
+			}
+			exit0 := map[string]any{"terminated": map[string]any{"exitCode": 0}}
+			send(200, map[string]any{"status": map[string]any{"phase": "Succeeded",
+				"initContainerStatuses": []any{map[string]any{"name": "fetch", "state": exit0}},
+				"containerStatuses":     []any{map[string]any{"name": "verify", "state": exit0}}}})
+			return
+		}
 		kind := "secrets"
 		if strings.Contains(r.URL.Path, "/pods") {
 			kind = "pods"
@@ -143,7 +159,11 @@ func newCluster(t *testing.T) *cluster {
 		default:
 			items := []any{}
 			for n, p := range c.pods {
-				items = append(items, map[string]any{"metadata": map[string]any{"name": n, "labels": p["metadata"].(map[string]any)["labels"]}, "status": map[string]any{"phase": "Running"}})
+				phase := "Running"
+				if c.finishVerifiers && strings.HasPrefix(n, "v-") {
+					phase = "Succeeded"
+				}
+				items = append(items, map[string]any{"metadata": map[string]any{"name": n, "labels": p["metadata"].(map[string]any)["labels"]}, "status": map[string]any{"phase": phase}})
 			}
 			send(200, map[string]any{"items": items})
 		}

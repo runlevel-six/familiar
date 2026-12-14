@@ -9,12 +9,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,11 +38,14 @@ func TestDemo(t *testing.T) {
  "templates":[{"id":"tmpl-reasoning","actions":["model.invoke","research.search"]},{"id":"tmpl-builder","actions":["model.invoke","forge.fetch","forge.push"]}],
  "destinations":[{"id":"frontier-api","kind":"model","max_class":"internal-private","enabled":true},
    {"id":"public-search","kind":"search","max_class":"internal-shareable","enabled":true},
-   {"id":"forge:github","kind":"forge","max_class":"public","enabled":true}],
+   {"id":"forge:github","kind":"forge","max_class":"public","enabled":true},
+   {"id":"forge:gitea","kind":"forge","max_class":"internal-private","enabled":true}],
  "skills":[],
  "grants":[{"id":"g-home","project":"home-lab","responsibility":"*","authority":"A1","actions":["model.invoke","research.search"],"resources":["model:*","search:*"]},
-   {"id":"g-weather","project":"weather-station","responsibility":"*","authority":"A1","actions":["model.invoke","forge.fetch","forge.push"],"resources":["model:*","repo:weather-station"]}],
- "repos":[{"id":"weather-station","project":"weather-station","upstream":"github:example/weather-station","default_branch":"main","context_class":"public","toolchain":"go"}],
+   {"id":"g-weather","project":"weather-station","responsibility":"*","authority":"A1","actions":["model.invoke","forge.fetch","forge.push"],"resources":["model:*","repo:weather-station","repo:station-deploy"]}],
+ "repos":[{"id":"weather-station","project":"weather-station","upstream":"github:example/weather-station","default_branch":"main","context_class":"public","toolchain":"go"},
+   {"id":"station-deploy","project":"weather-station","upstream":"gitea:apps/station-deploy","default_branch":"main","context_class":"internal-private","toolchain":"kustomize",
+    "deploy_app":"weather-station","observe_minutes":5}],
  "responsibilities":[{"id":"weekly-review","project":"home-lab","objective":"Weekly review of resource use: report what to right-size.",
    "context_class":"internal-private","every":"168h","offset":"110h","actions":["model.invoke"],"resources":["model:*"],"budget_usd":2.5,"deadline_hours":2}],
  "conditions":{},"rules":[{"id":"models","actions":["model.invoke","research.search"],"effect":"allow"},
@@ -53,8 +58,14 @@ func TestDemo(t *testing.T) {
 			s.cpArgs[i] = "owner"
 		}
 	}
+	forge := newDemoForge(t)
+	keyFile := filepath.Join(s.dir, "propose.key")
+	if err := os.WriteFile(keyFile, []byte(strings.Repeat("p", 48)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s.cpArgs = append(s.cpArgs, "-builder-image", "ghcr.io/runlevel-six/familiar-builder-go@sha256:"+strings.Repeat("cd", 32),
-		"-forge-url", "http://forge.invalid:8090", "-go-proxy-url", "http://goproxy.invalid:8090")
+		"-forge-url", "http://forge.invalid:8090", "-go-proxy-url", "http://goproxy.invalid:8090",
+		"-propose-url", forge.URL+"/v3/pull", "-propose-key-file", keyFile, "-deploy-url", forge.URL)
 	s.cp.stop()
 	s.restartCP(t)
 
@@ -123,13 +134,50 @@ func TestDemo(t *testing.T) {
 		"capabilities": []string{"model.invoke", "forge.*"}, "tests": "A repo with one vulnerable module: the candidate bumps exactly that module and the verifier's tests pass."})
 	worker(ctok, "/w/finish", map[string]string{"code": "needs_owner"})
 
-	// 3. A build waiting for its independent check (last: it holds the one heavy slot).
-	owner("POST", "/api/assignments", `{"id":"build-units","project":"weather-station","context_class":"public","deadline_hours":6,"budget_usd":3,
+	// 3. A build that passes its independent check and opens a pull request
+	// (the fake cluster finishes verifier pods; the fake forge opens it).
+	s.cluster.mu.Lock()
+	s.cluster.finishVerifiers = true
+	s.cluster.verifyLog = "+ test -z \"$(gofmt -l $(git ls-files '*.go'))\"\n+ go vet ./...\n+ go test ./...\n" +
+		"ok  \texample.com/weather/internal/units\t0.011s\nok  \texample.com/weather/internal/display\t0.014s\nok  \texample.com/weather/internal/api\t0.032s\n"
+	s.cluster.mu.Unlock()
+	build := func(id, body string, commit string, story []string) {
+		t.Helper()
+		owner("POST", "/api/assignments", body)
+		tok, _ := s.cluster.tokens(t, id)
+		var es []any
+		for _, x := range story {
+			es = append(es, text("assistant", x))
+		}
+		worker(tok, "/w/history", map[string]any{"entries": es})
+		worker(tok, "/w/candidate", map[string]string{"commit": commit})
+		worker(tok, "/w/finish", map[string]string{"code": "done"})
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) {
+			if b := owner("GET", "/api/assignments/"+id+"/build", ""); b["pr_url"] != "" && b["pr_url"] != nil {
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		t.Fatalf("%s: no pull request opened", id)
+	}
+	build("build-units", `{"id":"build-units","project":"weather-station","context_class":"public","deadline_hours":6,"budget_usd":3,
 	 "objective":"Move the unit conversions into one internal/units package. They are spread across two packages today; behaviour must not change.",
-	 "build":{"repo":"weather-station","criteria":"1. One package holds every conversion, documented and tested.\n2. Existing tests pass unchanged.","verify":["go vet ./...","go test ./..."]}}`)
-	btok, _ := s.cluster.tokens(t, "build-units")
-	worker(btok, "/w/candidate", map[string]string{"commit": strings.Repeat("3c9f663a", 5)})
-	worker(btok, "/w/finish", map[string]string{"code": "done"})
+	 "build":{"repo":"weather-station","criteria":"1. One package holds every conversion, documented and tested.\n2. The display and API packages use it; their behaviour is unchanged.\n3. Existing tests pass unchanged.","verify":["test -z \"$(gofmt -l $(git ls-files '*.go'))\"","go vet ./...","go test ./..."]}}`,
+		"3c9f663a2b1e7d40c5a9e8f1b2d3c4e5f6a7b8c9", []string{
+			"I read the repository: temperature and pressure conversions live in `internal/display`, wind and rain in `internal/api`, with two slightly different Fahrenheit constants.",
+			"Plan: one `internal/units` package with every conversion and a table test; `display` and `api` call it; no output changes. I kept the more precise pressure constant and added a test pinning the old rounding.",
+			"Done: commit 3c9f663 on familiar/build-units. Offered for the independent check."})
+
+	s.cluster.mu.Lock()
+	s.cluster.verifyLog = "+ kustomize build . > /dev/null\n+ grep -q 'value: \"30\"' deployment.yaml\n"
+	s.cluster.mu.Unlock()
+	build("deploy-retention", `{"id":"deploy-retention","project":"weather-station","context_class":"internal-private","deadline_hours":6,"budget_usd":1.5,
+	 "objective":"Keep 30 days of readings instead of 14: raise RETENTION_DAYS in the station's deployment. Change nothing else.",
+	 "build":{"repo":"station-deploy","criteria":"1. RETENTION_DAYS is 30.\n2. Nothing else in the repository changes.","verify":["kustomize build . > /dev/null","grep -q 'value: \"30\"' deployment.yaml"]}}`,
+		"8e80179988442d86ba00e01754fbd76f527a0ac8", []string{
+			"The retention is the `RETENTION_DAYS` environment variable in `deployment.yaml`; the database volume has room for 30 days at the current rate.",
+			"Changed the one value and checked the render. Commit 8e80179 on familiar/deploy-retention."})
 
 	// A local stand-in for the single sign-on proxy: it adds the owner's
 	// identity and the configured origin, so a browser can open the front
@@ -183,4 +231,174 @@ func csrfFor(t *testing.T, s *stack) string {
 	var m map[string]string
 	_ = json.NewDecoder(r.Body).Decode(&m)
 	return m["token"]
+}
+
+// demoForge stands in for the forge broker's propose and deploy roles: it
+// opens pull requests (with a made-up diff per build), reports them open at
+// the verified commit, merges, and plays a healthy Argo CD application.
+type demoForge struct {
+	*httptest.Server
+	mu    sync.Mutex
+	heads map[int]string
+	n     int
+	rev   string
+}
+
+const demoBase = "5845319a0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f"
+
+func newDemoForge(t *testing.T) *demoForge {
+	f := &demoForge{heads: map[int]string{}, n: 41, rev: demoBase}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		out := map[string]any{}
+		switch r.URL.Path {
+		case "/v3/pull":
+			f.n++
+			f.heads[f.n] = fmt.Sprint(in["commit"])
+			host := "github.example"
+			if strings.HasPrefix(fmt.Sprint(in["upstream"]), "gitea:") {
+				host = "git.example"
+			}
+			out = map[string]any{"url": fmt.Sprintf("https://%s/%s/pulls/%d", host, strings.SplitN(fmt.Sprint(in["upstream"]), ":", 2)[1], f.n),
+				"number": f.n, "diff": demoDiffs[fmt.Sprint(in["assignment"])]}
+		case "/v3/pr-status":
+			n, _ := in["number"].(float64)
+			out = map[string]any{"state": "open", "merged": false, "head": f.heads[int(n)], "base_head": demoBase}
+		case "/v3/merge":
+			out = map[string]any{"merge_commit": "19caaf422f04b6b213f68e7a5d855cbad24a04b0"}
+		case "/v3/app", "/v3/sync", "/v3/rollback":
+			if rev, ok := in["revision"].(string); ok && rev != "" {
+				f.rev = rev
+			}
+			out = map[string]any{"sync": "Synced", "health": "Healthy", "revision": f.rev, "target": f.rev, "operation_phase": "Succeeded",
+				"history": []any{map[string]any{"id": 7, "revision": f.rev}}}
+		default:
+			w.WriteHeader(404)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+var demoDiffs = map[string]string{
+	"build-units": `diff --git a/internal/units/units.go b/internal/units/units.go
+new file mode 100644
+--- /dev/null
++++ b/internal/units/units.go
+@@ -0,0 +1,22 @@
++// Package units holds every unit conversion the station uses, so the
++// display and the API can't drift apart.
++package units
++
++// CToF converts degrees Celsius to Fahrenheit.
++func CToF(c float64) float64 { return c*9/5 + 32 }
++
++// FToC converts degrees Fahrenheit to Celsius.
++func FToC(f float64) float64 { return (f - 32) * 5 / 9 }
++
++// HPaToInHg converts hectopascals to inches of mercury.
++func HPaToInHg(p float64) float64 { return p * 0.0295300 }
++
++// MSToMPH converts metres per second to miles per hour.
++func MSToMPH(v float64) float64 { return v * 2.236936 }
++
++// MMToIn converts millimetres of rain to inches.
++func MMToIn(mm float64) float64 { return mm / 25.4 }
++
++// KmhToMS converts kilometres per hour to metres per second.
++func KmhToMS(v float64) float64 { return v / 3.6 }
++
+diff --git a/internal/units/units_test.go b/internal/units/units_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/units/units_test.go
+@@ -0,0 +1,24 @@
++package units
++
++import (
++	"math"
++	"testing"
++)
++
++func TestConversions(t *testing.T) {
++	for _, c := range []struct {
++		name      string
++		got, want float64
++	}{
++		{"freezing", CToF(0), 32},
++		{"boiling", CToF(100), 212},
++		{"round trip", FToC(CToF(21.5)), 21.5},
++		{"sea level", HPaToInHg(1013.25), 29.92},
++		{"gale", MSToMPH(20), 44.74},
++		{"an inch", MMToIn(25.4), 1},
++	} {
++		if math.Abs(c.got-c.want) > 0.01 {
++			t.Errorf("%s: got %.3f, want %.3f", c.name, c.got, c.want)
++		}
++	}
++}
+diff --git a/internal/display/format.go b/internal/display/format.go
+--- a/internal/display/format.go
++++ b/internal/display/format.go
+@@ -2,22 +2,16 @@ package display
+ 
+ import (
+ 	"fmt"
++
++	"example.com/weather/internal/units"
+ )
+ 
+-func cToF(c float64) float64 { return c*9/5 + 32 }
+-
+-func hpaToInHg(p float64) float64 { return p * 0.02953 }
+-
+ // Temperature formats a reading for the display, in Fahrenheit.
+ func Temperature(c float64) string {
+-	return fmt.Sprintf("%.1f°F", cToF(c))
++	return fmt.Sprintf("%.1f°F", units.CToF(c))
+ }
+ 
+ // Pressure formats a reading for the display, in inches of mercury.
+ func Pressure(hpa float64) string {
+-	return fmt.Sprintf("%.2f inHg", hpaToInHg(hpa))
++	return fmt.Sprintf("%.2f inHg", units.HPaToInHg(hpa))
+ }
+diff --git a/internal/api/readings.go b/internal/api/readings.go
+--- a/internal/api/readings.go
++++ b/internal/api/readings.go
+@@ -11,14 +11,12 @@ import (
+ 	"net/http"
++
++	"example.com/weather/internal/units"
+ )
+ 
+-const msToMPH = 2.2369
+-const mmToIn = 0.03937
+-
+ func imperial(r Reading) Reading {
+-	r.Wind = r.Wind * msToMPH
+-	r.Rain = r.Rain * mmToIn
++	r.Wind = units.MSToMPH(r.Wind)
++	r.Rain = units.MMToIn(r.Rain)
+ 	return r
+ }
+`,
+	"deploy-retention": `diff --git a/deployment.yaml b/deployment.yaml
+--- a/deployment.yaml
++++ b/deployment.yaml
+@@ -24,7 +24,7 @@ spec:
+           image: registry.example/weather-station@sha256:5f0c…
+           env:
+             - name: RETENTION_DAYS
+-              value: "14"
++              value: "30"
+             - name: SAMPLE_SECONDS
+               value: "60"
+           ports: [{name: http, containerPort: 8080}]
+`,
 }

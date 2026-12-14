@@ -61,3 +61,15 @@ func TestFrontDoorHiddenWins(t *testing.T) {
 		t.Fatal("app.css must make [hidden] win over its display rules")
 	}
 }
+
+// The front door's health card reads the admission state; owner only.
+func TestSiteHealth(t *testing.T) {
+	e := newEnv(t)
+	rr := e.raw(e.owner, "GET", "/api/site/health", "", map[string]string{"Remote-User": "owner1"})
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"state"`) {
+		t.Fatalf("health: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := e.raw(e.owner, "GET", "/api/site/health", "", map[string]string{"Remote-User": "mallory"}); rr.Code != 403 {
+		t.Fatalf("non-owner: %d", rr.Code)
+	}
+}

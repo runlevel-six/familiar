@@ -43,6 +43,11 @@ var frozenMigrations = map[int]string{
 	11: "88c739b82993e84b5f262b818ec63ce3961d1d45bf8c432750313f54fcacf3b3", // v3-m2.5-41cb7e9 (cluster recollection)
 	12: "be521ecd071120f7a91e3ff580e668d17266fc15b9836a3981fd50f6a4e19c54", // v3-m2.5-312a437 (withdraw ended research)
 	13: "3389e6ae1df9bdd6422c331d62ea34968f1fb29302a4405bafcec8ade5e61518", // M4.1, 395826c (alerts)
+	14: "1439d2b5e50f609b469574027ba252e7625a977edcbe4d763cddd31c52d9ba16", // M3, d7ce357 (builds)
+	15: "6d0b3e1bfdaa9f36057f86be7e3291256c6ccb54e33961bd95692feff549557d", // M3, d7ce357 (build runtime, no-PR)
+	16: "3e0042a4259139f0608e1ee23ab70ac853f1bb9992fd0fe424501c9f73abaa4f", // M3, d7ce357 (build proposals)
+	17: "415e635aa982e4eab65bad1176c9b03e0cdfb891d6825f9b828c2aab61fe6dd5", // M4.3, 82cbb95 (deployments)
+	18: "c5a6580b20c2813ac8159eb7a9e6ab63392d092e1281a9aee9a37fbc4765a3f3", // M5.1, 82cbb95 (skills)
 }
 
 func TestDeployedMigrationsFrozen(t *testing.T) {

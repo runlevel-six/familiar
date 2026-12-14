@@ -10,75 +10,86 @@
 </head>
 <body>
 <div id="shell">
-  <nav id="nav">
-    <div class="brand"><strong>GIDEON</strong> <span class="muted">familiar v3</span></div>
-    <button type="button" id="new-btn" class="primary">New conversation</button>
-    <div id="waiting" class="waiting" role="button" tabindex="0" title="Open the list to review" hidden></div>
-    <ul id="convos"></ul>
-    <label class="muted small"><input type="checkbox" id="show-ended"> show ended</label>
-    <button type="button" id="builds-btn" class="quiet">Builds: code changes</button>
-    <button type="button" id="site-btn" class="quiet">Site: inventory &amp; resources</button>
+  <nav id="nav" aria-label="Main">
+    <div class="brand"><span class="logo" data-logo></span><div><strong>GIDEON</strong><span>AI engineering colleague</span></div></div>
+    <div class="navlabel">Project</div>
+    <div>
+      <button type="button" id="project-btn" aria-haspopup="listbox" aria-expanded="false"><span class="pname"><span data-icon="folder"></span><span id="project-name">All projects</span></span><span data-icon="chev"></span></button>
+      <ul id="project-list" role="listbox" hidden></ul>
+    </div>
+    <button type="button" id="new-btn" class="primary"><span data-icon="plus"></span>New conversation</button>
+    <ul class="navlist">
+      <li><a href="#home" data-route="home"><span data-icon="home"></span>Home</a></li>
+      <li><a href="#conversations" data-route="conversations"><span data-icon="chat"></span>Conversations</a></li>
+      <li><a href="#waiting" data-route="waiting"><span data-icon="inbox"></span>Waiting for you<span class="count" id="nav-waiting" hidden></span></a></li>
+      <li><a href="#research" data-route="research"><span data-icon="search"></span>Research</a></li>
+      <li><a href="#builds" data-route="builds"><span data-icon="code"></span>Builds</a></li>
+      <li><a href="#deployments" data-route="deployments"><span data-icon="layers"></span>Deployments</a></li>
+    </ul>
+    <hr class="navsep">
+    <ul class="navlist">
+      <li><a href="#knowledge" data-route="knowledge"><span data-icon="book"></span>Knowledge</a></li>
+      <li><a href="#scheduled" data-route="scheduled"><span data-icon="clock"></span>Scheduled work</a></li>
+      <li><a href="#site" data-route="site"><span data-icon="server"></span>Site</a></li>
+    </ul>
+    <div id="status-card"><span class="dot"></span><div><strong id="status-title">GIDEON</strong><span id="status-sub">connecting…</span></div></div>
   </nav>
 
   <main id="main">
-    <header id="bar" hidden>
-      <div id="title"></div>
-      <div id="facts" class="muted small"></div>
-      <div class="bar-actions">
-        <select id="model-pick" title="Model for the next turn"></select>
-        <button type="button" id="side-btn">Notes &amp; documents</button>
-        <button type="button" id="end-btn" class="quiet">End</button>
+    <div id="crumbs"></div>
+    <section id="page"></section>
+
+    <section id="convo" hidden>
+      <header id="chead">
+        <div class="cicon" id="cicon"></div>
+        <div class="ctitle">
+          <h1 id="title"></h1>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="cactions">
+          <button type="button" class="icon" id="star-btn" title="Pin to Home"><span data-icon="star"></span></button>
+          <button type="button" class="icon" id="link-btn" title="Copy a link to this conversation"><span data-icon="link"></span></button>
+          <button type="button" class="icon" id="more-btn" title="More" aria-haspopup="menu"><span data-icon="dots"></span></button>
+          <div id="more-menu" role="menu" hidden>
+            <button type="button" id="ctx-btn" role="menuitem"><span data-icon="panel"></span>Show or hide the context column</button>
+            <button type="button" id="end-btn" role="menuitem"><span data-icon="x"></span>End this conversation</button>
+          </div>
+        </div>
+      </header>
+      <div id="log"></div>
+      <div id="work" hidden></div>
+      <div id="parked" hidden>
+        <span id="parked-reason"></span>
+        <input id="new-budget" type="number" min="0.01" max="100" step="0.01" value="5" aria-label="New spend limit in USD">
+        <button type="button" id="raise-btn" class="amber">Raise limit and continue</button>
       </div>
-    </header>
-    <div id="empty" class="empty">
-      <h1>Hello.</h1>
-      <p>Start a conversation, or pick one on the left. GIDEON keeps notes and decisions for each project between conversations.</p>
-    </div>
-    <div id="log" hidden></div>
-    <div id="parked" class="parked" hidden>
-      <span id="parked-reason"></span>
-      <input id="new-budget" type="number" min="0.01" max="100" step="0.01" value="5" aria-label="New budget in USD">
-      <button type="button" id="raise-btn">Raise budget and continue</button>
-    </div>
-    <form id="composer" hidden>
-      <textarea id="text" rows="3" maxlength="60000" placeholder="Message GIDEON (Enter to send, Shift+Enter for a new line)"></textarea>
-      <button type="submit" class="primary">Send</button>
-    </form>
+      <form id="composer" hidden>
+        <div class="ctabs" role="tablist">
+          <button type="button" data-mode="discuss" class="on" role="tab"><span data-icon="chat"></span>Discuss</button>
+          <button type="button" data-mode="build" role="tab"><span data-icon="code"></span>Build</button>
+          <span class="grow"></span>
+          <button type="button" id="start-build-btn" class="amber"><span data-icon="play"></span>Start build</button>
+        </div>
+        <div id="build-fields" hidden>
+          <label>Repository <select id="b-repo"></select></label>
+          <label>Spend limit (USD) <input id="b-budget" type="number" min="0.5" max="100" step="0.5" value="3"></label>
+          <label class="wide">Success criteria <textarea id="b-criteria" rows="3" placeholder="1. Checkable success criteria, one per line"></textarea></label>
+          <label class="wide">Checks the independent verifier runs, one per line <textarea id="b-checks" rows="2" class="mono"></textarea></label>
+          <p class="muted small wide" id="b-note"></p>
+        </div>
+        <textarea id="text" rows="3" maxlength="60000" placeholder="Message GIDEON… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div class="cfoot">
+          <label for="model-pick" title="Model for the next turn"><span data-icon="cube"></span></label>
+          <select id="model-pick" title="Model for the next turn"></select>
+          <span class="grow"></span>
+          <span class="muted small" id="composer-hint"></span>
+          <button type="submit" id="send-btn" title="Send"><span data-icon="send"></span></button>
+        </div>
+      </form>
+    </section>
   </main>
 
-  <aside id="side" hidden>
-    <section>
-      <h2>Waiting for you</h2>
-      <button type="button" id="review-open">Review ›</button>
-    </section>
-    <section>
-      <h2>Documents</h2>
-      <ul id="docs"></ul>
-    </section>
-    <section>
-      <h2>Skills</h2>
-      <ul id="skills"></ul>
-    </section>
-    <section>
-      <h2>Scheduled work</h2>
-      <ul id="resps"></ul>
-    </section>
-    <section>
-      <h2>Project notes</h2>
-      <ul id="notes"></ul>
-      <details>
-        <summary>Add a note</summary>
-        <form id="note-form">
-          <select id="note-kind"><option>decision</option><option>rejected</option><option>fact</option><option>preference</option><option>question</option><option>observation</option></select>
-          <select id="note-class"><option>internal-private</option><option>internal-shareable</option><option>public</option></select>
-          <input id="note-title" maxlength="200" placeholder="Title" required>
-          <textarea id="note-body" rows="3" maxlength="16000" placeholder="What" required></textarea>
-          <textarea id="note-why" rows="2" maxlength="8000" placeholder="Why (optional)"></textarea>
-          <button type="submit">Record</button>
-        </form>
-      </details>
-    </section>
-  </aside>
+  <aside id="ctx" aria-label="Context"></aside>
 </div>
 
 <dialog id="new-dialog">
@@ -92,34 +103,16 @@
       </select>
     </label>
     <label>Model <select id="new-model"></select></label>
-    <label>Budget (USD) <input id="new-budget-usd" type="number" min="0.01" max="100" step="0.01" value="2"></label>
+    <label>Spend limit (USD) <input id="new-budget-usd" type="number" min="0.01" max="100" step="0.01" value="2"></label>
     <label>First message <textarea id="new-text" rows="5" maxlength="60000" required></textarea></label>
-    <div class="row"><button type="submit" class="primary" value="start">Start</button> <button type="button" id="new-cancel" class="quiet">Cancel</button></div>
+    <div class="drow"><button type="submit" class="primary" value="start">Start</button> <button type="button" id="new-cancel" class="quiet">Cancel</button></div>
   </form>
-</dialog>
-
-<dialog id="review-dialog">
-  <div class="doc-head"><strong>Waiting for you</strong> <span class="muted small">GIDEON's requests and proposals: nothing happens until you decide</span>
-    <button type="button" id="review-close" class="quiet">Close</button></div>
-  <div id="review-body"></div>
-</dialog>
-
-<dialog id="builds-dialog">
-  <div class="doc-head"><strong>Builds</strong> <span class="muted small">GIDEON changes code in a sandbox; an independent check runs your commands; you review and merge the pull request</span>
-    <button type="button" id="builds-close" class="quiet">Close</button></div>
-  <div id="builds-body"></div>
-</dialog>
-
-<dialog id="site-dialog">
-  <div class="doc-head"><strong>Site</strong> <span class="muted small">observation and proposals only: nothing here changes the cluster</span>
-    <button type="button" id="site-close" class="quiet">Close</button></div>
-  <div id="site-body"></div>
 </dialog>
 
 <dialog id="doc-dialog">
   <div class="doc-head"><strong id="doc-title"></strong> <span id="doc-meta" class="muted small"></span>
     <a id="doc-download" download>Download (.md)</a> <button type="button" id="doc-close" class="quiet">Close</button></div>
-  <div id="doc-body"></div>
+  <div id="doc-body" class="rtext"></div>
 </dialog>
 
 <p id="status" role="status"></p>
