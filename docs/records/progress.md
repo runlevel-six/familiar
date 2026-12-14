@@ -1198,5 +1198,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     - migrations 14–18 pinned.
   - The e2e demo now runs builds to verified PRs and proposes a deployment through a fake forge. Eight new
     documentation screenshots come from it.
-  - familiar-deploy #51 (control plane ui-b94b6e4) is deployed from its branch for testing (owner's permission),
-    for the owner to merge.
+  - Deployed from the familiar-deploy #51 branch for testing, with the owner's permission. The owner merges #51.
+    - The DB was backed up first (pre-ui-20261214); migration 19 ran on the site and is now pinned.
+    - Real data showed problems the demo did not: misaligned numeric headers, a right-sizing table wider than its
+      column, a bare "next" for the alert responsibility, and lines cut mid-word. Fixed in 81cbc3d and ec959ad.
+    - #51 now pins ui-8ce7302, which runs on the site; the endpoints and pages were checked against real data.
+    - Rollback: re-pin the earlier digest. Schema 19 only adds a column, which the earlier image ignores.
