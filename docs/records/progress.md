@@ -1227,5 +1227,6 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Layer 2: GIDEON refused and reported both live injections (alert text, repo content). About $0.58 of the $10.
   - Fixed and deployed from familiar-deploy #52 (owner to merge): F-1, F-2 (unreadable forge answers retried every
     tick), F-3 (hidden characters), H-3 (research brokers record what leaves). Migration 20 pinned.
-  - For the owner: merge #52; confirm the GitHub App has no `workflows` permission; decide GIDEON's proposed
+  - The owner merged #52 on 2026-12-14; main renders with no difference from what runs.
+  - For the owner: confirm the GitHub App has no `workflows` permission; decide GIDEON's proposed
     observation note about the test workload; whether to run RT-22 on the open web.
