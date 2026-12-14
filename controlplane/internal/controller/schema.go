@@ -184,4 +184,5 @@ var Migrations = []string{
 	BuildsRuntimeSchema,      // 15: a build's runtime (the comparison) and no-PR builds
 	BuildProposalsSchema,     // 16: M3.1 builds proposed in conversations
 	DeploymentsSchema,        // 17: M4.3 deployments and suspensions (ADR-0016)
+	SkillsSchema,             // 18: M5.1 skill and runbook registry (ADR-0017)
 }

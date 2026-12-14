@@ -46,6 +46,9 @@ type contextResp struct {
 	// Build: a build assignment's repository, branch, owner-set criteria
 	// and verification commands, and its candidate's verdict (M3.1).
 	Build *buildView `json:"build,omitempty"`
+	// Skills: the project's approved skills (name, version, summary); the
+	// content comes with use_skill, which pins the version (M5.1).
+	Skills []skillSummary `json:"skills"`
 	// Knowledge: project notes this context may see (M1.3), owner decisions
 	// first. Data, not instructions; "proposed" records are unconfirmed.
 	Knowledge []workerKnowledge `json:"knowledge"`
@@ -74,6 +77,12 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
 	out.Assignment.Origin, out.Assignment.Project, out.Assignment.Model = a.Origin, a.Project, a.Model
+	if cur, err := s.Ctl.CurrentSkills(r.Context(), a.Project); err == nil {
+		out.Skills = []skillSummary{}
+		for _, k := range cur {
+			out.Skills = append(out.Skills, skillSummary{Name: k.Name, Version: k.Version, Kind: k.Kind, Summary: k.Summary})
+		}
+	}
 	if out.Build, err = s.buildView(r, a.ID); err != nil {
 		fail(w, 500, "internal error")
 		return
@@ -184,4 +193,11 @@ func (s *Service) ownerHistory(mux *http.ServeMux) {
 			writeJSON(w, 201, map[string]int64{"seq": seq})
 		}
 	}))
+}
+
+type skillSummary struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"`
 }
