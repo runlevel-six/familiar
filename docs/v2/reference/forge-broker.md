@@ -2,8 +2,8 @@
 
 Phase 4's only path to the forges ([design §9.1a](../DESIGN.md), D41–D45): a
 git smart-HTTP proxy for the build Jobs, which hold no forge credential.
-Source: [`tools/cmd/forge-broker`](../../tools/cmd/forge-broker).
-Manifest: [`deploy/familiar/40-forge-broker.yaml`](../../deploy/familiar/40-forge-broker.yaml).
+Source: [`tools/cmd/forge-broker`](../../../tools/cmd/forge-broker).
+Manifest: [`deploy/familiar/40-forge-broker.yaml`](../../../deploy/familiar/40-forge-broker.yaml).
 
 ## Requests
 
@@ -11,7 +11,7 @@ Manifest: [`deploy/familiar/40-forge-broker.yaml`](../../deploy/familiar/40-forg
 with a per-build token as the HTTP Basic password (the build scripts send it
 in an `http.extraHeader`, so it never lands in `.git/config`).
 
-The token ([`internal/buildtoken`](../../tools/internal/buildtoken)) is signed
+The token ([`internal/buildtoken`](../../../tools/internal/buildtoken)) is signed
 by the dispatcher with the shared `build-token-key`. It names:
 - the build;
 - the step;
@@ -52,7 +52,7 @@ commits from the base is left as pushed, and logged.
 `POST /design` (D49) is the drafts service's only operation here: it publishes
 one design document when the owner clicks Open PR on the drafts page. The body
 is JSON, `{"token": …, "content_base64": …}`. The token
-([`internal/designtoken`](../../tools/internal/designtoken)) is signed with
+([`internal/designtoken`](../../../tools/internal/designtoken)) is signed with
 `design-token-key`, a different key from the build tokens'. It names:
 - the upstream repo, and the fork, which must be a GitHub fork of it;
 - one path, `docs/designs/<slug>.md`;

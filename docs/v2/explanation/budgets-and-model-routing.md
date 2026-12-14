@@ -8,7 +8,7 @@ the cheapest model that does it well.
 ## One budget per role
 
 Each member has its own model-gate role: its own port, API key, model allowlist
-and budget ([model-gate reference](../reference/model-gate.md)).
+and budget ([model-gate reference](../../reference/model-gate.md)).
 
 | Role | Models | Per request | Per hour / day | What it has cost |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Budgets are in dollars, not tokens, because tokens aren't equal: a cache read
 costs a twentieth of fresh input on Sonnet 5.5, and Haiku 5.5 charges five times
 more for a prompt over 100,000 tokens. model-gate prices each response from a
 table of per-model rates, including both of those details; see
-[model-gate reference](../reference/model-gate.md#metering).
+[model-gate reference](../../reference/model-gate.md#metering).
 
 ## Routing the watch officer's work to models
 

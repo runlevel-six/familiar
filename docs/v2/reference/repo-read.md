@@ -3,8 +3,8 @@
 Design sessions' read-only view of the owner's repositories ([design §9.4a](../DESIGN.md), D48).
 An MCP server that only front-door design sessions may call (JETHRO, the
 designer before them, [retired](jethro.md) 2026-12-10).
-Source: [`tools/cmd/repo-read`](../../tools/cmd/repo-read).
-Manifest: [`deploy/familiar/22-repo-read.yaml`](../../deploy/familiar/22-repo-read.yaml).
+Source: [`tools/cmd/repo-read`](../../../tools/cmd/repo-read).
+Manifest: [`deploy/familiar/22-repo-read.yaml`](../../../deploy/familiar/22-repo-read.yaml).
 
 ## What it holds
 

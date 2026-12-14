@@ -2,7 +2,7 @@
 
 Six read-only MCP servers and one write path (`propose-change`, Phase 2), one
 image (`ghcr.io/runlevel-six/familiar-tools`), one binary each. They hold the credentials, enforce the policy, log every call and
-return redacted summaries; the agent holds nothing. Source: [`tools/`](../../tools).
+return redacted summaries; the agent holds nothing. Source: [`tools/`](../../../tools).
 Go standard library only.
 
 | Server | Credential | Backend |
@@ -653,7 +653,7 @@ MCP over Streamable HTTP at `/mcp`, POST only.
 
 ## Connecting Hermes
 
-[`tools/hermes-mcp-servers.example.yaml`](../../tools/hermes-mcp-servers.example.yaml)
+[`tools/hermes-mcp-servers.example.yaml`](../../../tools/hermes-mcp-servers.example.yaml)
 is the `mcp_servers` block for Hermes' `config.yaml`: one URL per server, a
 `tools.include` allowlist each, and MCP sampling and elicitation off, so a server
 can't ask the agent's model for completions.

@@ -185,7 +185,7 @@ status, rejection reason or error, the upstream request ID, token counts, the
 reservation (`reserved_usd`), cost (`charged_reservation` when the reservation was charged),
 and for an unreachable upstream the transport error (`detail`: URL and cause, never headers),
 the hour and day totals, latency. Never prompt or response bodies.
-[log-keeper](log-keeper.md) keeps the lines after the pod is gone.
+[log-keeper](../v2/reference/log-keeper.md) keeps the lines after the pod is gone.
 
 ## Metrics
 
@@ -203,7 +203,7 @@ On `metrics_listen`:
 | `model_gate_budget_spent_usd` | `role`, `window` |
 | `model_gate_budget_limit_usd` | `role`, `window` |
 
-The alert rules are listed in [Alerts](alerts.md).
+The alert rules are listed in [Alerts](../v2/reference/alerts.md).
 
 ## The watch-officer role
 
@@ -216,7 +216,7 @@ the `ModelGatePolicyRejections` alert.
 
 ## The reader role
 
-Phase 3's [feed-reader](feed-reader.md) on port 8082, which only its Job pods
+Phase 3's [feed-reader](../v2/reference/feed-reader.md) on port 8082, which only its Job pods
 may reach: Haiku 5.5 only, `max_tokens` 4,000 without clamping, no betas,
 `no_tools`, $0.25 an hour and $1 a day, with its own API key (`reader` in
 `model-gate-keys`) so it can be capped and revoked apart from the watch

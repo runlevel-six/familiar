@@ -1,8 +1,8 @@
 # drafts reference
 
 Design documents the designer saves and the owner publishes ([design §9.4a](../DESIGN.md), D49).
-Source: [`tools/cmd/drafts`](../../tools/cmd/drafts).
-Manifest: [`deploy/familiar/52-drafts.yaml`](../../deploy/familiar/52-drafts.yaml).
+Source: [`tools/cmd/drafts`](../../../tools/cmd/drafts).
+Manifest: [`deploy/familiar/52-drafts.yaml`](../../../deploy/familiar/52-drafts.yaml).
 
 ## How it's used
 
@@ -77,7 +77,7 @@ button reads *Update the open PR* while one is open, and *Open a new PR* once
 the last one is merged or closed.
 
 **What happens:**
-1. drafts signs a design token ([`internal/designtoken`](../../tools/internal/designtoken)) naming the fork, the path, the branch and the content's SHA-256, valid for 5 minutes.
+1. drafts signs a design token ([`internal/designtoken`](../../../tools/internal/designtoken)) naming the fork, the path, the branch and the content's SHA-256, valid for 5 minutes.
 2. forge-broker's `/design` commits the file on top of the fork's default branch as the push App, which GitHub signs (see [forge-broker](forge-broker.md#design-documents)).
 3. drafts opens the PR with the PR App (`maintainer_can_modify: false`, D42), or finds the open one for that branch.
 4. The browser is redirected to the PR.

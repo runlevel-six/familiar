@@ -16,7 +16,7 @@ everything the repo's CI checks with.
 
 - `grep '^go ' go.mod`. If no entry under the dispatcher config's `images`
   matches that minor version, build an image for it
-  ([builder image](../../builder/README.md)): change both `golang@sha256`
+  ([builder image](../../../builder/README.md)): change both `golang@sha256`
   digests, push, then add the entry.
 - Read the repo's CI workflow. Every check it runs must also run offline in the
   image. If one needs a tool the image lacks, add the tool to the image, or

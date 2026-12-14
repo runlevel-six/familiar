@@ -32,6 +32,15 @@ describes what exists.
 | `-worker-policy-template`, `-worker-token-ttl` | `tmpl-reasoning`, `2h` | Execution template in the owner's policy; token lifetime and pod deadline |
 | `-artifact-retention` | 720h | Artifacts of completed, failed or cancelled assignments are deleted this long after they finished (checked hourly, audited `artifact.expired`) |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
+| `-builder-image` | (empty) | Builder and verifier image (toolchain, git, worker) by digest; empty: builds can't start (M3) |
+| `-builder-memory`, `-builder-memory-request`, `-builder-cpu`, `-builder-workspace` | `1536Mi`, (the limit), `500m`, `4Gi` | Builder and verifier limits; the request may be lower than the limit |
+| `-builder-policy-template` | `tmpl-builder` | The builder's execution template in the owner's policy |
+| `-build-request-mib` | 1344 | What a starting build adds to node requests before metrics show it (admission) |
+| `-forge-url`, `-go-proxy-url` | | The forge broker's push role and the in-cluster Go module proxy, as builders and verifiers reach them |
+| `-verifier-deadline` | 30m | A verifier pod's whole life |
+| `-propose-url`, `-propose-key-file` | | The forge broker's propose role (pull requests, merges) and the control plane's key for it |
+| `-deploy-url` | (empty) | The forge broker's deploy role (Argo CD); empty: no deployment runs (M4.3) |
+| `-build-runtimes` | (empty) | Comparison runtimes a build may name (ADR-0014 §3); empty in normal operation |
 
 The process sets umask 077: the database, its WAL and SHM files and backups are owner-only.
 
@@ -64,7 +73,10 @@ Thresholds come from the active policy's `data.admission` (`max_memory_requested
 | `normal` | Otherwise |
 
 The scheduler (every `-tick`) admits light work always and heavy work only in `normal` and only if one more heavy
-execution (`-heavy-request-mib`) keeps requests under the threshold; otherwise the assignment is deferred and
+execution (`-heavy-request-mib`, or `-build-request-mib` for a build) keeps requests under the threshold. With the
+policy's `over_request_max_used_frac` and `hard_max_requested_frac` (owner, 2026-12-13), heavy work is also admitted
+above the requested threshold while measured use is at most the first and requests stay at most the second; refusals
+say which limit applied. One reading is taken before the scheduler's first pass, so a restart doesn't defer work; otherwise the assignment is deferred and
 retried a minute later. Policy decisions see the same state as `environment.admission` (heavy actions need
 `normal`). State changes are audited (`admission.state`), as are scheduler passes that changed something
 (`scheduler.pass`). Nothing here changes quotas, priorities or other workloads.
@@ -376,3 +388,52 @@ matching new or re-fired alert into one report-only run:
 - never for alerts about familiar itself.
 
 The alert reaches the run as an untrusted `evidence` entry written with the assignment.
+
+## Builds (M3, ADR-0014)
+
+A build is an assignment with a repository from the policy's `repos`, a base branch, owner-set success criteria and
+verification commands. The builder (a worker in its builder profile) works on the branch `familiar/<assignment>`
+through the forge broker and offers a commit (`POST /w/candidate`). After it finishes, a fresh verifier pod fetches
+exactly that commit with a fetch-only token in its fetch step and runs the owner's commands with no credential; the
+kubelet's exit code is the verdict. A failure returns to the builder as untrusted evidence (corrections bounded); a
+pass becomes a pull request through the forge broker's propose role (or completes, for `no_pr` builds). Evicted
+verifiers restart without a verdict.
+
+| Endpoint | |
+|---|---|
+| `POST /api/assignments` with `build: {repo, base_branch, criteria, verify[]}` | Start a build (class must be the repo's) |
+| `GET /api/builds`, `GET /api/assignments/{id}/build`, `GET /api/repos` | Builds, one build, buildable repositories (with default checks per toolchain) |
+| `GET /api/build-proposals`, `POST /api/build-proposals/{id}/decide` | Builds GIDEON proposed (`POST /w/build-proposals`); approving creates the build |
+| `POST /b/build` | For the forge broker: what a builder's or verifier's token may fetch or push |
+
+## Deployments (M4.3, ADR-0016)
+
+A verified pull request on a repository with a `deploy_app` (Gitea only) becomes a deployment the owner approves by
+its fingerprint (repository, PR, base and head commits, app, diff, observation window). Each scheduler pass moves an
+approved deployment one step: preconditions re-checked (PR open at the approved head, base unmoved, app Synced and
+Healthy, not suspended) → merge at exactly that head → sync the Argo application to exactly the merge commit (never
+prune) → Synced and Healthy for the window → `succeeded`. Degraded, failed or not converged → Argo rollback to the
+previous revision → `rolled_back`, the repository's deployments suspended, a revert build opened; a rollback that
+doesn't recover → `failed`, every deployment suspended. Under the repository's `deploy_authority: "A3"` (owner's
+policy only) a deployment starts approved by the policy, with every other safeguard; while suspended it needs the
+owner again.
+
+| Endpoint | |
+|---|---|
+| `GET /api/deployments` | Deployments and suspensions |
+| `POST /api/deployments/{id}/decide` | `{approve, fingerprint}`: only the exact effect |
+| `POST /api/deploy-suspensions/{scope}/resume` | Resume a repository's (or `*`) deployments |
+| `GET /api/promotion-evidence` | Per deployable repository, from Familiar's own records (M5.3) |
+
+## Skills (M5.1, ADR-0017)
+
+Immutable versions of skills and runbooks. GIDEON proposes (`POST /w/skills`); the owner approves an exact version
+(its digest), rejects or revokes; a worker's `use_skill` (`POST /w/skills/use`) pins the project's current approved
+version to its assignment. Every broker decision for that assignment checks its pinned skills: a revoked version
+starts nothing new, and declared capabilities narrow the actions (never widen).
+
+| Endpoint | |
+|---|---|
+| `GET /api/skills` | Versions by status |
+| `POST /api/skills/{name}/{version}/decide` | `{approve, digest}` |
+| `POST /api/skills/{name}/{version}/revoke` | |

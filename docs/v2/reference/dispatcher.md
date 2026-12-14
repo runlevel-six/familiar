@@ -3,8 +3,8 @@
 The deterministic part of Phase 4's builder ([design §9.1a](../DESIGN.md),
 D41–D47): no model runs here. It turns an issue you approved into a pull
 request, and revises its PRs when you ask, by running Kata Jobs in
-`familiar-build`. Source: [`tools/cmd/dispatcher`](../../tools/cmd/dispatcher).
-Manifest: [`deploy/familiar/51-dispatcher.yaml`](../../deploy/familiar/51-dispatcher.yaml).
+`familiar-build`. Source: [`tools/cmd/dispatcher`](../../../tools/cmd/dispatcher).
+Manifest: [`deploy/familiar/51-dispatcher.yaml`](../../../deploy/familiar/51-dispatcher.yaml).
 
 ## One poll
 

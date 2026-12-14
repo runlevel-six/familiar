@@ -31,7 +31,7 @@ session (§9.6). The reader and the builder start for one task and keep nothing.
 
 | Component | Holds | Does |
 |---|---|---|
-| **model-gate** (`familiar-system`) | One Anthropic key per role | Checks every request (models, tools, betas, size) against its role, injects the key, meters cost in USD, enforces hourly and daily budgets, writes an audit line. A role's port is its identity. [Reference](../reference/model-gate.md) |
+| **model-gate** (`familiar-system`) | One Anthropic key per role | Checks every request (models, tools, betas, size) against its role, injects the key, meters cost in USD, enforces hourly and daily budgets, writes an audit line. A role's port is its identity. [Reference](../../reference/model-gate.md) |
 | **GIDEON's tool servers** (`familiar-tools`, `familiar-host`) | Their own narrow, read-only credentials | Fixed questions over MCP, redacted answers. [Reference](../reference/tool-servers.md) |
 | **propose-change** (`familiar-tools`) | A Gitea bot token, Write on the app repository only | GIDEON's one write path: app-manifest PRs. Gitea's branch protection, not the broker, keeps it to PRs |
 | **feed-reader runner** (`familiar-agents`, Kata CronJob) | The feed archiver's key; patch on two named ConfigMaps | Runs the reader's model calls and validates every answer in code before writing it. [Reference](../reference/feed-reader.md) |

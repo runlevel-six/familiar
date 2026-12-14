@@ -58,9 +58,9 @@ The cluster needs:
 
 ## Deploy
 
-1. **Make an overlay.** The base in [`deploy/familiar`](../../deploy/familiar)
+1. **Make an overlay.** The base in [`deploy/familiar`](../../../deploy/familiar)
    holds placeholders for the hosts cert-probe checks, the Matrix IDs and the
-   backup metric. Copy [`deploy/overlays/example`](../../deploy/overlays/example)
+   backup metric. Copy [`deploy/overlays/example`](../../../deploy/overlays/example)
    somewhere outside this repository (or into `local/`), point `resources` at the
    base, and set your values. Check the result with `kubectl kustomize <overlay>`.
 
