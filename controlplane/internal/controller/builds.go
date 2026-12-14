@@ -244,6 +244,35 @@ func (c *Controller) BuildPROpened(ctx context.Context, id, candidate, url strin
 	return c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; pull request "+url)
 }
 
+// BuildDiffSchema is migration 19: the diff of a build's pull request as the
+// forge reported it when the pull request opened (untrusted text; shown to
+// the owner as text only). Capped at MaxBuildDiff.
+const BuildDiffSchema = `
+ALTER TABLE builds ADD COLUMN pr_diff TEXT NOT NULL DEFAULT '';
+`
+
+// MaxBuildDiff caps a stored pull-request diff.
+const MaxBuildDiff = 256 << 10
+
+// SetBuildDiff records the diff of a build's opened pull request.
+func (c *Controller) SetBuildDiff(ctx context.Context, id, diff string) error {
+	if len(diff) > MaxBuildDiff {
+		diff = diff[:MaxBuildDiff]
+	}
+	_, err := c.db.ExecContext(ctx, `UPDATE builds SET pr_diff=? WHERE assignment_id=?`, diff, id)
+	return err
+}
+
+// BuildDiff is the recorded diff of a build's pull request ("" if none).
+func (c *Controller) BuildDiff(ctx context.Context, id string) (string, error) {
+	var d string
+	err := c.db.QueryRowContext(ctx, `SELECT pr_diff FROM builds WHERE assignment_id=?`, id).Scan(&d)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotBuild
+	}
+	return d, err
+}
+
 // BlockVerifying hands a verifying assignment to the owner.
 func (c *Controller) BlockVerifying(ctx context.Context, id, reason string) error {
 	return c.tx(ctx, func(tx *sql.Tx) error {

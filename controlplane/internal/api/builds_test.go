@@ -234,6 +234,9 @@ func TestProposeBuilds(t *testing.T) {
 	}
 	a, _ := e.svc.Ctl.Get(ctx, "b-1")
 	b, _ := e.svc.Ctl.GetBuild(ctx, "b-1")
+	if d, _ := e.svc.Ctl.BuildDiff(ctx, "b-1"); d != "+x" {
+		t.Fatalf("pull-request diff not kept: %q", d)
+	}
 	if a.State != "completed" || b.PRURL != "https://github.example/pull/3" {
 		t.Fatalf("after: %s %q", a.State, b.PRURL)
 	}

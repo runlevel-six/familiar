@@ -83,6 +83,7 @@ type buildView struct {
 	Upstream     string `json:"upstream"`
 	Toolchain    string `json:"toolchain"`
 	Verification string `json:"verification"` // of the current candidate: "", passed or failed
+	PRDiff       string `json:"pr_diff"`      // the opened pull request's diff (untrusted text)
 }
 
 func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
@@ -101,6 +102,9 @@ func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
 		if v.Verification, err = s.Ctl.VerificationOf(r.Context(), id, controller.CandidateDigest(b.Candidate)); err != nil {
 			return nil, err
 		}
+	}
+	if v.PRDiff, err = s.Ctl.BuildDiff(r.Context(), id); err != nil {
+		return nil, err
 	}
 	return v, nil
 }
@@ -364,6 +368,7 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 			s.Audit.Emit(audit.Event{Kind: "build.propose_failed", Actor: "control-plane", Assignment: a.ID, Reason: err.Error()})
 		default:
 			if err := s.Ctl.BuildPROpened(ctx, a.ID, b.Candidate, url); err == nil {
+				_ = s.Ctl.SetBuildDiff(ctx, a.ID, opened.Diff)
 				s.Audit.Emit(audit.Event{Kind: "build.proposed", Actor: "control-plane", Assignment: a.ID, Resource: url, Outcome: "git:" + b.Candidate})
 				s.changed(a.ID)
 				if repo.DeployApp != "" {
