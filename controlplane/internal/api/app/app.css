@@ -155,3 +155,7 @@ dialog .row { display: flex; gap: .5em; margin-top: .8em; }
 #review-body .bp textarea { width: 100%; font-family: inherit; }
 #review-body .bp .cmds { font-family: ui-monospace, monospace; font-size: .9em; }
 #review-body .bp label { display: block; margin: .5em 0 .2em; font-size: .9em; color: var(--muted); }
+#review-body .dfacts { margin: .4em 0; padding-left: 1.2em; }
+#review-body pre.diff { max-height: 24rem; overflow: auto; background: var(--soft); padding: .6em; border-radius: 8px; font-size: .85em; }
+#builds-body .suspended { background: var(--warn); border-radius: 8px; padding: .5em .8em; margin: .5em 0; }
+#builds-body h3 { margin-top: 1.2em; }
