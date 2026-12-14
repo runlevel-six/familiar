@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,8 +12,10 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -160,7 +163,14 @@ func TestDemo(t *testing.T) {
 	if f := os.Getenv("FAMILIAR_DEMO_URL_FILE"); f != "" {
 		_ = os.WriteFile(f, []byte("http://"+ln.Addr().String()), 0o600)
 	}
-	time.Sleep(hold)
+	// Stop on Ctrl-C or kill as well as at the end of the hold, returning
+	// normally so the cleanups stop every process the demo started.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(hold):
+	}
 }
 
 func csrfFor(t *testing.T, s *stack) string {

@@ -27,7 +27,12 @@ The first run builds the binaries, which takes a minute. When it's ready it prin
 DEMO: open http://127.0.0.1:8899/app/ (signed in as "owner"; made-up data)
 ```
 
-Leave it running; it stops by itself after 30 minutes, or when you press Ctrl-C.
+Leave it running; it stops by itself after 30 minutes, or when you press Ctrl-C. Either way it stops every process
+it started.
+
+If it fails with `address already in use`, something on your machine holds a port the demo needs: 9100 (the
+brokers' metrics; a local node-exporter often holds it) or 8899 (the front door; choose another with
+`FAMILIAR_DEMO_ADDR=127.0.0.1:<port>`).
 
 ## 2. Read a conversation
 
