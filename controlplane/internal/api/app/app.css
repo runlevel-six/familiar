@@ -257,6 +257,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 table.t { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 table.t th { text-align: left; color: var(--muted); font-weight: 500; padding: .5rem .7rem; border-bottom: 1px solid var(--line); background: var(--card2); }
 table.t td { padding: .5rem .7rem; border-top: 1px solid var(--line); vertical-align: top; }
+table.t th.n { text-align: right; }
+.tscroll { overflow-x: auto; border-radius: var(--radius); }
+table.t td.why { min-width: 28ch; color: var(--muted); }
 table.t td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: var(--card2); }
 .st.ok { color: var(--green); } .st.bad { color: var(--red); } .st.you { color: var(--amber); font-weight: 600; }
