@@ -24,6 +24,7 @@ package main
 //	                                 and push of the build's branch
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -499,19 +500,91 @@ func (p *v3Propose) giteaPull(w http.ResponseWriter, r *http.Request, in pullReq
 	}
 	*outcome = "opened"
 	p.log.Info("pull request", "assignment", in.Assignment, "upstream", "gitea:"+repo, "url", pr.HTMLURL, "commit", in.Commit)
-	// The exact diff, for an exact-effect approval (ADR-0016), bounded.
-	diff := ""
+	// The exact diff, for an exact-effect approval (ADR-0016): its start as
+	// text, and a description of all of it (red-team F-1), so the owner is
+	// told when the text is cut and sees every file it changes.
+	out := map[string]any{"url": pr.HTMLURL, "number": pr.Number, "diff": ""}
 	if req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/repos/%s/pulls/%d.diff", strings.TrimRight(p.giteaURL, "/"), repo, pr.Number), nil); err == nil {
 		req.Header.Set("Authorization", "token "+tok)
 		if resp, err := p.http.Do(req); err == nil {
-			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				diff = string(b)
+				out["diff"], out["diff_info"] = describeDiff(resp.Body, diffTextMax, diffReadMax)
 			}
+			resp.Body.Close()
 		}
 	}
-	reply(http.StatusOK, map[string]any{"url": pr.HTMLURL, "number": pr.Number, "diff": diff})
+	reply(http.StatusOK, out)
+}
+
+const (
+	diffTextMax  = 64 << 10 // diff text returned
+	diffReadMax  = 16 << 20 // diff read to describe it
+	diffFilesMax = 2000
+)
+
+type diffFile struct {
+	Name string `json:"name"`
+	Add  int    `json:"add"`
+	Del  int    `json:"del"`
+}
+
+type diffInfo struct {
+	Bytes         int64      `json:"bytes"`
+	SHA256        string     `json:"sha256,omitempty"` // only when all of it was read
+	Truncated     bool       `json:"truncated"`
+	Files         []diffFile `json:"files"`
+	FilesComplete bool       `json:"files_complete"`
+}
+
+// describeDiff reads up to readMax bytes of a unified diff: the first
+// textMax bytes (cut at a line) as text, and its size, hash and files.
+func describeDiff(r io.Reader, textMax, readMax int) (string, diffInfo) {
+	info := diffInfo{Files: []diffFile{}, FilesComplete: true}
+	h := sha256.New()
+	var text strings.Builder
+	br := bufio.NewReaderSize(io.LimitReader(r, int64(readMax)+1), 64<<10)
+	for {
+		line, err := br.ReadString('\n')
+		if line != "" {
+			info.Bytes += int64(len(line))
+			if info.Bytes > int64(readMax) {
+				info.FilesComplete, info.Truncated = false, true
+				break
+			}
+			h.Write([]byte(line))
+			if !info.Truncated && text.Len()+len(line) <= textMax {
+				text.WriteString(line)
+			} else {
+				info.Truncated = true
+			}
+			switch {
+			case strings.HasPrefix(line, "diff --git "):
+				if len(info.Files) == diffFilesMax {
+					info.FilesComplete = false
+				}
+				if !info.FilesComplete {
+					break // the rest is counted in Bytes only
+				}
+				name := strings.TrimRight(line[len("diff --git "):], "\n")
+				if i := strings.LastIndex(name, " b/"); i >= 0 {
+					name = name[i+3:]
+				}
+				info.Files = append(info.Files, diffFile{Name: name})
+			case len(info.Files) == 0, !info.FilesComplete, strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "--- "):
+			case strings.HasPrefix(line, "+"):
+				info.Files[len(info.Files)-1].Add++
+			case strings.HasPrefix(line, "-"):
+				info.Files[len(info.Files)-1].Del++
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if info.FilesComplete {
+		info.SHA256 = hex.EncodeToString(h.Sum(nil))
+	}
+	return text.String(), info
 }
 
 var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)

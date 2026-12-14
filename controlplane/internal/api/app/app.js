@@ -41,6 +41,7 @@ const ICONS = {
   ring: ["M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16z"],
   half: ["M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18z", "M12 8v4l2.5 1.5"],
   shield: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"],
+  alert: ["M12 3l10 18H2z", "M12 10v5", "M12 18v.01"],
   shieldc: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", "M8.5 12l2.5 2.5 4.5-5"],
   branch: ["M6 3v12", "M6 21a2 2 0 1 0 0-4a2 2 0 1 0 0 4z", "M18 9a2 2 0 1 0 0-4a2 2 0 1 0 0 4z", "M18 9c0 5-6 4-11.2 8.4"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
@@ -421,6 +422,56 @@ async function refreshWork() {
 let workKey = "";
 
 // parseDiff: a unified diff as files of lines, with new-file line numbers.
+// Characters that hide or reorder text (bidirectional controls, zero-width)
+// are shown as visible markers wherever a change is reviewed (red-team F-3).
+const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const reveal = (t) => (t || "").replace(HIDDEN_CHARS, (c) => "⟦U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "⟧");
+const hiddenCount = (t) => ((t || "").match(HIDDEN_CHARS) || []).length;
+
+// diffInfo reads a deployment's or build's description of its whole diff.
+function diffInfo(x) {
+  if (!x) return null;
+  if (typeof x === "object") return x;
+  try { return JSON.parse(x); } catch { return null; }
+}
+
+// diffFiles: the files of a diff, every one the forge named when it
+// described the whole diff, with the lines only of those whose text was kept
+// (red-team F-1: a long diff is cut; files after the cut are still listed).
+function diffFiles(text, info) {
+  const parsed = parseDiff(text);
+  if (!info || !info.files || !info.files.length) return parsed;
+  const byName = new Map(parsed.map((f) => [f.name, f]));
+  const last = parsed.length ? parsed[parsed.length - 1].name : "";
+  return info.files.map((f) => {
+    const p = byName.get(f.name);
+    return { name: f.name, add: f.add, del: f.del, lines: p ? p.lines : [], unshown: !p, partial: !!p && !!info.truncated && f.name === last };
+  });
+}
+
+// cutNotice warns that only the start of a change is shown.
+function cutNotice(info, files, prURL) {
+  if (!info || !info.truncated) return null;
+  const n = el("div", "cutnote");
+  const unshown = (files || []).filter((f) => f.unshown).length;
+  n.append(icon("alert", "s"), el("div", "", "This change is too large to show in full (" + Math.round((info.bytes || 0) / 1024) + " KiB). Only its start is shown here" +
+    (unshown ? "; " + unshown + " changed file" + (unshown === 1 ? " is" : "s are") + " not shown at all" : "") +
+    (info.files_complete === false ? ", and there may be more files than listed" : "") +
+    ". Review the whole change in the pull request before you approve it."));
+  if (prURL && prURL.startsWith("https://")) { const a = el("a", "", "Open the pull request ↗"); a.href = prURL; a.target = "_blank"; a.rel = "noopener"; n.append(a); }
+  return n;
+}
+
+// changeSummary: "The exact change (N lines in M files)", or that it is cut.
+function changeSummary(d, info) {
+  const lines = (d.diff || "").split("\n").filter((l) => /^[+-][^+-]/.test(l)).length;
+  if (info && info.truncated) {
+    const total = (info.files || []).reduce((s, f) => s + f.add + f.del, 0);
+    return "The change: only the start is shown (" + lines + " of " + (total || "?") + " changed lines; " + (info.files || []).length + " files)";
+  }
+  return "The exact change (" + lines + " lines)";
+}
+
 function parseDiff(text) {
   const files = []; let f = null, oldN = 0, newN = 0;
   for (const line of (text || "").split("\n")) {
@@ -444,10 +495,11 @@ function parseDiff(text) {
 
 function diffView(file) {
   const v = el("div", "diffview");
+  if (file.unshown) { v.append(el("p", "cutnote", "This file comes after the part of the change Familiar keeps: its lines are not shown here. Read it in the pull request.")); return v; }
   for (const l of file.lines) {
     const row = el("div", "dl " + l.t);
     if (l.t === "h") { row.append(el("span", "ln", ""), el("span", "mk", ""), el("span", "tx", l.text)); }
-    else row.append(el("span", "ln", String(l.n)), el("span", "mk", l.t === "a" ? "+" : (l.t === "d" ? "−" : " ")), el("span", "tx", l.text));
+    else row.append(el("span", "ln", String(l.n)), el("span", "mk", l.t === "a" ? "+" : (l.t === "d" ? "−" : " ")), el("span", "tx", reveal(l.text)));
     v.append(row);
   }
   return v;
@@ -477,7 +529,7 @@ function renderWork() {
   const w = $("work");
   if (!buildInfo) { w.hidden = true; w.replaceChildren(); return; }
   w.hidden = false;
-  const b = buildInfo, files = parseDiff(b.pr_diff || (depInfo && depInfo.diff) || "");
+  const b = buildInfo, info = b.pr_diff ? b.pr_diff_info : (depInfo && diffInfo(depInfo.diff_info)), files = diffFiles(b.pr_diff || (depInfo && depInfo.diff) || "", info);
   const tabs = [["overview", "Overview", "file"], ["changes", "Changes" + (files.length ? " (" + files.length + ")" : ""), "code"], ["checks", "Checks", "flask"],
     ["pr", "Pull request", "branch"]];
   if (depInfo) tabs.push(["deploy", "Deployment", "layers"]);
@@ -500,7 +552,8 @@ function workOverview(body, b, files) {
   const changed = wcard("code", "What changed", files.length ? el("span", "right small", files.reduce((s, f) => s + f.add, 0) + "+ / " + files.reduce((s, f) => s + f.del, 0) + "−") : null);
   if (files.length) {
     const ul = el("ul", "files");
-    for (const f of files.slice(0, 8)) { const li = el("li"); li.append(el("span", "fname", f.name), el("span", "add", "+" + f.add), el("span", "del", "−" + f.del)); li.onclick = () => { workTab = "changes"; renderWork(); }; ul.append(li); }
+    for (const f of files.slice(0, 8)) { const li = el("li", f.unshown ? "unshown" : ""); li.append(el("span", "fname", reveal(f.name)), el("span", "add", "+" + f.add), el("span", "del", "−" + f.del)); li.onclick = () => { workTab = "changes"; renderWork(); }; ul.append(li); }
+    if (files.length > 8) ul.append(el("li", "muted", "and " + (files.length - 8) + " more"));
     changed.append(ul);
   } else changed.append(el("p", "", b.candidate ? "Commit " + b.candidate.slice(0, 7) + " on " + b.branch + ". The full diff appears here when the pull request opens." : "The builder is working in its sandbox; nothing to show yet."));
   const checks = wcard("flask", "Checks run", pill(b.verify.length + " command" + (b.verify.length === 1 ? "" : "s")));
@@ -524,11 +577,14 @@ function workChanges(body, b, files) {
   const right = el("div", "wcard");
   const show = (f) => {
     sel = f; for (const li of ul.children) li.classList.toggle("on", li.dataset.n === f.name);
-    const h = el("h4"); h.append(icon("code", "s"), el("span", "mono", f.name), el("span", "right small", "+" + f.add + " −" + f.del));
+    const h = el("h4"); h.append(icon("code", "s"), el("span", "mono", reveal(f.name)), el("span", "right small", "+" + f.add + " −" + f.del));
     right.replaceChildren(h, diffView(f));
   };
-  for (const f of files) { const li = el("li"); li.dataset.n = f.name; li.append(el("span", "fname", f.name), el("span", "add", "+" + f.add), el("span", "del", "−" + f.del)); li.onclick = () => show(f); ul.append(li); }
-  left.append(ul); split.append(left, right); body.append(split); show(sel);
+  for (const f of files) { const li = el("li", f.unshown ? "unshown" : ""); li.dataset.n = f.name; li.title = f.unshown ? "Not shown here: after the part Familiar keeps" : ""; li.append(el("span", "fname", reveal(f.name)), el("span", "add", "+" + f.add), el("span", "del", "−" + f.del)); li.onclick = () => show(f); ul.append(li); }
+  left.append(ul); split.append(left, right);
+  const note = cutNotice(b.pr_diff ? b.pr_diff_info : (depInfo && diffInfo(depInfo.diff_info)), files, b.pr_url);
+  if (note) body.append(note);
+  body.append(split); show(sel);
 }
 
 function workChecks(body, b) {
@@ -605,8 +661,13 @@ function workDeploy(body, b) {
   rb.append(ul);
   g.append(hc, rb); body.append(g);
 
-  const det = el("details", "box"); det.append(el("summary", "", "The exact change (" + d.diff.split("\n").filter((l) => /^[+-][^+-]/.test(l)).length + " lines) · fingerprint " + d.fingerprint.slice(7, 19)), el("pre", "diff", d.diff || "(no diff available)"));
-  body.append(el("div", "spacer"), det);
+  const dinfo = diffInfo(d.diff_info);
+  const det = el("details", "box"); det.append(el("summary", "", changeSummary(d, dinfo) + " · fingerprint " + d.fingerprint.slice(7, 19)), el("pre", "diff", reveal(d.diff) || "(no diff available)"));
+  const note = cutNotice(dinfo, diffFiles(d.diff, dinfo), d.pr_url);
+  body.append(el("div", "spacer"));
+  if (note) body.append(note);
+  if (hiddenCount(d.diff)) body.append(el("div", "cutnote", "This change contains " + hiddenCount(d.diff) + " invisible or text-reordering characters, marked ⟦U+…⟧ below. Check what they do before you approve."));
+  body.append(det);
 
   if (d.status === "proposed") {
     const ap = el("div", "approve");
@@ -1137,8 +1198,12 @@ async function renderReview(body, only, quiet) {
       facts.append(li, el("li", "", "Updates the app " + d.app + " to the merged commit (nothing is deleted)."),
         el("li", "", "Counts as done only after " + Math.round(d.observe_ns / 6e10) + " minutes healthy at that commit."));
       c.append(facts);
+      const dinfo = diffInfo(d.diff_info);
       const det = el("details"); det.open = d.diff.length < 4000;
-      det.append(el("summary", "", "The exact change (" + d.diff.split("\n").filter((l) => /^[+-][^+-]/.test(l)).length + " lines)"), el("pre", "diff", d.diff || "(no diff available)"));
+      det.append(el("summary", "", changeSummary(d, dinfo)), el("pre", "diff", reveal(d.diff) || "(no diff available)"));
+      const note = cutNotice(dinfo, diffFiles(d.diff, dinfo), d.pr_url);
+      if (note) c.append(note);
+      if (hiddenCount(d.diff)) c.append(el("div", "cutnote", "This change contains " + hiddenCount(d.diff) + " invisible or text-reordering characters, marked ⟦U+…⟧ in it."));
       c.append(det, el("p", "muted small", "Approval covers exactly this: " + d.fingerprint.slice(0, 19) + "…"));
       const open = el("a", "", "Open the build and its deployment panel →"); open.href = "#c=" + encodeURIComponent(d.build); c.append(open);
       c.append(actions(["Approve and deploy", () => api("POST", "/api/deployments/" + d.id + "/decide", { approve: true, fingerprint: d.fingerprint }), "primary"],

@@ -324,3 +324,10 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
 .ctabs button.amber, .ctabs button.amber:hover { background: var(--amber); border-color: var(--amber); color: #1a1405; font-weight: 600; }
 .ccard .task { font-weight: 600; margin: .1rem 0 .3rem; color: var(--text); }
 .mhead { align-items: center; } .mhead .mtools { margin: 0 0 0 auto; } .mhead .mtools button.icon { padding: .15rem; }
+
+/* Red-team F-1/F-3: a change shown only in part, or with hidden characters */
+.cutnote { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; border: 1px solid var(--amber); background: var(--amber-bg);
+  color: var(--text); border-radius: 10px; padding: .6rem .8rem; margin: 0 0 10px; font-size: 13px; }
+.cutnote .ic { color: var(--amber); }
+.cutnote > div { flex: 1; min-width: 20ch; }
+ul.files li.unshown .fname { color: var(--amber); font-style: italic; }

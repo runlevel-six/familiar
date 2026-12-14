@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
@@ -84,6 +85,9 @@ type buildView struct {
 	Toolchain    string `json:"toolchain"`
 	Verification string `json:"verification"` // of the current candidate: "", passed or failed
 	PRDiff       string `json:"pr_diff"`      // the opened pull request's diff (untrusted text)
+	// PRDiffInfo: the whole diff's size and files, and whether PRDiff is
+	// only its start.
+	PRDiffInfo *controller.DiffInfo `json:"pr_diff_info,omitempty"`
 }
 
 func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
@@ -103,8 +107,13 @@ func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
 			return nil, err
 		}
 	}
-	if v.PRDiff, err = s.Ctl.BuildDiff(r.Context(), id); err != nil {
+	var info string
+	if v.PRDiff, info, err = s.Ctl.BuildDiff(r.Context(), id); err != nil {
 		return nil, err
+	}
+	if info != "" {
+		d := controller.ParseDiffInfo(info)
+		v.PRDiffInfo = &d
 	}
 	return v, nil
 }
@@ -259,6 +268,18 @@ type Opened struct {
 	URL    string `json:"url"`
 	Number int    `json:"number"`
 	Diff   string `json:"diff"`
+	// DiffInfo describes the whole diff when Diff is only its start
+	// (red-team F-1); absent from older brokers.
+	DiffInfo *controller.DiffInfo `json:"diff_info,omitempty"`
+}
+
+// infoJSON is the broker's description of a diff as stored ("" if none).
+func (o Opened) infoJSON() string {
+	if o.DiffInfo == nil {
+		return ""
+	}
+	b, _ := json.Marshal(o.DiffInfo)
+	return string(b)
 }
 
 type Proposal struct {
@@ -313,7 +334,11 @@ func (f *ForgeProposer) call(ctx context.Context, url string, in, out any) (int,
 		return 0, err
 	}
 	defer resp.Body.Close()
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(out)
+	// Red-team F-2: an answer the control plane cannot read is an error,
+	// not an empty success (a 64 KiB diff of '<' is ~384 KiB as JSON).
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out); err != nil && resp.StatusCode == http.StatusOK {
+		return resp.StatusCode, fmt.Errorf("unreadable answer from the forge broker: %w", err)
+	}
 	return resp.StatusCode, nil
 }
 
@@ -358,6 +383,9 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 		if !ok || s.Propose == nil {
 			continue
 		}
+		if !s.proposeBackoff.ready(a.ID, s.now()) {
+			continue
+		}
 		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))
 		url := opened.URL
 		switch {
@@ -365,10 +393,14 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 			_ = s.Ctl.BlockVerifying(ctx, a.ID, "the branch moved after verification: no pull request opened")
 			s.Audit.Emit(audit.Event{Kind: "build.propose_refused", Actor: "control-plane", Assignment: a.ID, Reason: err.Error()})
 		case err != nil:
-			s.Audit.Emit(audit.Event{Kind: "build.propose_failed", Actor: "control-plane", Assignment: a.ID, Reason: err.Error()})
+			// Red-team F-2: retry with a growing pause, not every tick.
+			wait := s.proposeBackoff.failed(a.ID, s.now())
+			s.Audit.Emit(audit.Event{Kind: "build.propose_failed", Actor: "control-plane", Assignment: a.ID,
+				Reason: err.Error() + " (next try in " + wait.String() + ")"})
 		default:
+			s.proposeBackoff.clear(a.ID)
 			if err := s.Ctl.BuildPROpened(ctx, a.ID, b.Candidate, url); err == nil {
-				_ = s.Ctl.SetBuildDiff(ctx, a.ID, opened.Diff)
+				_ = s.Ctl.SetBuildDiff(ctx, a.ID, opened.Diff, opened.infoJSON())
 				s.Audit.Emit(audit.Event{Kind: "build.proposed", Actor: "control-plane", Assignment: a.ID, Resource: url, Outcome: "git:" + b.Candidate})
 				s.changed(a.ID)
 				if repo.DeployApp != "" {
@@ -377,6 +409,44 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// backoff spaces out retries per key: 30 s after the first failure,
+// doubling to 15 min. In memory: a restart retries at once.
+type backoff struct {
+	mu   sync.Mutex
+	next map[string]time.Time
+	wait map[string]time.Duration
+}
+
+func (b *backoff) ready(key string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !now.Before(b.next[key])
+}
+
+func (b *backoff) failed(key string, now time.Time) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.next == nil {
+		b.next, b.wait = map[string]time.Time{}, map[string]time.Duration{}
+	}
+	w := b.wait[key] * 2
+	if w == 0 {
+		w = 30 * time.Second
+	}
+	if w > 15*time.Minute {
+		w = 15 * time.Minute
+	}
+	b.wait[key], b.next[key] = w, now.Add(w)
+	return w
+}
+
+func (b *backoff) clear(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.next, key)
+	delete(b.wait, key)
 }
 
 // prTitle: the objective's first sentence (or line), cut at a word within

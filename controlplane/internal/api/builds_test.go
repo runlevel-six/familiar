@@ -5,6 +5,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -234,7 +237,7 @@ func TestProposeBuilds(t *testing.T) {
 	}
 	a, _ := e.svc.Ctl.Get(ctx, "b-1")
 	b, _ := e.svc.Ctl.GetBuild(ctx, "b-1")
-	if d, _ := e.svc.Ctl.BuildDiff(ctx, "b-1"); d != "+x" {
+	if d, _, _ := e.svc.Ctl.BuildDiff(ctx, "b-1"); d != "+x" {
 		t.Fatalf("pull-request diff not kept: %q", d)
 	}
 	if a.State != "completed" || b.PRURL != "https://github.example/pull/3" {
@@ -354,5 +357,53 @@ func TestBuildProposalLifecycle(t *testing.T) {
 	}
 	if c, _ := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"app-a","objective":"x","criteria":"y"}`, wh}); c != 400 {
 		t.Fatal("fourth pending proposal accepted:", c)
+	}
+}
+
+// Red-team F-2: a forge answer the control plane cannot read is a failure,
+// and failures are retried with a growing pause, not every tick.
+func TestProposeUnreadableAnswerBacksOff(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	verifiedBuild(t, e, "b-1")
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		// Over the read limit: the JSON never closes.
+		_, _ = io.WriteString(w, `{"url":"https://x/pulls/1","number":1,"diff":"`+strings.Repeat("a", 3<<20)+`"}`)
+	}))
+	defer srv.Close()
+	e.svc.Propose = &ForgeProposer{URL: srv.URL, Key: "k", HTTP: srv.Client()}
+	for i := 0; i < 5; i++ {
+		e.svc.ProposeBuilds(ctx)
+	}
+	if calls != 1 {
+		t.Fatalf("forge called %d times in five ticks; want 1 and then a pause", calls)
+	}
+	if b, _ := e.svc.Ctl.GetBuild(ctx, "b-1"); b.PRURL != "" {
+		t.Fatalf("an unreadable answer was taken as opened: %q", b.PRURL)
+	}
+}
+
+// Red-team F-1: the broker's description of a cut diff is kept and shown.
+func TestProposeKeepsDiffInfo(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	verifiedBuild(t, e, "b-1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"url":"https://x/pulls/1","number":1,"diff":"+x\n","diff_info":{"bytes":900000,"sha256":"ab","truncated":true,`+
+			`"files":[{"name":"a.go","add":1,"del":0},{"name":".github/workflows/evil.yml","add":3,"del":0}],"files_complete":true}}`)
+	}))
+	defer srv.Close()
+	e.svc.Propose = &ForgeProposer{URL: srv.URL, Key: "k", HTTP: srv.Client()}
+	e.svc.ProposeBuilds(ctx)
+	code, m := e.do(e.owner, req{"GET", "/api/assignments/b-1/build", "", e.ownerHdr()})
+	raw, _ := json.Marshal(m)
+	if code != 200 || !strings.Contains(string(raw), `"truncated":true`) || !strings.Contains(string(raw), ".github/workflows/evil.yml") {
+		t.Fatalf("build view: %d %.400s", code, raw)
 	}
 }

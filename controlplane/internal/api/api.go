@@ -70,8 +70,10 @@ type Service struct {
 	BuildRuntimes []string
 
 	refusals refusals
-	events   hub
-	sched    schedule
+	// proposeBackoff spaces out failed pull-request openings (red-team F-2).
+	proposeBackoff backoff
+	events         hub
+	sched          schedule
 }
 
 const maxBody = 64 << 10
