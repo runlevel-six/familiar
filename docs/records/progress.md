@@ -1278,3 +1278,21 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     all through the proxy); the owner's Python repository installed and its tests passed (7 of 7).
   - Not deployed. Needs from the owner: approval of the proxy's new egress and `ECOSYSTEMS`, the image build and
     deploy PR, then policy entries (the Python repository needs its own `verify`).
+
+- **Deploy prepared (2026-12-14): familiar-deploy #54 (x-97c4cc1) and #55 (policy site-13), both for the owner.**
+  - Correction: site-12 (#53) is merged but was **not** applied. familiar-deploy is applied with `deploy.sh`, not
+    on merge, so the cluster still runs site-11. #54 applies site-12 too.
+  - #54 contents:
+    - the base pin moves to 97c4cc1 (path `deploy/base`; the base differs only by the proxy's three egress hosts
+      and `ECOSYSTEMS`);
+    - images `x-97c4cc1` (control plane, tools, builder; all pull anonymously);
+    - the builder goes back to the plain image (the Goose comparison image is retired);
+    - `ECOSYSTEMS=go,npm,pypi`;
+    - the read-only App 6220479 in both forge roles, key sealed as `github-read-app`. The owner created and
+      installed the App; the push and PR Apps cover the three private repositories.
+  - No new migrations.
+  - The three private repositories are forked, private, into the forks org: GitHub allows it (one of ADR-0018's
+    open checks).
+  - #55 (site-13), after #54: `forge:github-private`, the node and python repositories, the three private ones.
+    57 scenarios pass.
+  - Then, live: one build on each new kind of repository (ADR-0018 and ADR-0019 Evidence).
