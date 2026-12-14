@@ -49,6 +49,7 @@ var frozenMigrations = map[int]string{
 	17: "415e635aa982e4eab65bad1176c9b03e0cdfb891d6825f9b828c2aab61fe6dd5", // M4.3, 82cbb95 (deployments)
 	18: "c5a6580b20c2813ac8159eb7a9e6ab63392d092e1281a9aee9a37fbc4765a3f3", // M5.1, 82cbb95 (skills)
 	19: "a096f36a5e765611b5ca53e59e42a8ae953440e5a6f4aaa7b8d7ab46d4bbdd86", // ui-b94b6e4 (build PR diffs), first ran 2026-12-14
+	20: "dfab2dc4ccce46eb378acd38e95072684bc0967657ff146fce04c69f878d15fe", // rt-50f1f45 (diff descriptions), first ran 2026-12-14
 }
 
 func TestDeployedMigrationsFrozen(t *testing.T) {
