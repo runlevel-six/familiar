@@ -1154,3 +1154,12 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
        proposed, waiting for the fix and for the owner to resume.
   5. **Recovery: pending.** It waits for the owner to resume `*` and approve the revert's deployment, on the fixed
      images. Demo 4 is to be re-run afterwards so the rolled-back path is seen live.
+- **M4.5 recovery found a second gap (2026-12-14 01:43 UTC).**
+  - The owner merged #48 (fix 8f42d2e, deployed 01:42), resumed `*`, and approved the revert's deployment.
+  - The precondition refused it: "familiar-canary is OutOfSync/Healthy before the change". After a rollback the app
+    is OutOfSync by design, because main holds the rolled-back merge until the revert lands.
+  - Fixed in 6480ea2: an out-of-sync app passes only when a deployment Familiar rolled back explains it (same repo
+    and app, its merge is this change's base, and what runs is its previous revision). Anything else out of sync is
+    still refused.
+  - The new test fails without the fix, with the live error.
+  - The revert has to be proposed again after the deploy: canary PR #4 closed, a new revert build.
