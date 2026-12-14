@@ -1,7 +1,7 @@
 # ADR-0016: Controlled deployment effects (exact-effect approval, merge and sync, health, rollback)
 
-- Status: proposed (2026-12-13). Direction from the owner: a new canary app; per-effect approval (A2); this
-  order of work.
+- Status: accepted (owner, 2026-12-14; OD-18), and verified on the canary ([M4.5](../m4.5-verification.md)).
+  Direction from the owner: a new canary app; per-effect approval (A2); this order of work.
 - Settles / affects: design §7.4, §6.2, M3.4 (exact-effect approval UX, reconciliation), M4.3, M4.5; T-12, T-16,
   T-21, T-25, T-26; ADR-0005 (operations outbox), ADR-0014 (builds)
 
@@ -75,13 +75,23 @@ and fingerprint binding, dispatch and reconciliation through broker Execute and 
     - a health failure (a canary build that fails `/healthz` triggers rollback, suspension and a revert PR);
     - recovery (the owner resumes, and a good change deploys).
 
-## Owner actions needed
+## Owner actions (all done, 2026-12-14)
 
-- Accept this ADR.
-- The canary repository and Argo Application. I can create them with the Gitea admin token and the admin
-  kubeconfig, through an argocd-apps-deploy PR.
-- Put `familiar-builder` on the canary repo's merge allowlist. It must not be added to any other repository's.
-- An Argo project role for the deploy broker, scoped to get and sync `familiar-canary` only, and its token sealed.
+- Accepted this ADR (OD-18).
+- The canary repository and Argo Application: created through argocd-apps-deploy #2; the owner applied bootstrap.
+- `familiar-builder` is on the canary repo's merge allowlist, and on no other repository's. On the owner's decision,
+  the canary repo requires no Gitea approval: the owner's approval is Familiar's, of the exact fingerprint.
+- An Argo project role for the deploy broker, scoped to get and sync `familiar-canary` only: its token was minted and
+  sealed by the owner.
+
+## Amendments from verification (M4.5, 2026-12-14)
+
+- **The deployed revision is Argo's newest history entry**, not `status.sync.revision`. For an app tracking a branch,
+  the latter is the branch head even after a rollback. One rollback is issued at a time, to the newest history entry
+  with the previous revision, looked up afresh (Argo's history is bounded).
+- **A change on top of a rolled-back merge may deploy.** After a rollback the app is OutOfSync by design. The
+  precondition accepts that only when a deployment Familiar rolled back explains it: same repo and app, its merge is
+  this change's base, and what runs is its previous revision.
 
 ## Trade-offs
 

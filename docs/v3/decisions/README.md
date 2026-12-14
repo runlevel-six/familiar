@@ -32,9 +32,9 @@ in the design; an ADR that settles or changes one names it.
 | [0012](0012-site-operations-data.md) | Site operations data (responsibilities, inventory, resource history, endorsement) | proposed (implementer, for owner review) | §5, §6.3, §9.2, M2.1–M2.5 |
 | [0013](0013-alert-intake.md) | Alert intake (Alertmanager to alert-triggered responsibilities) | accepted (owner, 2026-12-13) | §6.1, M4.1, T-27 |
 | [0014](0014-delegated-engineering.md) | Delegated software engineering (builder, forge, verification) | accepted (owner, 2026-12-13); Familiar's builder selected after the comparison | §7.2–7.4, M3 |
-| [0015](0015-sandbox-lifecycle.md) | Sandbox lifecycle: provisioner-made Kata pods, not Agent Sandbox (closes E-04) | proposed | §7.2, E-04, M3.2 |
-| [0016](0016-deployment-effects.md) | Controlled deployment effects: exact-effect approval, merge and sync, health, rollback | proposed | §7.4, M3.4, M4.3, M4.5 |
-| [0017](0017-skills-and-earned-autonomy.md) | Skills, integrations and earned autonomy (the M5 framework) | proposed | §5.3, §10, M5 |
+| [0015](0015-sandbox-lifecycle.md) | Sandbox lifecycle: provisioner-made Kata pods, not Agent Sandbox (closes E-04) | accepted | §7.2, E-04, M3.2 |
+| [0016](0016-deployment-effects.md) | Controlled deployment effects: exact-effect approval, merge and sync, health, rollback | accepted | §7.4, M3.4, M4.3, M4.5 |
+| [0017](0017-skills-and-earned-autonomy.md) | Skills, integrations and earned autonomy (the M5 framework) | accepted | §5.3, §10, M5 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 

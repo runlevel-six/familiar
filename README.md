@@ -139,8 +139,8 @@ Older directories (`builder/`, `frontdoor/`, `deploy/familiar/`, `spikes/`) are 
 | M1 Trusted foundation and engineering partner | done (M1.5 verification: [m1-verification.md](docs/v3/m1-verification.md)) |
 | M2 Onboarding, assignments, capacity | done; M2.6's measurement runs in the first weekly review |
 | M3 Delegated software engineering | done: builds from scope or conversation, verified PRs on GitHub and Gitea |
-| M4 Proactive investigation and supervised maintenance | alerts, vulnerability and Ceph investigation, right-sizing reviews live; controlled deployments built, starting on a canary app ([ADR-0016](docs/v3/decisions/0016-deployment-effects.md)) |
-| M5 Skills and earned autonomy | the skill registry and promotion evidence built ([ADR-0017](docs/v3/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
+| M4 Proactive investigation and supervised maintenance | alerts, vulnerability and Ceph investigation, right-sizing reviews live; controlled deployments live on a canary app, with exact-effect approval and automatic rollback ([M4.5 verification](docs/v3/m4.5-verification.md)) |
+| M5 Skills and earned autonomy | the skill registry and promotion evidence live ([ADR-0017](docs/v3/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
 
 The day-by-day record is the ledger, [docs/v3/progress.md](docs/v3/progress.md).
 

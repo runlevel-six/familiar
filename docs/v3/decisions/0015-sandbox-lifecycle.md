@@ -1,6 +1,6 @@
 # ADR-0015: Sandbox lifecycle: provisioner-made Kata pods, not Agent Sandbox (closes E-04)
 
-- Status: proposed (2026-12-13)
+- Status: accepted (owner, 2026-12-14; OD-18)
 - Settles / affects: design §7.2, E-04, D-12, M3.2; ADR-0005 (durable execution), ADR-0014 (builds)
 
 ## Context

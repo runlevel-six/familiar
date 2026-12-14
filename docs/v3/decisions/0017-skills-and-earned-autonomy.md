@@ -1,6 +1,7 @@
 # ADR-0017: Skills, integrations and earned autonomy (the M5 framework)
 
-- Status: proposed (2026-12-13)
+- Status: accepted (owner, 2026-12-14; OD-18). Standing authority (A3) is still granted only by the owner,
+  per repository and action, in the policy
 - Settles / affects: design §5.3, §10, M5.1 to M5.4; R-09, R-10, D-08, S-04, S-14; T-32 to T-36; ADR-0002 (policy),
   ADR-0016 (deployment effects)
 

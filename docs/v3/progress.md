@@ -1173,3 +1173,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     owner resumed and approved; the revert reached `succeeded`.
   - The canary's main matches what runs.
   - GIDEON independently diagnosed the first bug from an `ArgoAppOutOfSync` alert ($0.22).
+- **OD-18 (owner, 2026-12-14): ADR-0015, ADR-0016 and ADR-0017 accepted.**
+  - 0015: provisioner-made Kata pods are kept; Agent Sandbox is not adopted; E-04 closed.
+  - 0016: controlled deployments, as verified in M4.5, with the two amendments from that verification.
+  - 0017: the skills and earned-autonomy framework. Standing authority (A3) stays an explicit owner grant in the
+    policy, per repository and action.
