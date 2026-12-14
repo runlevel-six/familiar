@@ -119,7 +119,7 @@ const DEP_WORDS = { proposed: "waiting for you", approved: "approved", merging: 
   succeeded: "deployed", rolling_back: "rolling back", rolled_back: "rolled back", failed: "failed", rejected: "rejected", expired: "expired" };
 const CLASS_WORDS = { "internal-private": "private: stays in private work", "internal-shareable": "shareable", public: "public" };
 const CLASS_SHORT = { "internal-private": "Private", "internal-shareable": "Shareable", public: "Public" };
-const firstLine = (s) => (s || "").split("\n")[0].slice(0, 120);
+const firstLine = (s) => clip((s || "").split("\n")[0], 120);
 const firstSentence = (t) => { const m = (t || "").match(/^.{0,180}?[.;](\s|$)/s); return m ? m[0].trim() : (t || "").slice(0, 180) + ((t || "").length > 180 ? "…" : ""); };
 const nsDate = (ns) => new Date(ns / 1e6);
 function when(d) {
