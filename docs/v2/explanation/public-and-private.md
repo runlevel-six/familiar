@@ -16,14 +16,14 @@ done from the start.
 The private side lives in a `local/` directory at the top of the working tree.
 It's gitignored by this repository and kept as its own git repository, which is
 never pushed anywhere. It holds the real kustomize overlay for
-[`deploy/familiar`](../../../deploy/familiar), the deployments of the surrounding
+[`deploy/familiar`](../../../deploy/v2/familiar), the deployments of the surrounding
 infrastructure (monitoring, Matrix, database dumps), host scripts and the
 operational documents. Public files may refer to paths under `local/`; a reader
 without it sees what exists, not what it says.
 
-The public manifests are a [kustomize base](../../../deploy/familiar/kustomization.yaml)
+The public manifests are a [kustomize base](../../../deploy/v2/familiar/kustomization.yaml)
 with `example.org` placeholders where a site's values go, and a
-[worked example overlay](../../../deploy/overlays/example). Code that needs a
+[worked example overlay](../../../deploy/v2/overlays/example). Code that needs a
 site-specific value takes it from configuration (for example metrics-query's
 `BACKUP_METRIC`). Kubernetes label keys use the prefix `familiar/` rather than a
 domain.

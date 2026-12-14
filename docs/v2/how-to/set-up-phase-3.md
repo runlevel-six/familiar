@@ -76,7 +76,7 @@ room ID and accept the invite in your client. GIDEON is never invited.
 
 ## 4. Site values
 
-In your overlay (see [`deploy/overlays/example`](../../../deploy/overlays/example/kustomization.yaml)):
+In your overlay (see [`deploy/overlays/example`](../../../deploy/v2/overlays/example/kustomization.yaml)):
 
 - `FEVER_URL` on the `feed-reader` CronJob.
 - Two additions to the `feed-reader-egress` policy: the archiver's Service

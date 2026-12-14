@@ -1,6 +1,6 @@
 # Manifests and policies
 
-Phase 1 is a kustomize base in [`deploy/familiar`](../../../deploy/familiar), applied
+Phase 1 is a kustomize base in [`deploy/familiar`](../../../deploy/v2/familiar), applied
 through a site overlay ([how-to](../how-to/deploy-phase-1.md)). Everything runs
 under the restricted Pod Security Standard.
 
@@ -39,7 +39,7 @@ under the restricted Pod Security Standard.
 ## Site values
 
 The base holds placeholders for these; set them in your overlay
-([example](../../../deploy/overlays/example/kustomization.yaml)):
+([example](../../../deploy/v2/overlays/example/kustomization.yaml)):
 
 | Value | Where | Placeholder |
 |---|---|---|

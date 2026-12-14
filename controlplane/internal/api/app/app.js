@@ -485,7 +485,7 @@ async function openSite() {
     const c = collections[0];
     body.append(el("h3", "", "Inventory"), el("p", "", c ? (c.entities + " entities, " + c.relations + " relations, " + c.unknown.length +
       " unknown · " + (c.complete ? "complete" : "partial: " + c.kinds.length + " kinds read") + " · " + new Date(c.started).toLocaleString() +
-      " · " + c.source) : "no collection yet (scripts/v3-inventory-collect.py)"));
+      " · " + c.source) : "no collection yet (scripts/inventory-collect.py)"));
     body.append(el("p", "", "Classifications: " + drift.unclassified_namespaces.length + " namespaces unclassified" +
       (drift.unclassified_namespaces.length ? " (" + drift.unclassified_namespaces.slice(0, 12).join(", ") + (drift.unclassified_namespaces.length > 12 ? ", …" : "") + ")" : "") +
       " · " + drift.endorsed_but_missing.length + " endorsed but missing · " + drift.endorsed_but_stale.length + " endorsed but stale"));

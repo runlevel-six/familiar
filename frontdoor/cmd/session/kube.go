@@ -21,7 +21,7 @@ import (
 // kube is the few Kubernetes API calls the service makes: in the sessions
 // namespace, create, read and delete pods, PVCs and Secrets; in the builder's,
 // list pods (sessions yield to builds). Its Roles allow nothing else, and an admission policy it can't change decides
-// what a session pod may look like (deploy/familiar/62-sessions.yaml).
+// what a session pod may look like (deploy/v2/familiar/62-sessions.yaml).
 type kube struct {
 	base      string
 	tokenFile string

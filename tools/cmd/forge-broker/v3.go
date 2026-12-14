@@ -41,15 +41,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 	"github.com/runlevel-six/familiar/tools/internal/githubapp"
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 	"github.com/runlevel-six/familiar/tools/internal/promtext"
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
 )
 
 type controlPlane interface {
-	Binding(ctx context.Context, token string) (v3broker.Binding, error)
-	Decide(ctx context.Context, r v3broker.Request) (v3broker.Decision, error)
+	Binding(ctx context.Context, token string) (brokerkit.Binding, error)
+	Decide(ctx context.Context, r brokerkit.Request) (brokerkit.Decision, error)
 }
 
 type v3Push struct {
@@ -134,7 +134,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bind, err := b.cp.Binding(r.Context(), tok)
-	if errors.Is(err, v3broker.ErrRefused) {
+	if errors.Is(err, brokerkit.ErrRefused) {
 		refuse(http.StatusForbidden, err.Error())
 		return
 	}
@@ -264,7 +264,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // allowed asks the control plane; anything but allow refuses the request.
 func (b *v3Push) allowed(w http.ResponseWriter, r *http.Request, tok, action, repoID, dest, op string, refuse func(int, string)) bool {
-	d, err := b.cp.Decide(r.Context(), v3broker.Request{ExecutionToken: tok, OperationID: op, Action: action,
+	d, err := b.cp.Decide(r.Context(), brokerkit.Request{ExecutionToken: tok, OperationID: op, Action: action,
 		Resource: map[string]any{"id": "repo:" + repoID}, DestinationID: dest})
 	if err != nil {
 		refuse(http.StatusServiceUnavailable, "authorization unavailable")
@@ -585,7 +585,7 @@ func runV3(log *slog.Logger) error {
 		if decide == "" {
 			return errors.New("V3_DECIDE_URL required")
 		}
-		cp, err := v3broker.New(decide, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
+		cp, err := brokerkit.New(decide, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
 		if err != nil {
 			return err
 		}

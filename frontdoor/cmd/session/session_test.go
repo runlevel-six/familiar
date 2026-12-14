@@ -670,7 +670,7 @@ func TestPodMatchesAdmissionPolicy(t *testing.T) {
 	}
 	policy, err := os.ReadFile("../../../deploy/familiar/62-sessions-admission.yaml")
 	if err != nil {
-		t.Skip("deploy/familiar not present")
+		t.Skip("deploy/v2/familiar not present")
 	}
 	pol := string(policy)
 	for _, want := range []string{"'http://model-gate.familiar-system.svc.cluster.local:'", "'8086'", "'8087'", "'8085'", env["BROKER_URL"],

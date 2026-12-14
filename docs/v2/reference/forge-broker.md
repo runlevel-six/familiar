@@ -3,7 +3,7 @@
 Phase 4's only path to the forges ([design §9.1a](../DESIGN.md), D41–D45): a
 git smart-HTTP proxy for the build Jobs, which hold no forge credential.
 Source: [`tools/cmd/forge-broker`](../../../tools/cmd/forge-broker).
-Manifest: [`deploy/familiar/40-forge-broker.yaml`](../../../deploy/familiar/40-forge-broker.yaml).
+Manifest: [`deploy/familiar/40-forge-broker.yaml`](../../../deploy/v2/familiar/40-forge-broker.yaml).
 
 ## Requests
 

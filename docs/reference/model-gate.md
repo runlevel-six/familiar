@@ -207,7 +207,7 @@ The alert rules are listed in [Alerts](../v2/reference/alerts.md).
 
 ## The watch-officer role
 
-As configured in [`deploy/familiar/10-model-gate.yaml`](../../deploy/familiar/10-model-gate.yaml):
+As configured in [`deploy/v2/familiar/10-model-gate.yaml`](../../deploy/v2/familiar/10-model-gate.yaml):
 Sonnet 5.5 and Haiku 5.5 (no Opus), `max_tokens` 32,000 with clamping, $1 an hour
 and $3 a day, and the two betas Hermes v0.23.3 sends
 (`interleaved-thinking-2025-05-14`, `fine-grained-tool-streaming-2025-05-14`). A

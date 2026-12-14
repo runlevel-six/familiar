@@ -59,7 +59,7 @@ up() {
     "$GATE_IMAGE" -config /etc/model-gate/config.json >/dev/null
 
   # Tool servers answer on fam-int under their cluster DNS names, so
-  # deploy/familiar/hermes/config.yaml works unchanged.
+  # deploy/v2/familiar/hermes/config.yaml works unchanged.
   tool() { local n=$1; shift
     podman run -d --name $n --network fam-int:alias=$n.familiar-tools.svc.cluster.local --network fam-ext \
       --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /$n "$@" "$TOOLS_IMAGE" >/dev/null; }
@@ -82,7 +82,7 @@ up() {
       ${MATRIX_HOME_ROOM:+-e MATRIX_HOME_ROOM=$MATRIX_HOME_ROOM})
   fi
 
-  # Hermes: internal network only, run like deploy/familiar/hermes/deployment.yaml:
+  # Hermes: internal network only, run like deploy/v2/familiar/hermes/deployment.yaml:
   # uid 10000, read-only root filesystem, the same config, SOUL.md and
   # scripts, read-only persistence points. The data volume is pre-owned by
   # 10000 (fsGroup in the cluster); config is copied in at every start.

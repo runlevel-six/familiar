@@ -32,7 +32,7 @@ import (
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 )
 
-// Template is the one approved worker pod shape; deploy/v3's admission
+// Template is the one approved worker pod shape; deploy/base's admission
 // policy pins the same shape in the cluster.
 type Template struct {
 	Image          string // pinned by digest

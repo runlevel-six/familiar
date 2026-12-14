@@ -66,5 +66,5 @@ Before trusting it, prove the failure path:
 4. Check that the repository is suspended and a revert build has opened.
 5. Resume the repository in **Builds**, and approve the revert's deployment.
 
-See the [M4.5 verification](../v3/m4.5-verification.md) for what this looked like on the canary, and
-[ADR-0016](../v3/decisions/0016-deployment-effects.md) for the design.
+See the [M4.5 verification](../records/m4.5-verification.md) for what this looked like on the canary, and
+[ADR-0016](../decisions/0016-deployment-effects.md) for the design.

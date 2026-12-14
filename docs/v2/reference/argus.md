@@ -5,8 +5,8 @@ Python bot that delivers the Phase 3 reader's human-only digest to the owner, as
 one end-to-end encrypted Matrix message per reader run ([design §8](../DESIGN.md),
 D38, D40). GIDEON is not in its room, can't reach its pod and never sees the
 digest. Source:
-[`deploy/familiar/argus/argus.py`](../../../deploy/familiar/argus/argus.py).
-Manifests: [`deploy/familiar/argus/`](../../../deploy/familiar/argus).
+[`deploy/familiar/argus/argus.py`](../../../deploy/v2/familiar/argus/argus.py).
+Manifests: [`deploy/familiar/argus/`](../../../deploy/v2/familiar/argus).
 
 ## What it does
 

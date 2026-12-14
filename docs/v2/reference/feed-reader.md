@@ -6,7 +6,7 @@ fields for each item. It isn't an agent. It has no tools, no memory and no loop,
 and each item is judged on its own. Source:
 [`tools/cmd/feed-reader`](../../../tools/cmd/feed-reader), with the answer
 boundary in [`tools/internal/advisory`](../../../tools/internal/advisory).
-Manifests: [`deploy/familiar/30-feed-reader.yaml`](../../../deploy/familiar/30-feed-reader.yaml).
+Manifests: [`deploy/familiar/30-feed-reader.yaml`](../../../deploy/v2/familiar/30-feed-reader.yaml).
 
 ## A run
 

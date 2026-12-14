@@ -1,7 +1,7 @@
 # Architecture
 
 *Explanation: how familiar is put together, and why each piece is where it is. The normative design is
-[docs/v3/design.md](../v3/design.md); the decisions behind it are the [ADRs](../v3/decisions/).*
+[docs/design.md](../design.md); the decisions behind it are the [ADRs](../decisions/).*
 
 familiar's premise is that the agent may turn against you, through a prompt injection, a poisoned web page or plain
 error. So nothing the model writes is trusted to enforce anything. Every control sits outside the model, in code and
@@ -155,8 +155,8 @@ stateDiagram-v2
 
 A suspension holds until the owner resumes. Under standing authority (A3), which only the owner grants per
 repository in the policy, a deployment starts approved, with every other safeguard; a suspended repository needs the
-owner again. See [ADR-0016](../v3/decisions/0016-deployment-effects.md) and the
-[M4.5 verification](../v3/m4.5-verification.md).
+owner again. See [ADR-0016](../decisions/0016-deployment-effects.md) and the
+[M4.5 verification](../records/m4.5-verification.md).
 
 ## Where things run
 
@@ -169,5 +169,5 @@ owner again. See [ADR-0016](../v3/decisions/0016-deployment-effects.md) and the
 | `familiar-v3-ops` | Cluster, metrics, vulnerability and Ceph read brokers; the inventory collector |
 | `familiar-v3-forge` | Forge push, propose and deploy roles; the Go module proxy |
 
-Generic manifests are in [`deploy/v3/`](../../deploy/v3/); each site's overlay pins images and holds its sealed
+Generic manifests are in [`deploy/base/`](../../deploy/base/); each site's overlay pins images and holds its sealed
 secrets, outside this repository.

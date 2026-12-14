@@ -1,15 +1,15 @@
-# control plane reference (v3, in progress)
+# control plane reference
 
-`familiar-control`, the v3 control plane ([design](../v3/design.md) §7.1). Source:
-[`controlplane/`](../../controlplane). Built in slices (M1.1, [ledger](../v3/progress.md)); this page
+`familiar-control`, the control plane ([design](../design.md) §7.1). Source:
+[`controlplane/`](../../controlplane). Built in slices (M1.1, [ledger](../records/progress.md)); this page
 describes what exists.
 
 ## Flags
 
 | Flag | Default | |
 |---|---|---|
-| `-db` | `/var/lib/familiar/control.db` | SQLite database on the local-NVMe volume ([ADR-0004](../v3/decisions/0004-durable-storage.md)) |
-| `-policy` | `/etc/familiar/policy.json` | The owner's policy document, mounted read-only ([ADR-0002](../v3/decisions/0002-application-policy-backend.md)) |
+| `-db` | `/var/lib/familiar/control.db` | SQLite database on the local-NVMe volume ([ADR-0004](../decisions/0004-durable-storage.md)) |
+| `-policy` | `/etc/familiar/policy.json` | The owner's policy document, mounted read-only ([ADR-0002](../decisions/0002-application-policy-backend.md)) |
 | `-policy-reload` | `10s` | How often the policy file is checked for changes |
 | `-health` | `:8081` | Health listener |
 | `-owner-listen` | `:8080` | Owner API; reached only through the authenticating ingress |
@@ -28,7 +28,7 @@ describes what exists.
 | `-worker-image` | (empty) | Worker image pinned by digest; empty: the provisioner is off and no worker pods start |
 | `-worker-namespace`, `-worker-runtime-class`, `-worker-service-account`, `-worker-priority-class` | `familiar-v3-workers`, `kata`, `familiar-worker`, `familiar-low` | Where and how workers run |
 | `-worker-memory`, `-worker-cpu` | `512Mi`, `100m` | Worker request (memory is also the limit; OD-10) |
-| `-worker-control-url`, `-model-gate-url` | | The worker API and the v3 model gateway as workers reach them |
+| `-worker-control-url`, `-model-gate-url` | | The worker API and the model gateway as workers reach them |
 | `-worker-policy-template`, `-worker-token-ttl` | `tmpl-reasoning`, `2h` | Execution template in the owner's policy; token lifetime and pod deadline |
 | `-artifact-retention` | 720h | Artifacts of completed, failed or cancelled assignments are deleted this long after they finished (checked hourly, audited `artifact.expired`) |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
@@ -154,7 +154,7 @@ assignment comes from the token; request bodies can't name one.
 - The broker must be listed and the action inside its domain (else 401/403, audited `broker.refused`).
 - `POST /b/inventory` (same listener): the in-cluster collector's collections (`{source, lists}`, as the
   owner's `POST /api/inventory/collections`), from a broker identity holding `inventory.collect` only. The
-  collector (`deploy/v3/ops/30-collector.yaml`) runs every 6 hours with a list-only identity.
+  collector (`deploy/base/ops/30-collector.yaml`) runs every 6 hours with a list-only identity.
 - `POST /b/alerts` (same listener): Alertmanager's webhook (version 4), from a broker identity holding
   `alerts.ingest` only. Alerts are stored by fingerprint, with projected, bounded labels and annotations
   (ADR-0013; see "Alert intake" below).
@@ -289,7 +289,7 @@ by deterministic code (`internal/inventory`).
   list that produces it and didn't see it (an image: every workload list). A collection that didn't read a
   list claims nothing about what that list produces.
 - **Collection:** until an in-cluster collector's read identity is approved, the owner collects with their
-  own read-only credentials (`scripts/v3-inventory-collect.py`). The script drops what is never stored
+  own read-only credentials (`scripts/inventory-collect.py`). The script drops what is never stored
   before sending; the control plane projects whatever arrives.
 - **Worker reads** (`GET /w/inventory`, `GET /w/inventory/relations?id=`; the worker tools `inventory` and
   `inventory_relations`):

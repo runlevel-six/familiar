@@ -29,7 +29,7 @@ familiar is also a deliberate exercise in the patterns long-running agents need:
 
 It's a rehearsal for an assistant that will one day handle a small business's real work.
 
-This is **v3**. Versions 1 and 2 (a crew of separate agents on Hermes, Claude Code and Matrix) taught what v3 is
+familiar's first two designs (a crew of separate agents on Hermes, Claude Code and Matrix) taught what this one is
 built on. They were decommissioned on 2026-12-13; their design and retrospectives are in [docs/v2](docs/v2/).
 
 ## What it's like to use
@@ -39,13 +39,13 @@ One front door: a web page behind the site's single sign-on.
 **Talk a design through.** GIDEON answers as an engineering partner, keeps project notes between conversations,
 and says what it isn't sure about.
 
-![A design conversation](docs/v3/screenshots/conversation.png)
+![A design conversation](docs/screenshots/conversation.png)
 
 **Notes, documents and scheduled work beside the conversation.** GIDEON proposes notes, and they persist once
 you confirm them. Scheduled responsibilities, such as a weekly resource review or a vulnerability review, run on
 their own and report.
 
-![Project notes and scheduled work](docs/v3/screenshots/conversation-with-notes.png)
+![Project notes and scheduled work](docs/screenshots/conversation-with-notes.png)
 
 **Everything that needs you is in one place, written for someone who didn't build the system.**
 - **Research briefs:** private work can't search the web, so GIDEON writes down exactly what it wants to know,
@@ -55,9 +55,9 @@ their own and report.
 - **Skills:** reusable procedures, approved one exact version at a time.
 - **Deployments:** the exact change, the app, and what happens if it fails.
 
-![Research to release, and notes to confirm](docs/v3/screenshots/review-research-and-notes.png)
+![Research to release, and notes to confirm](docs/screenshots/review-research-and-notes.png)
 
-![A skill and a build waiting for review](docs/v3/screenshots/review-skills-and-builds.png)
+![A skill and a build waiting for review](docs/screenshots/review-skills-and-builds.png)
 
 **Builds: code changes, verified.** You give a repository, an objective, checkable success criteria and the
 commands that verify them, or approve a build GIDEON proposed.
@@ -67,9 +67,9 @@ commands that verify them, or approve a build GIDEON proposed.
 
 You review and merge it.
 
-![Starting and following builds](docs/v3/screenshots/builds.png)
+![Starting and following builds](docs/screenshots/builds.png)
 
-![Starting a conversation](docs/v3/screenshots/new-conversation.png)
+![Starting a conversation](docs/screenshots/new-conversation.png)
 
 *(Screenshots are from the demo, with made-up data: [try it yourself](docs/tutorials/try-the-demo.md).)*
 
@@ -101,8 +101,8 @@ The controls are structural. None of them is an instruction the model is asked t
   evidence Familiar's own records provide. Any failure takes it back to per-effect approval.
 - **Everything is audited**, to a sink the agent can't write.
 
-The design and its decisions are in [docs/v3/design.md](docs/v3/design.md) and
-[docs/v3/decisions](docs/v3/decisions/). The threat model is in [docs/v3/threat-model.md](docs/v3/threat-model.md).
+The design and its decisions are in [the design](docs/design.md) and
+[decision records](docs/decisions/). The threat model is in [docs/threat-model.md](docs/threat-model.md).
 
 ## How it's built
 
@@ -142,24 +142,24 @@ classes, a build and a deployment, each with a diagram.
 | `worker/` | The worker (Python, Pydantic AI): reasoning conversations, and the builder profile with Pydantic AI Harness's file and shell tools |
 | `model-gate/` | The model gateway: provider key, per-call decisions, spend reservation |
 | `tools/` | The brokers (forge, deploy, research, cluster/metrics/vulnerability/Ceph reads, Go module proxy, inventory collector) and the canary app |
-| `deploy/v3/` | Generic Kubernetes bases; each site's overlay pins images and holds its secrets |
+| `deploy/base/` | Generic Kubernetes bases; each site's overlay pins images and holds its secrets |
 | `e2e/` | End-to-end tests of the real binaries against fake clusters and models (and the screenshot demo) |
-| `docs/v3/` | Design, ADRs, the progress ledger, verification records |
+| `docs/` | Design, decisions (ADRs), threat model, guides, reference, and records (ledger, verifications) |
 
-Older directories (`builder/`, `frontdoor/`, `deploy/familiar/`, `spikes/`) are v1/v2 code, kept for reference.
+Older directories (`builder/`, `frontdoor/`, `deploy/v2/`, `spikes/`) are code from the first two designs, kept for reference.
 
 ## Status
 
 | Milestone | State |
 |---|---|
 | M0 Baseline and decisions | done |
-| M1 Trusted foundation and engineering partner | done (M1.5 verification: [m1-verification.md](docs/v3/m1-verification.md)) |
+| M1 Trusted foundation and engineering partner | done (M1.5 verification: [m1-verification.md](docs/records/m1-verification.md)) |
 | M2 Onboarding, assignments, capacity | done; M2.6's measurement runs in the first weekly review |
 | M3 Delegated software engineering | done: builds from scope or conversation, verified PRs on GitHub and Gitea |
-| M4 Proactive investigation and supervised maintenance | alerts, vulnerability and Ceph investigation, right-sizing reviews live; controlled deployments live on a canary app, with exact-effect approval and automatic rollback ([M4.5 verification](docs/v3/m4.5-verification.md)) |
-| M5 Skills and earned autonomy | the skill registry and promotion evidence live ([ADR-0017](docs/v3/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
+| M4 Proactive investigation and supervised maintenance | alerts, vulnerability and Ceph investigation, right-sizing reviews live; controlled deployments live on a canary app, with exact-effect approval and automatic rollback ([M4.5 verification](docs/records/m4.5-verification.md)) |
+| M5 Skills and earned autonomy | the skill registry and promotion evidence live ([ADR-0017](docs/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
 
-The day-by-day record is the ledger, [docs/v3/progress.md](docs/v3/progress.md).
+The day-by-day record is the ledger, [docs/records/progress.md](docs/records/progress.md).
 
 ## Documentation
 
@@ -167,15 +167,15 @@ The [documentation](docs/README.md) follows [Diátaxis](https://diataxis.fr/):
 - **[Tutorial](docs/tutorials/try-the-demo.md)**: try familiar on your laptop with made-up data.
 - **How-to guides**: [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md), and
   [make an app deployable](docs/how-to/make-an-app-deployable.md).
-- **Explanation**: the [architecture](docs/explanation/architecture.md), the [design](docs/v3/design.md), the
-  [decisions](docs/v3/decisions/) and the [threat model](docs/v3/threat-model.md).
+- **Explanation**: the [architecture](docs/explanation/architecture.md), the [design](docs/design.md), the
+  [decisions](docs/decisions/) and the [threat model](docs/threat-model.md).
 - **Reference**: the [control plane](docs/reference/control-plane.md) and the [model gateway](docs/reference/model-gate.md).
 
 ## Development
 
 ```sh
 git config core.hooksPath .githooks   # once per clone: private-data denylist and secret scan
-scripts/v3-check.sh -race             # everything CI runs: vet, tests (race detector), boundary checks
+scripts/check.sh -race             # everything CI runs: vet, tests (race detector), boundary checks
 ```
 
 Site-specific details (hostnames, the real deployment overlay, runbooks) live in a gitignored `local/` directory

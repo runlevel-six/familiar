@@ -6,7 +6,7 @@ write one audit line per call to stdout, and the kubelet deletes a pod's logs
 with the pod, so before log-keeper every rollout erased the record. log-keeper
 follows each container through the Kubernetes API and appends every line,
 unchanged, to a file on its own volume. Source:
-[`deploy/familiar/log-keeper/log-keeper.py`](../../../deploy/familiar/log-keeper/log-keeper.py).
+[`deploy/familiar/log-keeper/log-keeper.py`](../../../deploy/v2/familiar/log-keeper/log-keeper.py).
 
 ## What it keeps
 

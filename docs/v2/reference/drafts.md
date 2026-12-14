@@ -2,7 +2,7 @@
 
 Design documents the designer saves and the owner publishes ([design §9.4a](../DESIGN.md), D49).
 Source: [`tools/cmd/drafts`](../../../tools/cmd/drafts).
-Manifest: [`deploy/familiar/52-drafts.yaml`](../../../deploy/familiar/52-drafts.yaml).
+Manifest: [`deploy/familiar/52-drafts.yaml`](../../../deploy/v2/familiar/52-drafts.yaml).
 
 ## How it's used
 

@@ -16,7 +16,7 @@ import (
 // Both site reads (history and inventory) for app-a.
 func siteReadPolicy(t *testing.T, e *env) {
 	t.Helper()
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	for _, x := range doc["templates"].([]any) {

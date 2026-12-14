@@ -25,7 +25,7 @@ func withResponsibilities(t *testing.T, e *env, rs ...map[string]any) {
 
 func policyWith(t *testing.T, rs ...map[string]any) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, err := os.ReadFile("../policy/testdata/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}

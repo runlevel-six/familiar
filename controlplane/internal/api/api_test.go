@@ -49,7 +49,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ctl.Close() })
-	doc, err := os.ReadFile("../policy/testdata/v3-policy.json")
+	doc, err := os.ReadFile("../policy/testdata/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}

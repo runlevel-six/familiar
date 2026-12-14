@@ -3,7 +3,7 @@
 // Package scenarios exercises representative v3 policies (OD-2 requirement 8)
 // with the pred backend. Every "change" in these tests edits only the JSON
 // policy document and reloads it into the same compiled engine: no Go code,
-// predicate or image changes. The fixture is testdata/v3-policy.json.
+// predicate or image changes. The fixture is testdata/policy.json.
 package pred_test
 
 import (
@@ -21,7 +21,7 @@ type doc = map[string]any
 
 func load(t *testing.T) doc {
 	t.Helper()
-	b, err := os.ReadFile("../testdata/v3-policy.json")
+	b, err := os.ReadFile("../testdata/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}

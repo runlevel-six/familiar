@@ -168,7 +168,7 @@ func TestInventoryBoundaries(t *testing.T) {
 // would add): the template may do it, a grant covers it, a rule allows it.
 func inventoryPolicy(t *testing.T, e *env) {
 	t.Helper()
-	raw, err := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, err := os.ReadFile("../policy/testdata/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}

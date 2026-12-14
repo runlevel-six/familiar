@@ -8,7 +8,7 @@ hourly and daily budgets, and writes one audit line. Go standard library only.
 
 - [Reference](../docs/reference/model-gate.md): flags, configuration, every check,
   metering, the audit log and metrics.
-- [Budgets and model routing](../docs/explanation/budgets-and-model-routing.md):
+- [Budgets and model routing](../docs/v2/explanation/budgets-and-model-routing.md):
   why the limits are what they are.
 - [`config.example.json`](config.example.json): a working configuration.
 

@@ -45,7 +45,7 @@ A deliberate fake secret in a test can be marked with a trailing
 ## Where things go
 
 - **Site values in manifests:** keep a placeholder in the base and set the real
-  value in your overlay; see [`deploy/overlays/example`](../../../deploy/overlays/example).
+  value in your overlay; see [`deploy/overlays/example`](../../../deploy/v2/overlays/example).
 - **Site values in code:** read them from configuration with a generic default.
 - **Operational notes** (runbooks, inventory, incidents): `local/docs/`.
 - **Public text:** describe it generically ("an app's database", "the node") and

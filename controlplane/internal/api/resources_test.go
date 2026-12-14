@@ -103,7 +103,7 @@ func TestResourceUsage(t *testing.T) {
 
 func historyPolicy(t *testing.T, e *env) {
 	t.Helper()
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	for _, x := range doc["templates"].([]any) {
@@ -180,7 +180,7 @@ func TestRightsizingReport(t *testing.T) {
 	}
 	// The owner's policy data changes the method (Q1): with min_days 30,
 	// ten days defer.
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	doc["data"].(map[string]any)["rightsizing"] = map[string]any{"min_days": 30}

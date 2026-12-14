@@ -49,5 +49,5 @@ load, and the control plane keeps the previous one.
 Once your overlay is applied, the control plane activates the policy without a restart. In the front door, open
 **Builds: code changes** → **Start a build**: the repository is listed, with its default checks.
 
-See also: [ADR-0014](../v3/decisions/0014-delegated-engineering.md), and the
+See also: [ADR-0014](../decisions/0014-delegated-engineering.md), and the
 [control-plane reference](../reference/control-plane.md#builds-m3-adr-0014).

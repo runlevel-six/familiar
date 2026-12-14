@@ -25,23 +25,24 @@ These docs follow [Diátaxis](https://diataxis.fr/): four kinds of page for four
 
 - [Architecture](explanation/architecture.md): the pieces, one decision, information classes, builds and
   deployments, with diagrams.
-- [Design](v3/design.md): the normative baseline (goals, security model, domain model, milestones).
-- [Decisions (ADRs)](v3/decisions/): each settled question, with its alternatives and the owner's decision.
-- [Threat model](v3/threat-model.md): the threats, and the tests (T-nn) that check each control.
+- [Design](design.md): the normative baseline (goals, security model, domain model, milestones).
+- [Decisions (ADRs)](decisions/): each settled question, with its alternatives and the owner's decision.
+- [Threat model](threat-model.md): the threats, and the tests (T-nn) that check each control.
 
 ## Reference
 
 - [Control plane](reference/control-plane.md): APIs, flags, admission, builds, deployments, skills.
 - [Model gateway](reference/model-gate.md)
-- [Screenshots](v3/screenshots/) of the front door (from the demo, made-up data).
+- [Screenshots](screenshots/) of the front door (from the demo, made-up data).
 
 ## Records
 
-- [Progress ledger](v3/progress.md): the append-only record of work, owner decisions (OD-n) and evidence.
-- Verification records: [M1.2](v3/m1.2-verification.md), [M1](v3/m1-verification.md), [M2](v3/m2-verification.md),
-  [M4.5](v3/m4.5-verification.md).
-- Exit records: [M0](v3/m0-exit.md), [M1](v3/m1-exit.md).
-- [Migration plan](v3/migration-plan.md): how this version replaced the first two.
+- [Progress ledger](records/progress.md): the append-only record of work, owner decisions (OD-n) and evidence.
+- Verification records: [M1.2](records/m1.2-verification.md), [M1](records/m1-verification.md), [M2](records/m2-verification.md),
+  [M4.5](records/m4.5-verification.md).
+- Exit records: [M0](records/m0-exit.md), [M1](records/m1-exit.md).
+- [Migration plan](records/migration-plan.md): how this design replaced the first two.
+- [Dropping "v3" from the name](records/rename.md): the rename's record and remaining plan.
 
 ## Earlier versions
 

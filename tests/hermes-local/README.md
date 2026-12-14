@@ -10,8 +10,8 @@ kubeconfig.
 ./run.sh purge   # also remove volumes, networks and the Podman secrets
 ```
 
-- [Run the watch officer locally](../../docs/tutorials/run-the-watch-officer-locally.md):
+- [Run the watch officer locally](../../docs/v2/tutorials/run-the-watch-officer-locally.md):
   the walkthrough, including setup.
-- [What the local Hermes test showed](../../docs/explanation/local-test-findings.md):
+- [What the local Hermes test showed](../../docs/v2/explanation/local-test-findings.md):
   results, including the Matrix round (`matrix/testclient.py` is the stand-in
   phone used there).

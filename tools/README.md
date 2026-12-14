@@ -9,7 +9,7 @@ holds nothing. Go standard library only; one image with seven server
 binaries, plus `vuln-intel`, the daily KEV/EPSS fetch that runs as a CronJob
 outside familiar and feeds `vuln-read` (not an MCP server).
 
-- [Reference](../docs/reference/tool-servers.md): every tool and parameter, the
+- [Reference](../docs/v2/reference/tool-servers.md): every tool and parameter, the
   query templates, environment variables, guardrails and protocol.
 - [`hermes-mcp-servers.example.yaml`](hermes-mcp-servers.example.yaml): the
   `mcp_servers` block for Hermes.
@@ -34,4 +34,4 @@ LIVE_KUBE_PROXY=http://127.0.0.1:18001 LIVE_ONLY=priority_findings LIVE_POLICY_F
   go test -tags live -run Live -v ./cmd/vuln-read/
 ```
 
-Images: [Build and publish the images](../docs/how-to/build-and-publish-images.md).
+Images: [Build and publish the images](../docs/v2/how-to/build-and-publish-images.md).

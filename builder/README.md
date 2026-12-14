@@ -16,7 +16,7 @@ It holds no credentials, and it runs only in Kata pods in `familiar-build`.
   emulation, the amd64 Claude Code binary (Bun) crashes, so a cross-built image
   only checks that the binary is in place.
 
-Build it as in [Build and publish images](../docs/how-to/build-and-publish-images.md):
+Build it as in [Build and publish images](../docs/v2/how-to/build-and-publish-images.md):
 
 ```sh
 podman build --platform linux/amd64,linux/arm64 --build-arg VERSION=$TAG \

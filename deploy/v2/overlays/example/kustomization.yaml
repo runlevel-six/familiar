@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# A worked example. Copy it somewhere outside the public tree (this repo keeps
+# its real one in the gitignored local/ directory), point `resources` at the
+# base, and set your own values: hostnames and Matrix IDs are facts about your
+# network and people, and this repository is public.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../familiar
+patches:
+  # ARGUS: the owner's digest room (create the account and room first; see
+  # deploy/v2/familiar/argus/argus.yaml).
+  - target: {kind: Deployment, name: argus, namespace: familiar-system}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: argus, namespace: familiar-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: argus
+                env:
+                  - {name: MATRIX_USER_ID, value: "@argus:example.org"}
+                  - {name: MATRIX_ROOM_ID, value: "!digest-room:example.org"}
+  # The Phase 3 reader's feed archiver (Fever API) and a policy to reach it: the
+  # Service name to resolve, and the archiver's pods on their container port
+  # (Cilium matches the pod port, not the Service port).
+  - target: {kind: CronJob, name: feed-reader, namespace: familiar-agents}
+    patch: |
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/0
+        value: {name: FEVER_URL, value: "http://feeds.feeds.svc.cluster.local/fever/"}
+  - target: {kind: CiliumNetworkPolicy, name: feed-reader-egress, namespace: familiar-agents}
+    patch: |
+      - op: add
+        path: /spec/egress/0/toPorts/0/rules/dns/-
+        value: {matchName: feeds.feeds.svc.cluster.local}
+      - op: add
+        path: /spec/egress/-
+        value:
+          toEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: feeds, app.kubernetes.io/name: feeds}}]
+          toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+  # The certificates cert-probe checks: every host your ingress serves.
+  - target: {kind: Deployment, name: cert-probe, namespace: familiar-tools}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1
+        value: {name: HOSTS, value: "app.example.org,auth.example.org,chat.example.org"}
+  # The agent's Matrix account and the only user it will talk to.
+  - target: {kind: Deployment, name: hermes, namespace: familiar-agents}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: hermes, namespace: familiar-agents}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: hermes
+                env:
+                  - {name: MATRIX_USER_ID, value: "@gideon:example.org"}
+                  - {name: MATRIX_ALLOWED_USERS, value: "@owner:example.org"}
+  # The gauge your host backup jobs write (metrics-query's backup_age_hours), and
+  # your UniFi firewall zones' names by ID (inbound_firewall_rules; omit without unpoller).
+  - target: {kind: Deployment, name: metrics-query, namespace: familiar-tools}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: metrics-query, namespace: familiar-tools}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: metrics-query
+                env:
+                  - {name: BACKUP_METRIC, value: "site_backup_last_success_timestamp_seconds"}
+                  - {name: BACKUP_FAILED_METRIC, value: "site_backup_failed_item"}
+                  - {name: UNIFI_FIREWALL_ZONES, value: "00000000-0000-4000-8000-000000000001=External,00000000-0000-4000-8000-000000000002=VPN,00000000-0000-4000-8000-000000000003=Internal"}

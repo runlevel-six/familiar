@@ -12,21 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 	"github.com/runlevel-six/familiar/tools/internal/denylist"
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
 )
 
-func v3setup(t *testing.T, perHour int) (*v3server, *fakeSearx, *[]v3broker.Request, *string) {
+func v3setup(t *testing.T, perHour int) (*v3server, *fakeSearx, *[]brokerkit.Request, *string) {
 	s, f := setup(t)
 	file := t.TempDir() + "/denylist"
 	_ = os.WriteFile(file, []byte("zorbhost\n"), 0o600)
 	s.deny = denylist.Load(file)
 	var mu sync.Mutex
-	asked := &[]v3broker.Request{}
+	asked := &[]brokerkit.Request{}
 	outcome := new(string)
 	*outcome = "allow"
 	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var q v3broker.Request
+		var q brokerkit.Request
 		_ = json.NewDecoder(r.Body).Decode(&q)
 		mu.Lock()
 		*asked = append(*asked, q)
@@ -36,11 +36,11 @@ func v3setup(t *testing.T, perHour int) (*v3server, *fakeSearx, *[]v3broker.Requ
 			w.WriteHeader(500)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(v3broker.Decision{Outcome: out, Reason: "secret policy reason", Execution: 3})
+		_ = json.NewEncoder(w).Encode(brokerkit.Decision{Outcome: out, Reason: "secret policy reason", Execution: 3})
 	}))
 	t.Cleanup(cp.Close)
-	return &v3server{s: s, lim: v3broker.NewLimiter(perHour), now: time.Now,
-		cp: &v3broker.Client{DecideURL: cp.URL, Key: "k", HTTP: cp.Client()}}, f, asked, outcome
+	return &v3server{s: s, lim: brokerkit.NewLimiter(perHour), now: time.Now,
+		cp: &brokerkit.Client{DecideURL: cp.URL, Key: "k", HTTP: cp.Client()}}, f, asked, outcome
 }
 
 func (v *v3server) call(tok, body string) (int, string) {

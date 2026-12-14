@@ -190,7 +190,7 @@ func TestApprovalDoesNotSurvivePolicyChange(t *testing.T) {
 	e.do(e.owner, req{"POST", "/api/approvals/" + d.Approval + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
 
 	// The owner edits the policy (any change is a new version).
-	doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	doc, _ := os.ReadFile("../policy/testdata/policy.json")
 	if err := e.svc.Policy.Load([]byte(strings.Replace(string(doc), `"v3-example-1"`, `"v3-example-2"`, 1))); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestApprovalReplayAndRevival(t *testing.T) {
 
 	t.Run("policy revert", func(t *testing.T) {
 		e, merge, d := setup(t, "rep-5")
-		doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+		doc, _ := os.ReadFile("../policy/testdata/policy.json")
 		_ = e.svc.Policy.Load([]byte(strings.Replace(string(doc), `"v3-example-1"`, `"v3-example-2"`, 1)))
 		if n, err := e.svc.Ctl.InvalidatePolicyApprovals(ctx, e.svc.Policy.Version()); err != nil || n != 1 {
 			t.Fatalf("invalidated %d %v", n, err)

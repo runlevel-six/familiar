@@ -15,7 +15,7 @@ import (
 )
 
 // Kube is the provisioner's whole view of Kubernetes: Secrets and Pods in
-// one namespace. (RBAC grants exactly this; deploy/v3.)
+// one namespace. (RBAC grants exactly this; deploy/base.)
 type Kube interface {
 	CreateSecret(ctx context.Context, obj map[string]any) error
 	CreatePod(ctx context.Context, obj map[string]any) error

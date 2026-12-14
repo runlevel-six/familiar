@@ -6,7 +6,7 @@ Cilium upgrade or configuration change. Why each step matters is in
 [Network isolation](../explanation/network-isolation.md).
 
 You need an admin kubeconfig: the test creates a namespace and policies. The
-files are in [`deploy/tests/a5-fqdn`](../../../deploy/tests/a5-fqdn).
+files are in [`deploy/tests/a5-fqdn`](../../../deploy/v2/tests/a5-fqdn).
 
 ```sh
 cd deploy/tests/a5-fqdn

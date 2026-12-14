@@ -21,7 +21,7 @@ type outcome struct {
 func TestLoaderFailsClosedAndAudits(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
-	good, err := os.ReadFile("testdata/v3-policy.json")
+	good, err := os.ReadFile("testdata/policy.json")
 	if err != nil {
 		t.Fatal(err)
 	}

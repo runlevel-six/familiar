@@ -437,7 +437,7 @@ func TestContainerUsagePeak(t *testing.T) {
 func TestEveryFamiliarAlertIsHidden(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "deploy", "familiar")
 	if _, err := os.Stat(root); err != nil {
-		t.Skip("deploy/familiar not present")
+		t.Skip("deploy/v2/familiar not present")
 	}
 	hidden := regexp.MustCompile(`^(` + familiarAlerts + `)$`)
 	alertLine := regexp.MustCompile(`(?m)^\s*- alert:\s*(\S+)`)

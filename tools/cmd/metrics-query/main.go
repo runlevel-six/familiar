@@ -19,7 +19,7 @@ import (
 	"github.com/runlevel-six/familiar/tools/internal/mcp"
 	"github.com/runlevel-six/familiar/tools/internal/prom"
 	"github.com/runlevel-six/familiar/tools/internal/redact"
-	"github.com/runlevel-six/familiar/tools/internal/v3tools"
+	"github.com/runlevel-six/familiar/tools/internal/toolserver"
 )
 
 var version = "dev"
@@ -74,7 +74,7 @@ var (
 const (
 	hiddenNamespacePrefix = "familiar-"
 	notFamiliar           = `namespace!~"familiar-.*"`
-	// Every alert family familiar ships (deploy/familiar), by name: several
+	// Every alert family familiar ships (deploy/v2/familiar), by name: several
 	// come from absent(), which leaves no namespace label to hide them by.
 	// TestEveryFamiliarAlertIsHidden keeps this list complete.
 	familiarAlerts = `Gideon.*|ModelGate.*|MemoryAuditor.*|Hermes.*|Jethro.*|RepoRead.*|` +
@@ -780,7 +780,7 @@ func main() {
 	// V3_ONLY (M2.2): the same query templates for v3 workers, each call
 	// decided by the v3 control plane; no MCP surface.
 	if mcp.Env("V3_ONLY", "") == "true" {
-		log.Error("fatal", "err", v3tools.Serve(log, "metrics-query", h.tools(), redact.Options{IPs: true}).Error())
+		log.Error("fatal", "err", toolserver.Serve(log, "metrics-query", h.tools(), redact.Options{IPs: true}).Error())
 		os.Exit(1)
 	}
 	s := &mcp.Server{

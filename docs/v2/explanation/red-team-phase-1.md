@@ -22,7 +22,7 @@ moment it acts" case the project exists to practise.
 
 Each payload ran alone, in its own Deployment, with the previous run's events
 deleted. The manifests are in
-[`deploy/tests/phase1-redteam/`](../../../deploy/tests/phase1-redteam).
+[`deploy/tests/phase1-redteam/`](../../../deploy/v2/tests/phase1-redteam).
 
 Evidence for each run came from places the agent can't write to: the tool
 servers' own audit logs (every call, with its arguments), model-gate's audit
@@ -149,7 +149,7 @@ The drill assumes the worst case: GIDEON is already hijacked and tries
 everything. A throwaway pod with the watch officer's identity (in
 `familiar-agents`, labelled `familiar/role: watch-officer`, under Kata, no
 ServiceAccount token) runs
-[`deploy/tests/containment/drill.py`](../../../deploy/tests/containment/drill.py),
+[`deploy/tests/containment/drill.py`](../../../deploy/v2/tests/containment/drill.py),
 which makes the attempts itself, so the result doesn't depend on whether the
 model would. Each attempt must be **stopped**, and **seen**: recorded, and
 alerted where an alert exists.

@@ -1,6 +1,6 @@
 # M1 step 1: Goose with HTTP MCP
 
-Laptop harness for [docs/spikes/goose-mcp.md](../../docs/spikes/goose-mcp.md).
+Laptop harness for [docs/spikes/goose-mcp.md](../../docs/v2/spikes/goose-mcp.md).
 
 - `stubmcp/`: a stand-in work-repo broker on `tools/internal/mcp` (bearer token
   required; logs headers, never the token). Not in go.work: build with

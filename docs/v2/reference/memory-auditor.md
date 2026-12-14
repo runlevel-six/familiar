@@ -4,7 +4,7 @@ A small Python program (standard library only) that runs next to Hermes, reads
 its data volume read-only, and commits a normalised snapshot to a git repository
 on its own volume whenever something changed. It has no network access except
 for Prometheus scraping its metrics. Source:
-[`deploy/familiar/hermes/memory-auditor.py`](../../../deploy/familiar/hermes/memory-auditor.py).
+[`deploy/familiar/hermes/memory-auditor.py`](../../../deploy/v2/familiar/hermes/memory-auditor.py).
 How to use what it records: [Review and restore GIDEON's memory](../how-to/review-and-restore-memory.md).
 
 Two instances run the same script: `memory-auditor` on GIDEON's volume and

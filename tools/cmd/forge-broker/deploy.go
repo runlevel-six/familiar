@@ -243,8 +243,8 @@ type v3Deploy struct {
 }
 
 type appStatus struct {
-	Sync     string `json:"sync"`   // Synced | OutOfSync | Unknown
-	Health   string `json:"health"` // Healthy | Progressing | Degraded | ...
+	Sync   string `json:"sync"`   // Synced | OutOfSync | Unknown
+	Health string `json:"health"` // Healthy | Progressing | Degraded | ...
 	// Revision is what is deployed: the newest history entry (a sync or a
 	// rollback appends one). Argo's status.sync.revision is the comparison
 	// target, which for an app tracking a branch is the branch head even

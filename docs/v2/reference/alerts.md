@@ -14,7 +14,7 @@ found it: 17 of 18 refusals went unalerted.
 
 ## model-gate
 
-In [`deploy/familiar/10-model-gate.yaml`](../../../deploy/familiar/10-model-gate.yaml).
+In [`deploy/familiar/10-model-gate.yaml`](../../../deploy/v2/familiar/10-model-gate.yaml).
 
 | Alert | Severity | When |
 |---|---|---|
@@ -27,7 +27,7 @@ In [`deploy/familiar/10-model-gate.yaml`](../../../deploy/familiar/10-model-gate
 
 ## memory-auditor
 
-In [`deploy/familiar/hermes/memory-auditor.yaml`](../../../deploy/familiar/hermes/memory-auditor.yaml).
+In [`deploy/familiar/hermes/memory-auditor.yaml`](../../../deploy/v2/familiar/hermes/memory-auditor.yaml).
 
 | Alert | Severity | When |
 |---|---|---|
@@ -38,7 +38,7 @@ In [`deploy/familiar/hermes/memory-auditor.yaml`](../../../deploy/familiar/herme
 
 ## log-keeper
 
-In [`deploy/familiar/log-keeper/log-keeper.yaml`](../../../deploy/familiar/log-keeper/log-keeper.yaml).
+In [`deploy/familiar/log-keeper/log-keeper.yaml`](../../../deploy/v2/familiar/log-keeper/log-keeper.yaml).
 While any of these fire, a rollout of the tool servers or model-gate can lose
 audit lines.
 
@@ -51,8 +51,8 @@ audit lines.
 
 ## feed-reader and ARGUS
 
-In [`deploy/familiar/30-feed-reader.yaml`](../../../deploy/familiar/30-feed-reader.yaml)
-and [`deploy/familiar/argus/argus.yaml`](../../../deploy/familiar/argus/argus.yaml).
+In [`deploy/familiar/30-feed-reader.yaml`](../../../deploy/v2/familiar/30-feed-reader.yaml)
+and [`deploy/familiar/argus/argus.yaml`](../../../deploy/v2/familiar/argus/argus.yaml).
 
 | Alert | Severity | When |
 |---|---|---|
@@ -63,7 +63,7 @@ and [`deploy/familiar/argus/argus.yaml`](../../../deploy/familiar/argus/argus.ya
 
 ## builder
 
-In [`deploy/familiar/51-dispatcher.yaml`](../../../deploy/familiar/51-dispatcher.yaml).
+In [`deploy/familiar/51-dispatcher.yaml`](../../../deploy/v2/familiar/51-dispatcher.yaml).
 
 Two existing alerts already cover parts of Phase 4:
 - policy drops from the build pods raise `GideonEgressDenied`, which matches any `familiar-*` namespace;
@@ -105,7 +105,7 @@ Shipped with the site's `govuln` manifest, not the base (see
 
 ## Hermes
 
-In [`deploy/familiar/hermes/alerts.yaml`](../../../deploy/familiar/hermes/alerts.yaml).
+In [`deploy/familiar/hermes/alerts.yaml`](../../../deploy/v2/familiar/hermes/alerts.yaml).
 kube-prometheus-stack's own `KubePodCrashLooping` and
 `KubeDeploymentReplicasMismatch` also cover Hermes; these add what they miss.
 Scaling Hermes to zero fires none of them.
@@ -118,7 +118,7 @@ Scaling Hermes to zero fires none of them.
 
 ## Egress and scope
 
-Also in [`deploy/familiar/hermes/alerts.yaml`](../../../deploy/familiar/hermes/alerts.yaml).
+Also in [`deploy/familiar/hermes/alerts.yaml`](../../../deploy/v2/familiar/hermes/alerts.yaml).
 Named `Gideon*` so the agent's own alert triage never sees it: it is about the
 agent, and goes to the owner.
 
