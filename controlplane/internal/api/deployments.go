@@ -49,7 +49,8 @@ type PRState struct {
 type AppState struct {
 	Sync     string `json:"sync"`
 	Health   string `json:"health"`
-	Revision string `json:"revision"`
+	Revision string `json:"revision"` // deployed (Argo's newest history entry)
+	Target   string `json:"target"`   // Argo's comparison target (the branch head)
 	Phase    string `json:"operation_phase"`
 	History  []struct {
 		ID       int64  `json:"id"`
@@ -272,10 +273,26 @@ func (s *Service) deployStep(ctx context.Context, d controller.Deployment) {
 			step("failed", d.Detail+"; rollback did not recover "+d.App+": all deployments suspended", controller.DeploymentStep{})
 			return
 		}
-		if d.PrevHistory > 0 && (err != nil || app.Revision != d.PrevRev) {
-			_, _ = s.Deploy.Rollback(ctx, d.App, d.PrevHistory) // idempotent; retried until it converges or the deadline
+		// One rollback at a time, to the newest history entry that deployed the
+		// previous revision, looked up afresh (Argo keeps a bounded history, so
+		// an id remembered from before the merge can age out).
+		if err == nil && app.Revision != d.PrevRev && app.Phase != "Running" {
+			if id := rollbackID(app, d.PrevRev, d.PrevHistory); id > 0 {
+				_, _ = s.Deploy.Rollback(ctx, d.App, id)
+			}
 		}
 	}
+}
+
+// rollbackID is the newest history entry that deployed rev, else the id
+// remembered before the merge (0: none).
+func rollbackID(app AppState, rev string, remembered int64) int64 {
+	for i := len(app.History) - 1; i >= 0; i-- {
+		if app.History[i].Revision == rev {
+			return app.History[i].ID
+		}
+	}
+	return remembered
 }
 
 func short(c string) string {

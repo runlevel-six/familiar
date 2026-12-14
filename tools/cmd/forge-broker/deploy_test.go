@@ -149,3 +149,22 @@ func TestDeployRole(t *testing.T) {
 		t.Fatalf("calls %v", calls)
 	}
 }
+
+// After an Argo rollback of an app tracking a branch, status.sync.revision is
+// still the branch head (the broken merge); what runs is the newest history
+// entry. The deploy role reports that as revision (M4.5, 2026-12-14: reporting
+// the target kept Familiar re-issuing rollbacks until Argo's bounded history
+// dropped the entry it rolled back to).
+func TestV3DeployReportsDeployedRevision(t *testing.T) {
+	const prev, broken = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	argo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"status":{"sync":{"status":"OutOfSync","revision":%q},"health":{"status":"Healthy"},"operationState":{"phase":"Succeeded"},"history":[{"id":1,"revision":%q},{"id":2,"revision":%q},{"id":3,"revision":%q}]}}`, broken, prev, broken, prev)
+	}))
+	defer argo.Close()
+	d := &v3Deploy{callerSHA256: cpHash(t), argoURL: argo.URL, apps: []string{"familiar-canary"},
+		argoToken: func() (string, error) { return "argo-tok", nil }, http: argo.Client(), log: slog.New(slog.NewJSONHandler(io.Discard, nil)), metrics: newV3Metrics()}
+	c, out := post(d, "/v3/app", cpKey, `{"app":"familiar-canary"}`)
+	if c != 200 || out["revision"] != prev || out["target"] != broken || out["sync"] != "OutOfSync" {
+		t.Fatalf("app: %d %v", c, out)
+	}
+}
