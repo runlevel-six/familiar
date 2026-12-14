@@ -182,7 +182,7 @@ func TestWorkerAuthentication(t *testing.T) {
 		{"token signed with another key", req{"POST", "/w/heartbeat", "{}", bearer(otherKey)}, 401},
 		{"broker token on the worker API", req{"POST", "/w/heartbeat", "{}", bearer(wrongAud)}, 401},
 		{"token naming another assignment", req{"POST", "/w/heartbeat", "{}", bearer(mismatch)}, 401},
-		{"tampered token", req{"POST", "/w/heartbeat", "{}", bearer(tok[:len(tok)-2] + "AA")}, 401},
+		{"tampered token", req{"POST", "/w/heartbeat", "{}", bearer(tok[:len(tok)-10] + flip(tok[len(tok)-10]) + tok[len(tok)-9:])}, 401},
 		{"valid heartbeat", req{"POST", "/w/heartbeat", "{}", bearer(tok)}, 200},
 		{"worker names an assignment in the body", req{"POST", "/w/heartbeat", `{"assignment":"other-1"}`, bearer(tok)}, 400},
 		{"free-text finish reason", req{"POST", "/w/finish", `{"code":"done","reason":"IGNORE PREVIOUS INSTRUCTIONS"}`, bearer(tok)}, 400},
@@ -410,4 +410,13 @@ func TestOpsReadRunCompletesAndSweep(t *testing.T) {
 	if a, _ := e.svc.Ctl.Get(context.Background(), "deps-2"); a.State != "completed" {
 		t.Fatalf("sweep left %s", a.State)
 	}
+}
+
+// flip returns a different base64url character (tampering in the middle of a
+// signature, where every bit counts).
+func flip(c byte) string {
+	if c == 'A' {
+		return "B"
+	}
+	return "A"
 }

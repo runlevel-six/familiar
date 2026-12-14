@@ -43,7 +43,7 @@ func TestResearchAndRestore(t *testing.T) {
 		for name, tok := range map[string]string{
 			"none":            "",
 			"forged":          "v3." + strings.Repeat("A", 40) + "." + strings.Repeat("B", 43),
-			"tampered":        broker[:len(broker)-2] + "xx",
+			"tampered":        tamper(broker),
 			"worker audience": worker,
 		} {
 			if c := s.searchAs(tok, "anything"); c == 200 {

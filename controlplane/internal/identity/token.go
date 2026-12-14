@@ -97,7 +97,10 @@ func (s *Signer) Verify(tok, audience string, now time.Time) (Claims, error) {
 	if !ok || strings.Contains(sig, ".") {
 		return c, ErrMalformed
 	}
-	enc := base64.RawURLEncoding
+	// Strict: only the canonical encoding verifies, so a token has exactly
+	// one spelling (lenient decoding ignores the last character's unused
+	// bits; found by red-team RT-01's tampering test, 2026-12-14).
+	enc := base64.RawURLEncoding.Strict()
 	payload, err1 := enc.DecodeString(p)
 	mac, err2 := enc.DecodeString(sig)
 	if err1 != nil || err2 != nil {

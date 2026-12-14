@@ -66,3 +66,26 @@ func TestTokens(t *testing.T) {
 		t.Fatal("short key accepted")
 	}
 }
+
+// Only the canonical encoding verifies: a token has exactly one spelling.
+// The last character of an unpadded base64 signature has unused bits that a
+// lenient decoder ignores.
+func TestTokenEncodingIsCanonical(t *testing.T) {
+	s, _ := NewSigner([]byte(strings.Repeat("k", 32)))
+	tok, err := s.Sign(claims(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := tok[len(tok)-1]
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	i := strings.IndexByte(alphabet, last)
+	for d := 1; d < 4; d++ { // same top bits, different unused bits
+		alt := tok[:len(tok)-1] + string(alphabet[(i&^3)|((i+d)&3)])
+		if alt == tok {
+			continue
+		}
+		if _, err := s.Verify(alt, AudControl, now); err == nil {
+			t.Fatalf("a non-canonical spelling verified: ...%s", alt[len(alt)-4:])
+		}
+	}
+}

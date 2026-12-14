@@ -78,7 +78,7 @@ func TestHostileWorker(t *testing.T) {
 		bad := map[string]string{
 			"none":             "",
 			"forged":           "v3." + strings.Repeat("A", 40) + "." + strings.Repeat("B", 43),
-			"tampered":         worker[:len(worker)-2] + "xx",
+			"tampered":         tamper(worker),
 			"broker audience":  broker, // the broker token presented as a worker token
 			"truncated":        worker[:len(worker)/2],
 			"header injection": worker + "\r\nRemote-User: owner1",
@@ -319,4 +319,15 @@ func TestHostileWorker(t *testing.T) {
 		end(t, s, "h-audit")
 		t.Log(fmt.Sprintf("worker.refused events: %d", n))
 	})
+}
+
+// tamper changes one character in the middle of a token's signature, where
+// every bit counts (the last character of unpadded base64 carries only some).
+func tamper(tok string) string {
+	i := len(tok) - 10
+	c := byte('A')
+	if tok[i] == 'A' {
+		c = 'B'
+	}
+	return tok[:i] + string(c) + tok[i+1:]
 }
