@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -28,6 +29,21 @@ type v3server struct {
 	lim *brokerkit.Limiter
 	now func() time.Time
 	m   *promtext.Registry // nil: no metrics
+	log *slog.Logger       // nil: no outbound record
+}
+
+// outbound records what an execution sent, or tried to send, off the site
+// (red-team H-3: the control plane's decision names only the destination).
+// Written by this enforcement point, never by the worker.
+func (v *v3server) outbound(d brokerkit.Decision, query, outcome string) {
+	if v.log == nil {
+		return
+	}
+	if len(query) > 1024 {
+		query = query[:1024] + "…"
+	}
+	v.log.Info("outbound", "kind", "search", "assignment", d.Assignment, "execution", d.Execution, "policy_version", d.Policy,
+		"query", query, "outcome", outcome)
 }
 
 // newV3Metrics: requests by outcome (Prometheus, :9100 in v3 mode).
@@ -98,16 +114,19 @@ func (v *v3server) search(w http.ResponseWriter, r *http.Request) {
 		brokerkit.WriteJSON(w, 503, map[string]string{"error": "authorization unavailable; nothing was searched"})
 		return
 	case d.Outcome != "allow":
+		v.outbound(d, q, "denied:"+d.Outcome)
 		v.count("denied")
 		brokerkit.WriteJSON(w, 403, map[string]string{"error": "searching is not permitted for this execution"})
 		return
 	}
 	if !v.lim.Allow(d.Execution, v.now()) {
+		v.outbound(d, q, "rate_limited")
 		v.count("rate_limited")
 		brokerkit.WriteJSON(w, 429, map[string]string{"error": "this execution has used its searches for the last hour"})
 		return
 	}
 	res, err := v.s.run(r.Context(), q, limit, page, in.TimeRange)
+	v.outbound(d, q, map[bool]string{true: "sent", false: "sent:failed"}[err == nil])
 	if err != nil {
 		v.count("upstream_failed")
 		brokerkit.WriteJSON(w, 502, map[string]string{"error": err.Error()})

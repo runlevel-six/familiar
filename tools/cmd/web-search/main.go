@@ -436,7 +436,7 @@ func main() {
 		if err != nil || v3PerHour < 1 {
 			fail("V3_SEARCHES_PER_HOUR", errors.New("must be a positive integer"))
 		}
-		v := &v3server{s: s, cp: cp, lim: brokerkit.NewLimiter(v3PerHour), now: time.Now, m: newV3Metrics()}
+		v := &v3server{s: s, cp: cp, lim: brokerkit.NewLimiter(v3PerHour), now: time.Now, m: newV3Metrics(), log: log}
 		go func() {
 			ms := &http.Server{Addr: mcp.Env("METRICS_LISTEN", ":9100"), Handler: v.m.Handler(), ReadHeaderTimeout: 5 * time.Second}
 			fail("metrics listener", ms.ListenAndServe())

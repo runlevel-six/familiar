@@ -80,6 +80,17 @@ func (v *v3server) shape(raw string) (*url.URL, *v3refusal) {
 	return u, nil
 }
 
+// outbound records a URL an execution asked for, and what became of it
+// (red-team H-3: the control plane's decision names only the host). Written
+// by this enforcement point, never by the worker.
+func (v *v3server) outbound(d brokerkit.Decision, u, outcome string) {
+	if len(u) > 2048 {
+		u = u[:2048] + "…"
+	}
+	v.b.log.Info("outbound", "kind", "fetch", "assignment", d.Assignment, "execution", d.Execution, "policy_version", d.Policy,
+		"url", u, "outcome", outcome)
+}
+
 func (v *v3server) fetch(w http.ResponseWriter, r *http.Request) {
 	tok := brokerkit.BearerToken(r)
 	if tok == "" {
@@ -109,10 +120,12 @@ func (v *v3server) fetch(w http.ResponseWriter, r *http.Request) {
 	}
 	d, rf := v.allowHost(r, tok, in.OperationID, u)
 	if rf != nil {
+		v.outbound(d, u.String(), "denied")
 		v.refuse(w, *rf)
 		return
 	}
 	if !v.lim.Allow(d.Execution, v.now()) {
+		v.outbound(d, u.String(), "rate_limited")
 		v.refuse(w, v3refusal{429, "this execution has used its fetches for the last hour", "rate"})
 		return
 	}
@@ -123,11 +136,14 @@ func (v *v3server) fetch(w http.ResponseWriter, r *http.Request) {
 		}
 		if n.Hostname() != u.Hostname() {
 			if _, rf := v.allowHost(r, tok, in.OperationID, n); rf != nil {
+				v.outbound(d, n.String(), "redirect_denied")
 				return nil, refused("redirected to %s: %s", n.Hostname(), rf.msg)
 			}
 		}
+		v.outbound(d, n.String(), "redirect_followed")
 		return n, nil
 	}, in.Offset)
+	v.outbound(d, u.String(), map[bool]string{true: "sent", false: "sent:failed"}[err == nil])
 	var re *errRefused
 	switch {
 	case errors.Is(err, errBlockedAddress):

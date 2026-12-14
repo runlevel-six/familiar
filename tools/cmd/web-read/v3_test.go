@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,5 +165,18 @@ func TestV3RateAndMethods(t *testing.T) {
 		if rr.Code != 405 {
 			t.Errorf("%s: %d", m, rr.Code)
 		}
+	}
+}
+
+// Red-team H-3: the broker records every URL an execution asks for, with
+// its query string, and what became of it.
+func TestV3FetchOutboundRecord(t *testing.T) {
+	v, _ := newV3(t, loopbackOK, 100)
+	var buf bytes.Buffer
+	v.b.log = slog.New(slog.NewJSONHandler(&buf, nil))
+	_, _ = v.call("e1.broker", `{"url":"https://example.com/page?nodes=n1,n2"}`)
+	out := buf.String()
+	if !strings.Contains(out, `"msg":"outbound"`) || !strings.Contains(out, `nodes=n1,n2`) || !strings.Contains(out, `"assignment":"a1"`) || !strings.Contains(out, `"execution":7`) {
+		t.Fatalf("outbound record:\n%s", out)
 	}
 }
