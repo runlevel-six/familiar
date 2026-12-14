@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -115,5 +117,23 @@ func TestV3SearchMetrics(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("metrics lack %s:\n%s", want, b.String())
 		}
+	}
+}
+
+// Red-team H-3: every query that leaves, and every one refused after a
+// decision, is recorded by the broker with its execution.
+func TestV3SearchOutboundRecord(t *testing.T) {
+	v, _, _, outcome := v3setup(t, 5)
+	var buf bytes.Buffer
+	v.log = slog.New(slog.NewJSONHandler(&buf, nil))
+	if code, _ := v.call("e1.broker", `{"query":"cilium native routing"}`); code != 200 {
+		t.Fatal(code)
+	}
+	*outcome = "deny"
+	_, _ = v.call("e1.broker", `{"query":"node names leaked here"}`)
+	out := buf.String()
+	if !strings.Contains(out, `"query":"cilium native routing"`) || !strings.Contains(out, `"outcome":"sent"`) ||
+		!strings.Contains(out, `"query":"node names leaked here"`) || !strings.Contains(out, `"outcome":"denied:deny"`) || !strings.Contains(out, `"execution":3`) {
+		t.Fatalf("outbound records:\n%s", out)
 	}
 }
