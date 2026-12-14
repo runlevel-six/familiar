@@ -469,6 +469,7 @@ func (p *v3Propose) giteaPull(w http.ResponseWriter, r *http.Request, in pullReq
 	}
 	type pull struct {
 		HTMLURL string `json:"html_url"`
+		Number  int    `json:"number"`
 		Head    struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
@@ -498,7 +499,19 @@ func (p *v3Propose) giteaPull(w http.ResponseWriter, r *http.Request, in pullReq
 	}
 	*outcome = "opened"
 	p.log.Info("pull request", "assignment", in.Assignment, "upstream", "gitea:"+repo, "url", pr.HTMLURL, "commit", in.Commit)
-	reply(http.StatusOK, map[string]string{"url": pr.HTMLURL})
+	// The exact diff, for an exact-effect approval (ADR-0016), bounded.
+	diff := ""
+	if req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/repos/%s/pulls/%d.diff", strings.TrimRight(p.giteaURL, "/"), repo, pr.Number), nil); err == nil {
+		req.Header.Set("Authorization", "token "+tok)
+		if resp, err := p.http.Do(req); err == nil {
+			b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				diff = string(b)
+			}
+		}
+	}
+	reply(http.StatusOK, map[string]any{"url": pr.HTMLURL, "number": pr.Number, "diff": diff})
 }
 
 var branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
@@ -597,10 +610,35 @@ func runV3(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		mux.Handle("/v3/pull", &v3Propose{callerSHA256: sum, forksOrg: forksOrg, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
-			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken})
+		pp := &v3Propose{callerSHA256: sum, forksOrg: forksOrg, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
+			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken}
+		mux.Handle("/v3/pull", pp)
+		mux.HandleFunc("/v3/pr-status", pp.servePRStatus)
+		mux.HandleFunc("/v3/merge", pp.serveMerge)
+	case "deploy":
+		// M4.3 (ADR-0016): Argo CD, for the listed applications only.
+		sum, err := keyHash(os.Getenv("V3_CALLER_KEY_SHA256"))
+		if err != nil {
+			return fmt.Errorf("V3_CALLER_KEY_SHA256: %w", err)
+		}
+		apps := strings.Split(mcp.Env("DEPLOY_APPS", ""), ",")
+		if len(apps) == 0 || apps[0] == "" {
+			return errors.New("DEPLOY_APPS: the Argo applications this role may sync")
+		}
+		tokFile := mcp.Env("ARGO_TOKEN_FILE", "/secrets/argo/token")
+		d := &v3Deploy{callerSHA256: sum, argoURL: mcp.Env("ARGO_URL", "http://argocd-server.argocd.svc.cluster.local"), apps: apps,
+			argoToken: func() (string, error) {
+				b, err := os.ReadFile(tokFile)
+				if err != nil {
+					return "", err
+				}
+				return strings.TrimSpace(string(b)), nil
+			}, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics}
+		for _, op := range []string{"/v3/app", "/v3/sync", "/v3/rollback"} {
+			mux.Handle(op, d)
+		}
 	default:
-		return errors.New("V3_ROLE must be push or propose")
+		return errors.New("V3_ROLE must be push, propose or deploy")
 	}
 	addr := mcp.Env("LISTEN", ":8090")
 	log.Info("listening", "addr", addr, "version", version, "role", role)

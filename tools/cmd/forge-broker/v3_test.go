@@ -42,8 +42,12 @@ type lockedBuf struct {
 	b  bytes.Buffer
 }
 
-func (l *lockedBuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
-func (l *lockedBuf) String() string               { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
 func (f *fakeCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
 	base := v3broker.Binding{Assignment: "b-1", Repo: "stormkeep", Upstream: "github:runlevel-six/stormkeep", BaseBranch: "main"}
@@ -426,7 +430,9 @@ func TestV3GiteaPropose(t *testing.T) {
 			fmt.Fprintf(w, `{"commit":{"id":%q}}`, commit)
 		case r.Method == "POST" && r.URL.Path == "/api/v1/repos/apps/web-deploy/pulls":
 			_ = json.NewDecoder(r.Body).Decode(&opened)
-			fmt.Fprintf(w, `{"html_url":"https://git.example/apps/web-deploy/pulls/4","head":{"ref":"familiar/d-1","sha":%q}}`, commit)
+			fmt.Fprintf(w, `{"html_url":"https://git.example/apps/web-deploy/pulls/4","number":4,"head":{"ref":"familiar/d-1","sha":%q}}`, commit)
+		case r.Method == "GET" && r.URL.Path == "/api/v1/repos/apps/web-deploy/pulls/4.diff":
+			_, _ = w.Write([]byte("diff --git a/x b/x\n+memory: 64Mi\n"))
 		default:
 			http.Error(w, "nope", 404)
 		}
@@ -444,7 +450,7 @@ func TestV3GiteaPropose(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+key)
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "pulls/4") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "pulls/4") || !strings.Contains(w.Body.String(), `"number":4`) || !strings.Contains(w.Body.String(), "memory: 64Mi") {
 		t.Fatalf("propose: %d %s", w.Code, w.Body.String())
 	}
 	if opened["head"] != "familiar/d-1" || opened["base"] != "main" {
