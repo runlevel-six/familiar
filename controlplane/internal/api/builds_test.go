@@ -82,7 +82,7 @@ func TestBuildBinding(t *testing.T) {
 		t.Fatal("worker-API token accepted as a broker token:", c)
 	}
 	c, b := bind(forgeKey, toks.Broker)
-	if c != 200 || b["push_branch"] != "familiar/b-1" || b["upstream"] != "github:example/app-a" || b["commit"] != nil {
+	if c != 200 || b["push_branch"] != "familiar/b-1" || b["upstream"] != "github:example/app-a" || b["commit"] != nil || b["private"] != nil {
 		t.Fatalf("builder binding: %d %v", c, b)
 	}
 
@@ -166,6 +166,13 @@ func TestRepoValidation(t *testing.T) {
 	if err := load(good("upstream", "gitea:apps/app-a-deploy", "toolchain", "kustomize", "context_class", "internal-private")); err != nil {
 		t.Fatal("gitea repo:", err)
 	}
+	priv := good("context_class", "internal-private")
+	priv["private"] = true
+	if err := load(priv); err != nil {
+		t.Fatal("private github repo:", err)
+	}
+	privGitea := good("upstream", "gitea:apps/app-a-deploy", "toolchain", "kustomize", "context_class", "internal-private")
+	privGitea["private"] = true
 	for name, repos := range map[string][]map[string]any{
 		"unknown project": {good("project", "nope")},
 		"not github":      {good("upstream", "gitlab:example/app-a")},
@@ -178,6 +185,7 @@ func TestRepoValidation(t *testing.T) {
 		"class":           {good("context_class", "secret")},
 		"duplicate id":    {good(), good("upstream", "github:example/other")},
 		"same upstream":   {good(), good("id", "app-a2", "upstream", "github:Example/App-A")},
+		"private gitea":   {privGitea},
 	} {
 		if err := load(repos...); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -405,5 +413,44 @@ func TestProposeKeepsDiffInfo(t *testing.T) {
 	raw, _ := json.Marshal(m)
 	if code != 200 || !strings.Contains(string(raw), `"truncated":true`) || !strings.Contains(string(raw), ".github/workflows/evil.yml") {
 		t.Fatalf("build view: %d %.400s", code, raw)
+	}
+}
+
+// X-3: a private GitHub repository's binding and pull request say so, and
+// only theirs do.
+func TestPrivateRepoBindingAndProposal(t *testing.T) {
+	e := brokerEnv(t)
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "github:example/app-a", "default_branch": "main",
+		"context_class": "internal-private", "toolchain": "go", "private": true}}
+	pb, _ := json.Marshal(doc)
+	if err := e.svc.Policy.Load(pb); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Replace(createBuild, `"context_class":"public"`, `"context_class":"internal-private"`, 1)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create: %d %v", c, b)
+	}
+	toks := e.startBoth(t, "b-1", "tmpl-reasoning")
+	tb, _ := json.Marshal(map[string]string{"token": toks.Broker})
+	c, b := e.do(e.svc.BrokerHandler(), req{"POST", "/b/build", string(tb), map[string]string{"Authorization": "Bearer " + forgeKey}})
+	if c != 200 || b["private"] != true {
+		t.Fatalf("private binding: %d %v", c, b)
+	}
+	a, _ := e.svc.Ctl.Get(context.Background(), "b-1")
+	bl, _ := e.svc.Ctl.GetBuild(context.Background(), "b-1")
+	repo, _ := e.svc.Policy.Repo("app-a")
+	if p := e.svc.proposal(a, bl, repo); !p.Private {
+		t.Fatalf("private proposal %+v", p)
+	}
+	repo.Private = false
+	if p := e.svc.proposal(a, bl, repo); p.Private {
+		t.Fatal("public proposal marked private")
+	}
+	j, _ := json.Marshal(e.svc.proposal(a, bl, repo))
+	if strings.Contains(string(j), "private") {
+		t.Fatalf("public proposal carries the field (an older broker refuses unknown fields): %s", j)
 	}
 }
