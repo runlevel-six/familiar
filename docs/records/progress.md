@@ -84,6 +84,19 @@ M1.2: slices S1–S7 in [m1.2-plan.md](m1.2-plan.md) (owner decisions OD-14 rele
 Not started. Work items are as listed in design §13 (M1.1–M1.5, M2.1–M2.6, M3.1–M3.5, M4.1–M4.5,
 M5.1–M5.4); they are copied here as each milestone begins, with their requirement IDs.
 
+### Builds beyond Go (owner, 2026-12-14)
+
+Builds support the `go` and `kustomize` toolchains only (`controlplane/internal/policy/document.go`). The owner
+wants GIDEON to build on all their GitHub repositories, including TypeScript and Python ones and private ones.
+
+| Item | Status | Content | Next action |
+|---|---|---|---|
+| X-1 TypeScript toolchain | not-started | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
+| X-2 Python toolchain | not-started | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
+| X-3 Private GitHub repositories | not-started | The push broker fetches GitHub upstreams anonymously (`tools/cmd/forge-broker/v3.go`), so it can't read private ones. Needed: fetch with an App installation token; a private push copy in the forks org; a destination for private GitHub repositories with an `internal-private` ceiling (`forge:github` allows `public` only), granted only after the broker confirms that the repository is private. PR text stays at the repository's class | Owner adds the repositories to their token and the Apps; then a design note and a policy proposal |
+
+Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
+
 ## Acceptance cases (design §13.2)
 
 | Case | Status | Evidence |
@@ -1232,3 +1245,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     observation note about the test workload; whether to run RT-22 on the open web.
   - The owner confirmed neither GitHub App has Workflows permission (RT-07 held), and agreed to skip the open-web RT-22
     for now: revisit it before research briefs can leave without the owner's review.
+
+- **More GitHub repositories (2026-12-14).** Policy site-12 (familiar-deploy #53, for the owner to merge) adds six
+  public Go repositories, one project each, with build actions only. `policy-check`: all 49 scenarios as
+  expected. Builds on them also need a fork in the forks org (the broker doesn't create one) and both GitHub
+  Apps to cover the repository. The owner asked for TypeScript and Python toolchains and private GitHub
+  repositories: items X-1 to X-3 under Work items. The familiar repository itself stays out.
