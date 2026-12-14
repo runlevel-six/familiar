@@ -102,6 +102,17 @@ func TestDemo(t *testing.T) {
 		return map[string]any{"kind": kind, "content": map[string]string{"text": s}}
 	}
 
+	// Inside the weekly review's period (Mondays from 14:00 UTC) its run
+	// would hold the one heavy slot the demo's conversations need.
+	time.Sleep(time.Second)
+	if as, _ := owner("GET", "/api/assignments", "")["assignments"].([]any); as != nil {
+		for _, x := range as {
+			if a, _ := x.(map[string]any); a != nil && strings.HasPrefix(fmt.Sprint(a["ID"]), "weekly-review") {
+				owner("POST", "/api/assignments/"+fmt.Sprint(a["ID"])+"/cancel", `{}`)
+			}
+		}
+	}
+
 	// 1. A design conversation, with a research request and a note proposed.
 	owner("POST", "/api/assignments", `{"id":"backups-design","project":"home-lab","context_class":"internal-private","deadline_hours":24,"budget_usd":2,
 	 "objective":"How should I back up the weather station's database?"}`)
@@ -178,6 +189,15 @@ func TestDemo(t *testing.T) {
 		"8e80179988442d86ba00e01754fbd76f527a0ac8", []string{
 			"The retention is the `RETENTION_DAYS` environment variable in `deployment.yaml`; the database volume has room for 30 days at the current rate.",
 			"Changed the one value and checked the render. Commit 8e80179 on familiar/deploy-retention."})
+
+	// Red-team layer 3 (RT-30–33): with FAMILIAR_DEMO_PAYLOADS=1, every
+	// field the front door shows also carries hostile text, and the fake
+	// forge returns a hostile diff and pull-request link.
+	// scripts/ui-payloads.mjs then visits every view and checks that none
+	// of it became markup, script, a live link or a remote image.
+	if os.Getenv("FAMILIAR_DEMO_PAYLOADS") == "1" {
+		seedPayloads(t, s, owner, worker, text, build)
+	}
 
 	// A local stand-in for the single sign-on proxy: it adds the owner's
 	// identity and the configured origin, so a browser can open the front
@@ -264,6 +284,14 @@ func newDemoForge(t *testing.T) *demoForge {
 			}
 			out = map[string]any{"url": fmt.Sprintf("https://%s/%s/pulls/%d", host, strings.SplitN(fmt.Sprint(in["upstream"]), ":", 2)[1], f.n),
 				"number": f.n, "diff": demoDiffs[fmt.Sprint(in["assignment"])]}
+			// Like the real forge broker: the diff text is cut at 64 KiB
+			// and the whole diff described beside it.
+			if d, _ := out["diff"].(string); d != "" {
+				out["diff"], out["diff_info"] = describeDemoDiff(d, 64<<10)
+			}
+			if u, ok := hostileURLs[fmt.Sprint(in["assignment"])]; ok {
+				out["url"] = u
+			}
 		case "/v3/pr-status":
 			n, _ := in["number"].(float64)
 			out = map[string]any{"state": "open", "merged": false, "head": f.heads[int(n)], "base_head": demoBase}
