@@ -132,6 +132,23 @@ function ago(d) {
   if (s < 60) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago"; if (s < 86400) return Math.round(s / 3600) + " h ago";
   return when(x);
 }
+// clip cuts at a word boundary, so a shortened line never ends mid-word.
+function clip(t, n) {
+  t = t || ""; if (t.length <= n) return t;
+  const cut = t.slice(0, n); const sp = cut.lastIndexOf(" ");
+  return (sp > n * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:(]+$/, "") + "…";
+}
+const EVERY_WORDS = { "24h": "daily", "168h": "weekly", "1h": "hourly" };
+// cadence says when a responsibility runs: on a schedule, on alerts, or not at all.
+function cadence(r) {
+  if (r.suspended) return "suspended";
+  if (r.on_alert) return "when a " + (r.on_alert.severities || []).join(" or ") + " alert fires";
+  return (EVERY_WORDS[r.every] || "every " + r.every) + (r.next_run ? " · next " + when(r.next_run) : "");
+}
+// headRow builds a table header; the named columns are numeric and align right like their cells.
+function headRow(names, numeric) {
+  const tr = el("tr"); for (const h of names) tr.append(el("th", (numeric || []).includes(h) ? "n" : "", h)); return tr;
+}
 const money = (x) => "$" + (x || 0).toFixed((x || 0) < 1 ? 3 : 2);
 const inProject = (p) => !project || p === project;
 
@@ -785,7 +802,7 @@ async function renderSiteContext() {
     const { responsibilities } = await api("GET", "/api/responsibilities");
     const ul = el("ul", "list");
     for (const r of responsibilities.filter((x) => inProject(x.project)).slice(0, 4)) {
-      const li = el("li"); li.append(el("span", "", firstLine(r.objective).slice(0, 80)), el("span", "k", r.suspended ? "suspended" : "next " + when(r.next_run))); ul.append(li);
+      const li = el("li"); li.append(el("span", "", clip(firstLine(r.objective), 80)), el("span", "k", cadence(r))); ul.append(li);
     }
     sc.append(ul.children.length ? ul : el("p", "muted small", "None in this project."));
   } catch { sc.append(el("p", "muted small", "unavailable")); }
@@ -887,9 +904,8 @@ async function pageBuilds(page) {
   await renderReview(body, new Set(["proposals"]), true);
   const xs = builds.filter((b) => inProject(proj(b)));
   if (!xs.length) { page.append(el("p", "empty", "No builds yet.")); return; }
-  const t = el("table", "t"); const head = el("tr");
-  for (const h of ["started", "change", "repository", "status", "result", "spent"]) head.append(el("th", "", h));
-  t.append(head);
+  const t = el("table", "t");
+  t.append(headRow(["started", "change", "repository", "status", "result", "spent"], ["spent"]));
   for (const b of xs) {
     const tr = el("tr", "click");
     const res = el("td");
@@ -899,7 +915,7 @@ async function pageBuilds(page) {
     else if (b.candidate) res.append(el("span", "muted", "candidate " + b.candidate.slice(0, 7)));
     const tone = b.state === "completed" ? "ok" : (b.state === "failed" ? "bad" : (["blocked", "suspended"].includes(b.state) ? "you" : ""));
     tr.append(el("td", "", when(nsDate(b.created_ns))), el("td", "", firstSentence(b.objective)), el("td", "", b.repo), el("td", "st " + tone, BUILD_WORDS[b.state] || b.state), res,
-      el("td", "n", "$" + b.spent_usd.toFixed(2) + " / " + b.budget_usd));
+      el("td", "n", money(b.spent_usd) + " of " + money(b.budget_usd)));
     tr.onclick = () => { location.hash = "c=" + encodeURIComponent(b.assignment); };
     t.append(tr);
   }
@@ -969,9 +985,8 @@ async function pageDeployments(page) {
   }
   if (evidence.length) {
     page.append(el("h2", "", "Track record"), el("p", "muted small", "What Familiar's own records show for each deployable repository. Letting one deploy without asking you each time (standing authority) is your decision, made in the policy; any failure takes it back to asking."));
-    const t2 = el("table", "t"); const h2 = el("tr");
-    for (const h of ["repository", "deployed", "rolled back", "failed", "refused (state moved)", "builds", "correction rounds", "last failure"]) h2.append(el("th", "", h));
-    t2.append(h2);
+    const t2 = el("table", "t"); const nums = ["deployed", "rolled back", "failed", "refused (state moved)", "builds", "correction rounds"];
+    t2.append(headRow(["repository", ...nums, "last failure"], nums));
     for (const x of evidence) {
       const tr = el("tr"); const dd = x.deployments || {};
       tr.append(el("td", "", x.repo), el("td", "n", String(dd.succeeded || 0)), el("td", "n", String(dd.rolled_back || 0)), el("td", "n", String(dd.failed || 0)),
@@ -1030,7 +1045,7 @@ async function pageScheduled(page) {
   const xs = responsibilities.filter((r) => inProject(r.project));
   if (!xs.length) page.append(el("p", "empty", "None (responsibilities are defined in the policy)."));
   for (const r of xs) {
-    const c = reviewCard(r.id, firstLine(r.objective), r.project + " · " + (CLASS_SHORT[r.context_class] || r.context_class) + " · " + (r.suspended ? "suspended" : "every " + r.every + " · next " + when(r.next_run)) + " · $" + r.budget_usd);
+    const c = reviewCard(r.id, firstLine(r.objective), r.project + " · " + (CLASS_SHORT[r.context_class] || r.context_class) + " · " + cadence(r) + " · up to " + money(r.budget_usd) + " a run");
     if (r.runs.length) {
       const rows = el("div", "rows");
       for (const run of r.runs) {
@@ -1063,17 +1078,16 @@ async function pageSite(page) {
     el("p", "", Object.entries(rep.summary.actions || {}).map(([k, v]) => v + " " + k).join(", ") + " · requests freed " + mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note),
     el("p", "muted", "Physical: " + (rep.summary.physical_check || "no cluster aggregates yet")));
   if (rep.proposals.length) {
-    const t = el("table", "t"); const head = el("tr");
-    for (const h of ["workload", "container", "action", "request now", "next step", "target", "p99 / max", "coverage", "why"]) head.append(el("th", "", h));
-    t.append(head);
+    const t = el("table", "t"); const nums = ["request now", "next step", "target", "p99 / max", "coverage"];
+    t.append(headRow(["workload", "container", "action", ...nums, "why"], nums));
     for (const p of rep.proposals) {
       const tr = el("tr");
       tr.append(el("td", "", p.workload.replace(/^workload\//, "")), el("td", "", p.container), el("td", "", p.action + (p.owner_review ? " (review)" : "")),
         el("td", "n", mib(p.current_bytes)), el("td", "n", mib(p.proposed_bytes)), el("td", "n", mib(p.target_bytes)),
-        el("td", "n", mib(p.stats.p99) + " / " + mib(p.stats.max)), el("td", "n", Math.round(p.stats.coverage * 100) + "%"), el("td", "", p.reasons.join("; ")));
+        el("td", "n", mib(p.stats.p99) + " / " + mib(p.stats.max)), el("td", "n", Math.round(p.stats.coverage * 100) + "%"), el("td", "why", p.reasons.join("; ")));
       t.append(tr);
     }
-    page.append(t);
+    const wrap = el("div", "tscroll"); wrap.append(t); page.append(wrap);
   }
   const pt = await api("GET", "/api/resources/patches");
   page.append(el("h2", "", "Patches (" + pt.patches.length + ", rendered from the report; nothing applies them)"));
