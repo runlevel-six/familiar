@@ -1198,7 +1198,8 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     - migrations 14–18 pinned.
   - The e2e demo now runs builds to verified PRs and proposes a deployment through a fake forge. Eight new
     documentation screenshots come from it.
-  - Deployed from the familiar-deploy #51 branch for testing, with the owner's permission. The owner merges #51.
+  - Deployed from the familiar-deploy #51 branch for testing, with the owner's permission. The owner merged #51
+    on 2026-12-14; main renders with no difference from what runs.
     - The DB was backed up first (pre-ui-20261214); migration 19 ran on the site and is now pinned.
     - Real data showed problems the demo did not: misaligned numeric headers, a right-sizing table wider than its
       column, a bare "next" for the alert responsibility, and lines cut mid-word. Fixed in 81cbc3d and ec959ad.
