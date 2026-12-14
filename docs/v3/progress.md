@@ -1106,3 +1106,15 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Smoke conversation ($0.75 cap): the worker named its new `propose_skill` tool.
   - Two of my smoke attempts failed for test-setup reasons, not regressions: no scope (the policy denied the model
     call, correctly), then a $0.25 cap below one call's reservation.
+- **Canary set up for M4.3/M4.5 (owner said yes, 2026-12-14).**
+  - Gitea repo apps/familiar-canary-deploy, made with make-deploy-repo:
+    - main protected like the other app repos;
+    - `familiar-builder` has Write access;
+    - one pod with restricted pod security, no egress, and the canary binary from the familiar-tools image.
+  - argocd-apps-deploy #2: the destination, a manual Application, and the project role `familiar-deploy` (get and
+    sync on `apps/familiar-canary` only).
+  - familiar-deploy #47 (WIP): deploy role, `-deploy-url`, policy site-11 (canary repo, `deploy_app`, A2). It waits
+    for the sealed Argo token.
+  - Open owner question: the canary repo requires one Gitea approval, which stops the bot from merging even when it
+    is on the allowlist. I recommended 0 for that repo only; the approval then lives in Familiar, bound to the exact
+    fingerprint.
