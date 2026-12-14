@@ -132,7 +132,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ctl.Close() })
-	doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	doc, _ := os.ReadFile("../policy/testdata/policy.json")
 	pe := policy.NewEngine(pred.New(), policy.FailClosed)
 	if err := pe.Load(doc); err != nil {
 		t.Fatal(err)

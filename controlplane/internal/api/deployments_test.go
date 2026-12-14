@@ -143,7 +143,7 @@ func (f *fakeDeployer) Rollback(_ context.Context, _ string, id int64) (AppState
 
 func deployPolicy(t *testing.T, e *env) {
 	t.Helper()
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "gitea:apps/app-a-deploy", "default_branch": "main",
@@ -384,7 +384,7 @@ func TestDeploymentWaitsWhileSuspended(t *testing.T) {
 
 func deployPolicyA3(t *testing.T, e *env) {
 	t.Helper()
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "gitea:apps/app-a-deploy", "default_branch": "main",

@@ -22,13 +22,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 )
 
 type v3server struct {
 	b   *broker
-	cp  *v3broker.Client
-	lim *v3broker.Limiter
+	cp  *brokerkit.Client
+	lim *brokerkit.Limiter
 	now func() time.Time
 }
 
@@ -46,12 +46,12 @@ type v3refusal struct {
 
 func (v *v3server) refuse(w http.ResponseWriter, r v3refusal) {
 	v.b.metrics.Inc("web_read_refusals_total", "reason", "v3_"+r.reason)
-	v3broker.WriteJSON(w, r.status, map[string]string{"error": r.msg})
+	brokerkit.WriteJSON(w, r.status, map[string]string{"error": r.msg})
 }
 
 // allowHost asks the control plane about one host for this execution.
-func (v *v3server) allowHost(r *http.Request, tok, op string, u *url.URL) (v3broker.Decision, *v3refusal) {
-	d, err := v.cp.Decide(r.Context(), v3broker.Request{ExecutionToken: tok, OperationID: op + ":" + u.Hostname(),
+func (v *v3server) allowHost(r *http.Request, tok, op string, u *url.URL) (brokerkit.Decision, *v3refusal) {
+	d, err := v.cp.Decide(r.Context(), brokerkit.Request{ExecutionToken: tok, OperationID: op + ":" + u.Hostname(),
 		Action: "research.fetch", Resource: map[string]any{"id": "web:" + strings.ToLower(u.Hostname())},
 		DestinationID: "public-web", ResultClass: "public"})
 	switch {
@@ -81,7 +81,7 @@ func (v *v3server) shape(raw string) (*url.URL, *v3refusal) {
 }
 
 func (v *v3server) fetch(w http.ResponseWriter, r *http.Request) {
-	tok := v3broker.BearerToken(r)
+	tok := brokerkit.BearerToken(r)
 	if tok == "" {
 		v.refuse(w, v3refusal{401, "execution token required", "no_token"})
 		return
@@ -137,9 +137,9 @@ func (v *v3server) fetch(w http.ResponseWriter, r *http.Request) {
 		v.refuse(w, v3refusal{403, re.why, "page"})
 	case err != nil:
 		v.b.metrics.Inc("web_read_fetches_total", "outcome", "failed")
-		v3broker.WriteJSON(w, 502, map[string]string{"error": trimNetErr(err)})
+		brokerkit.WriteJSON(w, 502, map[string]string{"error": trimNetErr(err)})
 	default:
 		v.b.metrics.Inc("web_read_fetches_total", "outcome", "ok")
-		v3broker.WriteJSON(w, 200, p)
+		brokerkit.WriteJSON(w, 200, p)
 	}
 }

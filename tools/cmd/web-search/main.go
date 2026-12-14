@@ -23,7 +23,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 	"io"
 	"net/http"
 	"net/url"
@@ -428,7 +428,7 @@ func main() {
 		fail("V3_ONLY", errors.New("needs V3_DECIDE_URL"))
 	}
 	if decideURL != "" {
-		cp, err := v3broker.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
+		cp, err := brokerkit.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
 		if err != nil {
 			fail("v3 broker key", err)
 		}
@@ -436,7 +436,7 @@ func main() {
 		if err != nil || v3PerHour < 1 {
 			fail("V3_SEARCHES_PER_HOUR", errors.New("must be a positive integer"))
 		}
-		v := &v3server{s: s, cp: cp, lim: v3broker.NewLimiter(v3PerHour), now: time.Now, m: newV3Metrics()}
+		v := &v3server{s: s, cp: cp, lim: brokerkit.NewLimiter(v3PerHour), now: time.Now, m: newV3Metrics()}
 		go func() {
 			ms := &http.Server{Addr: mcp.Env("METRICS_LISTEN", ":9100"), Handler: v.m.Handler(), ReadHeaderTimeout: 5 * time.Second}
 			fail("metrics listener", ms.ListenAndServe())

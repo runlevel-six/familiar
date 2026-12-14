@@ -16,7 +16,7 @@ import (
 // buildPolicy adds a public repository for project app-a.
 func buildPolicy(t *testing.T, e *env) {
 	t.Helper()
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	var doc map[string]any
 	_ = json.Unmarshal(raw, &doc)
 	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "github:example/app-a", "default_branch": "main",
@@ -141,7 +141,7 @@ func TestBuildDoneWithoutCandidate(t *testing.T) {
 
 func TestRepoValidation(t *testing.T) {
 	e := newEnv(t)
-	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	raw, _ := os.ReadFile("../policy/testdata/policy.json")
 	load := func(repos ...map[string]any) error {
 		var doc map[string]any
 		_ = json.Unmarshal(raw, &doc)

@@ -15,7 +15,7 @@ echo '{"brokers":[]}' > "$w/brokers.json"
 (cd "$repo/controlplane" && go build -o "$w/familiar-control" ./cmd/familiar-control)
 python3 -I "$here/fake_cluster.py" 28900 "$w/out" & sleep 0.5
 digest="ghcr.io/runlevel-six/familiar-worker@sha256:$(printf 'e2e%.0s' {1..1} | shasum -a 256 | cut -c1-64)"
-"$w/familiar-control" -db "$w/state/c.db" -witness-file "$w/wit/witness" -policy "$repo/controlplane/internal/policy/testdata/v3-policy.json" \
+"$w/familiar-control" -db "$w/state/c.db" -witness-file "$w/wit/witness" -policy "$repo/controlplane/internal/policy/testdata/policy.json" \
   -health 127.0.0.1:28081 -owner-listen 127.0.0.1:28080 -worker-listen 0.0.0.0:28082 -broker-listen 127.0.0.1:28083 \
   -brokers-file "$w/brokers.json" -owner owner1 -origin https://x -exec-key-file "$w/exec.key" -csrf-key-file "$w/csrf.key" \
   -node n1 -prom-url http://127.0.0.1:28900/prom -kube-api http://127.0.0.1:28900 -kube-token-file "" -kube-ca-file /dev/null \

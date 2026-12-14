@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # M1 Gate 4: one plan session pod by hand, before the session service exists.
 # Applied and deleted by hand (README.md). Labels, service account and Kata
-# as a real plan session; the standing policies are deploy/familiar's
+# as a real plan session; the standing policies are deploy/v2/familiar's
 # 60-session-plan.yaml. Data is an emptyDir, which survives the container
 # restarts the crash test makes (familiar-agents has one PVC left in quota).
 #

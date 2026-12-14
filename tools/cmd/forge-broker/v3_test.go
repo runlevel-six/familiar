@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 )
 
 // fakeCP stands in for the control plane: tokens name bindings, and
@@ -49,8 +49,8 @@ func (l *lockedBuf) Write(p []byte) (int, error) {
 }
 func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
-func (f *fakeCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
-	base := v3broker.Binding{Assignment: "b-1", Repo: "stormkeep", Upstream: "github:runlevel-six/stormkeep", BaseBranch: "main"}
+func (f *fakeCP) Binding(_ context.Context, tok string) (brokerkit.Binding, error) {
+	base := brokerkit.Binding{Assignment: "b-1", Repo: "stormkeep", Upstream: "github:runlevel-six/stormkeep", BaseBranch: "main"}
 	switch tok {
 	case "builder":
 		base.PushBranch, base.Execution = "familiar/b-1", 7
@@ -59,21 +59,21 @@ func (f *fakeCP) Binding(_ context.Context, tok string) (v3broker.Binding, error
 	case "other-repo":
 		base.Repo, base.PushBranch, base.Execution = "wishbone", "familiar/b-1", 8
 	case "down":
-		return base, v3broker.ErrUnavailable
+		return base, brokerkit.ErrUnavailable
 	default:
-		return base, fmt.Errorf("%w: execution not live", v3broker.ErrRefused)
+		return base, fmt.Errorf("%w: execution not live", brokerkit.ErrRefused)
 	}
 	return base, nil
 }
 
-func (f *fakeCP) Decide(_ context.Context, r v3broker.Request) (v3broker.Decision, error) {
+func (f *fakeCP) Decide(_ context.Context, r brokerkit.Request) (brokerkit.Decision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.decided = append(f.decided, r.Action+" "+r.Resource["id"].(string)+" "+r.DestinationID)
 	if r.Action == "forge.push" && f.denyPush {
-		return v3broker.Decision{Outcome: "deny", Reason: "no grant"}, nil
+		return brokerkit.Decision{Outcome: "deny", Reason: "no grant"}, nil
 	}
-	return v3broker.Decision{Outcome: "allow"}, nil
+	return brokerkit.Decision{Outcome: "allow"}, nil
 }
 
 // v3Tokens: the push App is installed on the forks org, the PR App on the
@@ -318,15 +318,15 @@ func TestV3Propose(t *testing.T) {
 // fakeGiteaCP binds tokens to a Gitea deploy repository.
 type fakeGiteaCP struct{ fakeCP }
 
-func (f *fakeGiteaCP) Binding(_ context.Context, tok string) (v3broker.Binding, error) {
-	b := v3broker.Binding{Assignment: "d-1", Repo: "web-deploy", Upstream: "gitea:apps/web-deploy", BaseBranch: "main"}
+func (f *fakeGiteaCP) Binding(_ context.Context, tok string) (brokerkit.Binding, error) {
+	b := brokerkit.Binding{Assignment: "d-1", Repo: "web-deploy", Upstream: "gitea:apps/web-deploy", BaseBranch: "main"}
 	switch tok {
 	case "builder":
 		b.PushBranch, b.Execution = "familiar/d-1", 9
 	case "verifier":
 		b.Commit = strings.Repeat("a", 40)
 	default:
-		return b, fmt.Errorf("%w: execution not live", v3broker.ErrRefused)
+		return b, fmt.Errorf("%w: execution not live", brokerkit.ErrRefused)
 	}
 	return b, nil
 }

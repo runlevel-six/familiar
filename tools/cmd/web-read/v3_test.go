@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 )
 
 type fakeCP struct {
 	mu       sync.Mutex
-	asked    []v3broker.Request
+	asked    []brokerkit.Request
 	outcomes map[string]string // resource id -> outcome (default allow)
 	down     bool
 	srv      *httptest.Server
@@ -30,7 +30,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 			w.WriteHeader(401)
 			return
 		}
-		var q v3broker.Request
+		var q brokerkit.Request
 		_ = json.NewDecoder(r.Body).Decode(&q)
 		f.mu.Lock()
 		f.asked = append(f.asked, q)
@@ -43,7 +43,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 		if out == "" {
 			out = "allow"
 		}
-		_ = json.NewEncoder(w).Encode(v3broker.Decision{Outcome: out, Reason: "secret policy reason", Execution: 7, Assignment: "a1"})
+		_ = json.NewEncoder(w).Encode(brokerkit.Decision{Outcome: out, Reason: "secret policy reason", Execution: 7, Assignment: "a1"})
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -54,8 +54,8 @@ func (f *fakeCP) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.asked)
 func newV3(t *testing.T, control func(string, string, syscall.RawConn) error, perHour int) (*v3server, *fakeCP) {
 	cp := newFakeCP(t)
 	b := newTestBroker(t, control)
-	return &v3server{b: b, lim: v3broker.NewLimiter(perHour), now: time.Now,
-		cp: &v3broker.Client{DecideURL: cp.srv.URL + "/b/decide", Key: "broker-key-0123456789abcdef", HTTP: cp.srv.Client()}}, cp
+	return &v3server{b: b, lim: brokerkit.NewLimiter(perHour), now: time.Now,
+		cp: &brokerkit.Client{DecideURL: cp.srv.URL + "/b/decide", Key: "broker-key-0123456789abcdef", HTTP: cp.srv.Client()}}, cp
 }
 
 func (v *v3server) call(tok, body string) (int, string) {

@@ -28,7 +28,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/runlevel-six/familiar/tools/internal/v3broker"
+	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 	"io"
 	"log/slog"
 	"net/http"
@@ -541,7 +541,7 @@ func main() {
 		fail("V3_ONLY", errors.New("needs V3_DECIDE_URL"))
 	}
 	if decideURL != "" {
-		cp, err := v3broker.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
+		cp, err := brokerkit.New(decideURL, mcp.Env("V3_BROKER_KEY_FILE", "/secrets/v3-broker/key"))
 		if err != nil {
 			fail("v3 broker key", err)
 		}
@@ -549,7 +549,7 @@ func main() {
 		if err != nil || v3PerHour < 1 {
 			fail("V3_FETCHES_PER_HOUR", errors.New("must be a positive integer"))
 		}
-		v := &v3server{b: b, cp: cp, lim: v3broker.NewLimiter(v3PerHour), now: time.Now}
+		v := &v3server{b: b, cp: cp, lim: brokerkit.NewLimiter(v3PerHour), now: time.Now}
 		listen := func() {
 			srv := &http.Server{Addr: mcp.Env("V3_LISTEN", ":8090"), Handler: v.handler(), ReadHeaderTimeout: 5 * time.Second,
 				ReadTimeout: 10 * time.Second, WriteTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}

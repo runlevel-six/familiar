@@ -119,7 +119,7 @@ func TestReleasesFollowThePolicy(t *testing.T) {
 	_, b := e.w(toks.Worker, "/w/releases", `{"brief":"compare eviction policies","destinations":["public-search"]}`)
 	rel := b["release"].(string)
 	rs, _ := e.svc.Ctl.Releases(ctx, "pending")
-	doc, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	doc, _ := os.ReadFile("../policy/testdata/policy.json")
 	// Policy B: same rules, public-search disabled.
 	b2 := strings.Replace(strings.Replace(string(doc), `"v3-example-1"`, `"v3-example-2"`, 1),
 		`{"id": "public-search", "kind": "search", "max_class": "internal-shareable", "enabled": true}`,
