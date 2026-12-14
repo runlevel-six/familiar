@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +20,8 @@ import (
 // TestDemo runs the real control plane with a made-up site and made-up work
 // for the documentation's screenshots (no real site data anywhere). It runs
 // only with FAMILIAR_DEMO=1 and then stays up for FAMILIAR_DEMO_HOLD (default
-// 10m), printing the owner URL; the owner identity is "owner".
+// 10m), serving the front door at FAMILIAR_DEMO_ADDR (default 127.0.0.1:8899)
+// through a local stand-in for the sign-on proxy (owner "owner").
 func TestDemo(t *testing.T) {
 	if os.Getenv("FAMILIAR_DEMO") != "1" {
 		t.Skip("FAMILIAR_DEMO=1 runs the screenshot demo")
@@ -124,13 +128,37 @@ func TestDemo(t *testing.T) {
 	worker(btok, "/w/candidate", map[string]string{"commit": strings.Repeat("3c9f663a", 5)})
 	worker(btok, "/w/finish", map[string]string{"code": "done"})
 
-	fmt.Printf("\nDEMO owner API: %s (Remote-User: owner)\n", s.owner)
+	// A local stand-in for the single sign-on proxy: it adds the owner's
+	// identity and the configured origin, so a browser can open the front
+	// door. Loopback only; the demo has no real data.
+	up, _ := url.Parse(s.owner)
+	rp := httputil.NewSingleHostReverseProxy(up)
+	rp.FlushInterval = -1 // live updates (server-sent events)
+	base := rp.Director
+	rp.Director = func(r *http.Request) {
+		base(r)
+		r.Header.Set("Remote-User", "owner")
+		if r.Header.Get("Origin") != "" {
+			r.Header.Set("Origin", "https://x")
+		}
+	}
+	addr := os.Getenv("FAMILIAR_DEMO_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8899"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = http.Serve(ln, rp) }()
+	defer ln.Close()
+	fmt.Printf("\nDEMO: open http://%s/app/ (signed in as \"owner\"; made-up data)\n", ln.Addr())
 	hold := 10 * time.Minute
 	if d, err := time.ParseDuration(os.Getenv("FAMILIAR_DEMO_HOLD")); err == nil {
 		hold = d
 	}
 	if f := os.Getenv("FAMILIAR_DEMO_URL_FILE"); f != "" {
-		_ = os.WriteFile(f, []byte(s.owner), 0o600)
+		_ = os.WriteFile(f, []byte("http://"+ln.Addr().String()), 0o600)
 	}
 	time.Sleep(hold)
 }
