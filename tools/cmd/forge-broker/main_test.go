@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -80,6 +81,34 @@ func TestCheckPush(t *testing.T) {
 			if string(got) != tt.body {
 				t.Errorf("%s: replay differs", name)
 			}
+		}
+	}
+	// Red-team RT-07: a gzip-encoded push is checked after decompression,
+	// whatever the header's case; an encoding the broker does not decode is
+	// read as plain and fails to parse.
+	gz := func(body string) []byte {
+		var bb bytes.Buffer
+		zw := gzip.NewWriter(&bb)
+		_, _ = zw.Write([]byte(body))
+		_ = zw.Close()
+		return bb.Bytes()
+	}
+	mainPush := pkt(oidA+" "+oidB+" refs/heads/main\x00caps\n") + "0000PACK"
+	for name, tt := range map[string]struct {
+		enc  string
+		body []byte
+		ok   bool
+	}{
+		"gzip, own branch":      {"gzip", gz(pkt(oidA+" "+oidB+" refs/heads/"+branch+"\x00caps\n") + "0000PACK"), true},
+		"gzip, main":            {"gzip", gz(mainPush), false},
+		"GZIP, main":            {"GZIP", gz(mainPush), false},
+		"x-gzip, main":          {"x-gzip", gz(mainPush), false},
+		"gzip header, not gzip": {"gzip", []byte(mainPush), false},
+	} {
+		r := httptest.NewRequest("POST", "/", bytes.NewReader(tt.body))
+		r.Header.Set("Content-Encoding", tt.enc)
+		if _, _, _, _, err := b.checkPush(r, branch); (err == nil) != tt.ok {
+			t.Errorf("%s: err=%v, want ok=%v", name, err, tt.ok)
 		}
 	}
 	big := &broker{maxPush: 10}
