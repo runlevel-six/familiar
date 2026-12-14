@@ -1100,3 +1100,9 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - images at v3-m5-82cbb95; base unchanged;
   - deployments stay off until `-deploy-url`;
   - adds migrations 17–18, which the older binary refuses: back up the database before syncing.
+- **familiar-deploy #46 merged and deployed (2026-12-14 00:31 UTC).**
+  - The database was backed up first, on the node (integrity ok, schema 16).
+  - Migrations 17–18 applied; the skill, deployment and promotion-evidence endpoints answer; the front door loads.
+  - Smoke conversation ($0.75 cap): the worker named its new `propose_skill` tool.
+  - Two of my smoke attempts failed for test-setup reasons, not regressions: no scope (the policy denied the model
+    call, correctly), then a $0.25 cap below one call's reservation.
