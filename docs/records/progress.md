@@ -1186,3 +1186,17 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     that runs changed.
   - Stage 4 (wire contracts) is next, deployed through a site PR. Stage 5 (namespaces) waits for the owner:
     resealing and the database volume.
+- **Front door redesigned from the owner's three mockups (2026-12-14; 69913da, b94b6e4).**
+  - The layout is a three-column workspace: navigation and project, the work, and an assignment-context column.
+  - The build-review panel has Overview, Changes, Checks and Pull request tabs. The deployment panel has a stepper,
+    the health window, the rollback plan, and approval by fingerprint.
+  - Everything shown is Familiar's own data. Mockup elements with no data behind them (traffic percentages,
+    latency charts, reactions) were left out.
+  - Backend:
+    - migration 19 stores a build's PR diff;
+    - `GET /api/site/health`;
+    - migrations 14–18 pinned.
+  - The e2e demo now runs builds to verified PRs and proposes a deployment through a fake forge. Eight new
+    documentation screenshots come from it.
+  - familiar-deploy #51 (control plane ui-b94b6e4) is deployed from its branch for testing (owner's permission),
+    for the owner to merge.
