@@ -215,7 +215,7 @@ func (s *Service) deployStep(ctx context.Context, d controller.Deployment) {
 		case pr.BaseHead != d.BaseHead:
 			step("failed", "precondition: "+d.BaseBranch+" moved since approval (approval void)", controller.DeploymentStep{})
 			return
-		case app.Sync != "Synced" || app.Health != "Healthy":
+		case app.Health != "Healthy" || (app.Sync != "Synced" && !s.rolledBackFrom(ctx, d, app)):
 			step("failed", fmt.Sprintf("precondition: %s is %s/%s before the change", d.App, app.Sync, app.Health), controller.DeploymentStep{})
 			return
 		}
@@ -282,6 +282,25 @@ func (s *Service) deployStep(ctx context.Context, d controller.Deployment) {
 			}
 		}
 	}
+}
+
+// rolledBackFrom: the app is out of sync only because Familiar rolled back
+// a deployment of this repo whose merge is this change's base, and what runs
+// is that deployment's previous revision. A revert (or any fix) on top of the
+// rolled-back merge must be able to deploy; anything else out of sync is
+// still refused (M4.5, 2026-12-14: the recovery demo found this).
+func (s *Service) rolledBackFrom(ctx context.Context, d controller.Deployment, app AppState) bool {
+	ds, err := s.Ctl.Deployments(ctx, "", 200)
+	if err != nil {
+		return false
+	}
+	for _, x := range ds {
+		if x.ID != d.ID && x.Repo == d.Repo && x.App == d.App && (x.Status == "rolled_back" || x.Status == "failed") &&
+			x.MergeCommit != "" && x.MergeCommit == d.BaseHead && x.PrevRev != "" && x.PrevRev == app.Revision {
+			return true
+		}
+	}
+	return false
 }
 
 // rollbackID is the newest history entry that deployed rev, else the id
