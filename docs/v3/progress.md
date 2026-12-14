@@ -1061,3 +1061,42 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   4. the M5 framework.
 - **E-04 closed: ADR-0015 (proposed).** Provisioner-made Kata pods, pinned by the admission policy, are kept; Agent
   Sandbox (v1.0.14) is not adopted. Evidence from M1.2 to M3 is given for each criterion, with revisit triggers.
+- **M4.3 built (ADR-0016, proposed): controlled deployments.**
+  - Commits: 850bb53 (forge base: the deploy role) and the M4.3 code.
+  - A verified PR on a repository with `deploy_app` becomes a deployment the owner approves by its exact
+    fingerprint.
+  - The control plane then merges at the approved head, syncs Argo CD to exactly that commit (never prune), and
+    watches health for the observation window.
+  - On failure: an Argo rollback, the repository suspended and a revert build opened. If the rollback fails too,
+    everything is suspended.
+  - The forge broker's deploy role allows only the applications on `DEPLOY_APPS`.
+  - The new canary app is `tools/cmd/canary` (`HEALTHY=false` makes it fail on purpose for the M4.5 demos).
+  - Tested end to end against fakes. **Not live**; it needs these owner steps:
+    1. accept ADR-0016;
+    2. create the canary Gitea repo apps/familiar-canary-deploy;
+    3. an argocd-apps-deploy PR (familiar-canary destination and app, project role with get/sync on that app only);
+    4. the bot on that repo's merge allowlist;
+    5. mint the project-role token (sealed as argo-deploy-token);
+    6. then a familiar-deploy PR for the deploy role, `-deploy-url` and the policy's `deploy_app`.
+- **M5 framework (ADR-0017, proposed).**
+  - M5.1 skill registry (430b154):
+    - versions are immutable;
+    - the owner approves the exact digest and can revoke;
+    - a worker's `use_skill` pins a version to its assignment;
+    - each broker decision checks the pins: a revoked version starts nothing new, and capabilities only narrow.
+  - M5.3 (82cbb95):
+    - promotion evidence per deployable repository, from Familiar's own records;
+    - `deploy_authority: "A3"` in the owner's policy lets a deployment start approved, with every other safeguard
+      kept; any suspension takes it back to the owner.
+  - M5.2 (integration lifecycle) is documented only. M5.4 needs observation time.
+- **Documentation for the merge to main (f9e9c10).**
+  - README rewritten for v3, with six screenshots from a demo stack with made-up data (`e2e` TestDemo,
+    `FAMILIAR_DEMO=1`).
+  - New v3 docs index; v1/v2 docs moved to docs/v2 with a history note (links rewritten, none broken).
+  - Control-plane reference updated for builds, deployments, skills and the admission exception.
+- **Correction:** I said M1.5 wasn't done. It is: [m1-verification.md](m1-verification.md) and
+  [m1-exit.md](m1-exit.md).
+- **familiar-deploy #46 opened:**
+  - images at v3-m5-82cbb95; base unchanged;
+  - deployments stay off until `-deploy-url`;
+  - adds migrations 17–18, which the older binary refuses: back up the database before syncing.
