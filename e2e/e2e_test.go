@@ -200,11 +200,13 @@ func (c *cluster) tokens(t *testing.T, assignment string) (worker, broker string
 type upstream struct {
 	srv     *httptest.Server
 	release chan struct{}
+	hits    atomic.Int64 // requests that reached the provider
 }
 
 func newUpstream(t *testing.T) *upstream {
 	u := &upstream{release: make(chan struct{})}
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u.hits.Add(1)
 		body, _ := io.ReadAll(r.Body)
 		if r.Header.Get("X-Api-Key") != "sk-upstream-test" {
 			w.WriteHeader(401)
