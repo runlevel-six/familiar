@@ -246,7 +246,15 @@ func (s *Service) VerifyToken(ctx context.Context, b controller.Build, project s
 
 // Proposer opens a pull request for a verified candidate.
 type Proposer interface {
-	Propose(ctx context.Context, p Proposal) (url string, err error)
+	Propose(ctx context.Context, p Proposal) (Opened, error)
+}
+
+// Opened is what a forge says about a pull request it opened: where it is,
+// its number, and (Gitea) the exact diff, for a deployment's approval.
+type Opened struct {
+	URL    string `json:"url"`
+	Number int    `json:"number"`
+	Diff   string `json:"diff"`
 }
 
 type Proposal struct {
@@ -270,31 +278,39 @@ type ForgeProposer struct {
 	HTTP *http.Client
 }
 
-func (f *ForgeProposer) Propose(ctx context.Context, p Proposal) (string, error) {
-	body, _ := json.Marshal(p)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.URL, bytes.NewReader(body))
+func (f *ForgeProposer) Propose(ctx context.Context, p Proposal) (Opened, error) {
+	var out struct {
+		Opened
+		Error string `json:"error"`
+	}
+	code, err := f.call(ctx, f.URL, p, &out)
+	switch {
+	case err != nil:
+		return Opened{}, err
+	case code == http.StatusConflict:
+		return Opened{}, fmt.Errorf("%w: %s", ErrHeadMoved, out.Error)
+	case code != http.StatusOK || !strings.HasPrefix(out.URL, "https://"):
+		return Opened{}, fmt.Errorf("propose: status %d: %s", code, out.Error)
+	}
+	return out.Opened, nil
+}
+
+// call posts to one of the forge broker's control-plane endpoints.
+func (f *ForgeProposer) call(ctx context.Context, url string, in, out any) (int, error) {
+	body, _ := json.Marshal(in)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+f.Key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := f.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	var out struct {
-		URL   string `json:"url"`
-		Error string `json:"error"`
-	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&out)
-	switch {
-	case resp.StatusCode == http.StatusConflict:
-		return "", fmt.Errorf("%w: %s", ErrHeadMoved, out.Error)
-	case resp.StatusCode != http.StatusOK || !strings.HasPrefix(out.URL, "https://"):
-		return "", fmt.Errorf("propose: status %d: %s", resp.StatusCode, out.Error)
-	}
-	return out.URL, nil
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(out)
+	return resp.StatusCode, nil
 }
 
 // proposal is what the pull request says: the owner's objective and
@@ -338,7 +354,8 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 		if !ok || s.Propose == nil {
 			continue
 		}
-		url, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))
+		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))
+		url := opened.URL
 		switch {
 		case errors.Is(err, ErrHeadMoved):
 			_ = s.Ctl.BlockVerifying(ctx, a.ID, "the branch moved after verification: no pull request opened")
@@ -349,6 +366,9 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 			if err := s.Ctl.BuildPROpened(ctx, a.ID, b.Candidate, url); err == nil {
 				s.Audit.Emit(audit.Event{Kind: "build.proposed", Actor: "control-plane", Assignment: a.ID, Resource: url, Outcome: "git:" + b.Candidate})
 				s.changed(a.ID)
+				if repo.DeployApp != "" {
+					s.proposeDeployment(ctx, a, b, repo, opened)
+				}
 			}
 		}
 	}

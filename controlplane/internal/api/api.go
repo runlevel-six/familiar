@@ -63,6 +63,8 @@ type Service struct {
 	// Propose opens a verified build's pull request (the forge broker's
 	// propose role, M3); nil: verified builds wait.
 	Propose Proposer
+	// Deploy merges and syncs approved deployments (M4.3); nil: none run.
+	Deploy Deployer
 	// BuildRuntimes: coding runtimes a build may name besides the builder's
 	// own (ADR-0014 §3: "goose" during the comparison); empty: none.
 	BuildRuntimes []string
@@ -176,6 +178,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	mux.HandleFunc("POST /api/assignments", s.owner(s.createAssignment))
 	s.buildRoutes(mux)
 	s.buildOwnerRoutes(mux)
+	s.deploymentRoutes(mux)
 	mux.HandleFunc("GET /api/assignments", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		l, err := s.Ctl.List(r.Context(), r.URL.Query().Get("state"), 100)
 		if err != nil {

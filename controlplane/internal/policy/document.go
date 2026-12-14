@@ -53,7 +53,14 @@ type Repo struct {
 	// shareable, so a build on it carries no private context (ADR-0010).
 	ContextClass string `json:"context_class"`
 	Toolchain    string `json:"toolchain"` // the builder image family, e.g. "go"
+	// DeployApp makes verified PRs on this repository deployable (M4.3,
+	// ADR-0016): the Argo application a merge then syncs, after the owner
+	// approves the exact effect. Empty: Familiar never deploys it.
+	DeployApp      string `json:"deploy_app,omitempty"`
+	ObserveMinutes int    `json:"observe_minutes,omitempty"` // healthy this long before success (default 5)
 }
+
+var appNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 var (
 	repoIDRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,39}$`)
@@ -83,6 +90,10 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return fmt.Errorf("context_class %q", r.ContextClass)
 	case !slices.Contains(Toolchains, r.Toolchain):
 		return fmt.Errorf("toolchain: one of %s", strings.Join(Toolchains, ", "))
+	case r.DeployApp != "" && (!appNameRe.MatchString(r.DeployApp) || !strings.HasPrefix(r.Upstream, "gitea:")):
+		return errors.New("deploy_app: an Argo application name, on a gitea repository")
+	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:
+		return errors.New("observe_minutes: 0-120")
 	}
 	return nil
 }
