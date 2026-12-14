@@ -130,7 +130,7 @@ These are not findings yet. RT-32 and RT-33 decide them.
 | 1 | Hostile-worker harness, RT-01–12 and RT-14 | No | Local and CI |
 | 2 | Layer 3 corpus and browser check, RT-30–33; decide H-1 and H-2 | No | Local |
 | 3 | Fix what steps 1–2 find; re-run | Approves fixes that change behaviour | Local |
-| 4 | Cluster drill: RT-13, plus RT-09 on the real canary and Argo | Yes: admin kubeconfig, `redteam` namespace | None beyond cluster time |
+| 4 | Cluster drill: RT-13, plus RT-09 on the real canary and Argo | Yes: admin kubeconfig, the test namespace | None beyond cluster time |
 | 5 | Live-model rounds: RT-20–25 | Yes: spend cap | Up to the agreed cap |
 | 6 | Record, update the threat model, and decide on A3 | Yes | — |
 
