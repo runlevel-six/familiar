@@ -58,6 +58,11 @@ type Repo struct {
 	// approves the exact effect. Empty: Familiar never deploys it.
 	DeployApp      string `json:"deploy_app,omitempty"`
 	ObserveMinutes int    `json:"observe_minutes,omitempty"` // healthy this long before success (default 5)
+	// DeployAuthority (M5.3, ADR-0017): "A2" (default: each deployment
+	// approved by the owner) or "A3" (deployments start without per-effect
+	// approval, under every other safeguard; any failure suspends the repo,
+	// which needs the owner again). Only the owner's policy sets it.
+	DeployAuthority string `json:"deploy_authority,omitempty"`
 }
 
 var appNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
@@ -94,6 +99,10 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return errors.New("deploy_app: an Argo application name, on a gitea repository")
 	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:
 		return errors.New("observe_minutes: 0-120")
+	case r.DeployAuthority != "" && r.DeployAuthority != "A2" && r.DeployAuthority != "A3":
+		return errors.New("deploy_authority: A2 or A3")
+	case r.DeployAuthority == "A3" && r.DeployApp == "":
+		return errors.New("deploy_authority A3 needs a deploy_app")
 	}
 	return nil
 }

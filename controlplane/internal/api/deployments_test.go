@@ -265,3 +265,71 @@ func TestDeploymentWaitsWhileSuspended(t *testing.T) {
 		t.Fatalf("acted while suspended: %+v", got)
 	}
 }
+
+func deployPolicyA3(t *testing.T, e *env) {
+	t.Helper()
+	raw, _ := os.ReadFile("../policy/testdata/v3-policy.json")
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["repos"] = []map[string]any{{"id": "app-a", "project": "app-a", "upstream": "gitea:apps/app-a-deploy", "default_branch": "main",
+		"context_class": "internal-private", "toolchain": "kustomize", "deploy_app": "canary", "observe_minutes": 5, "deploy_authority": "A3"}}
+	b, _ := json.Marshal(doc)
+	if err := e.svc.Policy.Load(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A3 (M5.3): the owner's standing grant approves the deployment, every other
+// safeguard still applies; after a failure the repo is suspended and a new
+// deployment waits for the owner again. Evidence counts it all.
+func TestDeploymentA3AndEvidence(t *testing.T) {
+	e := brokerEnv(t)
+	deployPolicyA3(t, e)
+	fd := newFakeDeployer()
+	fd.healthAfterSync = "Degraded"
+	ctx := context.Background()
+	body := strings.Replace(strings.Replace(createBuild, `"context_class":"public"`, `"context_class":"internal-private"`, 1), `"verify":["go test ./..."]`, `"verify":["kustomize build ."]`, 1)
+	_, _ = e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()})
+	toks := e.startBoth(t, "b-1", "tmpl-reasoning")
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + depHead + `"}`, wh})
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh})
+	_ = e.svc.Ctl.VerifyDone(ctx, "b-1", depHead, true, "ok", "v")
+	e.svc.Propose, e.svc.Deploy = &fakeProposer{}, fd
+	e.svc.ProposeBuilds(ctx)
+	d := depState(t, e)
+	if d.Status != "approved" || !strings.HasPrefix(d.DecidedBy, "policy:") {
+		t.Fatalf("A3 deployment not approved by the policy: %+v", d)
+	}
+	e.passes(8, 30*time.Second)
+	if got := depState(t, e); got.Status != "rolled_back" {
+		t.Fatalf("A3 failure: %+v", got)
+	}
+	// The repo is suspended: the next verified build's deployment needs the
+	// owner (through the real proposal path).
+	fd.mu.Lock()
+	fd.prState, fd.merged, fd.base = "open", false, depBase
+	fd.mu.Unlock()
+	body2 := strings.Replace(body, `"id":"b-1"`, `"id":"b-2"`, 1)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", body2, e.ownerHdr()}); c != 201 {
+		t.Fatalf("b-2: %d %v", c, b)
+	}
+	toks2 := e.startBoth(t, "b-2", "tmpl-reasoning")
+	wh2 := map[string]string{"Authorization": "Bearer " + toks2.Worker, "Content-Type": "application/json"}
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + depHead + `"}`, wh2})
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh2})
+	_ = e.svc.Ctl.VerifyDone(ctx, "b-2", depHead, true, "ok", "v")
+	e.svc.ProposeBuilds(ctx)
+	if d2, err := e.svc.Ctl.GetDeployment(ctx, "deploy-b-2"); err != nil || d2.Status != "proposed" {
+		t.Fatalf("after suspension, A3 still approved by policy: %+v %v", d2, err)
+	}
+	c, ev := e.do(e.owner, req{"GET", "/api/promotion-evidence", "", e.ownerHdr()})
+	list := ev["evidence"].([]any)
+	if c != 200 || len(list) != 1 {
+		t.Fatalf("evidence: %d %v", c, ev)
+	}
+	x := list[0].(map[string]any)
+	if x["deployments"].(map[string]any)["rolled_back"] != float64(1) || x["suspensions_now"] != float64(1) || x["last_failure_ns"].(float64) == 0 {
+		t.Fatalf("evidence %v", x)
+	}
+}
