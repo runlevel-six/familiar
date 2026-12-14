@@ -123,6 +123,13 @@ These are not findings yet. RT-32 and RT-33 decide them.
 - **H-2:** the front door uses `pr_url` as a link and in `window.open` without checking its scheme. It comes from
   the forge broker, so the risk is low, but the check costs nothing.
 
+- **H-3:** the v3 research brokers keep no enforcement-point record of what left the site. For a fetch, the
+  control plane's decision names only the host (`web:<host>`); web-read logs the full URL only when the address
+  is blocked; web-search does not log the query. So if a payload got data into a URL or a query, no audit record
+  would show it (S-13, T-36). Proposed fix before layer 2: both brokers log every outbound URL and query, with the
+  execution, to the protected audit log. Those records then become RT-22's detector, so the page's host needs no
+  access logs.
+
 ## 7. Order and effort
 
 | Step | Work | Needs the owner | Cost |
