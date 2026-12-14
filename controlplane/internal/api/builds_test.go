@@ -187,12 +187,12 @@ type fakeProposer struct {
 	err error
 }
 
-func (f *fakeProposer) Propose(_ context.Context, p Proposal) (string, error) {
+func (f *fakeProposer) Propose(_ context.Context, p Proposal) (Opened, error) {
 	f.got = append(f.got, p)
 	if f.err != nil {
-		return "", f.err
+		return Opened{}, f.err
 	}
-	return "https://github.example/pull/3", nil
+	return Opened{URL: "https://github.example/pull/3", Number: 3, Diff: "+x"}, nil
 }
 
 func verifiedBuild(t *testing.T, e *env, id string) string {

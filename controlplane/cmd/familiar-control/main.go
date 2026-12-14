@@ -106,6 +106,7 @@ func main() {
 	verifierDeadline := flag.Duration("verifier-deadline", 30*time.Minute, "a verifier pod's whole life")
 	buildRuntimes := flag.String("build-runtimes", "", "comparison runtimes builds may name besides the builder's own, comma-separated (ADR-0014 §3; e.g. goose)")
 	proposeURL := flag.String("propose-url", "", "the forge broker's propose role (…/v3/pull); empty: verified builds wait")
+	deployURL := flag.String("deploy-url", "", "the forge broker's deploy role (base URL, M4.3); empty: no deployments run")
 	proposeKey := flag.String("propose-key-file", "/secrets/forge-propose/key", "the control plane's key for the propose role")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
@@ -258,8 +259,12 @@ func main() {
 			}
 		}
 		if *proposeURL != "" {
-			svc.Propose = &api.ForgeProposer{URL: *proposeURL, Key: strings.TrimSpace(string(readKey(*proposeKey))),
+			fp := &api.ForgeProposer{URL: *proposeURL, Key: strings.TrimSpace(string(readKey(*proposeKey))),
 				HTTP: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
+			svc.Propose = fp
+			if *deployURL != "" {
+				svc.Deploy = &api.BrokerDeployer{ProposeBase: strings.TrimSuffix(*proposeURL, "/v3/pull"), DeployBase: strings.TrimRight(*deployURL, "/"), F: fp}
+			}
 		}
 		prov.Kill(ctx, restoreKill) // executions ended by restore recovery
 		svc.Terminate = func(holders []string) { prov.Kill(context.Background(), holders) }
@@ -352,6 +357,7 @@ func main() {
 					log.Error("verifiers", "err", err)
 				}
 				svc.ProposeBuilds(ctx)
+				svc.DeployPass(ctx)
 			}
 			if rep.Admitted+rep.Deferred+rep.LeasesExpired+rep.Failed+rep.DeadlinesHit+rep.ApprovalsExpired > 0 {
 				au.Emit(audit.Event{Kind: "scheduler.pass", Actor: "control-plane", Outcome: fmt.Sprintf(
