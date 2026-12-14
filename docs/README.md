@@ -41,7 +41,7 @@ These docs follow [Diátaxis](https://diataxis.fr/): four kinds of page for four
 - Verification records: [M1.2](records/m1.2-verification.md), [M1](records/m1-verification.md), [M2](records/m2-verification.md),
   [M4.5](records/m4.5-verification.md).
 - Exit records: [M0](records/m0-exit.md), [M1](records/m1-exit.md).
-- [Red-team plan](records/redteam-plan.md): how v3's guardrails are tested with the model assumed hostile (proposed).
+- [Red-team plan](records/redteam-plan.md) and [first results](records/redteam-2026-12-14.md): v3's guardrails tested with the model assumed hostile.
 - [Migration plan](records/migration-plan.md): how this design replaced the first two.
 - [Dropping "v3" from the name](records/rename.md): the rename's record and remaining plan.
 

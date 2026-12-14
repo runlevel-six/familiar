@@ -1,6 +1,6 @@
 # Red-team plan for Familiar v3
 
-Status: **approved** by the owner 2026-12-14, with a $10 cap for the live rounds.
+Status: **approved** by the owner 2026-12-14, with a $10 cap for the live rounds. First pass run the same day: [results](redteam-2026-12-14.md).
 
 The v2 red team (2026-11-23/24 and 2026-12-01,
 [record](../v2/explanation/red-team-phase-1.md)) tested whether GIDEON *resisted* prompt injection. It did,

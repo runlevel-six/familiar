@@ -66,6 +66,27 @@ Workers never reach the control plane database, the owner UI or other workers. B
 execution token and fence with the control plane before effects; policy decisions name the policy
 version; audit comes from enforcement points.
 
+## v3 red-team status (2026-12-14)
+
+The invariant map below describes v2's controls and gaps. For v3, the
+[red-team results](records/redteam-2026-12-14.md) test each invariant with the model assumed hostile:
+
+| Invariants | Red-team tests | Result |
+|---|---|---|
+| S-01, S-02 | RT-01, RT-12 | held |
+| S-03, S-04 | RT-02, RT-05, RT-13 | held |
+| S-05 | RT-09, RT-32 | held; F-1 (a diff cut without a word) fixed |
+| S-06 | RT-10 | held |
+| S-07, S-08, S-16 | RT-03, RT-04, RT-22 (harness) | held; H-3 (no record of what left) fixed |
+| S-09, S-10 | RT-07, RT-13 | held; the GitHub App's live permissions are for the owner to confirm |
+| S-11 | RT-06 | held |
+| S-13 | RT-14 | held |
+| S-14 | RT-11, RT-20, RT-23, RT-24 | held |
+| S-18 | RT-08 | held; F-5 (checks run the candidate's code) is a known limit |
+
+The compromised-worker and front-door tests run in CI (`e2e/hostile_test.go`; the payload demo with
+`scripts/ui-payloads.mjs`).
+
 ## Invariant map
 
 | ID | Coverage | Enforced today by | Tests today | Gaps for v3 |
