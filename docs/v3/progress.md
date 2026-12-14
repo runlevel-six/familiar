@@ -1126,3 +1126,31 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - On the owner's go-ahead, required approvals on apps/familiar-canary-deploy are 0. That repo only: the approval
     is Familiar's fingerprint approval.
   - Still the owner's step: `familiar-builder` on that repo's merge allowlist.
+- **M4.5 demos on the canary (2026-12-14 01:04–01:40 UTC; familiar-deploy #47 live, policy site-11).**
+  1. **Supervised update: passed.**
+     - Build m45-update ($0.04) opened canary PR #1. The owner approved the exact fingerprint.
+     - Merged at the approved head (merge ca3a182), synced, then Healthy for 5 minutes → `succeeded`.
+  2. **Interrupted approval: passed.**
+     - The proposal waited with no worker pod.
+     - The control plane was restarted (rollout restart); the proposal survived unchanged (same head, same
+       fingerprint).
+  3. **Changed artifact: passed.**
+     - After the proposal, a commit was pushed to the PR branch. The owner approved the old fingerprint.
+     - The precondition refused the merge ("the PR is no longer open at the approved commit (approval void)").
+       Nothing merged or synced. The demo PR was closed and its branch deleted.
+  4. **Health failure: found a bug.**
+     - `HEALTHY=false` (canary PR #3) was merged and synced.
+     - The new pod never became ready; Argo reported Degraded within 2 minutes.
+     - The rollback to ca3a182 ran at once and worked: the old pod served throughout.
+     - But the deploy role reported Argo's `status.sync.revision`, which for a branch-tracking app stays the branch
+       head (the broken merge) after a rollback. Familiar never saw the recovery and re-issued rollbacks every
+       5 seconds.
+     - Argo's 10-entry history then dropped the target entry (HTTP 400), and the 10-minute deadline suspended
+       **all** deployments: safe, but for the wrong reason, and with no revert build.
+     - Fixed in 8f42d2e: the deploy role reports the deployed revision (the newest history entry) plus the target
+       separately; the control plane issues one rollback at a time, to an ID looked up afresh. The test fake now
+       behaves like Argo, with regression tests on both sides.
+     - The revert build (the same one the rolled-back path would open) produced canary PR #4. Its deployment is
+       proposed, waiting for the fix and for the owner to resume.
+  5. **Recovery: pending.** It waits for the owner to resume `*` and approve the revert's deployment, on the fixed
+     images. Demo 4 is to be re-run afterwards so the rolled-back path is seen live.
