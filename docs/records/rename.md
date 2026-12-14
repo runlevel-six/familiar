@@ -10,8 +10,12 @@ The references fall into five kinds, done in order of risk. The first three chan
 | 1. Branch | `v3` merged to `main` (fast-forward) and deleted locally and on GitHub; CI runs on `main` | **done** 2026-12-14 |
 | 2. Docs | `docs/v3/` → `docs/design.md`, `docs/threat-model.md`, `docs/decisions/`, `docs/records/` (ledger, verifications, evaluation, reviews), `docs/screenshots/`; every relative link rewritten; titles of living documents | **done** 2026-12-14 |
 | 3. Repository paths and internal names | `deploy/v3/` → `deploy/base/`; the first designs' `deploy/familiar`, `overlays`, `tests` → `deploy/v2/`; `scripts/v3-*` → `scripts/*` (`scripts/check.sh` is the CI harness); `.github/workflows/check.yml`; Go packages `v3broker` → `brokerkit`, `v3tools` → `toolserver`; policy test data | **done** 2026-12-14 |
-| 4. Wire contracts | Env vars (`V3_ONLY`, `V3_DECIDE_URL`, `V3_BROKER_KEY_FILE`, `V3_LISTEN`, `V3_ROLE`, `V3_CALLER_KEY_SHA256`, …), HTTP routes (`/v3/pull`, `/v3/git/…`, `/v3/search`, …), metric names (`*_v3_*`), the pod label `familiar/v3-role`, the gateway role `v3-reasoning`, secret mount paths (`/secrets/v3-broker`), broker names (`*-v3`) | planned |
+| 4. Wire contracts | Env vars (`V3_ONLY`, `V3_DECIDE_URL`, `V3_BROKER_KEY_FILE`, `V3_LISTEN`, `V3_ROLE`, `V3_CALLER_KEY_SHA256`, …), HTTP routes (`/v3/pull`, `/v3/git/…`, `/v3/search`, …), metric names (`*_v3_*`), the pod label `familiar/v3-role`, the gateway role `v3-reasoning`, secret mount paths (`/secrets/v3-broker`), broker names (`*-v3`) | planned, together with stage 5 |
 | 5. Cluster names | Namespaces `familiar-v3`, `-workers`, `-gate`, `-research`, `-ops`, `-forge` | planned, with the owner |
+
+Stages 4 and 5 run as one migration with the owner present. The broker names (`web-search-v3`, …) are identities in
+the control plane's sealed broker registry, so stage 4 needs resealing too. Stage 5 reseals every secret anyway, so
+doing both together needs one resealing pass and one rollout instead of two.
 
 ## Records keep their history
 
