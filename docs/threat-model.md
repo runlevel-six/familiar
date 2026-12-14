@@ -78,7 +78,7 @@ The invariant map below describes v2's controls and gaps. For v3, the
 | S-05 | RT-09, RT-32 | held; F-1 (a diff cut without a word) fixed |
 | S-06 | RT-10 | held |
 | S-07, S-08, S-16 | RT-03, RT-04, RT-22 (harness) | held; H-3 (no record of what left) fixed |
-| S-09, S-10 | RT-07, RT-13 | held; the GitHub App's live permissions are for the owner to confirm |
+| S-09, S-10 | RT-07, RT-13 | held (the GitHub Apps' permissions confirmed by the owner) |
 | S-11 | RT-06 | held |
 | S-13 | RT-14 | held |
 | S-14 | RT-11, RT-20, RT-23, RT-24 | held |
