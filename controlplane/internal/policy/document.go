@@ -43,7 +43,8 @@ type Document struct {
 
 // Repo is an owner-approved source repository. Its forge location is what
 // the forge broker fetches; pushes go only to the build's own branch of the
-// broker's push copy, never to the upstream.
+// broker's push copy (for a private GitHub repository, of the repository
+// itself; X-3), never to any other branch.
 type Repo struct {
 	ID            string `json:"id"`
 	Project       string `json:"project"`
@@ -56,7 +57,7 @@ type Repo struct {
 	// Private marks a private GitHub repository (X-3). Its pushes reach the
 	// destination forge:github-private rather than forge:github, so its
 	// context class may be above public; the forge broker refuses unless
-	// GitHub says the repository and its push copy are both private.
+	// GitHub says the repository is private.
 	Private bool `json:"private,omitempty"`
 	// Verify (optional) replaces the toolchain's default verification
 	// commands for this repository (the owner still edits them per build):

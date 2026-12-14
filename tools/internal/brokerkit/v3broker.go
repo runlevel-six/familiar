@@ -96,8 +96,9 @@ type Binding struct {
 	Commit     string `json:"commit"`
 	Execution  int64  `json:"execution"`
 	// Private: a private GitHub repository (X-3). The broker reads it with
-	// the read-only App, pushes to forge:github-private, and refuses unless
-	// GitHub says the repository and its push copy are both private.
+	// the read-only App, pushes the build's branch into the repository
+	// itself (no fork) for forge:github-private, and refuses unless GitHub
+	// says the repository is private.
 	Private bool `json:"private"`
 }
 

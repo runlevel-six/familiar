@@ -291,8 +291,9 @@ type Proposal struct {
 	Commit     string `json:"commit"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
-	// Private: the broker opens it only if GitHub says the repository and
-	// its push copy are private (X-3); omitted for every other repository.
+	// Private: the broker opens it, from a branch in the repository itself,
+	// only if GitHub says the repository is private (X-3); omitted for every
+	// other repository.
 	Private bool `json:"private,omitempty"`
 }
 

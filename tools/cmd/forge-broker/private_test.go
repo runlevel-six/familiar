@@ -47,27 +47,19 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 
 func TestPrivacyCheck(t *testing.T) {
 	const up = `{"private":true}`
-	const fork = `{"private":true,"fork":true,"parent":{"full_name":"runlevel-six/ledger"}}`
 	for name, tc := range map[string]struct {
-		up, fork, want string
+		up, want string
 	}{
-		"both private":        {up, fork, ""},
-		"upstream public":     {`{"private":false}`, fork, "is not private"},
-		"push copy public":    {up, `{"private":false,"fork":true,"parent":{"full_name":"runlevel-six/ledger"}}`, "push copy is not private"},
-		"push copy not fork":  {up, `{"private":true,"fork":false}`, "not a fork"},
-		"fork of another":     {up, `{"private":true,"fork":true,"parent":{"full_name":"someone/ledger"}}`, "not a fork"},
-		"no push copy":        {up, "", "reading the push copy"},
-		"upstream unreadable": {"", fork, "reading runlevel-six/ledger"},
+		"private":             {up, ""},
+		"upstream public":     {`{"private":false}`, "is not private"},
+		"upstream unreadable": {"", "reading runlevel-six/ledger"},
 	} {
 		gh := &fakeGitHub{repos: map[string]string{}}
 		if tc.up != "" {
 			gh.repos["runlevel-six/ledger"] = tc.up
 		}
-		if tc.fork != "" {
-			gh.repos["forks-org/ledger"] = tc.fork
-		}
 		s := gh.server(t)
-		p := newPrivacyCheck(readTokens{}, s.URL, "forks-org", s.Client(), time.Now)
+		p := newPrivacyCheck(readTokens{}, s.URL, s.Client(), time.Now)
 		err := p.confirm(context.Background(), "runlevel-six", "ledger")
 		switch {
 		case tc.want == "" && err != nil:
@@ -78,17 +70,17 @@ func TestPrivacyCheck(t *testing.T) {
 	}
 
 	// A confirmation lasts privacyTTL, then GitHub is asked again.
-	gh := &fakeGitHub{repos: map[string]string{"runlevel-six/ledger": up, "forks-org/ledger": fork}}
+	gh := &fakeGitHub{repos: map[string]string{"runlevel-six/ledger": up}}
 	s := gh.server(t)
 	clock := time.Now()
-	p := newPrivacyCheck(readTokens{}, s.URL, "forks-org", s.Client(), func() time.Time { return clock })
+	p := newPrivacyCheck(readTokens{}, s.URL, s.Client(), func() time.Time { return clock })
 	for range 3 {
 		if err := p.confirm(context.Background(), "runlevel-six", "ledger"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if gh.reads != 2 {
-		t.Fatalf("%d reads, want 2 (cached)", gh.reads)
+	if gh.reads != 1 {
+		t.Fatalf("%d reads, want 1 (cached)", gh.reads)
 	}
 	gh.mu.Lock()
 	gh.repos["runlevel-six/ledger"] = `{"private":false}`
@@ -109,16 +101,16 @@ func TestPrivacyCheck(t *testing.T) {
 func TestV3ProposePrivate(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	var mu sync.Mutex
-	repos := map[string]string{"runlevel-six/ledger": `{"private":true}`,
-		"forks-org/ledger": `{"private":true,"fork":true,"parent":{"full_name":"runlevel-six/ledger"}}`}
+	repos := map[string]string{"runlevel-six/ledger": `{"private":true}`}
 	opened := 0
+	var heads []string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
-		case r.Method == "GET" && r.URL.Path == "/repos/forks-org/ledger/git/ref/heads/familiar/b-1":
-			// The private push copy: the read App only.
+		case r.Method == "GET" && r.URL.Path == "/repos/runlevel-six/ledger/git/ref/heads/familiar/b-1":
+			// The branch in the private repository itself: the read App only.
 			if auth != "Bearer ghs_read" {
 				http.Error(w, "not found", 404)
 				return
@@ -132,6 +124,9 @@ func TestV3ProposePrivate(t *testing.T) {
 			http.NotFound(w, r)
 		case r.Method == "POST" && r.URL.Path == "/repos/runlevel-six/ledger/pulls" && auth == "Bearer ghs_fork":
 			opened++
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			heads = append(heads, fmt.Sprint(in["head"]))
 			fmt.Fprintf(w, `{"html_url":"https://github.example/pull/4","head":{"sha":%q}}`, commit)
 		default:
 			http.Error(w, "nope", 404)
@@ -158,44 +153,47 @@ func TestV3ProposePrivate(t *testing.T) {
 		t.Fatalf("private without the read App: %d, opened %d", c, opened)
 	}
 	p.read = readTokens{}
-	p.privacy = newPrivacyCheck(readTokens{}, gh.URL, "forks-org", gh.Client(), time.Now)
+	p.privacy = newPrivacyCheck(readTokens{}, gh.URL, gh.Client(), time.Now)
 	if c, out := call(true); c != 200 || out["url"] != "https://github.example/pull/4" {
 		t.Fatalf("private: %d %v", c, out)
+	}
+	// Same-repository pull request: GitHub refuses a head in a private fork
+	// the PR App can't read ("not all refs are readable").
+	if len(heads) != 1 || heads[0] != "runlevel-six:familiar/b-1" {
+		t.Fatalf("pull request heads %v, want runlevel-six:familiar/b-1", heads)
 	}
 	// The repository became public: no private text goes to it. (A fresh
 	// check, as after its minute.)
 	mu.Lock()
 	repos["runlevel-six/ledger"] = `{"private":false}`
 	mu.Unlock()
-	p.privacy = newPrivacyCheck(readTokens{}, gh.URL, "forks-org", gh.Client(), time.Now)
+	p.privacy = newPrivacyCheck(readTokens{}, gh.URL, gh.Client(), time.Now)
 	if c, out := call(true); c != http.StatusForbidden || !strings.Contains(out["error"], "is not private") || opened != 1 {
 		t.Fatalf("public upstream: %d %v, opened %d", c, out, opened)
 	}
 }
 
-// Signing a private build's commits: the base commit comes from the read
-// App, since the push App can't see the owner's private repository.
-func TestSignPrivateBase(t *testing.T) {
-	base := strings.Repeat("c", 40)
+// Signing a private build's commits: the branch is in the owner's private
+// repository, so the comparison is within it, with the push App's
+// installation there.
+func TestSignPrivate(t *testing.T) {
 	var compared string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		switch {
-		case r.URL.Path == "/repos/runlevel-six/ledger/git/ref/heads/main" && auth == "Bearer ghs_read":
-			fmt.Fprintf(w, `{"object":{"sha":%q}}`, base)
-		case strings.HasPrefix(r.URL.Path, "/repos/forks-org/ledger/compare/") && auth == "Bearer ghs_fork":
-			compared = strings.TrimPrefix(r.URL.Path, "/repos/forks-org/ledger/compare/")
+		case strings.HasPrefix(r.URL.Path, "/repos/runlevel-six/ledger/compare/") && auth == "Bearer ghs_push_up":
+			compared = strings.TrimPrefix(r.URL.Path, "/repos/runlevel-six/ledger/compare/")
 			_, _ = w.Write([]byte(`{"status":"identical"}`))
 		default:
 			http.Error(w, "nope", 404)
 		}
 	}))
 	defer gh.Close()
-	b := &v3Push{forksOrg: "forks-org", githubAPI: gh.URL, push: v3Tokens{"forks-org"}, read: readTokens{}, http: gh.Client()}
+	b := &v3Push{forksOrg: "forks-org", githubAPI: gh.URL, push: pushTokens, read: readTokens{}, http: gh.Client()}
 	if _, err := b.sign(context.Background(), "runlevel-six", "ledger", "main", "familiar/b-1", true); err == nil || !strings.Contains(err.Error(), "identical") {
 		t.Fatalf("sign: %v", err)
 	}
-	if compared != base+"...familiar/b-1" {
+	if compared != "main...familiar/b-1" {
 		t.Fatalf("compared %q", compared)
 	}
 }
