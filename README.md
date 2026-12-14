@@ -9,7 +9,7 @@
 <p align="center"><em>An AI engineering colleague for a home Kubernetes cluster, built on the
 assumption that it might turn against you.</em></p>
 
-familiar runs **GIDEON**, an AI agent that works on a home Kubernetes cluster the way a careful new engineer would:
+familiar runs **GIDEON** (*Generally Intelligent Daemon, Exceptionally Organized & Nosy*), an AI agent that works on a home Kubernetes cluster the way a careful new engineer would:
 - it talks designs through with its owner and remembers what was decided;
 - it researches without leaking private details;
 - it learns the site and watches it;
