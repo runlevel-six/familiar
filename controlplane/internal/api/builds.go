@@ -171,6 +171,7 @@ type bindingResp struct {
 	PushBranch string `json:"push_branch,omitempty"`
 	Commit     string `json:"commit,omitempty"`
 	Execution  int64  `json:"execution,omitempty"`
+	Private    bool   `json:"private,omitempty"` // a private GitHub repository (X-3)
 }
 
 // buildBinding (POST /b/build) resolves a builder's broker token or a
@@ -242,7 +243,7 @@ func (s *Service) buildBinding(w http.ResponseWriter, r *http.Request) {
 		deny("repo no longer in the owner's policy")
 		return
 	}
-	out.Assignment, out.Repo, out.Upstream, out.BaseBranch = assignment, repo.ID, repo.Upstream, b.BaseBranch
+	out.Assignment, out.Repo, out.Upstream, out.BaseBranch, out.Private = assignment, repo.ID, repo.Upstream, b.BaseBranch, repo.Private
 	writeJSON(w, 200, out)
 }
 
@@ -290,6 +291,9 @@ type Proposal struct {
 	Commit     string `json:"commit"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
+	// Private: the broker opens it only if GitHub says the repository and
+	// its push copy are private (X-3); omitted for every other repository.
+	Private bool `json:"private,omitempty"`
 }
 
 // ErrHeadMoved: the branch is not the verified commit.
@@ -344,8 +348,9 @@ func (f *ForgeProposer) call(ctx context.Context, url string, in, out any) (int,
 
 // proposal is what the pull request says: the owner's objective and
 // criteria, and what verified it. Everything in it is the owner's text or
-// the control plane's, and the build's class is its public repository's.
-func (s *Service) proposal(a controller.Assignment, b controller.Build, upstream string) Proposal {
+// the control plane's, and the build's class is its repository's.
+func (s *Service) proposal(a controller.Assignment, b controller.Build, repo policy.Repo) Proposal {
+	upstream := repo.Upstream
 	title := prTitle(a.Objective)
 	if title == "" {
 		title = "Familiar build " + a.ID
@@ -357,7 +362,8 @@ func (s *Service) proposal(a controller.Assignment, b controller.Build, upstream
 		fmt.Fprintf(&sb, "- `%s`\n", strings.ReplaceAll(v, "`", "'"))
 	}
 	fmt.Fprintf(&sb, "\n---\nWritten by Familiar (build assignment `%s`). Review before merging: Familiar never merges.\n", a.ID)
-	return Proposal{Assignment: a.ID, Upstream: upstream, Branch: b.Branch, BaseBranch: b.BaseBranch, Commit: b.Candidate, Title: title, Body: sb.String()}
+	return Proposal{Assignment: a.ID, Upstream: upstream, Branch: b.Branch, BaseBranch: b.BaseBranch, Commit: b.Candidate, Title: title, Body: sb.String(),
+		Private: repo.Private}
 }
 
 // ProposeBuilds opens pull requests for verified candidates (the scheduler
@@ -386,7 +392,7 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 		if !s.proposeBackoff.ready(a.ID, s.now()) {
 			continue
 		}
-		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo.Upstream))
+		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo))
 		url := opened.URL
 		switch {
 		case errors.Is(err, ErrHeadMoved):

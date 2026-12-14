@@ -53,6 +53,11 @@ type Repo struct {
 	// shareable, so a build on it carries no private context (ADR-0010).
 	ContextClass string `json:"context_class"`
 	Toolchain    string `json:"toolchain"` // the builder image family, e.g. "go"
+	// Private marks a private GitHub repository (X-3). Its pushes reach the
+	// destination forge:github-private rather than forge:github, so its
+	// context class may be above public; the forge broker refuses unless
+	// GitHub says the repository and its push copy are both private.
+	Private bool `json:"private,omitempty"`
 	// DeployApp makes verified PRs on this repository deployable (M4.3,
 	// ADR-0016): the Argo application a merge then syncs, after the owner
 	// approves the exact effect. Empty: Familiar never deploys it.
@@ -95,6 +100,8 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return fmt.Errorf("context_class %q", r.ContextClass)
 	case !slices.Contains(Toolchains, r.Toolchain):
 		return fmt.Errorf("toolchain: one of %s", strings.Join(Toolchains, ", "))
+	case r.Private && !strings.HasPrefix(r.Upstream, "github:"):
+		return errors.New("private: only for a github repository (gitea ones are always private)")
 	case r.DeployApp != "" && (!appNameRe.MatchString(r.DeployApp) || !strings.HasPrefix(r.Upstream, "gitea:")):
 		return errors.New("deploy_app: an Argo application name, on a gitea repository")
 	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:

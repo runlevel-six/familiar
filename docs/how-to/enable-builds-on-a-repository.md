@@ -44,6 +44,33 @@ Add a scenario for the new repository to your scenarios file, then run:
 It uses the control plane's own engine, so a policy that passes here loads there. An invalid policy is refused at
 load, and the control plane keeps the previous one.
 
+## Private GitHub repositories
+
+A private repository's code and pull requests are private, so its builds run at `internal-private`. Familiar only
+pushes to it, or opens a pull request on it, while GitHub says the repository and its push copy are both private
+([ADR-0018](../decisions/0018-private-github-repositories.md)). You need:
+
+1. **A read-only GitHub App** with Contents: read and Metadata: read and nothing else. Install it on the private
+   repository and on its push copy. Give both forge roles its ID (`GITHUB_READ_APP_ID`) and key (mounted at
+   `/secrets/github-read-app/key.pem`). Without it, the broker refuses private builds.
+2. **A private fork** of the repository in the forks org. The PR App must cover the repository and the push App
+   the fork, as for public repositories.
+3. **A destination** for private GitHub repositories, in the policy's `destinations`:
+
+   ```json
+   {"id": "forge:github-private", "kind": "forge", "max_class": "internal-private", "enabled": true}
+   ```
+
+4. **The repository entry**, with `"private": true` and the class of its contents:
+
+   ```json
+   {"id": "ledger", "project": "ledger", "upstream": "github:example/ledger", "default_branch": "main",
+    "context_class": "internal-private", "toolchain": "go", "private": true}
+   ```
+
+If you make the repository public later, its builds stop within a minute. Mark it public in the policy (remove
+`private`, set `context_class` to `public`) to build on it again.
+
 ## 4. Merge and check
 
 Once your overlay is applied, the control plane activates the policy without a restart. In the front door, open

@@ -58,6 +58,8 @@ func (f *fakeCP) Binding(_ context.Context, tok string) (brokerkit.Binding, erro
 		base.Commit = strings.Repeat("a", 40)
 	case "other-repo":
 		base.Repo, base.PushBranch, base.Execution = "wishbone", "familiar/b-1", 8
+	case "private-builder":
+		base.PushBranch, base.Execution, base.Private = "familiar/p-1", 7, true
 	case "down":
 		return base, brokerkit.ErrUnavailable
 	default:
@@ -85,6 +87,17 @@ func (v v3Tokens) InstallationToken(_ context.Context, account string) (string, 
 		return "", fmt.Errorf("no installation on %s", account)
 	}
 	return "ghs_fork", nil
+}
+
+// readTokens: the read-only App, installed on the owner's account and the
+// forks org.
+type readTokens struct{}
+
+func (readTokens) InstallationToken(_ context.Context, account string) (string, error) {
+	if account != "runlevel-six" && account != "forks-org" {
+		return "", fmt.Errorf("no installation on %s", account)
+	}
+	return "ghs_read", nil
 }
 
 // TestV3EndToEnd drives real git through the v3 push role to git
@@ -138,13 +151,18 @@ func TestV3EndToEnd(t *testing.T) {
 
 	var mu sync.Mutex
 	var forgeErrs []string
+	upstreamAuthed := 0
 	cgiH := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, hasAuth := r.BasicAuth()
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth && (user != "x-access-token" || pass != "ghs_read"):
+			mu.Lock()
+			forgeErrs = append(forgeErrs, "a credential other than the read App's sent to the upstream")
+			mu.Unlock()
 		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth:
 			mu.Lock()
-			forgeErrs = append(forgeErrs, "credential sent to the upstream")
+			upstreamAuthed++
 			mu.Unlock()
 		case strings.HasPrefix(r.URL.Path, "/forks-org/") && (user != "x-access-token" || pass != "ghs_fork"):
 			http.Error(w, "auth", http.StatusUnauthorized)
@@ -154,17 +172,46 @@ func TestV3EndToEnd(t *testing.T) {
 	}))
 	defer forge.Close()
 
+	// X-3: the read App sees the private repositories (used by the
+	// private build below; public builds must not touch it).
+	visibility := map[string]string{"runlevel-six/stormkeep": `{"private":true}`,
+		"forks-org/stormkeep": `{"private":true,"fork":true,"parent":{"full_name":"runlevel-six/stormkeep"}}`}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ghs_read" {
+			http.Error(w, "auth", 401)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if v, ok := visibility[strings.TrimPrefix(r.URL.Path, "/repos/")]; ok {
+			_, _ = w.Write([]byte(v))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer api.Close()
+	clock := time.Now()
+
 	cp := &fakeCP{}
 	logBuf := &lockedBuf{}
-	b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
-		log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
-	srv := httptest.NewServer(b)
-	defer srv.Close()
-	remote := func(tok, repo, which string) string {
-		u, _ := url.Parse(srv.URL + "/v3/git/" + repo + "/" + which + ".git")
+	newPush := func(read bool) *httptest.Server {
+		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
+			log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
+		if read {
+			b.read = readTokens{}
+			b.privacy = newPrivacyCheck(readTokens{}, api.URL, "forks-org", api.Client(), func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
+		}
+		s := httptest.NewServer(b)
+		t.Cleanup(s.Close)
+		return s
+	}
+	srv, noRead := newPush(true), newPush(false)
+	remoteAt := func(s *httptest.Server, tok, repo, which string) string {
+		u, _ := url.Parse(s.URL + "/v3/git/" + repo + "/" + which + ".git")
 		u.User = url.UserPassword("x", tok)
 		return u.String()
 	}
+	remote := func(tok, repo, which string) string { return remoteAt(srv, tok, repo, which) }
 
 	// The builder clones the upstream, commits, pushes its branch.
 	ws := filepath.Join(tmp, "ws")
@@ -219,18 +266,58 @@ func TestV3EndToEnd(t *testing.T) {
 		t.Error("work copy main moved")
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	for _, e := range forgeErrs {
 		t.Error(e)
 	}
+	authed := upstreamAuthed
+	mu.Unlock()
 	cp.mu.Lock()
 	decided := strings.Join(cp.decided, "\n")
+	cp.decided = nil
 	cp.mu.Unlock()
 	if !strings.Contains(decided, "forge.push repo:stormkeep forge:github") || !strings.Contains(decided, "forge.fetch repo:stormkeep ") {
 		t.Errorf("decisions:\n%s", decided)
 	}
 	if strings.Count(decided, "forge.push") != 2 {
 		t.Errorf("each push decided once (denied, then allowed):\n%s", decided)
+	}
+	if authed != 0 {
+		t.Errorf("public builds sent %d authenticated upstream requests", authed)
+	}
+
+	// X-3: a private repository. Without the read App: refused.
+	pws := filepath.Join(tmp, "pws")
+	if out, err := git(tmp, "clone", "-q", remoteAt(noRead, "private-builder", "stormkeep", "upstream"), pws); err == nil {
+		t.Fatalf("private clone without a read App succeeded\n%s", out)
+	}
+	must(tmp, "clone", "-q", remote("private-builder", "stormkeep", "upstream"), pws)
+	_ = os.WriteFile(filepath.Join(pws, "private.go"), []byte("package x\n"), 0o644)
+	must(pws, "add", "private.go")
+	must(pws, "commit", "-q", "-m", "private")
+	must(pws, "push", "-q", remote("private-builder", "stormkeep", "work"), "HEAD:refs/heads/familiar/p-1")
+	cp.mu.Lock()
+	decided = strings.Join(cp.decided, "\n")
+	cp.mu.Unlock()
+	if !strings.Contains(decided, "forge.push repo:stormkeep forge:github-private") {
+		t.Errorf("private push not decided for forge:github-private:\n%s", decided)
+	}
+	mu.Lock()
+	for _, e := range forgeErrs {
+		t.Error(e)
+	}
+	if upstreamAuthed == 0 {
+		t.Error("private upstream fetched without the read App's token")
+	}
+	// The owner makes the repository public: within the check's minute,
+	// private builds stop.
+	visibility["runlevel-six/stormkeep"] = `{"private":false}`
+	clock = clock.Add(privacyTTL + time.Second)
+	mu.Unlock()
+	if out, err := git(pws, "ls-remote", remote("private-builder", "stormkeep", "work")); err == nil {
+		t.Errorf("private build went on after the repository became public\n%s", out)
+	}
+	if !strings.Contains(logBuf.String(), "is not private") {
+		t.Errorf("visibility refusal not logged:\n%s", logBuf.String())
 	}
 }
 

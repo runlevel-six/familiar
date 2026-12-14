@@ -93,7 +93,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 |---|---|---|---|
 | X-1 TypeScript toolchain | not-started | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
 | X-2 Python toolchain | not-started | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
-| X-3 Private GitHub repositories | not-started | The push broker fetches GitHub upstreams anonymously (`tools/cmd/forge-broker/v3.go`), so it can't read private ones. Needed: fetch with an App installation token; a private push copy in the forks org; a destination for private GitHub repositories with an `internal-private` ceiling (`forge:github` allows `public` only), granted only after the broker confirms that the repository is private. PR text stays at the repository's class | Owner adds the repositories to their token and the Apps; then a design note and a policy proposal |
+| X-3 Private GitHub repositories | implemented (not deployed; [ADR-0018](../decisions/0018-private-github-repositories.md) proposed) | The push broker fetches GitHub upstreams anonymously (`tools/cmd/forge-broker/v3.go`), so it can't read private ones. Needed: fetch with an App installation token; a private push copy in the forks org; a destination for private GitHub repositories with an `internal-private` ceiling (`forge:github` allows `public` only), granted only after the broker confirms that the repository is private. PR text stays at the repository's class | Owner: create the read-only App and install it; approve private forks; then build, deploy and verify live (ADR-0018 Evidence lists what to check) |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1251,3 +1251,17 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   expected. Builds on them also need a fork in the forks org (the broker doesn't create one) and both GitHub
   Apps to cover the repository. The owner asked for TypeScript and Python toolchains and private GitHub
   repositories: items X-1 to X-3 under Work items. The familiar repository itself stays out.
+
+- **X-3 private GitHub repositories implemented (2026-12-14; [ADR-0018](../decisions/0018-private-github-repositories.md),
+  proposed).**
+  - Policy: repo field `private` (GitHub only).
+  - Control plane: binding and proposal carry the flag; it is omitted for public repositories, so an older broker
+    is unaffected.
+  - Broker: an optional read-only App (`GITHUB_READ_APP_ID`) fetches the upstream, names the base commit for
+    signing and reads the push copy's branch. Pushes are decided for `forge:github-private`. Every operation
+    first checks that GitHub says the upstream and its push copy are private and that the copy is its fork
+    (cached one minute; refusals never cached).
+  - Tests: `private_test.go`, the private half of `TestV3EndToEnd`, `TestPrivateRepoBindingAndProposal`. Two
+    mutations caught. `scripts/check.sh -race`: all passed.
+  - Not deployed. Needs from the owner: the read-only App (created and installed), approval to fork the private
+    repositories into the forks org, and then the deploy and policy PRs. Live checks are listed in the ADR.

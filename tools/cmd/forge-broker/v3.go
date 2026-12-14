@@ -64,11 +64,16 @@ type v3Push struct {
 	giteaToken func() (string, error)
 	githubAPI  string // empty: don't sign
 	push       tokenSource
-	http       *http.Client
-	log        *slog.Logger
-	now        func() time.Time
-	maxPush    int64
-	metrics    *promtext.Registry
+	// read (X-3, optional): the read-only App (contents and metadata read),
+	// installed on the owner's private repositories and their push copies.
+	// Nil: private repositories are refused.
+	read    tokenSource
+	privacy *privacyCheck
+	http    *http.Client
+	log     *slog.Logger
+	now     func() time.Time
+	maxPush int64
+	metrics *promtext.Registry
 }
 
 var (
@@ -154,6 +159,21 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotImplemented, "no Gitea configured")
 		return
 	}
+	dest := "forge:" + forge
+	if bind.Private {
+		// X-3: private context may reach this repository only while GitHub
+		// says it and its push copy are private.
+		if forge != "github" || b.read == nil || b.privacy == nil {
+			refuse(http.StatusNotImplemented, "no read credential for private repositories")
+			return
+		}
+		if err := b.privacy.confirm(r.Context(), owner, name); err != nil {
+			b.log.Warn("privacy", "assignment", assignment, "repo", repoID, "err", err.Error())
+			refuse(http.StatusForbidden, "private repository check failed: "+err.Error())
+			return
+		}
+		dest = "forge:github-private"
+	}
 	target := owner + "/" + name // upstream
 	if remote == "work" && forge == "github" {
 		target = b.forksOrg + "/" + name
@@ -180,7 +200,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, err.Error())
 			return
 		}
-		if !b.allowed(w, r, tok, "forge.push", repoID, "forge:"+forge, "push:"+bind.Assignment+":"+newHead, refuse) {
+		if !b.allowed(w, r, tok, "forge.push", repoID, dest, "push:"+bind.Assignment+":"+newHead, refuse) {
 			return
 		}
 		body, length = replay, n
@@ -226,6 +246,16 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.SetBasicAuth("x-access-token", t)
+	case bind.Private:
+		// The owner's private repository, fetch only (pushes were refused
+		// above): the read-only App's token.
+		t, err := b.read.InstallationToken(r.Context(), owner)
+		if err != nil {
+			b.log.Error("read credential", "assignment", assignment, "err", err.Error())
+			refuse(http.StatusBadGateway, "no read credential for "+owner)
+			return
+		}
+		out.SetBasicAuth("x-access-token", t)
 	}
 	resp, err := b.http.Do(out)
 	if err != nil {
@@ -247,7 +277,7 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusBadGateway, "reading the forge's reply")
 			return
 		}
-		if n, err := b.sign(r.Context(), owner, name, bind.BaseBranch, bind.PushBranch); err != nil {
+		if n, err := b.sign(r.Context(), owner, name, bind.BaseBranch, bind.PushBranch, bind.Private); err != nil {
 			b.log.Warn("signing", "assignment", assignment, "branch", bind.PushBranch, "err", err.Error())
 			b.metrics.Inc("forge_broker_v3_sign_errors_total")
 		} else if n > 0 {
@@ -281,16 +311,37 @@ func (b *v3Push) allowed(w http.ResponseWriter, r *http.Request, tok, action, re
 // sign recreates the branch's commits past its merge base with the
 // upstream base branch, so GitHub signs them (the owner's repositories
 // require signed commits; v2 D45).
-func (b *v3Push) sign(ctx context.Context, upOwner, name, baseBranch, branch string) (int, error) {
+func (b *v3Push) sign(ctx context.Context, upOwner, name, baseBranch, branch string, private bool) (int, error) {
 	tok, err := b.push.InstallationToken(ctx, b.forksOrg)
 	if err != nil {
 		return 0, err
 	}
 	api := apiCaller(ctx, b.http, b.githubAPI, tok)
 	work := b.forksOrg + "/" + name
+	base := url.PathEscape(upOwner + ":" + baseBranch)
+	if private {
+		// The push App can't see the owner's private repository: the read
+		// App names the base commit, which the fork network shares.
+		rt, err := b.read.InstallationToken(ctx, upOwner)
+		if err != nil {
+			return 0, err
+		}
+		var ref struct {
+			Object struct {
+				SHA string `json:"sha"`
+			} `json:"object"`
+		}
+		if err := apiCaller(ctx, b.http, b.githubAPI, rt)(http.MethodGet, "/repos/"+upOwner+"/"+name+"/git/ref/heads/"+baseBranch, nil, &ref); err != nil {
+			return 0, err
+		}
+		if !isOID(ref.Object.SHA) {
+			return 0, errors.New("no base commit")
+		}
+		base = ref.Object.SHA
+	}
 	var cmp comparison
 	if err := api(http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s?per_page=250", work,
-		url.PathEscape(upOwner+":"+baseBranch), url.PathEscape(branch)), nil, &cmp); err != nil {
+		base, url.PathEscape(branch)), nil, &cmp); err != nil {
 		return 0, err
 	}
 	if cmp.Status != "ahead" && cmp.Status != "diverged" {
@@ -309,6 +360,8 @@ type v3Propose struct {
 	forksOrg     string
 	githubAPI    string
 	pr           tokenSource // the PR App: pull requests, no contents write
+	read         tokenSource // X-3, optional: the read-only App, for private push copies
+	privacy      *privacyCheck
 	// Gitea (M3.4): the bot's token opens pull requests on the deploy repos.
 	giteaURL   string
 	giteaToken func() (string, error)
@@ -325,6 +378,7 @@ type pullReq struct {
 	Commit     string `json:"commit"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
+	Private    bool   `json:"private"` // X-3
 }
 
 var commitRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -369,13 +423,33 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api := apiCaller(r.Context(), p.http, p.githubAPI, tok)
+	refAPI := api
+	if in.Private {
+		// X-3: the pull request carries private text, so both repositories
+		// must still be private; the push copy is read with the read App.
+		if p.read == nil || p.privacy == nil {
+			reply(http.StatusNotImplemented, map[string]string{"error": "no read credential for private repositories"})
+			return
+		}
+		if err := p.privacy.confirm(r.Context(), um[2], um[3]); err != nil {
+			p.log.Warn("privacy", "assignment", in.Assignment, "upstream", upstream, "err", err.Error())
+			reply(http.StatusForbidden, map[string]string{"error": "private repository check failed: " + err.Error()})
+			return
+		}
+		rt, err := p.read.InstallationToken(r.Context(), p.forksOrg)
+		if err != nil {
+			reply(http.StatusBadGateway, map[string]string{"error": "no read credential for " + p.forksOrg})
+			return
+		}
+		refAPI = apiCaller(r.Context(), p.http, p.githubAPI, rt)
+	}
 	// The branch must be exactly the verified commit.
 	var ref struct {
 		Object struct {
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := api(http.MethodGet, "/repos/"+work+"/git/ref/heads/"+in.Branch, nil, &ref); err != nil {
+	if err := refAPI(http.MethodGet, "/repos/"+work+"/git/ref/heads/"+in.Branch, nil, &ref); err != nil {
 		reply(http.StatusBadGateway, map[string]string{"error": "reading the branch: " + err.Error()})
 		return
 	}
@@ -647,6 +721,18 @@ func runV3(log *slog.Logger) error {
 		}
 		return t, nil
 	}
+	// X-3 (optional): the read-only App, for private GitHub repositories.
+	// Unset: builds on them are refused.
+	var read tokenSource
+	var privacy *privacyCheck
+	if os.Getenv("GITHUB_READ_APP_ID") != "" {
+		app, err := appFrom("GITHUB_READ_APP_ID", "GITHUB_READ_APP_KEY_FILE", "/secrets/github-read-app/key.pem")
+		if err != nil {
+			return err
+		}
+		read = app
+		privacy = newPrivacyCheck(app, mcp.Env("GITHUB_API", "https://api.github.com"), forksOrg, &http.Client{Timeout: 30 * time.Second}, time.Now)
+	}
 	metrics := newV3Metrics()
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metrics.Handler())
@@ -671,7 +757,7 @@ func runV3(log *slog.Logger) error {
 			return errors.New("MAX_PUSH_BYTES")
 		}
 		mux.Handle("/v3/git/", &v3Push{cp: cp, forksOrg: forksOrg, githubURL: mcp.Env("GITHUB_URL", "https://github.com"),
-			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, http: &http.Client{Timeout: 10 * time.Minute},
+			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, read: read, privacy: privacy, http: &http.Client{Timeout: 10 * time.Minute},
 			giteaURL: giteaURL, giteaToken: giteaToken,
 			log: log, now: time.Now, maxPush: maxPush, metrics: metrics})
 	case "propose":
@@ -684,7 +770,7 @@ func runV3(log *slog.Logger) error {
 			return err
 		}
 		pp := &v3Propose{callerSHA256: sum, forksOrg: forksOrg, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"),
-			pr: app, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken}
+			pr: app, read: read, privacy: privacy, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken}
 		mux.Handle("/v3/pull", pp)
 		mux.HandleFunc("/v3/pr-status", pp.servePRStatus)
 		mux.HandleFunc("/v3/merge", pp.serveMerge)
