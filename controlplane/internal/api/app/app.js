@@ -183,10 +183,18 @@ const PAGES = { home: ["Home", pageHome], conversations: ["Conversations", pageC
   research: ["Research", pageResearch], builds: ["Builds", pageBuilds], deployments: ["Deployments", pageDeployments],
   knowledge: ["Knowledge", pageKnowledge], scheduled: ["Scheduled work", pageScheduled], site: ["Site", pageSite] };
 
-async function showPage(name) {
+let shownPage = "";
+async function showPage(name, quiet) {
   if (!PAGES[name]) name = "home";
+  if (quiet && shownPage === name && !current) {
+    // A background refresh: draw off-screen, then swap (no flicker).
+    const fresh = el("div");
+    try { await PAGES[name][1](fresh); $("page").replaceChildren(...fresh.childNodes); } catch { /* keep what is shown */ }
+    renderSiteContext(); return;
+  }
+  shownPage = name;
   if (stream) { stream.close(); stream = null; }
-  current = null; buildInfo = null; depInfo = null;
+  current = null; buildInfo = null; depInfo = null; workKey = "";
   $("convo").hidden = true; $("page").hidden = false;
   $("shell").classList.remove("noctx");
   setNav(name);
@@ -238,7 +246,7 @@ async function loadHealth() {
 async function refreshAll() {
   try { await Promise.all([loadWaiting(), loadHealth(), loadBuildIds()]); } catch (e) { say(e.message); }
   if (current) { await refreshWork().catch(() => {}); renderContext(); }
-  else if (["home", "deployments"].includes(currentPage())) route();
+  else if (["home", "deployments"].includes(currentPage())) showPage(currentPage(), true);
   else renderSiteContext();
 }
 const currentPage = () => { const h = location.hash.slice(1) || "home"; return h.startsWith("c=") ? "" : h; };
@@ -347,7 +355,7 @@ function renderState(s) {
 async function openConvo(id) {
   if (stream) { stream.close(); stream = null; }
   const [{ assignment, events }] = await Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(id)), buildIds.size ? null : loadBuildIds()]);
-  current = assignment; current.events = events || []; state = {}; proposedHere = 0; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
+  current = assignment; current.events = events || []; state = {}; proposedHere = 0; workKey = ""; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
   if (location.hash !== "#c=" + encodeURIComponent(id)) history.replaceState(null, "", "#c=" + encodeURIComponent(id));
   $("page").hidden = true; $("convo").hidden = false; $("more-menu").hidden = true;
   $("shell").classList.toggle("noctx", localStorage.getItem("familiar.ctx") === "off");
@@ -388,8 +396,12 @@ async function refreshWork() {
     const { deployments } = await api("GET", "/api/deployments");
     depInfo = deployments.find((d) => d.build === current.ID) || null;
   }
+  const key = JSON.stringify([current.State, buildInfo && [buildInfo.candidate, buildInfo.verification, buildInfo.pr_url, (buildInfo.pr_diff || "").length], depInfo && [depInfo.status, depInfo.healthy_since_ns]]);
+  if (key === workKey && workTab !== "deploy") return;
+  workKey = key;
   renderWork();
 }
+let workKey = "";
 
 // parseDiff: a unified diff as files of lines, with new-file line numbers.
 function parseDiff(text) {
