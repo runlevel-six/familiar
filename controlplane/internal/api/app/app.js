@@ -55,7 +55,9 @@ async function loadWaiting() {
   const [{ releases }, { approvals }, { knowledge }, { endorsements }, { proposals }] = await Promise.all([
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/build-proposals?status=pending")]);
+  const { deployments } = await api("GET", "/api/deployments?status=proposed");
   const parts = [];
+  if (deployments.length) parts.push(deployments.length + " deployment" + (deployments.length > 1 ? "s" : "") + " to approve");
   if (proposals.length) parts.push(proposals.length + " build" + (proposals.length > 1 ? "s" : "") + " to approve");
   if (releases.length) parts.push(releases.length + " research brief" + (releases.length > 1 ? "s" : "") + " to release");
   if (approvals && approvals.length) parts.push(approvals.length + " approval" + (approvals.length > 1 ? "s" : ""));
@@ -63,7 +65,7 @@ async function loadWaiting() {
   if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
   $("waiting").textContent = "Waiting for you: " + parts.join(", ") + " · review ›";
-  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length + proposals.length);
+  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length + proposals.length + deployments.length);
 }
 
 // ---------- one conversation ----------
@@ -200,8 +202,32 @@ async function openReview() {
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted"),
     api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/repos")]);
+  const { deployments } = await api("GET", "/api/deployments?status=proposed");
   body.replaceChildren();
-  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length && !proposals.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length && !proposals.length && !deployments.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+
+  if (deployments.length) {
+    body.append(el("h3", "", "Deployments to approve"));
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "A change GIDEON built has passed its independent check. Approving lets Familiar merge exactly this pull request and update the running app to it: nothing more, and only if nothing has changed since you looked."),
+      el("p", "", "If the app isn't healthy afterwards, Familiar puts the previous version back on its own, stops deploying to this app until you resume, and opens a pull request undoing the change for you to review."));
+    body.append(ex);
+  }
+  for (const d of deployments) {
+    const c = reviewCard("Deployment", d.repo + " → " + d.app, "verified " + when(new Date(d.created_ns / 1e6).toISOString()) + " · expires " + when(new Date(d.expires_ns / 1e6).toISOString()));
+    const facts = el("ul", "dfacts");
+    const pr = el("a", "", "pull request #" + d.pr_number); pr.href = d.pr_url; pr.target = "_blank"; pr.rel = "noopener";
+    const li = el("li"); li.append("Merges ", pr, " into " + d.base_branch + " (now at " + d.base_head.slice(0, 7) + "), only at the checked commit " + d.head.slice(0, 7) + ".");
+    facts.append(li, el("li", "", "Updates the app " + d.app + " to the merged commit (nothing is deleted)."),
+      el("li", "", "Counts as done only after " + Math.round(d.observe_ns / 6e10) + " minutes healthy at that commit."));
+    c.append(facts);
+    const det = el("details"); det.open = d.diff.length < 4000;
+    det.append(el("summary", "", "The exact change (" + d.diff.split("\n").filter((l) => /^[+-][^+-]/.test(l)).length + " lines)"), el("pre", "diff", d.diff || "(no diff available)"));
+    c.append(det, el("p", "muted small", "Approval covers exactly this: " + d.fingerprint.slice(0, 19) + "…"));
+    c.append(actions(["Approve and deploy", () => api("POST", "/api/deployments/" + d.id + "/decide", { approve: true, fingerprint: d.fingerprint }), "primary"],
+      ["Reject", () => api("POST", "/api/deployments/" + d.id + "/decide", { approve: false, fingerprint: d.fingerprint })]));
+    body.append(c);
+  }
 
   if (proposals.length) {
     body.append(el("h3", "", "Builds to approve"));
@@ -517,6 +543,30 @@ async function openBuilds() {
       d.append(f);
     }
     body.append(d);
+    const dep = await api("GET", "/api/deployments");
+    for (const x of dep.suspensions) {
+      const box = el("div", "suspended");
+      box.append(el("strong", "", "Deployments paused" + (x.scope === "*" ? " everywhere" : " for " + x.scope) + ": "), x.reason + " ");
+      const b = el("button", "", "Resume"); b.type = "button";
+      b.onclick = async () => { try { await api("POST", "/api/deploy-suspensions/" + encodeURIComponent(x.scope) + "/resume", {}); say("resumed"); } catch (e) { say(e.message); } openBuilds(); };
+      box.append(b); body.append(box);
+    }
+    if (dep.deployments.length) {
+      const DEP_WORDS = { proposed: "waiting for you", approved: "approved", merging: "merging", syncing: "updating the app", observing: "watching health",
+        succeeded: "deployed", rolling_back: "rolling back", rolled_back: "rolled back", failed: "failed", rejected: "rejected", expired: "expired" };
+      const t = el("table"); const head = el("tr");
+      for (const h of ["deployment", "app", "status", "detail"]) head.append(el("th", "", h));
+      t.append(head);
+      for (const d of dep.deployments.slice(0, 10)) {
+        const tr = el("tr");
+        const a = el("a", "", d.repo + " #" + d.pr_number); a.href = d.pr_url; a.target = "_blank"; a.rel = "noopener";
+        const td = el("td"); td.append(a);
+        const tone = d.status === "succeeded" ? "ok" : (["failed", "rolled_back"].includes(d.status) ? "bad" : (d.status === "proposed" ? "you" : ""));
+        tr.append(td, el("td", "", d.app), el("td", "st " + tone, DEP_WORDS[d.status] || d.status), el("td", "muted small", d.detail));
+        t.append(tr);
+      }
+      body.append(el("h3", "", "Deployments"), t);
+    }
     if (!builds.length) { body.append(el("p", "muted", "No builds yet.")); return; }
     const t = el("table"); const head = el("tr");
     for (const h of ["started", "change", "repository", "status", "result", "spent", ""]) head.append(el("th", "", h));
