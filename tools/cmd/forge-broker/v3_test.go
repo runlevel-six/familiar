@@ -60,6 +60,8 @@ func (f *fakeCP) Binding(_ context.Context, tok string) (brokerkit.Binding, erro
 		base.Repo, base.PushBranch, base.Execution = "wishbone", "familiar/b-1", 8
 	case "private-builder":
 		base.PushBranch, base.Execution, base.Private = "familiar/p-1", 7, true
+	case "private-odd":
+		base.PushBranch, base.Execution, base.Private = "other/p-2", 9, true
 	case "down":
 		return base, brokerkit.ErrUnavailable
 	default:
@@ -89,12 +91,26 @@ func (v v3Tokens) InstallationToken(_ context.Context, account string) (string, 
 	return "ghs_fork", nil
 }
 
-// readTokens: the read-only App, installed on the owner's account and the
-// forks org.
+// accountTokens: an App installed on several accounts, a token for each.
+type accountTokens map[string]string
+
+func (a accountTokens) InstallationToken(_ context.Context, account string) (string, error) {
+	if t, ok := a[account]; ok {
+		return t, nil
+	}
+	return "", fmt.Errorf("no installation on %s", account)
+}
+
+// pushTokens: the push App, on the forks org and (X-3) on the owner's
+// private repositories.
+var pushTokens = accountTokens{"forks-org": "ghs_fork", "runlevel-six": "ghs_push_up"}
+
+// readTokens: the read-only App, installed on the owner's private
+// repositories.
 type readTokens struct{}
 
 func (readTokens) InstallationToken(_ context.Context, account string) (string, error) {
-	if account != "runlevel-six" && account != "forks-org" {
+	if account != "runlevel-six" {
 		return "", fmt.Errorf("no installation on %s", account)
 	}
 	return "ghs_read", nil
@@ -145,24 +161,34 @@ func TestV3EndToEnd(t *testing.T) {
 	work := filepath.Join(root, "forks-org", "stormkeep.git")
 	must(tmp, "clone", "-q", "--bare", seed, up)
 	must(tmp, "clone", "-q", "--bare", seed, work)
-	must(work, "config", "http.receivepack", "true")
-	must(work, "config", "uploadpack.allowAnySHA1InWant", "true")
+	for _, repo := range []string{work, up} {
+		must(repo, "config", "http.receivepack", "true")
+		must(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+	}
 	workMain := must(work, "rev-parse", "refs/heads/main")
 
 	var mu sync.Mutex
 	var forgeErrs []string
-	upstreamAuthed := 0
+	upstreamAuthed, upstreamPushTok := 0, 0
 	cgiH := &cgi.Handler{Path: backend, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, hasAuth := r.BasicAuth()
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth && (user != "x-access-token" || pass != "ghs_read"):
+		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth && (user != "x-access-token" || (pass != "ghs_read" && pass != "ghs_push_up")):
 			mu.Lock()
-			forgeErrs = append(forgeErrs, "a credential other than the read App's sent to the upstream")
+			forgeErrs = append(forgeErrs, "an unknown credential sent to the upstream")
 			mu.Unlock()
+		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && strings.Contains(r.URL.Path+"?"+r.URL.RawQuery, "receive-pack") && pass != "ghs_push_up":
+			// Only the push App's installation on the owner's account
+			// writes the owner's (private) repositories.
+			http.Error(w, "auth", http.StatusUnauthorized)
+			return
 		case strings.HasPrefix(r.URL.Path, "/runlevel-six/") && hasAuth:
 			mu.Lock()
 			upstreamAuthed++
+			if pass == "ghs_push_up" {
+				upstreamPushTok++
+			}
 			mu.Unlock()
 		case strings.HasPrefix(r.URL.Path, "/forks-org/") && (user != "x-access-token" || pass != "ghs_fork"):
 			http.Error(w, "auth", http.StatusUnauthorized)
@@ -174,8 +200,7 @@ func TestV3EndToEnd(t *testing.T) {
 
 	// X-3: the read App sees the private repositories (used by the
 	// private build below; public builds must not touch it).
-	visibility := map[string]string{"runlevel-six/stormkeep": `{"private":true}`,
-		"forks-org/stormkeep": `{"private":true,"fork":true,"parent":{"full_name":"runlevel-six/stormkeep"}}`}
+	visibility := map[string]string{"runlevel-six/stormkeep": `{"private":true}`}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ghs_read" {
 			http.Error(w, "auth", 401)
@@ -195,11 +220,11 @@ func TestV3EndToEnd(t *testing.T) {
 	cp := &fakeCP{}
 	logBuf := &lockedBuf{}
 	newPush := func(read bool) *httptest.Server {
-		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
+		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: pushTokens, http: forge.Client(),
 			log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
 		if read {
 			b.read = readTokens{}
-			b.privacy = newPrivacyCheck(readTokens{}, api.URL, "forks-org", api.Client(), func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
+			b.privacy = newPrivacyCheck(readTokens{}, api.URL, api.Client(), func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
 		}
 		s := httptest.NewServer(b)
 		t.Cleanup(s.Close)
@@ -294,7 +319,25 @@ func TestV3EndToEnd(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(pws, "private.go"), []byte("package x\n"), 0o644)
 	must(pws, "add", "private.go")
 	must(pws, "commit", "-q", "-m", "private")
+	if out, err := git(pws, "push", remote("private-builder", "stormkeep", "work"), "HEAD:refs/heads/main"); err == nil {
+		t.Errorf("private build pushed main\n%s", out)
+	}
+	if out, err := git(pws, "ls-remote", remote("private-odd", "stormkeep", "work")); err == nil {
+		t.Errorf("private build with a branch outside familiar/ was served\n%s", out)
+	}
 	must(pws, "push", "-q", remote("private-builder", "stormkeep", "work"), "HEAD:refs/heads/familiar/p-1")
+	// ADR-0018 (amended): the branch is in the private repository itself,
+	// never in the forks org.
+	phead := must(pws, "rev-parse", "HEAD")
+	if got := must(up, "rev-parse", "refs/heads/familiar/p-1"); got != phead {
+		t.Errorf("private branch in the repository at %s, want %s", got, phead)
+	}
+	if out, err := git(work, "rev-parse", "--verify", "-q", "refs/heads/familiar/p-1"); err == nil {
+		t.Errorf("private branch reached the forks org\n%s", out)
+	}
+	if got := must(up, "rev-parse", "refs/heads/main"); got != workMain {
+		t.Error("private repository's main moved")
+	}
 	cp.mu.Lock()
 	decided = strings.Join(cp.decided, "\n")
 	cp.mu.Unlock()
@@ -307,6 +350,9 @@ func TestV3EndToEnd(t *testing.T) {
 	}
 	if upstreamAuthed == 0 {
 		t.Error("private upstream fetched without the read App's token")
+	}
+	if upstreamPushTok == 0 {
+		t.Error("private branch pushed without the push App's installation on the owner's account")
 	}
 	// The owner makes the repository public: within the check's minute,
 	// private builds stop.

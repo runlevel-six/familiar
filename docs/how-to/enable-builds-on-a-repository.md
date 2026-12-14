@@ -65,21 +65,24 @@ and its network policy must allow `registry.npmjs.org`, `pypi.org` and `files.py
 ## Private GitHub repositories
 
 A private repository's code and pull requests are private, so its builds run at `internal-private`. Familiar only
-pushes to it, or opens a pull request on it, while GitHub says the repository and its push copy are both private
-([ADR-0018](../decisions/0018-private-github-repositories.md)). You need:
+pushes to it, or opens a pull request on it, while GitHub says the repository is private
+([ADR-0018](../decisions/0018-private-github-repositories.md)). There is no fork: a private build's
+`familiar/` branch goes in the repository itself, and the pull request is opened within it. You need:
 
 1. **A read-only GitHub App** with Contents: read and Metadata: read and nothing else. Install it on the private
-   repository and on its push copy. Give both forge roles its ID (`GITHUB_READ_APP_ID`) and key (mounted at
+   repository. Give both forge roles its ID (`GITHUB_READ_APP_ID`) and key (mounted at
    `/secrets/github-read-app/key.pem`). Without it, the broker refuses private builds.
-2. **A private fork** of the repository in the forks org. The PR App must cover the repository and the push App
-   the fork, as for public repositories.
-3. **A destination** for private GitHub repositories, in the policy's `destinations`:
+2. **The push App and the PR App on the repository.** Add the repository to the push App's installation on your
+   account, with "Only select repositories" (never "All repositories"), and to the PR App's.
+3. **Protection on the default branch**: a pull request required, and no bypass for the push App. The broker only
+   ever pushes the build's `familiar/` branch; this is the second guard.
+4. **A destination** for private GitHub repositories, in the policy's `destinations`:
 
    ```json
    {"id": "forge:github-private", "kind": "forge", "max_class": "internal-private", "enabled": true}
    ```
 
-4. **The repository entry**, with `"private": true` and the class of its contents:
+5. **The repository entry**, with `"private": true` and the class of its contents:
 
    ```json
    {"id": "ledger", "project": "ledger", "upstream": "github:example/ledger", "default_branch": "main",

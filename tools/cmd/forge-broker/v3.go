@@ -20,8 +20,9 @@ package main
 // Paths (push role):
 //
 //	/v3/git/<repo>/upstream.git/...  the owner's repository: fetch only
-//	/v3/git/<repo>/work.git/...      the push copy on the forks org: fetch,
-//	                                 and push of the build's branch
+//	/v3/git/<repo>/work.git/...      the push copy on the forks org (a private
+//	                                 repository: the repository itself, X-3):
+//	                                 fetch, and push of the build's branch
 
 import (
 	"bufio"
@@ -63,9 +64,11 @@ type v3Push struct {
 	giteaURL   string
 	giteaToken func() (string, error)
 	githubAPI  string // empty: don't sign
-	push       tokenSource
+	// push: the push App, installed on the forks org and (X-3) on the
+	// owner's private repositories, where a private build's branch goes.
+	push tokenSource
 	// read (X-3, optional): the read-only App (contents and metadata read),
-	// installed on the owner's private repositories and their push copies.
+	// installed on the owner's private repositories.
 	// Nil: private repositories are refused.
 	read    tokenSource
 	privacy *privacyCheck
@@ -162,9 +165,14 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dest := "forge:" + forge
 	if bind.Private {
 		// X-3: private context may reach this repository only while GitHub
-		// says it and its push copy are private.
+		// says it is private. Its branch goes in the repository itself
+		// (ADR-0018, amended), so only familiar/ branches are ever pushed.
 		if forge != "github" || b.read == nil || b.privacy == nil {
 			refuse(http.StatusNotImplemented, "no read credential for private repositories")
+			return
+		}
+		if bind.PushBranch != "" && !strings.HasPrefix(bind.PushBranch, "familiar/") {
+			refuse(http.StatusForbidden, "a private build's branch must be under familiar/")
 			return
 		}
 		if err := b.privacy.confirm(r.Context(), owner, name); err != nil {
@@ -174,8 +182,8 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		dest = "forge:github-private"
 	}
-	target := owner + "/" + name // upstream
-	if remote == "work" && forge == "github" {
+	target := owner + "/" + name // upstream; a private build's work copy too
+	if remote == "work" && forge == "github" && !bind.Private {
 		target = b.forksOrg + "/" + name
 	}
 	if service == serviceReceive && (remote != "work" || bind.PushBranch == "") {
@@ -239,7 +247,11 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out.SetBasicAuth("familiar-builder", t)
 	case remote == "work":
-		t, err := b.push.InstallationToken(r.Context(), b.forksOrg)
+		account := b.forksOrg
+		if bind.Private {
+			account = owner // the push App's installation on the private repositories
+		}
+		t, err := b.push.InstallationToken(r.Context(), account)
 		if err != nil {
 			b.log.Error("push credential", "assignment", assignment, "err", err.Error())
 			refuse(http.StatusBadGateway, "no credential for the work copy")
@@ -310,35 +322,18 @@ func (b *v3Push) allowed(w http.ResponseWriter, r *http.Request, tok, action, re
 
 // sign recreates the branch's commits past its merge base with the
 // upstream base branch, so GitHub signs them (the owner's repositories
-// require signed commits; v2 D45).
+// require signed commits; v2 D45). A private build's branch is in the
+// owner's repository itself (X-3), so it compares within that repository.
 func (b *v3Push) sign(ctx context.Context, upOwner, name, baseBranch, branch string, private bool) (int, error) {
-	tok, err := b.push.InstallationToken(ctx, b.forksOrg)
+	account, work, base := b.forksOrg, b.forksOrg+"/"+name, url.PathEscape(upOwner+":"+baseBranch)
+	if private {
+		account, work, base = upOwner, upOwner+"/"+name, url.PathEscape(baseBranch)
+	}
+	tok, err := b.push.InstallationToken(ctx, account)
 	if err != nil {
 		return 0, err
 	}
 	api := apiCaller(ctx, b.http, b.githubAPI, tok)
-	work := b.forksOrg + "/" + name
-	base := url.PathEscape(upOwner + ":" + baseBranch)
-	if private {
-		// The push App can't see the owner's private repository: the read
-		// App names the base commit, which the fork network shares.
-		rt, err := b.read.InstallationToken(ctx, upOwner)
-		if err != nil {
-			return 0, err
-		}
-		var ref struct {
-			Object struct {
-				SHA string `json:"sha"`
-			} `json:"object"`
-		}
-		if err := apiCaller(ctx, b.http, b.githubAPI, rt)(http.MethodGet, "/repos/"+upOwner+"/"+name+"/git/ref/heads/"+baseBranch, nil, &ref); err != nil {
-			return 0, err
-		}
-		if !isOID(ref.Object.SHA) {
-			return 0, errors.New("no base commit")
-		}
-		base = ref.Object.SHA
-	}
 	var cmp comparison
 	if err := api(http.MethodGet, fmt.Sprintf("/repos/%s/compare/%s...%s?per_page=250", work,
 		base, url.PathEscape(branch)), nil, &cmp); err != nil {
@@ -360,7 +355,7 @@ type v3Propose struct {
 	forksOrg     string
 	githubAPI    string
 	pr           tokenSource // the PR App: pull requests, no contents write
-	read         tokenSource // X-3, optional: the read-only App, for private push copies
+	read         tokenSource // X-3, optional: the read-only App, for private repositories
 	privacy      *privacyCheck
 	// Gitea (M3.4): the bot's token opens pull requests on the deploy repos.
 	giteaURL   string
@@ -415,7 +410,7 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.giteaPull(w, r, in, um[2]+"/"+um[3], reply, &outcome)
 		return
 	}
-	upstream, work := um[2]+"/"+um[3], p.forksOrg+"/"+um[3]
+	upstream, work, headOwner := um[2]+"/"+um[3], p.forksOrg+"/"+um[3], p.forksOrg
 	tok, err := p.pr.InstallationToken(r.Context(), um[2])
 	if err != nil {
 		p.log.Error("pr credential", "assignment", in.Assignment, "err", err.Error())
@@ -425,8 +420,9 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	api := apiCaller(r.Context(), p.http, p.githubAPI, tok)
 	refAPI := api
 	if in.Private {
-		// X-3: the pull request carries private text, so both repositories
-		// must still be private; the push copy is read with the read App.
+		// X-3: the pull request carries private text, so the repository
+		// must still be private. The branch is in the repository itself
+		// (ADR-0018, amended), read with the read App.
 		if p.read == nil || p.privacy == nil {
 			reply(http.StatusNotImplemented, map[string]string{"error": "no read credential for private repositories"})
 			return
@@ -436,12 +432,13 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(http.StatusForbidden, map[string]string{"error": "private repository check failed: " + err.Error()})
 			return
 		}
-		rt, err := p.read.InstallationToken(r.Context(), p.forksOrg)
+		rt, err := p.read.InstallationToken(r.Context(), um[2])
 		if err != nil {
-			reply(http.StatusBadGateway, map[string]string{"error": "no read credential for " + p.forksOrg})
+			reply(http.StatusBadGateway, map[string]string{"error": "no read credential for " + um[2]})
 			return
 		}
 		refAPI = apiCaller(r.Context(), p.http, p.githubAPI, rt)
+		work, headOwner = upstream, um[2]
 	}
 	// The branch must be exactly the verified commit.
 	var ref struct {
@@ -466,12 +463,12 @@ func (p *v3Propose) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var pr pull
 	err = api(http.MethodPost, "/repos/"+upstream+"/pulls", map[string]any{"title": in.Title, "body": in.Body,
-		"head": p.forksOrg + ":" + in.Branch, "base": in.BaseBranch, "maintainer_can_modify": false}, &pr)
+		"head": headOwner + ":" + in.Branch, "base": in.BaseBranch, "maintainer_can_modify": false}, &pr)
 	if err != nil && strings.Contains(err.Error(), "HTTP 422") {
 		// Already open (a retry after a lost answer): return it if it is the
 		// same commit.
 		var open []pull
-		if err2 := api(http.MethodGet, "/repos/"+upstream+"/pulls?state=open&head="+url.QueryEscape(p.forksOrg+":"+in.Branch), nil, &open); err2 == nil && len(open) == 1 {
+		if err2 := api(http.MethodGet, "/repos/"+upstream+"/pulls?state=open&head="+url.QueryEscape(headOwner+":"+in.Branch), nil, &open); err2 == nil && len(open) == 1 {
 			pr, err = open[0], nil
 		}
 	}
@@ -731,7 +728,7 @@ func runV3(log *slog.Logger) error {
 			return err
 		}
 		read = app
-		privacy = newPrivacyCheck(app, mcp.Env("GITHUB_API", "https://api.github.com"), forksOrg, &http.Client{Timeout: 30 * time.Second}, time.Now)
+		privacy = newPrivacyCheck(app, mcp.Env("GITHUB_API", "https://api.github.com"), &http.Client{Timeout: 30 * time.Second}, time.Now)
 	}
 	metrics := newV3Metrics()
 	mux := http.NewServeMux()

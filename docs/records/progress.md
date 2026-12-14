@@ -93,7 +93,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 |---|---|---|---|
 | X-1 TypeScript toolchain | implemented (not deployed; [ADR-0019](../decisions/0019-node-and-python-toolchains.md) proposed) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
 | X-2 Python toolchain | implemented (not deployed; ADR-0019 proposed) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
-| X-3 Private GitHub repositories | implemented (not deployed; [ADR-0018](../decisions/0018-private-github-repositories.md) proposed) | The push broker fetches GitHub upstreams anonymously (`tools/cmd/forge-broker/v3.go`), so it can't read private ones. Needed: fetch with an App installation token; a private push copy in the forks org; a destination for private GitHub repositories with an `internal-private` ceiling (`forge:github` allows `public` only), granted only after the broker confirms that the repository is private. PR text stays at the repository's class | Owner: create the read-only App and install it; approve private forks; then build, deploy and verify live (ADR-0018 Evidence lists what to check) |
+| X-3 Private GitHub repositories | fork design deployed 2026-12-14 and failed live at the pull request; amended design implemented, not deployed ([ADR-0018](../decisions/0018-private-github-repositories.md) proposed, amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Owner: add the private repositories to the push App's installation on their account; default-branch protection without App bypass; review, then build and deploy the amendment and re-run the private build |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1296,3 +1296,27 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - #55 (site-13), after #54: `forge:github-private`, the node and python repositories, the three private ones.
     57 scenarios pass.
   - Then, live: one build on each new kind of repository (ADR-0018 and ADR-0019 Evidence).
+
+- **Deployed 2026-12-14 22:33 UTC (owner: "do it"): familiar-deploy main at 556b07b (#54, #55, and site-12).**
+  - Applied with `deploy.sh` outside the backup window; the diff was exactly the expected objects. All rollouts
+    finished. The control plane activated `site-13@b9b927c36ba5`, with the plain builder image.
+  - Three test builds, each adding one test file:
+    - TypeScript and Python: the work was done and passed its checks in the sandbox, but the pushes failed.
+      First, the forks had never been created (missed when preparing #55); created then. Second, the push App's
+      installation on the forks org covers selected repositories only, and the two new forks weren't in it
+      (owner to add). Lesson: a new public repository needs its fork **and** that fork added to the push App's
+      installation.
+    - Private (Go): fetch with the read App, push to the private fork and the clean-room check all passed
+      (commit `433d504`). The pull request failed on every retry: GitHub 422 "not all refs are readable". The PR
+      App's installation on the owner's account can't read a private fork in the forks org. Build cancelled.
+  - Owner decision (2026-12-14): a private build's branch goes in the private repository itself, with the pull
+    request within it (ADR-0018 amended). Implemented in the forge broker:
+    - the privacy check now requires only the upstream to be private;
+    - a private build's branch must be under `familiar/`;
+    - commits are signed within the repository;
+    - the propose role opens the pull request from the same repository.
+
+    Tests: the end-to-end test checks that the branch lands in the private repository, never reaches the forks
+    org, and can't touch main. Two mutations were caught: the work copy sent to the fork, and the `familiar/`
+    check removed.
+
