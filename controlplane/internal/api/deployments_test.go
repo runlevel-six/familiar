@@ -32,6 +32,7 @@ type fakeDeployer struct {
 	mu                       sync.Mutex
 	prState, prHead, base    string
 	merged                   bool
+	mergeC                   string // the merge commit a merge produces ("" = depMerge)
 	appSync, health          string
 	target                   string
 	hist                     []histEntry
@@ -68,23 +69,30 @@ func (f *fakeDeployer) PRStatus(context.Context, string, int) (PRState, error) {
 	defer f.mu.Unlock()
 	st := PRState{State: f.prState, Merged: f.merged, Head: f.prHead, BaseHead: f.base}
 	if f.merged {
-		st.MergeCommit = depMerge
+		st.MergeCommit = f.merge()
 	}
 	return st, nil
+}
+
+func (f *fakeDeployer) merge() string {
+	if f.mergeC != "" {
+		return f.mergeC
+	}
+	return depMerge
 }
 
 func (f *fakeDeployer) Merge(_ context.Context, _ string, _ int, head, baseHead, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.merged && head == f.prHead {
-		return depMerge, nil
+		return f.merge(), nil
 	}
 	if head != f.prHead || baseHead != f.base || f.prState != "open" {
 		return "", ErrRefused
 	}
 	f.merges++
-	f.merged, f.prState, f.base, f.target = true, "closed", depMerge, depMerge
-	return depMerge, nil
+	f.merged, f.prState, f.base, f.target = true, "closed", f.merge(), f.merge()
+	return f.merge(), nil
 }
 
 func (f *fakeDeployer) app() AppState {
@@ -305,6 +313,58 @@ func TestDeploymentRollbackSeesDeployedRevision(t *testing.T) {
 	}
 	if why, _ := e.svc.Ctl.DeploymentsSuspended(context.Background(), "any-other"); why != "" {
 		t.Fatal("suspended everywhere:", why)
+	}
+}
+
+// Recovery (M4.5): after a rollback the app is OutOfSync (main still holds
+// the rolled-back merge). A change based on that merge (the revert) may
+// deploy; an unrelated change on an out-of-sync app may not.
+func TestDeploymentRecoversAfterRollback(t *testing.T) {
+	const revertHead, revertMerge = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "ffffffffffffffffffffffffffffffffffffffff"
+	ctx := context.Background()
+	e := brokerEnv(t)
+	deployPolicy(t, e)
+	fd := newFakeDeployer()
+	fd.healthAfterSync = "Degraded"
+	d := proposed(t, e, fd)
+	_, _ = e.do(e.owner, req{"POST", "/api/deployments/" + d.ID + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
+	e.passes(40, 5*time.Second)
+	if got := depState(t, e); got.Status != "rolled_back" {
+		t.Fatalf("setup: %s %s", got.Status, got.Detail)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/deploy-suspensions/app-a/resume", "{}", e.ownerHdr()}); c != 200 {
+		t.Fatal("resume:", c)
+	}
+	// The revert PR, based on the rolled-back merge.
+	fd.mu.Lock()
+	fd.prState, fd.prHead, fd.merged, fd.mergeC, fd.healthAfterSync = "open", revertHead, false, revertMerge, "Healthy"
+	fd.mu.Unlock()
+	try := func(id, base string) controller.Deployment {
+		t.Helper()
+		r, err := e.svc.Ctl.ProposeDeployment(ctx, controller.Deployment{ID: id, Build: "b-1", Repo: "app-a", Upstream: "gitea:apps/app-a-deploy",
+			PRURL: "u", PRNumber: 2, BaseBranch: "main", BaseHead: base, Head: revertHead, App: "canary", ObserveNS: int64(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, b := e.do(e.owner, req{"POST", "/api/deployments/" + id + "/decide", `{"approve":true,"fingerprint":"` + r.Fingerprint + `"}`, e.ownerHdr()}); c != 200 {
+			t.Fatalf("approve %s: %d %v", id, c, b)
+		}
+		e.passes(30, 5*time.Second)
+		got, _ := e.svc.Ctl.GetDeployment(ctx, id)
+		return got
+	}
+	// Not based on the rolled-back merge: refused while out of sync.
+	fd.mu.Lock()
+	fd.base = depPrev
+	fd.mu.Unlock()
+	if got := try("deploy-unrelated", depPrev); got.Status != "failed" || !strings.Contains(got.Detail, "OutOfSync") {
+		t.Fatalf("unrelated change on an out-of-sync app: %s %s", got.Status, got.Detail)
+	}
+	fd.mu.Lock()
+	fd.base, fd.prState, fd.merged = depMerge, "open", false
+	fd.mu.Unlock()
+	if got := try("deploy-revert", depMerge); got.Status != "succeeded" || fd.deployed() != revertMerge {
+		t.Fatalf("revert: %s %s (deployed %s)", got.Status, got.Detail, fd.deployed())
 	}
 }
 
