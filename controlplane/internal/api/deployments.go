@@ -149,9 +149,18 @@ func (s *Service) proposeDeployment(ctx context.Context, a controller.Assignment
 	if observe == 0 {
 		observe = 5 * time.Minute
 	}
-	d, err := s.Ctl.ProposeDeployment(ctx, controller.Deployment{ID: "deploy-" + a.ID, Build: a.ID, Repo: repo.ID, Upstream: repo.Upstream,
+	dep := controller.Deployment{ID: "deploy-" + a.ID, Build: a.ID, Repo: repo.ID, Upstream: repo.Upstream,
 		PRURL: o.URL, PRNumber: o.Number, BaseBranch: b.BaseBranch, BaseHead: st.BaseHead, Head: b.Candidate, App: repo.DeployApp,
-		Diff: o.Diff, ObserveNS: int64(observe)})
+		Diff: o.Diff, ObserveNS: int64(observe)}
+	// A3 (M5.3): the owner's standing grant approves it, unless the repo is
+	// suspended (a failure returns it to the owner).
+	why, _ := s.Ctl.DeploymentsSuspended(ctx, repo.ID)
+	var d controller.Deployment
+	if repo.DeployAuthority == "A3" && why == "" {
+		d, err = s.Ctl.ProposeDeploymentA3(ctx, dep, s.Policy.Version())
+	} else {
+		d, err = s.Ctl.ProposeDeployment(ctx, dep)
+	}
 	if err != nil {
 		fail(err.Error())
 		return
@@ -336,6 +345,21 @@ func (s *Service) deploymentRoutes(mux *http.ServeMux) {
 			s.Audit.Emit(audit.Event{Kind: kind, Actor: "owner:" + user, Resource: "deployment:" + id, Outcome: in.Fingerprint})
 			writeJSON(w, 200, map[string]bool{"approved": in.Approve})
 		}
+	}))
+	mux.HandleFunc("GET /api/promotion-evidence", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		out := []controller.PromotionEvidence{}
+		for _, rp := range s.Policy.Repos() {
+			if rp.DeployApp == "" {
+				continue
+			}
+			ev, err := s.Ctl.PromotionEvidence(r.Context(), rp.ID)
+			if err != nil {
+				fail(w, 500, "internal error")
+				return
+			}
+			out = append(out, ev)
+		}
+		writeJSON(w, 200, map[string]any{"evidence": out})
 	}))
 	mux.HandleFunc("POST /api/deploy-suspensions/{scope}/resume", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
 		scope := r.PathValue("scope")

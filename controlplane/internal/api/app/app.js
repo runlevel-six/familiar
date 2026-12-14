@@ -600,6 +600,21 @@ async function openBuilds() {
       }
       body.append(el("h3", "", "Deployments"), t);
     }
+    const { evidence } = await api("GET", "/api/promotion-evidence");
+    if (evidence.length) {
+      body.append(el("h3", "", "Track record"), el("p", "muted small", "What Familiar's own records show for each deployable repository. Letting a repository deploy without asking you each time (standing authority) is your decision, made in the policy; any failure takes it back to asking."));
+      const t2 = el("table"); const h2 = el("tr");
+      for (const h of ["repository", "deployed", "rolled back", "failed", "refused (state moved)", "builds", "correction rounds", "last failure"]) h2.append(el("th", "", h));
+      t2.append(h2);
+      for (const x of evidence) {
+        const tr = el("tr"); const dd = x.deployments || {};
+        tr.append(el("td", "", x.repo), el("td", "n", String(dd.succeeded || 0)), el("td", "n", String(dd.rolled_back || 0)), el("td", "n", String(dd.failed || 0)),
+          el("td", "n", String(x.precondition_refusals)), el("td", "n", String(x.builds)), el("td", "n", String(x.correction_rounds)),
+          el("td", "", x.last_failure_ns ? when(new Date(x.last_failure_ns / 1e6).toISOString()) : "never"));
+        t2.append(tr);
+      }
+      body.append(t2);
+    }
     if (!builds.length) { body.append(el("p", "muted", "No builds yet.")); return; }
     const t = el("table"); const head = el("tr");
     for (const h of ["started", "change", "repository", "status", "result", "spent", ""]) head.append(el("th", "", h));

@@ -289,3 +289,64 @@ func (c *Controller) ResumeDeployments(ctx context.Context, scope string) error 
 	}
 	return nil
 }
+
+// ProposeDeploymentA3 records a deployment the owner's standing A3 grant
+// approves (ADR-0017): it starts approved, decided by the policy.
+func (c *Controller) ProposeDeploymentA3(ctx context.Context, d Deployment, policyVersion string) (Deployment, error) {
+	d, err := c.ProposeDeployment(ctx, d)
+	if err != nil {
+		return d, err
+	}
+	_, err = c.db.ExecContext(ctx, `UPDATE deployments SET status='approved', decided_by=?, updated_ns=? WHERE id=? AND status='proposed'`,
+		"policy:"+policyVersion+":A3", c.Now().UnixNano(), d.ID)
+	d.Status = "approved"
+	return d, err
+}
+
+// PromotionEvidence is what Familiar's own records say about deploying one
+// repository (M5.3): never a worker's claim.
+type PromotionEvidence struct {
+	Repo              string         `json:"repo"`
+	Deployments       map[string]int `json:"deployments"` // by final status
+	PreconditionFails int            `json:"precondition_refusals"`
+	Suspensions       int            `json:"suspensions_now"`
+	Builds            int            `json:"builds"`
+	CorrectionRounds  int            `json:"correction_rounds"`
+	OwnerRejections   int            `json:"owner_rejections"`
+	LastFailureNS     int64          `json:"last_failure_ns"`
+	FirstDeployNS     int64          `json:"first_deploy_ns"`
+}
+
+func (c *Controller) PromotionEvidence(ctx context.Context, repo string) (PromotionEvidence, error) {
+	ev := PromotionEvidence{Repo: repo, Deployments: map[string]int{}}
+	rows, err := c.db.QueryContext(ctx, `SELECT status, count(*), COALESCE(min(created_ns),0) FROM deployments WHERE repo=? GROUP BY status`, repo)
+	if err != nil {
+		return ev, err
+	}
+	for rows.Next() {
+		var st string
+		var n int
+		var first int64
+		if err := rows.Scan(&st, &n, &first); err != nil {
+			rows.Close()
+			return ev, err
+		}
+		ev.Deployments[st] = n
+		if first > 0 && (ev.FirstDeployNS == 0 || first < ev.FirstDeployNS) {
+			ev.FirstDeployNS = first
+		}
+	}
+	rows.Close()
+	ev.OwnerRejections = ev.Deployments["rejected"]
+	q := func(sql string, dst any, args ...any) {
+		if err == nil {
+			err = c.db.QueryRowContext(ctx, sql, args...).Scan(dst)
+		}
+	}
+	q(`SELECT count(*) FROM deployments WHERE repo=? AND status='failed' AND detail LIKE 'precondition:%'`, &ev.PreconditionFails, repo)
+	q(`SELECT COALESCE(max(updated_ns),0) FROM deployments WHERE repo=? AND status IN ('failed','rolled_back') AND detail NOT LIKE 'precondition:%'`, &ev.LastFailureNS, repo)
+	q(`SELECT count(*) FROM deploy_suspensions WHERE scope IN (?, '*')`, &ev.Suspensions, repo)
+	q(`SELECT count(*) FROM builds WHERE repo=?`, &ev.Builds, repo)
+	q(`SELECT COALESCE(sum(a.corrections),0) FROM builds b JOIN assignments a ON a.id=b.assignment_id WHERE b.repo=?`, &ev.CorrectionRounds, repo)
+	return ev, err
+}
