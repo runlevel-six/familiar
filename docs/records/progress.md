@@ -93,7 +93,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 |---|---|---|---|
 | X-1 TypeScript toolchain | implemented (not deployed; [ADR-0019](../decisions/0019-node-and-python-toolchains.md) proposed) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
 | X-2 Python toolchain | implemented (not deployed; ADR-0019 proposed) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
-| X-3 Private GitHub repositories | fork design deployed 2026-12-14 and failed live at the pull request; amended design implemented, not deployed ([ADR-0018](../decisions/0018-private-github-repositories.md) proposed, amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Deploy the amendment (private push App sealed), then re-run the private build |
+| X-3 Private GitHub repositories | verified live 2026-12-14 (amended design, familiar-deploy #56; [ADR-0018](../decisions/0018-private-github-repositories.md) proposed, amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Owner: accept ADR-0018; delete the unused private forks in the forks org |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1325,3 +1325,15 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     rulesets are enforced on private repositories (only the owner can bypass).
   - Checked on the three repositories: default Actions token read-only, no Actions secrets, image and release jobs
     don't run on pull requests.
+- **Deployed 2026-12-14 23:50 UTC (owner): familiar-deploy #56 (tools x-c254596, the private push App sealed,
+  forge-push only).**
+  - Private build re-run: the branch and the pull request are in the private repository, the commit is signed,
+    and the repository's CI ran on the pull request ($0.16). This covers ADR-0018's live evidence.
+  - TypeScript build: pull request opened from the forks org after the fork was added to the push App's
+    installation ($0.62 over three rounds); the Node toolchain is verified live (`npm ci` through the proxy).
+  - Python build: failed in round 2. Two responses in a row hit the builder's 8000-token output cap (thinking
+    included) while writing one large test file in a single tool call, and the run ended with
+    `UnexpectedModelBehavior`. Unlike conversations, the builder has no recovery for a cut-off response, and a
+    failed run records no history. Proposed fix (not started): recover once with a note to write in parts, record
+    partial history on failure, and say so in the builder's instructions.
+

@@ -115,8 +115,10 @@ first design are no longer used.
   made with the forks org's App.
 - Control plane: `TestPrivateRepoBindingAndProposal` and `TestRepoValidation`. A public repository's proposal
   doesn't carry the field at all, so an older broker (which refuses unknown fields) is unaffected.
-- To verify live once the amendment is deployed: a private build's branch is pushed, signed, and its pull
-  request opens within the private repository.
+- Live, amended design (2026-12-14, deployed as familiar-deploy #56, tools x-c254596): a private build fetched
+  with the read App, pushed its `familiar/` branch into the private repository with the private push App,
+  passed the clean-room check, and its pull request opened within the repository. The commit is signed (GitHub
+  verified). The repository's CI ran on the pull request. One file added, $0.16.
 
 ## Trade-offs and security / operational impact
 
