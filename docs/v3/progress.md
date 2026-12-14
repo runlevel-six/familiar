@@ -1118,3 +1118,11 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
   - Open owner question: the canary repo requires one Gitea approval, which stops the bot from merging even when it
     is on the allowlist. I recommended 0 for that repo only; the approval then lives in Familiar, bound to the exact
     fingerprint.
+- **Canary live in Argo (2026-12-14 00:55 UTC).**
+  - Owner merged argocd-apps-deploy #2 and applied bootstrap. Plain `kubectl apply` conflicts with deploy.sh's field
+    manager; argocd-apps-deploy #3 fixes the README.
+  - First sync by hand: 4 objects, Synced and Healthy.
+  - The owner minted and sealed the Argo token in one pipe; it is in familiar-deploy #47, which is now ready.
+  - On the owner's go-ahead, required approvals on apps/familiar-canary-deploy are 0. That repo only: the approval
+    is Familiar's fingerprint approval.
+  - Still the owner's step: `familiar-builder` on that repo's merge allowlist.
