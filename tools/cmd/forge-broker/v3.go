@@ -64,9 +64,13 @@ type v3Push struct {
 	giteaURL   string
 	giteaToken func() (string, error)
 	githubAPI  string // empty: don't sign
-	// push: the push App, installed on the forks org and (X-3) on the
-	// owner's private repositories, where a private build's branch goes.
+	// push: the push App, installed on the forks org only.
 	push tokenSource
+	// pushPrivate (X-3, optional): a second push App (Contents write, no
+	// Workflows), owned by the owner's account and installed only on the
+	// private repositories meant for builds, where a private build's branch
+	// goes (ADR-0018, amended). Nil: private builds are refused.
+	pushPrivate tokenSource
 	// read (X-3, optional): the read-only App (contents and metadata read),
 	// installed on the owner's private repositories.
 	// Nil: private repositories are refused.
@@ -171,6 +175,10 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusNotImplemented, "no read credential for private repositories")
 			return
 		}
+		if b.pushPrivate == nil {
+			refuse(http.StatusNotImplemented, "no push credential for private repositories")
+			return
+		}
 		if bind.PushBranch != "" && !strings.HasPrefix(bind.PushBranch, "familiar/") {
 			refuse(http.StatusForbidden, "a private build's branch must be under familiar/")
 			return
@@ -247,11 +255,11 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out.SetBasicAuth("familiar-builder", t)
 	case remote == "work":
-		account := b.forksOrg
+		src, account := b.push, b.forksOrg
 		if bind.Private {
-			account = owner // the push App's installation on the private repositories
+			src, account = b.pushPrivate, owner // the private push App, on the owner's private repositories
 		}
-		t, err := b.push.InstallationToken(r.Context(), account)
+		t, err := src.InstallationToken(r.Context(), account)
 		if err != nil {
 			b.log.Error("push credential", "assignment", assignment, "err", err.Error())
 			refuse(http.StatusBadGateway, "no credential for the work copy")
@@ -325,11 +333,11 @@ func (b *v3Push) allowed(w http.ResponseWriter, r *http.Request, tok, action, re
 // require signed commits; v2 D45). A private build's branch is in the
 // owner's repository itself (X-3), so it compares within that repository.
 func (b *v3Push) sign(ctx context.Context, upOwner, name, baseBranch, branch string, private bool) (int, error) {
-	account, work, base := b.forksOrg, b.forksOrg+"/"+name, url.PathEscape(upOwner+":"+baseBranch)
+	src, account, work, base := b.push, b.forksOrg, b.forksOrg+"/"+name, url.PathEscape(upOwner+":"+baseBranch)
 	if private {
-		account, work, base = upOwner, upOwner+"/"+name, url.PathEscape(baseBranch)
+		src, account, work, base = b.pushPrivate, upOwner, upOwner+"/"+name, url.PathEscape(baseBranch)
 	}
-	tok, err := b.push.InstallationToken(ctx, account)
+	tok, err := src.InstallationToken(ctx, account)
 	if err != nil {
 		return 0, err
 	}
@@ -749,12 +757,22 @@ func runV3(log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		// X-3 (optional): the private push App. Unset: private builds are
+		// refused at the push.
+		var pushPrivate tokenSource
+		if os.Getenv("GITHUB_PUSH_PRIVATE_APP_ID") != "" {
+			pp, err := appFrom("GITHUB_PUSH_PRIVATE_APP_ID", "GITHUB_PUSH_PRIVATE_APP_KEY_FILE", "/secrets/github-push-private-app/key.pem")
+			if err != nil {
+				return err
+			}
+			pushPrivate = pp
+		}
 		maxPush, err := strconv.ParseInt(mcp.Env("MAX_PUSH_BYTES", strconv.Itoa(100<<20)), 10, 64)
 		if err != nil || maxPush <= 0 {
 			return errors.New("MAX_PUSH_BYTES")
 		}
 		mux.Handle("/v3/git/", &v3Push{cp: cp, forksOrg: forksOrg, githubURL: mcp.Env("GITHUB_URL", "https://github.com"),
-			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, read: read, privacy: privacy, http: &http.Client{Timeout: 10 * time.Minute},
+			githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), push: app, pushPrivate: pushPrivate, read: read, privacy: privacy, http: &http.Client{Timeout: 10 * time.Minute},
 			giteaURL: giteaURL, giteaToken: giteaToken,
 			log: log, now: time.Now, maxPush: maxPush, metrics: metrics})
 	case "propose":

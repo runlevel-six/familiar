@@ -101,9 +101,9 @@ func (a accountTokens) InstallationToken(_ context.Context, account string) (str
 	return "", fmt.Errorf("no installation on %s", account)
 }
 
-// pushTokens: the push App, on the forks org and (X-3) on the owner's
-// private repositories.
-var pushTokens = accountTokens{"forks-org": "ghs_fork", "runlevel-six": "ghs_push_up"}
+// privatePushTokens: the private push App (X-3), installed on the owner's
+// private repositories only.
+var privatePushTokens = accountTokens{"runlevel-six": "ghs_push_up"}
 
 // readTokens: the read-only App, installed on the owner's private
 // repositories.
@@ -220,9 +220,10 @@ func TestV3EndToEnd(t *testing.T) {
 	cp := &fakeCP{}
 	logBuf := &lockedBuf{}
 	newPush := func(read bool) *httptest.Server {
-		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: pushTokens, http: forge.Client(),
+		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
 			log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics()}
 		if read {
+			b.pushPrivate = privatePushTokens
 			b.read = readTokens{}
 			b.privacy = newPrivacyCheck(readTokens{}, api.URL, api.Client(), func() time.Time { mu.Lock(); defer mu.Unlock(); return clock })
 		}
@@ -231,6 +232,14 @@ func TestV3EndToEnd(t *testing.T) {
 		return s
 	}
 	srv, noRead := newPush(true), newPush(false)
+	srvNoPush := func() *httptest.Server {
+		b := &v3Push{cp: cp, forksOrg: "forks-org", githubURL: forge.URL, push: v3Tokens{"forks-org"}, http: forge.Client(),
+			log: slog.New(slog.NewJSONHandler(logBuf, nil)), now: time.Now, maxPush: 50 << 20, metrics: newV3Metrics(),
+			read: readTokens{}, privacy: newPrivacyCheck(readTokens{}, api.URL, api.Client(), time.Now)}
+		s := httptest.NewServer(b)
+		t.Cleanup(s.Close)
+		return s
+	}()
 	remoteAt := func(s *httptest.Server, tok, repo, which string) string {
 		u, _ := url.Parse(s.URL + "/v3/git/" + repo + "/" + which + ".git")
 		u.User = url.UserPassword("x", tok)
@@ -314,6 +323,10 @@ func TestV3EndToEnd(t *testing.T) {
 	pws := filepath.Join(tmp, "pws")
 	if out, err := git(tmp, "clone", "-q", remoteAt(noRead, "private-builder", "stormkeep", "upstream"), pws); err == nil {
 		t.Fatalf("private clone without a read App succeeded\n%s", out)
+	}
+	// With the read App but no private push App: refused too (srvNoPush).
+	if out, err := git(tmp, "ls-remote", remoteAt(srvNoPush, "private-builder", "stormkeep", "work")); err == nil {
+		t.Fatalf("private build served without the private push App\n%s", out)
 	}
 	must(tmp, "clone", "-q", remote("private-builder", "stormkeep", "upstream"), pws)
 	_ = os.WriteFile(filepath.Join(pws, "private.go"), []byte("package x\n"), 0o644)
