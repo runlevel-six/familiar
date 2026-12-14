@@ -174,8 +174,7 @@ func TestV3ProposePrivate(t *testing.T) {
 }
 
 // Signing a private build's commits: the branch is in the owner's private
-// repository, so the comparison is within it, with the push App's
-// installation there.
+// repository, so the comparison is within it, with the private push App.
 func TestSignPrivate(t *testing.T) {
 	var compared string
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +188,7 @@ func TestSignPrivate(t *testing.T) {
 		}
 	}))
 	defer gh.Close()
-	b := &v3Push{forksOrg: "forks-org", githubAPI: gh.URL, push: pushTokens, read: readTokens{}, http: gh.Client()}
+	b := &v3Push{forksOrg: "forks-org", githubAPI: gh.URL, push: v3Tokens{"forks-org"}, pushPrivate: privatePushTokens, read: readTokens{}, http: gh.Client()}
 	if _, err := b.sign(context.Background(), "runlevel-six", "ledger", "main", "familiar/b-1", true); err == nil || !strings.Contains(err.Error(), "identical") {
 		t.Fatalf("sign: %v", err)
 	}

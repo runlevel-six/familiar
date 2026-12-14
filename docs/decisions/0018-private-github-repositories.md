@@ -40,16 +40,27 @@ first design are no longer used.
 2. **A destination of its own.** Pushes on a private repository are decided for `forge:github-private`, which the
    owner's policy declares with an `internal-private` ceiling. `forge:github` stays `public`, so a mislabelled
    public repository still can't receive private context.
-3. **The branch goes in the private repository itself.** The push App is also installed on the owner's account,
-   with "Only select repositories" set to the private repositories meant for builds, and never "All repositories".
-   The broker:
+3. **The branch goes in the private repository itself, pushed by a fourth App.** The forks org's push App is
+   private to that org and can't be installed on the owner's account (deliberately, since 2026-12-04). So a
+   separate push App for private builds is owned by the owner's account: private, Contents write, no Workflows
+   permission, installed with "Only select repositories" on the private repositories meant for builds. Only the
+   push role holds its key (`GITHUB_PUSH_PRIVATE_APP_ID`); without it, private builds are refused. The broker:
    - pushes only the build's own `familiar/` branch, and refuses a private build whose branch isn't under
      `familiar/` (a public build's branch rules are unchanged: one branch, no deletes, no tags);
    - signs the commits by comparing within the repository;
    - and the propose role opens the pull request from `owner:familiar/...` in the same repository.
 
-   The owner's default-branch protection (pull request required, the App not on the bypass list) is the second
-   guard against a push to the default branch.
+   The owner's default-branch ruleset (pull request and signed commits required, no force-push or deletion, only
+   the owner on the bypass list) is the second guard against a push to the default branch. Rulesets on a personal
+   account's private repositories need GitHub Pro; the owner subscribed for this (2026-12-14).
+   Because the branch is in the repository, the pull request's CI runs the build's code with the repository's
+   Actions token, unlike a fork's. That is acceptable only while:
+   - the App has no Workflows permission, so GitHub refuses any change to a workflow file;
+   - the repository's default workflow token is read-only, and jobs that write (images, releases) don't run on
+     pull requests;
+   - the repository has no Actions secrets that pull-request jobs can read.
+
+   All three held for the three repositories on 2026-12-14. Check them before adding a repository.
 4. **A third, read-only GitHub App.** It has Contents: read and Metadata: read and nothing else. It is installed
    on the owner's private repositories. Both forge roles hold its key. That doesn't weaken the D42 separation,
    because the key can't write anything. It is used to:
@@ -70,9 +81,11 @@ first design are no longer used.
 - **No pull requests on private repositories**: the build stops at a checked branch and the owner opens the pull
   request. Kept as the fallback: remove the push App's installation on the owner's account and builds fail at the
   push, with nothing written.
-- **Install the push App on the owner's account for all repositories.** Lost: its key could then write every
-  repository the owner has, public ones included. The amended design installs it on the private build
-  repositories only.
+- **Make the forks org's push App public, so the owner's account can install it.** Lost: it reverses the
+  2026-12-04 decision to keep that App private, and one key would write both the forks and the owner's
+  repositories.
+- **A push App installed on all of the owner's repositories.** Lost: its key could then write every repository
+  the owner has, public ones included.
 - **Give the push role the PR App's key.** Lost: it puts both credentials in one process (D42).
 - **Read the upstream through the push copy, synced with GitHub's merge-upstream.** Lost: it works only for the
   default branch, it adds a sync step that can go stale, and the propose role still couldn't read the private
@@ -92,12 +105,14 @@ first design are no longer used.
   - public builds send no credential to the upstream;
   - a private build fetches with the read App's token;
   - its push is decided for `forge:github-private`, lands in the private repository with the push App's
-    installation on the owner's account, and never reaches the forks org;
+    App, and never reaches the forks org;
+  - it is refused without the private push App;
   - it can't push the default branch, and a private build whose branch is outside `familiar/` is refused;
   - it is refused without the read App;
   - it stops after the upstream is made public.
 - Mutations, each caught by these tests: the visibility check disabled; the destination left at `forge:github`;
-  (amendment) a private build's branch sent to the forks org; the `familiar/` check removed.
+  (amendment) a private build's branch sent to the forks org; the `familiar/` check removed; a private push
+  made with the forks org's App.
 - Control plane: `TestPrivateRepoBindingAndProposal` and `TestRepoValidation`. A public repository's proposal
   doesn't carry the field at all, so an older broker (which refuses unknown fields) is unaffected.
 - To verify live once the amendment is deployed: a private build's branch is pushed, signed, and its pull
@@ -109,15 +124,15 @@ first design are no longer used.
   the repository is private. The remaining window is one minute after a visibility change.
 - New credential: the read App's key, in both forge roles. It is read-only, but it reads every repository it is
   installed on, so install it only on the private repositories meant for builds.
-- Wider push reach (amendment): the push App's key can write the private repositories its installation on the
-  owner's account selects. The broker limits it to the build's `familiar/` branch; branch protection keeps it off
+- Wider push reach (amendment): the private push App's key, in the push role only, can write the private
+  repositories its installation selects. The broker limits it to the build's `familiar/` branch; branch protection keeps it off
   the default branch. A compromised push role could write `familiar/` branches, or other non-protected
-  branches, in those repositories. It still can't open or merge a pull request: that's the PR App, in another
-  process.
+  branches, in those repositories, and get that code run by CI with a read-only token. It still can't open or
+  merge a pull request: that's the PR App, in another process.
 - About two extra GitHub API calls per minute per active private build. Nothing changes for public repositories.
 
 ## Rollback / migration
 
 Remove `"private": true` repositories from the policy (or the destination), or unset `GITHUB_READ_APP_ID`: the
-broker then refuses private builds. Removing the push App's installation on the owner's account stops pushes to
-the private repositories. Public builds are unaffected either way.
+broker then refuses private builds. Unsetting `GITHUB_PUSH_PRIVATE_APP_ID`, or uninstalling that App, stops pushes to the private
+repositories. If GitHub Pro lapses, the rulesets stop being enforced: uninstall the private push App first. Public builds are unaffected either way.

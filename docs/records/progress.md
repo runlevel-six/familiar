@@ -93,7 +93,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 |---|---|---|---|
 | X-1 TypeScript toolchain | implemented (not deployed; [ADR-0019](../decisions/0019-node-and-python-toolchains.md) proposed) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Design note: proxy choice, lockfile and install-script rules, envelope; owner review |
 | X-2 Python toolchain | implemented (not deployed; ADR-0019 proposed) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Design note with X-1 (shared proxy and envelope questions) |
-| X-3 Private GitHub repositories | fork design deployed 2026-12-14 and failed live at the pull request; amended design implemented, not deployed ([ADR-0018](../decisions/0018-private-github-repositories.md) proposed, amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Owner: add the private repositories to the push App's installation on their account; default-branch protection without App bypass; review, then build and deploy the amendment and re-run the private build |
+| X-3 Private GitHub repositories | fork design deployed 2026-12-14 and failed live at the pull request; amended design implemented, not deployed ([ADR-0018](../decisions/0018-private-github-repositories.md) proposed, amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Deploy the amendment (private push App sealed), then re-run the private build |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1319,4 +1319,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     Tests: the end-to-end test checks that the branch lands in the private repository, never reaches the forks
     org, and can't touch main. Two mutations were caught: the work copy sent to the fork, and the `familiar/`
     check removed.
-
+  - The forks org's push App is private to that org, so it can't be installed on the owner's account. A fourth App
+    (private push, owned by the owner's account, Contents write, no Workflows) is installed on the three private
+    repositories only; only the push role holds its key. The owner subscribed to GitHub Pro so the default-branch
+    rulesets are enforced on private repositories (only the owner can bypass).
+  - Checked on the three repositories: default Actions token read-only, no Actions secrets, image and release jobs
+    don't run on pull requests.

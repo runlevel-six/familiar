@@ -72,10 +72,14 @@ pushes to it, or opens a pull request on it, while GitHub says the repository is
 1. **A read-only GitHub App** with Contents: read and Metadata: read and nothing else. Install it on the private
    repository. Give both forge roles its ID (`GITHUB_READ_APP_ID`) and key (mounted at
    `/secrets/github-read-app/key.pem`). Without it, the broker refuses private builds.
-2. **The push App and the PR App on the repository.** Add the repository to the push App's installation on your
-   account, with "Only select repositories" (never "All repositories"), and to the PR App's.
-3. **Protection on the default branch**: a pull request required, and no bypass for the push App. The broker only
-   ever pushes the build's `familiar/` branch; this is the second guard.
+2. **A private push App**, owned by your account: private, Contents: read and write, no Workflows permission.
+   Install it with "Only select repositories" (never "All repositories") on the private repositories meant for
+   builds, and add them to the PR App's installation too. Give the push role its ID
+   (`GITHUB_PUSH_PRIVATE_APP_ID`) and key (`/secrets/github-push-private-app/key.pem`).
+3. **A ruleset on the default branch**: a pull request required, and no bypass for the Apps. On a personal account
+   this needs GitHub Pro for private repositories. The broker only ever pushes the build's `familiar/` branch;
+   this is the second guard. Also check that the repository's default Actions token is read-only and that it has no
+   Actions secrets (ADR-0018 item 3).
 4. **A destination** for private GitHub repositories, in the policy's `destinations`:
 
    ```json
