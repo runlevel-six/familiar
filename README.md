@@ -71,7 +71,7 @@ You review and merge it.
 
 ![Starting a conversation](docs/v3/screenshots/new-conversation.png)
 
-*(Screenshots are from a demo stack with made-up data: `FAMILIAR_DEMO=1 go test -run TestDemo ./e2e`.)*
+*(Screenshots are from the demo, with made-up data: [try it yourself](docs/tutorials/try-the-demo.md).)*
 
 ## How it stays safe
 
@@ -106,18 +106,35 @@ The design and its decisions are in [docs/v3/design.md](docs/v3/design.md) and
 
 ## How it's built
 
+```mermaid
+flowchart LR
+    owner([Owner]) -- SSO --> cp
+    alerts[Alertmanager] --> cp
+    cp[Control plane<br/>policy · assignments · audit]
+    subgraph sandboxes [Sandboxes: Kata VMs, no credentials]
+        worker[Reasoning worker]
+        builder[Builder]
+        verifier[Verifier]
+    end
+    subgraph brokers [Brokers: one credential each]
+        gate[Model gateway]
+        research[Research]
+        reads[Cluster and metrics reads]
+        forge[Forge]
+        deploy[Deploy]
+    end
+    cp -- starts and reaps --> sandboxes
+    sandboxes -- execution tokens --> brokers
+    brokers -- "may this execution do X to Y?" --> cp
+    gate --> llm[(Model provider)]
+    research --> web[(Public web)]
+    reads --> k8s[(Cluster)]
+    forge --> git[(GitHub, Gitea)]
+    deploy --> argo[(Argo CD)]
 ```
- owner ── SSO ──▶ front door + control plane ──── SQLite (assignments, history, policy decisions, audit)
-                     │  decides every call
-    ┌────────────────┼──────────────────────────────────────────────┐
-    ▼                ▼                                              ▼
- reasoning worker  builder (code)      verifier (your checks)   brokers, each holding one credential:
- (Kata pod)        (Kata pod)          (Kata pod, no credential)  model gateway · research search/read ·
-    │                 │                       │                     cluster/metrics/vulnerability/Ceph reads ·
-    └──── tokens bound to one execution ──────┘                     forge (push, propose) · deploy (Argo CD) ·
-                                                                    Go module proxy
- Alertmanager ──▶ alert intake ──▶ responsibilities (scheduled and alert-driven runs)
-```
+
+The [architecture explanation](docs/explanation/architecture.md) walks through a single decision, information
+classes, a build and a deployment, each with a diagram.
 
 | Directory | What |
 |---|---|
@@ -143,6 +160,16 @@ Older directories (`builder/`, `frontdoor/`, `deploy/familiar/`, `spikes/`) are 
 | M5 Skills and earned autonomy | the skill registry and promotion evidence live ([ADR-0017](docs/v3/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
 
 The day-by-day record is the ledger, [docs/v3/progress.md](docs/v3/progress.md).
+
+## Documentation
+
+The [documentation](docs/README.md) follows [Diátaxis](https://diataxis.fr/):
+- **[Tutorial](docs/tutorials/try-the-demo.md)**: try familiar on your laptop with made-up data.
+- **How-to guides**: [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md), and
+  [make an app deployable](docs/how-to/make-an-app-deployable.md).
+- **Explanation**: the [architecture](docs/explanation/architecture.md), the [design](docs/v3/design.md), the
+  [decisions](docs/v3/decisions/) and the [threat model](docs/v3/threat-model.md).
+- **Reference**: the [control plane](docs/reference/control-plane.md) and the [model gateway](docs/reference/model-gate.md).
 
 ## Development
 
