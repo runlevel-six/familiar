@@ -252,6 +252,14 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "internal error")
 		return
 	}
+	// Pinned skills (M5.1): a revoked one starts nothing new; declared
+	// capabilities narrow what the assignment may do.
+	if why := s.skillCheck(r, a.ID, in.Action); why != "" {
+		s.Audit.Emit(audit.Event{Kind: "policy.decision", Actor: actor, Assignment: a.ID, Execution: c.Fence, Action: in.Action,
+			Decision: string(policy.Deny), Reason: why})
+		writeJSON(w, 200, decideResp{Outcome: policy.Deny, Reason: why, PolicyVersion: s.Policy.Version(), Assignment: a.ID, Execution: c.Fence})
+		return
+	}
 	if in.ContextClass != "" {
 		// The broker saw data of this class in the context: the assignment's
 		// label rises and stays risen (S-07).

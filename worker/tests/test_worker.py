@@ -305,10 +305,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "recall", "remember", "save_document", "search"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "recall", "remember", "save_document", "search"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_skill", "recall", "remember", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_skill", "recall", "remember", "save_document", "search", "use_skill"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_classification", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_classification", "propose_skill", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -346,7 +346,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "propose_skill", "use_skill"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])

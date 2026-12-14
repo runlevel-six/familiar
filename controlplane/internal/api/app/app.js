@@ -56,7 +56,9 @@ async function loadWaiting() {
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/build-proposals?status=pending")]);
   const { deployments } = await api("GET", "/api/deployments?status=proposed");
+  const { skills } = await api("GET", "/api/skills?status=proposed");
   const parts = [];
+  if (skills.length) parts.push(skills.length + " skill" + (skills.length > 1 ? "s" : "") + " to review");
   if (deployments.length) parts.push(deployments.length + " deployment" + (deployments.length > 1 ? "s" : "") + " to approve");
   if (proposals.length) parts.push(proposals.length + " build" + (proposals.length > 1 ? "s" : "") + " to approve");
   if (releases.length) parts.push(releases.length + " research brief" + (releases.length > 1 ? "s" : "") + " to release");
@@ -65,7 +67,7 @@ async function loadWaiting() {
   if (endorsements.length) parts.push(endorsements.length + " classification" + (endorsements.length > 1 ? "s" : "") + " to confirm");
   $("waiting").hidden = !parts.length;
   $("waiting").textContent = "Waiting for you: " + parts.join(", ") + " · review ›";
-  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length + proposals.length + deployments.length);
+  $("waiting").dataset.count = String(releases.length + (approvals || []).length + knowledge.length + endorsements.length + proposals.length + deployments.length + skills.length);
 }
 
 // ---------- one conversation ----------
@@ -203,8 +205,28 @@ async function openReview() {
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted"),
     api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/repos")]);
   const { deployments } = await api("GET", "/api/deployments?status=proposed");
+  const { skills } = await api("GET", "/api/skills?status=proposed");
   body.replaceChildren();
-  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length && !proposals.length && !deployments.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+  if (!releases.length && !(approvals || []).length && !knowledge.length && !endorsements.length && !proposals.length && !deployments.length && !skills.length) body.append(el("p", "muted", "Nothing is waiting for you."));
+
+  if (skills.length) {
+    body.append(el("h3", "", "Skills to review"));
+    const ex = el("div", "rexplain");
+    ex.append(el("p", "", "GIDEON noticed work that recurs and wrote down how to do it. Approved, this exact version is available to every later conversation and run in the project, without asking you each time."),
+      el("p", "", "A skill is guidance, not permission: it can only narrow what a task may do (to the actions listed), never add to it. You can revoke a version at any time; work using it then stops taking new actions."));
+    body.append(ex);
+  }
+  for (const k of skills) {
+    const c = reviewCard(k.kind, k.name + " v" + k.version, k.project + " · proposed " + when(new Date(k.created_ns / 1e6).toISOString()));
+    c.append(el("p", "", k.summary));
+    const t = el("div", "rtext"); t.append(mdRender(k.content)); c.append(t);
+    c.append(el("p", "rwhy", "May use: " + (k.capabilities.length ? k.capabilities.join(", ") : "anything its task allows (no narrowing)")));
+    if (k.tests) { const d = el("details"); d.append(el("summary", "", "How to judge it"), el("p", "", k.tests)); c.append(d); }
+    c.append(el("p", "muted small", "Approval covers exactly this text: " + k.digest.slice(0, 19) + "…"));
+    c.append(actions(["Approve this version", () => api("POST", "/api/skills/" + encodeURIComponent(k.name) + "/" + k.version + "/decide", { approve: true, digest: k.digest }), "primary"],
+      ["Reject", () => api("POST", "/api/skills/" + encodeURIComponent(k.name) + "/" + k.version + "/decide", { approve: false })]));
+    body.append(c);
+  }
 
   if (deployments.length) {
     body.append(el("h3", "", "Deployments to approve"));
@@ -391,6 +413,17 @@ async function loadSide() {
   $("review-open").textContent = n === "0" ? "Nothing waiting" : "Review " + n + " waiting ›";
   $("review-open").disabled = n === "0";
   await loadResponsibilities();
+  const sl = $("skills"); sl.replaceChildren();
+  const { skills } = await api("GET", "/api/skills?status=approved");
+  if (!skills.length) sl.append(el("li", "muted", "none yet: GIDEON proposes them, you approve each version"));
+  for (const k of skills) {
+    const li = el("li");
+    li.append(el("span", "k", k.kind + " · " + k.project + " · v" + k.version), el("strong", "", k.name), el("span", "b", k.summary));
+    const b = el("button", "", "Revoke"); b.type = "button";
+    b.onclick = async () => { if (!confirm("Revoke " + k.name + " v" + k.version + "? Work using it stops taking new actions.")) return;
+      try { await api("POST", "/api/skills/" + encodeURIComponent(k.name) + "/" + k.version + "/revoke", {}); } catch (e) { say(e.message); } refreshAll(); };
+    li.append(b); sl.append(li);
+  }
   const nl = $("notes"); nl.replaceChildren();
   if (!current) { nl.append(el("li", "muted", "open a conversation")); return; }
   const { knowledge } = await api("GET", "/api/knowledge?project=" + encodeURIComponent(current.Project));
