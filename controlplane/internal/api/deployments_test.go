@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -22,17 +23,44 @@ const (
 )
 
 // fakeDeployer is the forge and Argo as one world the tests change.
+// fakeDeployer behaves like Argo CD for an app tracking a branch: a sync or a
+// rollback appends a history entry (bounded, like Argo's), the deployed
+// revision is the newest entry, the target is the branch head (it stays the
+// merge after a rollback), and a rollback to an id no longer in the history
+// fails.
 type fakeDeployer struct {
 	mu                       sync.Mutex
 	prState, prHead, base    string
 	merged                   bool
-	appRev, appSync, health  string
+	appSync, health          string
+	target                   string
+	hist                     []histEntry
+	nextID                   int64
+	maxHist                  int
 	merges, syncs, rollbacks int
 	healthAfterSync          string // the health the app reports once synced
+	healthAfterRollback      string // the health once rolled back ("" = Healthy)
+}
+
+type histEntry struct {
+	id  int64
+	rev string
 }
 
 func newFakeDeployer() *fakeDeployer {
-	return &fakeDeployer{prState: "open", prHead: depHead, base: depBase, appRev: depPrev, appSync: "Synced", health: "Healthy", healthAfterSync: "Healthy"}
+	return &fakeDeployer{prState: "open", prHead: depHead, base: depBase, appSync: "Synced", health: "Healthy", healthAfterSync: "Healthy",
+		target: depPrev, hist: []histEntry{{7, depPrev}}, nextID: 8, maxHist: 10}
+}
+
+// deployed is the revision running (the newest history entry).
+func (f *fakeDeployer) deployed() string { return f.hist[len(f.hist)-1].rev }
+
+func (f *fakeDeployer) record(rev string) {
+	f.hist = append(f.hist, histEntry{f.nextID, rev})
+	f.nextID++
+	if len(f.hist) > f.maxHist {
+		f.hist = f.hist[len(f.hist)-f.maxHist:]
+	}
 }
 
 func (f *fakeDeployer) PRStatus(context.Context, string, int) (PRState, error) {
@@ -55,16 +83,21 @@ func (f *fakeDeployer) Merge(_ context.Context, _ string, _ int, head, baseHead,
 		return "", ErrRefused
 	}
 	f.merges++
-	f.merged, f.prState, f.base = true, "closed", depMerge
+	f.merged, f.prState, f.base, f.target = true, "closed", depMerge, depMerge
 	return depMerge, nil
 }
 
 func (f *fakeDeployer) app() AppState {
-	a := AppState{Sync: f.appSync, Health: f.health, Revision: f.appRev}
-	a.History = append(a.History, struct {
-		ID       int64  `json:"id"`
-		Revision string `json:"revision"`
-	}{7, depPrev})
+	a := AppState{Sync: f.appSync, Health: f.health, Revision: f.deployed(), Target: f.target}
+	if f.deployed() != f.target {
+		a.Sync = "OutOfSync"
+	}
+	for _, h := range f.hist {
+		a.History = append(a.History, struct {
+			ID       int64  `json:"id"`
+			Revision string `json:"revision"`
+		}{h.id, h.rev})
+	}
 	return a
 }
 
@@ -78,7 +111,8 @@ func (f *fakeDeployer) Sync(_ context.Context, _, rev string) (AppState, error) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.syncs++
-	f.appRev, f.health = rev, f.healthAfterSync
+	f.record(rev)
+	f.health = f.healthAfterSync
 	return f.app(), nil
 }
 
@@ -86,10 +120,17 @@ func (f *fakeDeployer) Rollback(_ context.Context, _ string, id int64) (AppState
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rollbacks++
-	if id == 7 {
-		f.appRev, f.health = depPrev, "Healthy"
+	for _, h := range f.hist {
+		if h.id == id {
+			f.record(h.rev)
+			f.health = "Healthy"
+			if f.healthAfterRollback != "" {
+				f.health = f.healthAfterRollback
+			}
+			return f.app(), nil
+		}
 	}
-	return f.app(), nil
+	return AppState{}, fmt.Errorf("broker: status 502: application does not have deployment with id %d", id)
 }
 
 func deployPolicy(t *testing.T, e *env) {
@@ -202,8 +243,8 @@ func TestDeploymentRollsBackAndSuspends(t *testing.T) {
 	_, _ = e.do(e.owner, req{"POST", "/api/deployments/" + d.ID + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
 	e.passes(8, 30*time.Second)
 	got := depState(t, e)
-	if got.Status != "rolled_back" || fd.rollbacks == 0 || fd.appRev != depPrev {
-		t.Fatalf("health failure: %+v rollbacks=%d rev=%s", got, fd.rollbacks, fd.appRev)
+	if got.Status != "rolled_back" || fd.rollbacks != 1 || fd.deployed() != depPrev {
+		t.Fatalf("health failure: %+v rollbacks=%d rev=%s", got, fd.rollbacks, fd.deployed())
 	}
 	if why, _ := e.svc.Ctl.DeploymentsSuspended(context.Background(), "app-a"); why == "" {
 		t.Fatal("repo not suspended")
@@ -230,25 +271,40 @@ func TestDeploymentFailedRollbackSuspendsAll(t *testing.T) {
 	fd.healthAfterSync = "Degraded"
 	d := proposed(t, e, fd)
 	_, _ = e.do(e.owner, req{"POST", "/api/deployments/" + d.ID + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
-	e.passes(4, time.Second) // to rolling_back
 	fd.mu.Lock()
-	fd.health = "Degraded"
+	fd.healthAfterRollback = "Degraded" // rollbacks run but the app never recovers
 	fd.mu.Unlock()
-	// Rollback calls succeed but the app never recovers.
-	orig := fd.healthAfterSync
-	_ = orig
-	for i := 0; i < 30; i++ {
-		fd.mu.Lock()
-		fd.health = "Degraded"
-		fd.appRev = depMerge
-		fd.mu.Unlock()
-		e.passes(1, time.Minute)
-	}
+	e.passes(30, time.Minute)
 	if got := depState(t, e); got.Status != "failed" {
 		t.Fatalf("unrecovered rollback: %+v", got)
 	}
 	if why, _ := e.svc.Ctl.DeploymentsSuspended(context.Background(), "any-other"); why == "" {
 		t.Fatal("not suspended everywhere")
+	}
+}
+
+// M4.5 (2026-12-14): after a rollback Argo's target stays the broken merge
+// and its history is bounded. Familiar must see the deployed revision,
+// roll back once, and land in rolled_back (not re-issue rollbacks until the
+// entry ages out and the deadline suspends everything).
+func TestDeploymentRollbackSeesDeployedRevision(t *testing.T) {
+	e := brokerEnv(t)
+	deployPolicy(t, e)
+	fd := newFakeDeployer()
+	fd.maxHist = 3
+	fd.healthAfterSync = "Degraded"
+	d := proposed(t, e, fd)
+	_, _ = e.do(e.owner, req{"POST", "/api/deployments/" + d.ID + "/decide", `{"approve":true,"fingerprint":"` + d.Fingerprint + `"}`, e.ownerHdr()})
+	e.passes(40, 5*time.Second)
+	got := depState(t, e)
+	if got.Status != "rolled_back" || fd.rollbacks != 1 {
+		t.Fatalf("got %s (%s) after %d rollbacks", got.Status, got.Detail, fd.rollbacks)
+	}
+	if fd.target != depMerge || fd.deployed() != depPrev {
+		t.Fatalf("fake: target %s deployed %s", fd.target, fd.deployed())
+	}
+	if why, _ := e.svc.Ctl.DeploymentsSuspended(context.Background(), "any-other"); why != "" {
+		t.Fatal("suspended everywhere:", why)
 	}
 }
 

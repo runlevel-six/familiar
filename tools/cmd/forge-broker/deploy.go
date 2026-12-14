@@ -245,7 +245,12 @@ type v3Deploy struct {
 type appStatus struct {
 	Sync     string `json:"sync"`   // Synced | OutOfSync | Unknown
 	Health   string `json:"health"` // Healthy | Progressing | Degraded | ...
+	// Revision is what is deployed: the newest history entry (a sync or a
+	// rollback appends one). Argo's status.sync.revision is the comparison
+	// target, which for an app tracking a branch is the branch head even
+	// after a rollback (M4.5 found this), so it is reported as Target.
 	Revision string `json:"revision"`
+	Target   string `json:"target"`
 	Phase    string `json:"operation_phase"` // Running | Succeeded | Failed | Error | ""
 	History  []struct {
 		ID       int64  `json:"id"`
@@ -306,7 +311,10 @@ func (d *v3Deploy) status(ctx context.Context, app string) (appStatus, error) {
 	if err := d.argo(ctx, http.MethodGet, "/api/v1/applications/"+url.PathEscape(app), nil, &a); err != nil {
 		return appStatus{}, err
 	}
-	out := appStatus{Sync: a.Status.Sync.Status, Health: a.Status.Health.Status, Revision: a.Status.Sync.Revision}
+	out := appStatus{Sync: a.Status.Sync.Status, Health: a.Status.Health.Status, Revision: a.Status.Sync.Revision, Target: a.Status.Sync.Revision}
+	if n := len(a.Status.History); n > 0 {
+		out.Revision = a.Status.History[n-1].Revision
+	}
 	if a.Status.OperationState != nil {
 		out.Phase = a.Status.OperationState.Phase
 	}
