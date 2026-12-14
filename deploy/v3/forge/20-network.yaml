@@ -183,3 +183,58 @@ spec:
             k8s:io.kubernetes.pod.namespace: gitea
             app.kubernetes.io/name: gitea
       toPorts: [{ports: [{port: "3000", protocol: TCP}]}]
+---
+# forge-deploy (M4.3): in from the control plane only; out to Argo CD's API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: forge-deploy, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: forge-deploy}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: argocd-server.argocd.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: argocd
+            app.kubernetes.io/name: argocd-server
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+---
+# The control plane may reach forge-deploy (additive).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-forge-deploy, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: forge-deploy.familiar-v3-forge.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: forge-deploy
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]

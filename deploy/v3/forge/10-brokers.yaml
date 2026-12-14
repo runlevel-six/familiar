@@ -162,3 +162,61 @@ metadata: {name: go-proxy, namespace: familiar-v3-forge, labels: {app.kubernetes
 spec:
   selector: {app.kubernetes.io/name: go-proxy}
   ports: [{name: http, port: 8090, targetPort: http}]
+---
+# The deploy role (M4.3, ADR-0016): an Argo CD API token whose project role
+# can only get, sync and roll back the listed applications (DEPLOY_APPS,
+# also enforced here). Called only by the control plane, whose key's hash is
+# V3_CALLER_KEY_SHA256 (the same key as the propose role).
+#
+# Secret (site overlay, sealed): argo-deploy-token  key token
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: forge-deploy, namespace: familiar-v3-forge}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-deploy
+  namespace: familiar-v3-forge
+  labels: &deploylabels {app.kubernetes.io/name: forge-deploy, app.kubernetes.io/part-of: familiar, familiar/v3-role: forge-broker}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: forge-deploy}}
+  template:
+    metadata: {labels: *deploylabels}
+    spec:
+      serviceAccountName: forge-deploy
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: forge-deploy
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/forge-broker"]
+          env:
+            - {name: V3_ONLY, value: "true"}
+            - {name: V3_ROLE, value: deploy}
+            - {name: FORKS_ORG, value: unset} # site overlay (unused by this role)
+            - {name: V3_CALLER_KEY_SHA256, value: unset} # site overlay
+            - {name: DEPLOY_APPS, value: familiar-canary}
+            - {name: ARGO_URL, value: http://argocd-server.argocd.svc.cluster.local}
+            - {name: ARGO_TOKEN_FILE, value: /secrets/argo/token}
+            - {name: LISTEN, value: ":8090"}
+          ports: [{name: http, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 5m, memory: 24Mi}, limits: {memory: 96Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 15}
+          volumeMounts: [{name: argo, mountPath: /secrets/argo, readOnly: true}]
+      volumes:
+        - name: argo
+          secret: {secretName: argo-deploy-token, defaultMode: 0440, items: [{key: token, path: token}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: forge-deploy, namespace: familiar-v3-forge, labels: {app.kubernetes.io/name: forge-deploy}}
+spec:
+  selector: {app.kubernetes.io/name: forge-deploy}
+  ports: [{name: http, port: 8090, targetPort: http}]
