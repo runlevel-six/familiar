@@ -1163,3 +1163,13 @@ M5.1–M5.4); they are copied here as each milestone begins, with their requirem
     still refused.
   - The new test fails without the fix, with the live error.
   - The revert has to be proposed again after the deploy: canary PR #4 closed, a new revert build.
+- **M4.5 done (2026-12-14 02:21 UTC): all five demos passed on the fixed code.** Record:
+  [m4.5-verification.md](m4.5-verification.md).
+  - Fixes: 8f42d2e (deployed revision, one rollback) and 6480ea2 (revert after rollback), deployed via
+    familiar-deploy #48 and #50.
+  - #49 was closed unmerged: its image build failed (Podman VM disk full) and it pinned an empty digest. Lesson
+    saved.
+  - The re-run of demo 4: one rollback, `rolled_back`, only this repo suspended, revert opened automatically. The
+    owner resumed and approved; the revert reached `succeeded`.
+  - The canary's main matches what runs.
+  - GIDEON independently diagnosed the first bug from an `ArgoAppOutOfSync` alert ($0.22).
