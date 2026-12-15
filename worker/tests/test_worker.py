@@ -585,3 +585,49 @@ class Ops(unittest.TestCase):
         self.assertNotIn("bad name!", seen[0])
         self.assertEqual(ob.calls, [("/v3/call", "Bearer broker-tok", {"tool": "list_pods", "args": {"namespace": "web"}})])
         self.assertEqual(f.appended[-1]["content"]["text"], "web-1 runs.")
+
+
+class NamedBroker:
+    """A read broker double listing the given tool names."""
+
+    def __init__(self, names):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                data = json.dumps({"broker": "x", "tools": [{"name": n, "description": n, "input_schema": {"type": "object", "properties": {}}} for n in names]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def close(self):
+        self.srv.shutdown()
+
+
+class BrokerToolNames(unittest.TestCase):
+    """A read broker's tool named like one the conversation has (the web's
+    "search", found live 2026-12-15) is skipped, not a failed turn."""
+
+    def test_taken_and_duplicate_names_are_skipped(self):
+        from familiar_worker.tools import ops_tools
+        one, two = NamedBroker(["search", "read_file"]), NamedBroker(["read_file", "list_pods"])
+        self.addCleanup(one.close)
+        self.addCleanup(two.close)
+        got = [t.name for t in ops_tools(one.url + "," + two.url, "b", taken=["search", "fetch"])]
+        self.assertEqual(got, ["read_file", "list_pods"])
+
+    def test_a_shareable_turn_survives_a_clashing_broker(self):
+        ops = NamedBroker(["search", "list_repositories"])
+        self.addCleanup(ops.close)
+        os.environ["FAMILIAR_OPS_URLS"] = ops.url
+        self.addCleanup(os.environ.pop, "FAMILIAR_OPS_URLS")
+        f = FakeCP([U("hello")], cls="internal-shareable")
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.stand_in_model(10), None, "b", "http://search.invalid", "")
+        self.assertEqual(f.finished, "needs_owner")

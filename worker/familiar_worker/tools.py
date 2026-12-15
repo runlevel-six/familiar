@@ -174,12 +174,15 @@ def _get(url, timeout=10):
         return None
 
 
-def ops_tools(ops_urls, broker_token):
+def ops_tools(ops_urls, broker_token, taken=()):
     """Read brokers' tools (M2.2), listed by each broker; every call is decided
     by the control plane, and what comes back raises this conversation's class
-    (reading the cluster makes a conversation private)."""
+    (reading the cluster makes a conversation private). A name already taken
+    (the conversation's own tools, `taken`, or an earlier broker's) is skipped:
+    a duplicate would fail the whole turn (found live 2026-12-15)."""
     from pydantic_ai import Tool
     out = []
+    seen = set(taken)
     for base in [u.strip().rstrip("/") for u in (ops_urls or "").split(",") if u.strip()]:
         listing = _get(base + "/v3/tools")
         if not listing:
@@ -189,6 +192,11 @@ def ops_tools(ops_urls, broker_token):
             name = t.get("name", "")
             if not name.replace("_", "").isalnum():
                 continue
+            if name in seen:
+                from .main import log
+                log("tool_skipped", broker=broker, tool=name, reason="name taken")
+                continue
+            seen.add(name)
 
             def call(_base=base, _name=name, **args):
                 return _cap(_post(_base + "/v3/call", broker_token, {"tool": _name, "args": args}))
