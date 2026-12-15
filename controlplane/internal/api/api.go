@@ -296,6 +296,22 @@ func (s *Service) OwnerHandler() http.Handler {
 	return mux
 }
 
+// ConversationResponsibility marks an owner's conversation.
+const ConversationResponsibility = "conversation"
+
+// ConversationScope is what a conversation of a class may attempt: public
+// research when its context may leave the site, the site's own reads when
+// it may not, and its project's repositories either way (ADR-0020). It only
+// narrows: each call still needs the policy's grant.
+func ConversationScope(class string) (actions, resources []string) {
+	if policy.ClassRank(class) >= 0 && policy.ClassRank(class) <= policy.ClassRank("internal-shareable") {
+		return []string{"model.invoke", "research.search", "research.fetch", RepoReadAction},
+			[]string{"model:*", "search:*", "web:*", "repo:*"}
+	}
+	return []string{"model.invoke", "inventory.read", "history.read", "ops.read", RepoReadAction},
+		[]string{"model:*", "inventory:*", "history:*", "tool:*", "repo:*"}
+}
+
 type createReq struct {
 	ID             string  `json:"id"`
 	Project        string  `json:"project"`
@@ -362,6 +378,14 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 	}
 	if in.MaxAttempts == 0 {
 		in.MaxAttempts = 3
+	}
+	if in.Responsibility == ConversationResponsibility && in.Build == nil {
+		// A conversation's scope follows its class, decided here, not by
+		// the page that starts it: an open tab from before a deploy would
+		// otherwise start conversations with an old scope, silently
+		// (found 2026-12-15). The policy's grants still decide each call.
+		in.Scope.Actions, in.Scope.Resources = ConversationScope(in.ContextClass)
+		in.Scope.Namespaces = nil
 	}
 	var build *controller.BuildSpec
 	if in.Build != nil {

@@ -32,8 +32,10 @@ everything it holds.
 5. **GitHub access is the read-only App** (ADR-0018), the same key the forge roles hold. The owner adds the
    repositories meant for conversations to its installation. Anonymous API access (60 requests an hour) is too
    little, and the v2 personal tokens are retired.
-6. **The front door's conversation scopes gain `repo.read` on `repo:*`.** The scope only narrows: the policy's
-   grant still decides. `repo.read` is read-only, like `ops.read`.
+6. **Conversation scopes gain `repo.read` on `repo:*`.** The scope only narrows: the policy's grant still decides.
+   `repo.read` is read-only, like `ops.read`. Since 2026-12-15 the control plane sets a conversation's scope from
+   its class, whatever the page sends: a front-door tab opened before the deploy had kept starting conversations
+   with the old scope, without any sign.
 
 ## Alternatives considered
 
