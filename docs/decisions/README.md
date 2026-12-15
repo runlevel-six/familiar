@@ -35,8 +35,8 @@ in the design; an ADR that settles or changes one names it.
 | [0015](0015-sandbox-lifecycle.md) | Sandbox lifecycle: provisioner-made Kata pods, not Agent Sandbox (closes E-04) | accepted | §7.2, E-04, M3.2 |
 | [0016](0016-deployment-effects.md) | Controlled deployment effects: exact-effect approval, merge and sync, health, rollback | accepted | §7.4, M3.4, M4.3, M4.5 |
 | [0017](0017-skills-and-earned-autonomy.md) | Skills, integrations and earned autonomy (the M5 framework) | accepted | §5.3, §10, M5 |
-| [0018](0018-private-github-repositories.md) | Builds on private GitHub repositories | proposed | §4.1, §7.3, X-3 |
-| [0019](0019-node-and-python-toolchains.md) | Node.js and Python toolchains for builds | proposed | §7.3, X-1, X-2 |
+| [0018](0018-private-github-repositories.md) | Builds on private GitHub repositories | accepted | §4.1, §7.3, X-3 |
+| [0019](0019-node-and-python-toolchains.md) | Node.js and Python toolchains for builds | accepted | §7.3, X-1, X-2 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 

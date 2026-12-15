@@ -1,8 +1,7 @@
 # ADR-0018: Builds on private GitHub repositories
 
-- Status: proposed (2026-12-14), amended the same day after the first live build (see Amendment). The fork
-  design was deployed; the amended design is implemented, not deployed. Needs the owner: the read-only GitHub App,
-  the push App's installation on the private repositories (below), and the policy entries.
+- Status: accepted (owner, 2026-12-14), as amended the same day after the first live build (see Amendment).
+  Deployed and verified live (familiar-deploy #54, #55, #56).
 - Settles / affects: ADR-0014 (builds), ADR-0010 (classes and destinations); design §4.1, §7.3; S-06, S-08; item
   X-3 in the ledger
 

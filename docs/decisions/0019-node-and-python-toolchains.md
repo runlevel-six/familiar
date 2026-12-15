@@ -1,7 +1,7 @@
 # ADR-0019: Node.js and Python toolchains for builds
 
-- Status: proposed (2026-12-14). Implemented; not deployed. Needs the owner: new egress for the module proxy, and
-  the policy entries.
+- Status: accepted (owner, 2026-12-14). Deployed (familiar-deploy #54, policy site-13 in #55); Node.js verified
+  live, Python verified in the builder only (see Evidence).
 - Settles / affects: ADR-0014 (builds), ADR-0015 (sandboxes: builders reach no internet host); design §7.3; items
   X-1 and X-2 in the ledger
 
@@ -72,6 +72,12 @@ cache. It can't substitute content, because the go command checks every module a
     npm's default `replace-registry-host` sends lockfile URLs to the configured registry.
   - The owner's Python repository: `pip install -r requirements.txt` (18 index pages, 36 files through the proxy),
     then its own tests: 7 of 7 test files passed.
+- Live in the cluster (2026-12-14):
+  - Node.js: a build on the owner's TypeScript repository ran `npm ci`, typecheck, build and tests through the
+    proxy in the builder, then again in the clean-room verifier; its pull request opened ($0.62).
+  - Python: a build on the owner's Python repository installed through the proxy and its tests passed in the
+    builder (round 1), but no candidate reached the verifier yet: round 1's push failed on a missing fork, and
+    round 2 was cut off at the builder's output cap (a builder fault, not the toolchain's; see the ledger).
 - The builder image, built locally for arm64, runs the worker's unit tests in the build, then `node --version`,
   `npm --version` and the venv module. The first build found that Node needs `libatomic1`, which the slim base
   lacks; it was added.
