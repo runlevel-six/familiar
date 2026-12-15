@@ -1,7 +1,7 @@
 # ADR-0019: Node.js and Python toolchains for builds
 
 - Status: accepted (owner, 2026-12-14). Deployed (familiar-deploy #54, policy site-13 in #55); Node.js verified
-  live, Python verified in the builder only (see Evidence).
+  live, Node.js and Python both verified end to end (see Evidence).
 - Settles / affects: ADR-0014 (builds), ADR-0015 (sandboxes: builders reach no internet host); design §7.3; items
   X-1 and X-2 in the ledger
 
@@ -75,9 +75,9 @@ cache. It can't substitute content, because the go command checks every module a
 - Live in the cluster (2026-12-14):
   - Node.js: a build on the owner's TypeScript repository ran `npm ci`, typecheck, build and tests through the
     proxy in the builder, then again in the clean-room verifier; its pull request opened ($0.62).
-  - Python: a build on the owner's Python repository installed through the proxy and its tests passed in the
-    builder (round 1), but no candidate reached the verifier yet: round 1's push failed on a missing fork, and
-    round 2 was cut off at the builder's output cap (a builder fault, not the toolchain's; see the ledger).
+  - Python: a build on the owner's Python repository installed through the proxy, and the clean-room verifier
+    passed all 8 of its test files; its pull request opened ($0.38, builder x-6b279b4). Earlier attempts failed
+    on a missing fork and on the builder's output cap (a builder fault, fixed in 6b279b4).
 - The builder image, built locally for arm64, runs the worker's unit tests in the build, then `node --version`,
   `npm --version` and the venv module. The first build found that Node needs `libatomic1`, which the slim base
   lacks; it was added.

@@ -92,9 +92,9 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 | Item | Status | Content | Next action |
 |---|---|---|---|
 | X-1 TypeScript toolchain | verified live 2026-12-14 ([ADR-0019](../decisions/0019-node-and-python-toolchains.md) accepted) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Done (a Node-specific resource envelope not yet needed: the first build fit the builder's) |
-| X-2 Python toolchain | deployed 2026-12-14; verified in the builder, not yet through the verifier (ADR-0019 accepted) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Fix the builder's output-cap recovery, then re-run the Python build through the verifier |
+| X-2 Python toolchain | verified live 2026-12-15 (ADR-0019 accepted) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Done |
 | X-3 Private GitHub repositories | verified live 2026-12-14 (amended design, familiar-deploy #56; [ADR-0018](../decisions/0018-private-github-repositories.md) accepted, as amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Done |
-| X-4 Repository reads in conversations | implemented, not deployed ([ADR-0020](../decisions/0020-repository-reads-in-conversations.md) proposed) | `repo-read` as a v3 read broker: the policy's GitHub repositories, read with the read-only App; each call decided for `repo.read` on `repo:<id>`, the result labelled with the repository's class; listing filtered by grants (and raising the class when it names a private repository); front-door scopes include `repo.read` | Deploy manifests and policy (template, rule, grants); a broker key; the owner adds the repositories to the read App's installation |
+| X-4 Repository reads in conversations | deploy PR open (familiar-deploy #58, with policy site-14; [ADR-0020](../decisions/0020-repository-reads-in-conversations.md) proposed) | `repo-read` as a v3 read broker: the policy's GitHub repositories, read with the read-only App; each call decided for `repo.read` on `repo:<id>`, the result labelled with the repository's class; listing filtered by grants (and raising the class when it names a private repository); front-door scopes include `repo.read` | Owner: review #58; then apply and check a public and a private repository read live |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1345,4 +1345,11 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   brokerkit tools may name their resource and class per call; repo-read's v3 mode. Tests for each; not deployed.
 - The Python build's second run (builder x-6b279b4) passed the clean-room verifier (8 of 8 test files). Its pull
   request was refused: the PR App's installation doesn't include that repository (owner to add).
+- **2026-12-15: builder x-6b279b4 deployed (familiar-deploy #57; owner).** The Python build ran again: verifier
+  passed (8 of 8 test files), pull request opened once the owner added the repository to the PR App ($0.38). The PR
+  App now covers every in-scope repository, and so does the read-only App.
+- **X-4 deploy prepared: familiar-deploy #58** (images x-b29ad5f, base b29ad5f, policy site-14). repo-read in the
+  forge namespace, its own broker key (sealed in a pipe), `familiar-brokers` resealed with one entry added (10 to
+  11, existing entries checked unchanged), `repo.read` in the reasoning template and the 12 GitHub project grants.
+  64 scenarios pass.
 
