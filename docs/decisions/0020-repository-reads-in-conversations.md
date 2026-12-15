@@ -1,7 +1,6 @@
 # ADR-0020: Repository reads in conversations
 
-- Status: proposed (2026-12-14). Owner chose the approach ("option 2") on 2026-12-14; this records the details.
-  Deployed 2026-12-15 (familiar-deploy #58, hotfix #59) and verified live.
+- Status: accepted (owner, 2026-12-15). Deployed (familiar-deploy #58, hotfix #59) and verified live.
 - Settles / affects: ADR-0010 (classes), ADR-0014 (builds), ADR-0018 (the read-only App); design §9.4a; item X-4
   in the ledger
 
@@ -57,7 +56,8 @@ everything it holds.
 - Found live: repo-read's code search was named `search`, as the web search is. Pydantic AI refuses duplicate
   tool names, so every shareable conversation failed from 01:20 to about 01:35 UTC; fixed by naming it
   `search_code` (#59), with a test. And its first policy listing failed while the control plane restarted with the
-  same deploy; a failed listing is now retried in 30 s.
+  same deploy; a failed listing is now retried in 30 s. The worker also skips a read broker's tool whose name is
+  already taken, instead of failing the turn (`BrokerToolNames` tests).
 
 ## Trade-offs and security / operational impact
 
