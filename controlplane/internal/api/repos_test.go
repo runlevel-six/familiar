@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -90,8 +92,14 @@ func TestBrokerRepos(t *testing.T) {
 	if a, _ := e.svc.Ctl.Get(context.Background(), "c-a"); a.ContextClass != "internal-private" {
 		t.Fatalf("class after listing a private repository: %s", a.ContextClass)
 	}
-	// A scope without repo.read narrows it to nothing, whatever the grant.
-	if c, ids := list(repoKey, conv("c-n", "app-a", `"model.invoke"`)); c != 200 || len(ids) != 0 {
+	// A scope without repo.read narrows it to nothing, whatever the grant
+	// (an assignment that isn't a conversation keeps the scope it was given).
+	narrow := `{"id":"a-n","project":"app-a","context_class":"internal-shareable","objective":"talk",
+ "deadline_hours":24,"budget_usd":1,"scope":{"actions":["model.invoke"],"resources":["model:*","repo:*"]}}`
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", narrow, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create a-n: %d %v", c, b)
+	}
+	if c, ids := list(repoKey, e.startTemplate(t, "a-n", "tmpl-reasoning")); c != 200 || len(ids) != 0 {
 		t.Fatalf("scope without repo.read: %d %v", c, ids)
 	}
 	// Another project has no grant.
@@ -100,6 +108,22 @@ func TestBrokerRepos(t *testing.T) {
 	}
 	if c, _ := list(repoKey, "not-a-token"); c != 403 {
 		t.Fatal("bad token listed:", c)
+	}
+	// A conversation's scope comes from its class, whatever the page sent.
+	stale := `{"id":"c-old","project":"app-a","responsibility":"conversation","context_class":"internal-shareable","objective":"talk",
+ "deadline_hours":24,"budget_usd":1,"scope":{"actions":["model.invoke","research.search","research.fetch"],"resources":["model:*","search:*","web:*"]}}`
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", stale, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create c-old: %d %v", c, b)
+	}
+	if a, _ := e.svc.Ctl.Get(context.Background(), "c-old"); !slices.Contains(a.Scope.Actions, "repo.read") || !slices.Contains(a.Scope.Resources, "repo:*") {
+		t.Fatalf("stale page's scope kept: %+v", a.Scope)
+	}
+	private := strings.Replace(strings.Replace(stale, "c-old", "c-priv", 1), "internal-shareable", "internal-private", 1)
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", private, e.ownerHdr()}); c != 201 {
+		t.Fatalf("create c-priv: %d %v", c, b)
+	}
+	if a, _ := e.svc.Ctl.Get(context.Background(), "c-priv"); slices.Contains(a.Scope.Actions, "research.fetch") || !slices.Contains(a.Scope.Actions, "ops.read") {
+		t.Fatalf("private conversation scope: %+v", a.Scope)
 	}
 	if !readOnlyScope([]string{"model.invoke", "repo.read"}) {
 		t.Fatal("repo.read is not read-only")

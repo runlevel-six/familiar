@@ -1418,15 +1418,11 @@ async function startConversation() {
   const text = $("new-text").value.trim(); if (!text) return;
   const cls = $("new-class").value;
   const id = "c-" + new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
-  const shareable = cls !== "internal-private";
   try {
     await api("POST", "/api/assignments", {
       id, project: $("new-project").value, responsibility: "conversation", context_class: cls, objective: firstLine(text),
       deadline_hours: 168, budget_usd: parseFloat($("new-budget-usd").value), model: $("new-model").value,
-      // The scope only narrows: each action still needs the policy's grant.
-      // repo.read (ADR-0020): the project's repositories, in either class.
-      scope: shareable ? { actions: ["model.invoke", "research.search", "research.fetch", "repo.read"], resources: ["model:*", "search:*", "web:*", "repo:*"] }
-        : { actions: ["model.invoke", "inventory.read", "history.read", "ops.read", "repo.read"], resources: ["model:*", "inventory:*", "history:*", "tool:*", "repo:*"] },
+      // The control plane sets a conversation's scope from its class.
     });
     await api("POST", "/api/assignments/" + id + "/messages", { text });
     $("new-text").value = "";
