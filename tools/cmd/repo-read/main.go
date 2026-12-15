@@ -82,6 +82,13 @@ func main() {
 		log.Error("fatal", "err", err.Error())
 		os.Exit(1)
 	}
+	if os.Getenv("V3_DECIDE_URL") != "" {
+		// v3 (ADR-0020): the policy is the allowlist; every call is decided.
+		if err := runV3(log); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	f, err := os.Open(mcp.Env("ALLOWLIST", "/config/allowlist"))
 	if err != nil {
 		fatal(err)

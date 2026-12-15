@@ -32,6 +32,22 @@ type ReadTool struct {
 	Name, Description string
 	InputSchema       map[string]any
 	Handler           func(ctx context.Context, args json.RawMessage) (any, error)
+	// Target (optional) names what a call reads, from its arguments: the
+	// resource decided (e.g. repo:<id>) and the result's class, in place of
+	// tool:<Broker>/<tool> and ResultClass (ADR-0020). An error refuses the
+	// call before anything is decided. An empty resource means the handler's
+	// own control-plane request decides (a listing filtered by the policy);
+	// nothing else is read then.
+	Target func(args json.RawMessage) (resource, class string, err error)
+}
+
+type tokenKey struct{}
+
+// ExecutionToken is the calling execution's broker token, for a handler
+// that asks the control plane itself.
+func ExecutionToken(ctx context.Context) string {
+	t, _ := ctx.Value(tokenKey{}).(string)
+	return t
 }
 
 type ToolServer struct {
@@ -104,29 +120,39 @@ func (s *ToolServer) call(w http.ResponseWriter, r *http.Request) {
 		_, _ = rand.Read(b)
 		in.OperationID = s.Broker + "-" + hex.EncodeToString(b)
 	}
-	d, err := s.CP.Decide(r.Context(), Request{ExecutionToken: tok, OperationID: in.OperationID, Action: s.Action,
-		Resource: map[string]any{"id": "tool:" + s.Broker + "/" + tool.Name}, ResultClass: s.ResultClass})
-	switch {
-	case err != nil:
-		WriteJSON(w, 503, map[string]string{"error": "authorization unavailable; nothing was read"})
-		return
-	case d.Outcome != "allow":
-		WriteJSON(w, 403, map[string]string{"error": "this execution may not use " + tool.Name})
-		return
+	resource, class := "tool:"+s.Broker+"/"+tool.Name, s.ResultClass
+	if tool.Target != nil {
+		var err error
+		if resource, class, err = tool.Target(in.Args); err != nil {
+			WriteJSON(w, 422, map[string]string{"error": err.Error()})
+			return
+		}
 	}
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
-	if s.Limiter != nil && !s.Limiter.Allow(d.Execution, now()) {
-		WriteJSON(w, 429, map[string]string{"error": "this execution has used its calls for the last hour"})
-		return
+	if resource != "" {
+		d, err := s.CP.Decide(r.Context(), Request{ExecutionToken: tok, OperationID: in.OperationID, Action: s.Action,
+			Resource: map[string]any{"id": resource}, ResultClass: class})
+		switch {
+		case err != nil:
+			WriteJSON(w, 503, map[string]string{"error": "authorization unavailable; nothing was read"})
+			return
+		case d.Outcome != "allow":
+			WriteJSON(w, 403, map[string]string{"error": "this execution may not use " + tool.Name + forWhat(resource, tool.Target != nil)})
+			return
+		}
+		now := time.Now
+		if s.Now != nil {
+			now = s.Now
+		}
+		if s.Limiter != nil && !s.Limiter.Allow(d.Execution, now()) {
+			WriteJSON(w, 429, map[string]string{"error": "this execution has used its calls for the last hour"})
+			return
+		}
 	}
 	timeout := s.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := context.WithTimeout(context.WithValue(r.Context(), tokenKey{}, tok), timeout)
 	defer cancel()
 	res, err := tool.Handler(ctx, in.Args)
 	if err != nil {
@@ -141,5 +167,14 @@ func (s *ToolServer) call(w http.ResponseWriter, r *http.Request) {
 	if s.Redact != nil {
 		res = s.Redact(res)
 	}
-	WriteJSON(w, 200, map[string]any{"result": res, "class": s.ResultClass})
+	WriteJSON(w, 200, map[string]any{"result": res, "class": class})
+}
+
+// forWhat names the resource in a refusal when it came from the arguments
+// (the caller chose it, so it may hear it back).
+func forWhat(resource string, fromArgs bool) string {
+	if !fromArgs {
+		return ""
+	}
+	return " on " + resource
 }

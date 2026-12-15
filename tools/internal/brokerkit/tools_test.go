@@ -79,3 +79,64 @@ func TestToolServer(t *testing.T) {
 		}
 	}
 }
+
+// ADR-0020: a tool may name what a call reads (repo:<id>) and its class.
+func TestToolServerTarget(t *testing.T) {
+	cp := &fakeCP{outcome: "allow"}
+	var sawToken string
+	read := ReadTool{Name: "read_file", InputSchema: map[string]any{"type": "object"},
+		Target: func(args json.RawMessage) (string, string, error) {
+			var a struct{ Repo string }
+			_ = json.Unmarshal(args, &a)
+			switch a.Repo {
+			case "pub":
+				return "repo:pub", "public", nil
+			case "priv":
+				return "repo:priv", "internal-private", nil
+			}
+			return "", "", errors.New("unknown repository")
+		},
+		Handler: func(ctx context.Context, _ json.RawMessage) (any, error) { return "text", nil }}
+	list := ReadTool{Name: "list_repositories", InputSchema: map[string]any{"type": "object"},
+		Target: func(json.RawMessage) (string, string, error) { return "", "public", nil },
+		Handler: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			sawToken = ExecutionToken(ctx)
+			return []string{"pub"}, nil
+		}}
+	s := &ToolServer{Broker: "repo-read", Action: "repo.read", ResultClass: "internal-private", CP: cp, Tools: []ReadTool{read, list}}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	call := func(body string) (int, map[string]any) {
+		req, _ := http.NewRequest("POST", srv.URL+"/v3/call", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+	if c, m := call(`{"tool":"read_file","args":{"repo":"pub"}}`); c != 200 || m["class"] != "public" {
+		t.Fatalf("public read: %d %v", c, m)
+	}
+	if r := cp.got[0]; r.Resource["id"] != "repo:pub" || r.ResultClass != "public" || r.Action != "repo.read" {
+		t.Fatalf("decided %+v", r)
+	}
+	if c, m := call(`{"tool":"read_file","args":{"repo":"priv"}}`); c != 200 || m["class"] != "internal-private" || cp.got[1].ResultClass != "internal-private" {
+		t.Fatalf("private read: %d %v", c, m)
+	}
+	if c, _ := call(`{"tool":"read_file","args":{"repo":"nope"}}`); c != 422 || len(cp.got) != 2 {
+		t.Fatalf("unknown repository: %d, %d decisions", c, len(cp.got))
+	}
+	cp.outcome = "deny"
+	if c, m := call(`{"tool":"read_file","args":{"repo":"pub"}}`); c != 403 || !strings.Contains(m["error"].(string), "repo:pub") {
+		t.Fatalf("denied: %d %v", c, m)
+	}
+	// The listing is decided by its own control-plane call, with the token.
+	n := len(cp.got)
+	if c, _ := call(`{"tool":"list_repositories"}`); c != 200 || sawToken != "tok" || len(cp.got) != n {
+		t.Fatalf("listing: %d token %q, %d decisions", c, sawToken, len(cp.got)-n)
+	}
+}

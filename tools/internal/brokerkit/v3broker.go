@@ -138,6 +138,51 @@ func (c *Client) Binding(ctx context.Context, token string) (Binding, error) {
 	return b, nil
 }
 
+// RepoListing is one of the policy's GitHub repositories (ADR-0020).
+type RepoListing struct {
+	ID            string `json:"id"`
+	Upstream      string `json:"upstream"` // github:<owner>/<name>
+	DefaultBranch string `json:"default_branch"`
+	ContextClass  string `json:"context_class"`
+	Private       bool   `json:"private"`
+}
+
+// Repos asks the control plane (POST /b/repos, beside DecideURL) for the
+// policy's GitHub repositories: all of them with no token, or those an
+// execution may read (repo.read) with its broker token.
+func (c *Client) Repos(ctx context.Context, executionToken string) ([]RepoListing, error) {
+	u := strings.TrimSuffix(c.DecideURL, "/decide") + "/repos"
+	body, _ := json.Marshal(map[string]string{"execution_token": executionToken})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusForbidden:
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&e)
+		return nil, fmt.Errorf("%w: %s", ErrRefused, e.Error)
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("%w: status %d", ErrUnavailable, resp.StatusCode)
+	}
+	var out struct {
+		Repos []RepoListing `json:"repos"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("%w: unreadable answer", ErrUnavailable)
+	}
+	return out.Repos, nil
+}
+
 // BearerToken reads the worker's broker token from Authorization.
 func BearerToken(r *http.Request) string {
 	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

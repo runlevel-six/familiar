@@ -184,6 +184,7 @@ func (s *Service) BrokerHandler() http.Handler {
 	mux.HandleFunc("POST /b/alerts", s.ingestAlerts)
 	mux.HandleFunc("POST /b/inventory", s.collectFromBroker)
 	mux.HandleFunc("POST /b/build", s.buildBinding)
+	mux.HandleFunc("POST /b/repos", s.brokerRepos)
 	return mux
 }
 
