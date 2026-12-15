@@ -94,7 +94,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 | X-1 TypeScript toolchain | verified live 2026-12-14 ([ADR-0019](../decisions/0019-node-and-python-toolchains.md) accepted) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Done (a Node-specific resource envelope not yet needed: the first build fit the builder's) |
 | X-2 Python toolchain | verified live 2026-12-15 (ADR-0019 accepted) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Done |
 | X-3 Private GitHub repositories | verified live 2026-12-14 (amended design, familiar-deploy #56; [ADR-0018](../decisions/0018-private-github-repositories.md) accepted, as amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Done |
-| X-4 Repository reads in conversations | deploy PR open (familiar-deploy #58, with policy site-14; [ADR-0020](../decisions/0020-repository-reads-in-conversations.md) proposed) | `repo-read` as a v3 read broker: the policy's GitHub repositories, read with the read-only App; each call decided for `repo.read` on `repo:<id>`, the result labelled with the repository's class; listing filtered by grants (and raising the class when it names a private repository); front-door scopes include `repo.read` | Owner: review #58; then apply and check a public and a private repository read live |
+| X-4 Repository reads in conversations | verified live 2026-12-15 (familiar-deploy #58, #59; policy site-14; [ADR-0020](../decisions/0020-repository-reads-in-conversations.md) proposed) | `repo-read` as a v3 read broker: the policy's GitHub repositories, read with the read-only App; each call decided for `repo.read` on `repo:<id>`, the result labelled with the repository's class; listing filtered by grants (and raising the class when it names a private repository); front-door scopes include `repo.read` | Owner: accept ADR-0020. Follow-up: the worker should skip a broker tool whose name is taken, not fail |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1352,4 +1352,13 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   forge namespace, its own broker key (sealed in a pipe), `familiar-brokers` resealed with one entry added (10 to
   11, existing entries checked unchanged), `repo.read` in the reasoning template and the 12 GitHub project grants.
   64 scenarios pass.
+- **2026-12-15 01:20 UTC: #58 applied (owner). Shareable conversations broke; hotfix #59 applied at about 01:35.**
+  repo-read's code search was named `search`, as the web search is, and the worker gives every conversation the
+  read brokers' tools: Pydantic AI refused the duplicate name (`UserError`) at the start of every shareable turn.
+  Private conversations were unaffected. Fixed by naming it `search_code`, with a test; the worker should also
+  skip a broker tool whose name is taken (follow-up). Lesson: a new read broker's tool names must be checked
+  against every conversation's tools, shareable and private.
+- X-4 verified live: a private project's conversation read its repository and was `internal-private` ($0.10); a
+  public project's shareable conversation read and searched its repository (8 reads allowed as its `repo:<id>`)
+  and stayed shareable ($0.23).
 

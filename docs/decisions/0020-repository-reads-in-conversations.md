@@ -1,6 +1,7 @@
 # ADR-0020: Repository reads in conversations
 
 - Status: proposed (2026-12-14). Owner chose the approach ("option 2") on 2026-12-14; this records the details.
+  Deployed 2026-12-15 (familiar-deploy #58, hotfix #59) and verified live.
 - Settles / affects: ADR-0010 (classes), ADR-0014 (builds), ADR-0018 (the read-only App); design §9.4a; item X-4
   in the ledger
 
@@ -46,8 +47,17 @@ everything it holds.
 
 ## Evidence
 
-To be added with the implementation: broker and control-plane tests (per-repository decisions, listing filtered
-by grants, class per repository), then a live conversation reading a public and a private repository.
+- Tests: `TestBrokerRepos` (listing filtered by grant and scope, the class raised when a listing names a private
+  repository), `TestToolServerTarget` (per-call resource and class), `TestV3PolicyRepos` (policy repositories
+  only, per-repository decisions and classes, a public-class repository that is private on GitHub dropped, a
+  failed listing retried in 30 s, no tool name a conversation already uses). 64 policy scenarios.
+- Live (2026-12-15): a private project's conversation listed only its repository, read it as `internal-private`
+  ($0.10). A shareable conversation in a public project listed only its repository, read and searched it (8 reads,
+  each allowed as `repo:<id>`, results `public`) and stayed `internal-shareable` ($0.23).
+- Found live: repo-read's code search was named `search`, as the web search is. Pydantic AI refuses duplicate
+  tool names, so every shareable conversation failed from 01:20 to about 01:35 UTC; fixed by naming it
+  `search_code` (#59), with a test. And its first policy listing failed while the control plane restarted with the
+  same deploy; a failed listing is now retried in 30 s.
 
 ## Trade-offs and security / operational impact
 
