@@ -1369,4 +1369,6 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   and a tab opened before #58 kept the old one, with no sign. The control plane now sets a conversation's scope from
   its class whatever the page sends (`ConversationScope`; test with a stale page's scope; the override removed
   makes it fail). The page no longer sends one.
+- **2026-12-15: control plane x-a1dade5 deployed (familiar-deploy #61, owner):** conversation scopes are set by the
+  control plane from the class. A conversation started from a reloaded front door read its repository (owner).
 
