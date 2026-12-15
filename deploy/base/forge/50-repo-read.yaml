@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0
+# repo-read (X-4, ADR-0020): a v3 read broker that lets conversations read the
+# policy's GitHub repositories. Every call is decided for repo.read on
+# repo:<id>; the policy is its allowlist (it asks the control plane which
+# repositories exist). It reads GitHub with the read-only App, the same key
+# the forge roles hold, and can't write anything.
+#
+# In: reasoning workers (not builders: a builder has its checkout) and
+# Prometheus. Out: GitHub's API and codeload (tarballs), and the control
+# plane's broker API.
+#
+# Secrets (site overlay, sealed):
+#   repo-read-v3-broker  key key: this broker's key to the control plane
+#                        (its SHA-256 in familiar-v3/familiar-brokers, actions repo.read)
+#   github-read-app      key key.pem: the read-only App's key (shared with the forge roles)
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: repo-read, namespace: familiar-v3-forge}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: repo-read
+  namespace: familiar-v3-forge
+  labels: &rrlabels {app.kubernetes.io/name: repo-read, app.kubernetes.io/part-of: familiar, familiar/v3-role: read-broker}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  template:
+    metadata: {labels: *rrlabels}
+    spec:
+      serviceAccountName: repo-read
+      automountServiceAccountToken: false
+      priorityClassName: familiar-low
+      enableServiceLinks: false
+      dnsConfig: {options: [{name: ndots, value: "1"}]}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}} # fsGroup: the secrets are 0440
+      containers:
+        - name: repo-read
+          image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
+          command: ["/repo-read"]
+          env:
+            - {name: V3_DECIDE_URL, value: http://familiar-control-broker.familiar-v3.svc.cluster.local:8083/b/decide}
+            - {name: V3_BROKER_KEY_FILE, value: /secrets/v3-broker/key}
+            - {name: GITHUB_READ_APP_ID, value: "0"} # site overlay: the read-only App's id
+            - {name: GITHUB_READ_APP_KEY_FILE, value: /secrets/github-read-app/key.pem}
+            - {name: LISTEN, value: ":8090"}
+            - {name: DATA_DIR, value: /data}
+            - {name: REFRESH, value: 10m}
+          ports: [{name: v3, containerPort: 8090}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+          readinessProbe: {httpGet: {path: /healthz, port: v3}, periodSeconds: 15}
+          volumeMounts:
+            - {name: v3-broker, mountPath: /secrets/v3-broker, readOnly: true}
+            - {name: read-app, mountPath: /secrets/github-read-app, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: v3-broker
+          secret: {secretName: repo-read-v3-broker, defaultMode: 0440, items: [{key: key, path: key}]}
+        - name: read-app
+          secret: {secretName: github-read-app, defaultMode: 0440, items: [{key: key.pem, path: key.pem}]}
+        # The copies are fetched again at each start; nothing from a previous
+        # run is trusted.
+        - name: data
+          emptyDir: {sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: repo-read, namespace: familiar-v3-forge, labels: {app.kubernetes.io/name: repo-read}}
+spec:
+  selector: {app.kubernetes.io/name: repo-read}
+  ports: [{name: v3, port: 8090, targetPort: v3}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: repo-read-ingress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+          matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: repo-read-egress, namespace: familiar-v3-forge}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: api.github.com
+              - matchName: codeload.github.com
+              - matchName: familiar-control-broker.familiar-v3.svc.cluster.local
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: codeload.github.com
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3
+            app.kubernetes.io/name: familiar-control
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+# The control plane admits repo-read on its broker API.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: familiar-control-repo-read, namespace: familiar-v3}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: familiar-control}}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: repo-read
+      toPorts: [{ports: [{port: "8083", protocol: TCP}]}]
+---
+# Reasoning workers (not builders) reach repo-read.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: worker-egress-repo-read, namespace: familiar-v3-workers}
+spec:
+  endpointSelector:
+    matchLabels: {familiar/v3-role: worker}
+    matchExpressions: [{key: familiar/profile, operator: DoesNotExist}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: repo-read.familiar-v3-forge.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-forge
+            app.kubernetes.io/name: repo-read
+      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: repo-read, namespace: familiar-v3-forge, labels: {app.kubernetes.io/part-of: familiar}}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: repo-read}}
+  endpoints: [{port: v3, interval: 60s}]
