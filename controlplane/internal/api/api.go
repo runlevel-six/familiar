@@ -539,7 +539,7 @@ func (s *Service) WorkerHandler() http.Handler {
 // (documents and knowledge proposals need no grant and change nothing on the
 // site).
 var readOnlyActions = map[string]bool{"model.invoke": true, "research.search": true, "research.fetch": true,
-	"inventory.read": true, "history.read": true, "ops.read": true}
+	"inventory.read": true, "history.read": true, "ops.read": true, RepoReadAction: true}
 
 // SweepReadOnlyVerifying completes verifying assignments with nothing to
 // verify (read-only scope, not a build): finished before their scope's

@@ -38,6 +38,11 @@ type github struct {
 	client *http.Client
 	tokens map[string]string // owner (lower case) -> token
 	def    string            // owner whose token is used for everyone else
+	// app (v3, ADR-0020), if set, replaces tokens: the read-only App's
+	// installation token for the repository's owner.
+	app interface {
+		InstallationToken(ctx context.Context, account string) (string, error)
+	}
 	// onHeaders sees each response's headers with the owner whose token was
 	// used, for the expiry and rate-limit metrics.
 	onHeaders func(owner string, h http.Header)
@@ -81,6 +86,13 @@ func (e *apiError) Error() string { return fmt.Sprintf("GitHub %s: HTTP %d", e.P
 // against the rate limit.
 func (g *github) get(ctx context.Context, owner, p, accept, etag string) (*http.Response, error) {
 	who, tok := g.tokenFor(owner)
+	if g.app != nil {
+		t, err := g.app.InstallationToken(ctx, owner)
+		if err != nil {
+			return nil, fmt.Errorf("no read credential for %s: %w", owner, err)
+		}
+		who, tok = strings.ToLower(owner), t
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.api+p, nil)
 	if err != nil {
 		return nil, err

@@ -94,6 +94,7 @@ wants GIDEON to build on all their GitHub repositories, including TypeScript and
 | X-1 TypeScript toolchain | verified live 2026-12-14 ([ADR-0019](../decisions/0019-node-and-python-toolchains.md) accepted) | A `node` builder and verifier image family (pinned by digest). Dependencies only through an in-cluster npm proxy, the way Go modules use the module proxy: no open egress. Lockfile-only installs (`npm ci`), with install scripts off by default because they run code from the registry. Default checks: typecheck, lint and tests, as each repository declares them. Its own resource envelope (Node builds use more memory than Go). First repository: the owner's TypeScript project | Done (a Node-specific resource envelope not yet needed: the first build fit the builder's) |
 | X-2 Python toolchain | deployed 2026-12-14; verified in the builder, not yet through the verifier (ADR-0019 accepted) | A `python` image family. Dependencies through an in-cluster PyPI proxy, installed from a hash-locked file (`--require-hashes`, as the worker image does). Default checks: lint and tests. First repository: the owner's Python project | Fix the builder's output-cap recovery, then re-run the Python build through the verifier |
 | X-3 Private GitHub repositories | verified live 2026-12-14 (amended design, familiar-deploy #56; [ADR-0018](../decisions/0018-private-github-repositories.md) accepted, as amended) | Fetch with the read-only App; the build's `familiar/` branch goes in the private repository itself (the push App's installation on the owner's account, selected private repositories only) and the pull request opens within it; destination `forge:github-private` (`internal-private`), granted only while GitHub says the repository is private | Done |
+| X-4 Repository reads in conversations | implemented, not deployed ([ADR-0020](../decisions/0020-repository-reads-in-conversations.md) proposed) | `repo-read` as a v3 read broker: the policy's GitHub repositories, read with the read-only App; each call decided for `repo.read` on `repo:<id>`, the result labelled with the repository's class; listing filtered by grants (and raising the class when it names a private repository); front-door scopes include `repo.read` | Deploy manifests and policy (template, rule, grants); a broker key; the owner adds the repositories to the read App's installation |
 
 Six public Go repositories went through policy site-12 (familiar-deploy #53), one project each.
 
@@ -1338,4 +1339,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     partial history on failure, and say so in the builder's instructions.
 - **Owner, 2026-12-14: ADR-0018 (as amended) and ADR-0019 accepted.** The three unused private forks are deleted
   from the forks org, and the downloaded App keys are shredded.
+- **X-4 started (owner, 2026-12-14: "option 2").** A conversation in a build project couldn't read its repository
+  (web fetch of github.com has no grant, correctly). [ADR-0020](../decisions/0020-repository-reads-in-conversations.md)
+  (proposed): repo-read becomes a v3 read broker with the policy as its allowlist. Control plane `POST /b/repos`;
+  brokerkit tools may name their resource and class per call; repo-read's v3 mode. Tests for each; not deployed.
+- The Python build's second run (builder x-6b279b4) passed the clean-room verifier (8 of 8 test files). Its pull
+  request was refused: the PR App's installation doesn't include that repository (owner to add).
 

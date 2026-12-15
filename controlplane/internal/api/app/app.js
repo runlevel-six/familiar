@@ -1424,8 +1424,9 @@ async function startConversation() {
       id, project: $("new-project").value, responsibility: "conversation", context_class: cls, objective: firstLine(text),
       deadline_hours: 168, budget_usd: parseFloat($("new-budget-usd").value), model: $("new-model").value,
       // The scope only narrows: each action still needs the policy's grant.
-      scope: shareable ? { actions: ["model.invoke", "research.search", "research.fetch"], resources: ["model:*", "search:*", "web:*"] }
-        : { actions: ["model.invoke", "inventory.read", "history.read", "ops.read"], resources: ["model:*", "inventory:*", "history:*", "tool:*"] },
+      // repo.read (ADR-0020): the project's repositories, in either class.
+      scope: shareable ? { actions: ["model.invoke", "research.search", "research.fetch", "repo.read"], resources: ["model:*", "search:*", "web:*", "repo:*"] }
+        : { actions: ["model.invoke", "inventory.read", "history.read", "ops.read", "repo.read"], resources: ["model:*", "inventory:*", "history:*", "tool:*", "repo:*"] },
     });
     await api("POST", "/api/assignments/" + id + "/messages", { text });
     $("new-text").value = "";

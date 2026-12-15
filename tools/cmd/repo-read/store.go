@@ -100,6 +100,11 @@ type store struct {
 	// fromOwner remembers each owner's last good listing, so a failed lookup
 	// doesn't drop its repositories.
 	fromOwner map[string][]string
+	// policy (v3, ADR-0020), if set, replaces allow: the repositories to
+	// hold, each mapped to whether it must be public. lastPolicy keeps the
+	// last good answer, so a failed lookup drops nothing.
+	policy     func(ctx context.Context) (map[string]bool, error)
+	lastPolicy map[string]bool
 
 	// privateReads records when content from each private repository was
 	// last returned to the designer (D49). The drafts page shows it so the
@@ -163,6 +168,15 @@ func (s *store) all() []*repoState {
 // desired returns the repositories to hold now, each mapped to whether it
 // came only from an owner's public listing (and so must be public).
 func (s *store) desired(ctx context.Context) map[string]bool {
+	if s.policy != nil {
+		want, err := s.policy(ctx)
+		if err != nil {
+			s.log.Warn("policy listing failed; keeping the last one", "err", err.Error())
+			return s.lastPolicy
+		}
+		s.lastPolicy = want
+		return want
+	}
 	want := map[string]bool{}
 	for _, o := range s.allow.Owners {
 		list, err := s.gh.publicRepos(ctx, o)
