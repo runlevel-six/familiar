@@ -2,7 +2,8 @@
 # The forge brokers (M3): the only holders of GitHub credentials in v3. The
 # push role holds the push App (installed only on the forks org); the propose
 # role holds the PR App (pull requests on the owner's repositories, no
-# contents write). They never share a process (as v2, D42).
+# contents write). They never share a process (as v2, D42). repo-read (X-4)
+# holds only the read-only App: conversations read the policy's repositories.
 apiVersion: v1
 kind: Namespace
 metadata:
