@@ -1371,4 +1371,6 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   makes it fail). The page no longer sends one.
 - **2026-12-15: control plane x-a1dade5 deployed (familiar-deploy #61, owner):** conversation scopes are set by the
   control plane from the class. A conversation started from a reloaded front door read its repository (owner).
+- **The three toolchain test builds' pull requests were merged by the owner** (2026-12-15, 01:34-01:49 UTC): the
+  first Node, private and Python changes Familiar shipped.
 
