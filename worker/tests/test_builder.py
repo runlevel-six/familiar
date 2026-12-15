@@ -161,6 +161,67 @@ class Builder(unittest.TestCase):
         self.assertEqual(kinds.count("tool_result"), 3)
         self.assertTrue(any(e["kind"] == "tool_call" and e["content"]["tool"] == "submit_candidate" for e in cp.appended))
 
+    def run_with(self, respond):
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
+        os.environ["FAMILIAR_FORGE_URL"] = self.forge
+        self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+        b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        return cp
+
+    def test_cut_off_is_retried_once_from_the_workspace(self):
+        """A response cut off at the output limit mid-tool-call: the run is
+        retried once, told why, and the first attempt's files are kept."""
+        prompts = []
+        first = iter([
+            ModelResponse(parts=[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})]),
+            ModelResponse(parts=[ToolCallPart(tool_name="write_file", args='{"path": "z.go", "content": "package ma')],
+                          finish_reason="length"),
+        ])
+        second = iter([
+            [ToolCallPart(tool_name="run_command", args={"command": "test -f y.go && git add y.go && git commit -q -m 'add Y'"})],
+            [ToolCallPart(tool_name="submit_candidate", args={"summary": "Added Y."})],
+            [TextPart(content="Done.")],
+        ])
+
+        def respond(messages, info):
+            text = str(messages[0].parts[-1].content) if len(messages) == 1 else ""
+            if len(messages) == 1:
+                prompts.append(text)
+            if len(prompts) == 1:
+                return next(first)
+            return ModelResponse(parts=next(second))
+
+        cp = self.run_with(respond)
+        self.assertEqual(len(prompts), 2)
+        self.assertNotIn("cut off", prompts[0])
+        self.assertIn(b.CUT_OFF_NOTE, prompts[1])
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual(len(cp.candidates), 1)
+        # The first attempt left a record before the retry.
+        calls = [e["content"]["tool"] for e in cp.appended if e["kind"] == "tool_call"]
+        self.assertEqual(calls[0], "write_file")
+        self.assertIn("submit_candidate", calls)
+        self.assertTrue(any(e["kind"] == "assistant" and "Cut off" in e["content"]["text"] for e in cp.appended))
+
+    def test_other_model_failures_are_not_retried(self):
+        """Not a cut-off: no retry; the run fails, with what it did recorded."""
+        from pydantic_ai.exceptions import UnexpectedModelBehavior
+        n = {"calls": 0}
+
+        def respond(messages, info):
+            n["calls"] += 1
+            if n["calls"] == 1:
+                return ModelResponse(parts=[ToolCallPart(tool_name="run_command", args={"command": "true"})])
+            raise UnexpectedModelBehavior("odd response")
+
+        cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
+        os.environ["FAMILIAR_FORGE_URL"] = self.forge
+        self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+        with self.assertRaises(UnexpectedModelBehavior):
+            b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        self.assertEqual(n["calls"], 2)
+        self.assertEqual([e["content"]["tool"] for e in cp.appended if e["kind"] == "tool_call"], ["run_command"])
+
     def fake_goose(self, script):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir, exist_ok=True)
