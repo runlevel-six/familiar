@@ -105,6 +105,9 @@ type store struct {
 	// last good answer, so a failed lookup drops nothing.
 	policy     func(ctx context.Context) (map[string]bool, error)
 	lastPolicy map[string]bool
+	// policyFailed: the last listing failed (the control plane restarting,
+	// say), so the next refresh comes sooner than the usual interval.
+	policyFailed bool
 
 	// privateReads records when content from each private repository was
 	// last returned to the designer (D49). The drafts page shows it so the
@@ -170,6 +173,7 @@ func (s *store) all() []*repoState {
 func (s *store) desired(ctx context.Context) map[string]bool {
 	if s.policy != nil {
 		want, err := s.policy(ctx)
+		s.policyFailed = err != nil
 		if err != nil {
 			s.log.Warn("policy listing failed; keeping the last one", "err", err.Error())
 			return s.lastPolicy
@@ -331,7 +335,17 @@ func (s *store) run(ctx context.Context, every time.Duration) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(every):
+		case <-time.After(s.nextWait(every)):
 		}
 	}
+}
+
+// retryAfterFailure: how soon a failed policy listing is tried again.
+const retryAfterFailure = 30 * time.Second
+
+func (s *store) nextWait(every time.Duration) time.Duration {
+	if s.policyFailed && every > retryAfterFailure {
+		return retryAfterFailure
+	}
+	return every
 }

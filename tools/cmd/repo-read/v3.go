@@ -84,6 +84,12 @@ func v3Tools(st *store, idx *policyIndex, cp repoLister) []brokerkit.ReadTool {
 	for _, t := range st.tools() {
 		t := t
 		rt := brokerkit.ReadTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, Handler: t.Handler}
+		if t.Name == "search" {
+			// A conversation's tools share one namespace: "search" is the
+			// web search's (a duplicate name fails every shareable
+			// conversation, found live 2026-12-15).
+			rt.Name = "search_code"
+		}
 		if t.Name == "list_repositories" {
 			rt.Description = "List the repositories this conversation may read, with each one's default branch, the commit held, " +
 				"when it was last refreshed (every few minutes) and whether it's private."
