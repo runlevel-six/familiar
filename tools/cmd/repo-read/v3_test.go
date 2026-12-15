@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/runlevel-six/familiar/tools/internal/brokerkit"
 )
@@ -80,11 +81,33 @@ func TestV3PolicyRepos(t *testing.T) {
 		repos, err := cp.Repos(ctx, "")
 		return idx.set(repos), err
 	}
+	// The control plane is down at the first listing (it restarts with a
+	// deploy): nothing held, and the next try comes soon.
+	down := true
+	st.policy = func(ctx context.Context) (map[string]bool, error) {
+		if down {
+			return nil, fmt.Errorf("connection refused")
+		}
+		repos, err := cp.Repos(ctx, "")
+		return idx.set(repos), err
+	}
 	st.syncAll(context.Background())
-	if len(st.all()) != 2 {
-		t.Fatalf("held %d repositories, want the policy's 2", len(st.all()))
+	if len(st.all()) != 0 || st.nextWait(10*time.Minute) != retryAfterFailure {
+		t.Fatalf("after a failed listing: %d held, next in %v", len(st.all()), st.nextWait(10*time.Minute))
+	}
+	down = false
+	st.syncAll(context.Background())
+	if len(st.all()) != 2 || st.nextWait(10*time.Minute) != 10*time.Minute {
+		t.Fatalf("held %d repositories, want the policy's 2; next in %v", len(st.all()), st.nextWait(10*time.Minute))
 	}
 
+	// Names a conversation's other tools already use must not appear.
+	for _, tool := range v3Tools(st, idx, cp) {
+		switch tool.Name {
+		case "search", "fetch", "remember", "recall", "save_document", "propose_build", "propose_skill", "use_skill", "request_research":
+			t.Errorf("tool name %q collides with a conversation's own tool", tool.Name)
+		}
+	}
 	ts := &brokerkit.ToolServer{Broker: "repo-read", Action: "repo.read", ResultClass: "internal-private", CP: cp, Tools: v3Tools(st, idx, cp)}
 	srv := httptest.NewServer(ts.Handler())
 	defer srv.Close()
