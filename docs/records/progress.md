@@ -1413,3 +1413,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     (`?after=`), and shows no entry twice.
   - A timer left from another conversation does nothing. Sending a message on a dead stream reopens it at once.
   - Test: `controlplane/internal/api/app/stream_test.mjs` (node, now in `check.sh`); it fails on the old page.
+  - Deployed 2026-12-16 (familiar-deploy #65, owner): control plane x-31c2489; `/app/app.js` serves `connectStream`.
