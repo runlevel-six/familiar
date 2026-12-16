@@ -54,3 +54,26 @@ the nightly SQLite backup.
 
 Additive: an older binary ignores the table (forward-only migration). Exports are plain rows
 (`GET /api/knowledge`).
+
+## Amendment (owner request, 2026-12-16): general conversations and site-wide notes
+
+The owner wanted to tell GIDEON things about the site as a whole (a disk's SMART result, the cluster it runs
+in) without picking a project, and to hold conversations that aren't about one project. Before this, the site
+scope (`_site`) only held the imported profile, and every note and conversation belonged to one project.
+
+1. **The site scope takes notes.** The owner may record a note in `_site` directly (`POST /api/knowledge`,
+   project `_site`, the front door's "General (every project)"). This needs no grant: a note grants nothing
+   (decision 4). The profile itself still comes only from an import, and `profile` and `reference` kinds stay
+   import-only.
+2. **General conversations are conversations whose project is `_site`.** What GIDEON proposes there lands in
+   `_site`, and once confirmed it is a site-wide note. The worker marks site-wide notes and tells the model
+   when a conversation is general.
+3. **Authority still comes only from policy.** `_site` is a conversation scope only if the policy grants it
+   (grants with `"project": "_site"`), exactly like any project. With no grant, the front door doesn't offer
+   it and the API refuses it (S-20). General conversations don't inherit any project's grants, and they don't
+   see any project's notes.
+4. **Visibility is unchanged.** Site notes reach every project's private contexts, and shareable contexts of
+   `_site` itself when their class allows. Shareable work in other projects never sees them (decision 3).
+
+Rollback: drop the grants and stop offering General. Records stay as plain rows in `_site`. The previous rule
+("project required: the site profile is imported") can be restored without a migration.

@@ -1374,3 +1374,12 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
 - **The three toolchain test builds' pull requests were merged by the owner** (2026-12-15, 01:34-01:49 UTC): the
   first Node, private and Python changes Familiar shipped.
 
+- **2026-12-16: general conversations and site-wide notes (ADR-0011 amendment, owner request).**
+  - The owner can record a note in the site scope (`_site`, "General (every project)" in the front door), with
+    no grant needed. Every project's private conversations see it.
+  - A conversation whose project is `_site` is a general one, and what it keeps is site-wide.
+  - `_site` is a conversation scope only once the policy grants it. Until then the front door doesn't offer it.
+  - The worker marks site-wide notes and tells the model when a conversation is general.
+  - Test: `TestGeneralConversationsAndSiteNotes`, plus a worker test.
+  - Still needed: a deploy, and a policy PR for `_site` grants (the architecture grants' actions, so a private
+    general conversation's scope is granted).

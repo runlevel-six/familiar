@@ -403,6 +403,15 @@ class Knowledge(unittest.TestCase):
         self.assertIn("proposed, by gideon", first)
         self.assertEqual(prompt, "q")
 
+    def test_site_notes_and_general_conversations(self):
+        site = dict(K("Disk passed SMART"), site=True)
+        msgs, _ = w.to_messages("obj", [U("hi"), A("hello"), U("q")], knowledge=[site, K("Use SQLite")])
+        first = msgs[0].parts[0].content
+        self.assertIn("by owner, site-wide", first)
+        self.assertNotIn("general conversation", first)
+        msgs, _ = w.to_messages("obj", [U("hi"), A("hello"), U("q")], knowledge=[], general=True)
+        self.assertIn("general conversation", msgs[0].parts[0].content)
+
     def test_notes_without_owner_messages_keep_the_objective(self):
         _, prompt = w.to_messages("design the cache", [], knowledge=[K("Use SQLite")])
         self.assertIn("Use SQLite", prompt)

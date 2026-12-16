@@ -5,8 +5,10 @@ package controller
 // Project knowledge (M1.3, design §8, review IR-06): what GIDEON carries
 // between conversations. Familiar owns it; workers only propose.
 //
-//   - Records belong to a project, or to "_site" (the imported site profile:
-//     every project's private contexts may see it).
+//   - Records belong to a project, or to "_site": the site scope, holding the
+//     imported site profile and site-wide notes (the owner's, or proposed by
+//     general conversations, whose project is "_site"). Every project's
+//     private contexts may see it.
 //   - Each record has a class (the class of the context it came from, or the
 //     owner's choice). A worker sees only records at or below its
 //     assignment's class: shareable work never sees private knowledge.
@@ -56,8 +58,10 @@ CREATE INDEX IF NOT EXISTS knowledge_project ON knowledge(project, status);
 ALTER TABLE assignments ADD COLUMN model TEXT NOT NULL DEFAULT '';
 `
 
-// SiteProject holds the imported site profile.
-const SiteProject = "_site" // not a policy project name: policy projects are plain names
+// SiteProject is the site scope: the imported site profile and site-wide
+// notes. A policy may grant it like a project; conversations in it are
+// "general" ones (not about one project), and what they keep is site-wide.
+const SiteProject = "_site"
 
 // KnowledgeKinds a record may have; "profile" only by import.
 var KnowledgeKinds = map[string]bool{"decision": true, "rejected": true, "fact": true, "preference": true,
@@ -192,8 +196,8 @@ func (c *Controller) OwnerKnowledge(ctx context.Context, owner, project, class s
 	if err := in.check(false); err != nil {
 		return Knowledge{}, err
 	}
-	if project == "" || project == SiteProject {
-		return Knowledge{}, fmt.Errorf("%w: project required (the site profile is imported)", ErrPolicy)
+	if project == "" {
+		return Knowledge{}, fmt.Errorf("%w: project required", ErrPolicy)
 	}
 	if policy.ClassRank(class) < 0 {
 		return Knowledge{}, fmt.Errorf("%w: unknown class", ErrPolicy)
