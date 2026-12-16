@@ -1425,3 +1425,5 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     owner. The owner's reply continues from that branch.
   - A failed or cancelled build's page offers Retry build: a new build with the same spec, from the base branch.
   - Tests: two builder tests (they fail on the old builder), and six retry checks in `composer_test.mjs`.
+  - Deployed 2026-12-16 (familiar-deploy #67, owner): control plane and builder x-8de5b7d; `/app/app.js` serves
+    `retryBuild`, and the control plane starts builders from the new image.
