@@ -354,7 +354,7 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     from .tools import ops_tools
     own = build_tools(a["class"], broker_token, cp, search_url, fetch_url, ctx.get("skills") or ())
     tools = own + ops_tools(os.environ.get("FAMILIAR_OPS_URLS", ""), broker_token,
-                            taken=[getattr(t, "name", getattr(t, "__name__", "")) for t in own])
+                            taken=[getattr(t, "name", getattr(t, "__name__", "")) for t in own], actions=a.get("actions"))
     log("context", assignment=a["id"], cls=a["class"], entries=len(ctx["history"]), messages=len(msgs), prompt_chars=len(prompt),
         tools=[getattr(t, "name", getattr(t, "__name__", "?")) for t in tools])
     origin = a.get("origin", "")

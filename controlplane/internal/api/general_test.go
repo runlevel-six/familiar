@@ -64,6 +64,11 @@ func TestGeneralConversationsAndSiteNotes(t *testing.T) {
 	if c != 200 || b["assignment"].(map[string]any)["project"] != "_site" {
 		t.Fatalf("general context: %d %v", c, b["assignment"])
 	}
+	// The scope's actions reach the worker, which offers no read broker
+	// outside them.
+	if acts, _ := b["assignment"].(map[string]any)["actions"].([]any); len(acts) != 1 || acts[0] != "model.invoke" {
+		t.Fatalf("context actions: %v", b["assignment"])
+	}
 	ks := b["knowledge"].([]any)
 	if len(ks) != 1 || ks[0].(map[string]any)["site"] != true {
 		t.Fatalf("general context knowledge: %v", ks)

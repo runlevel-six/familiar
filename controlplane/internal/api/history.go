@@ -42,6 +42,9 @@ type contextResp struct {
 		Origin     string `json:"origin"` // owner:<user> | release:<id> (research)
 		Project    string `json:"project"`
 		Model      string `json:"model,omitempty"` // the owner's choice; empty: the worker's default
+		// Actions: the scope's action patterns, so the worker offers no
+		// read broker the scope rules out (a hint: each call is decided).
+		Actions []string `json:"actions"`
 	} `json:"assignment"`
 	// Build: a build assignment's repository, branch, owner-set criteria
 	// and verification commands, and its candidate's verdict (M3.1).
@@ -77,6 +80,10 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	out.Assignment.ID, out.Assignment.Objective, out.Assignment.Class = a.ID, a.Objective, a.ContextClass
 	out.Assignment.Template, out.Assignment.Checkpoint, out.Assignment.Attempt = wc.claims.Template, a.Checkpoint, a.Attempt
 	out.Assignment.Origin, out.Assignment.Project, out.Assignment.Model = a.Origin, a.Project, a.Model
+	out.Assignment.Actions = a.Scope.Actions
+	if out.Assignment.Actions == nil {
+		out.Assignment.Actions = []string{}
+	}
 	if cur, err := s.Ctl.CurrentSkills(r.Context(), a.Project); err == nil {
 		out.Skills = []skillSummary{}
 		for _, k := range cur {
