@@ -1398,3 +1398,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tests: brokerkit listing, `TestGeneralConversationsAndSiteNotes` (context actions), and two worker tests.
   - Deployed 2026-12-16 (familiar-deploy #63, merged by the owner; `deploy.sh` on the owner's word). The diff had
     only the images: tools x-56413ed on 11 brokers and the inventory CronJob, plus control plane and worker.
+- **2026-12-16: confirming a revised draft no longer fails.** GIDEON revised its own unconfirmed notes twice in one
+  conversation. Confirming the newest draft returned 409, because supersession only retired accepted records.
+  - Now confirming a note retires the drafts it replaces, back to the accepted note the chain started from. Each
+    retired note names its direct successor.
+  - A revision of a rejected draft can still be confirmed.
+  - A competing revision of a note that was already replaced is still refused.
+  - Test: `TestKnowledgeDraftChain`. It fails on the old code.
