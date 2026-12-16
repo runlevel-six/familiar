@@ -131,7 +131,7 @@ def prepare(git, build):
     if head:
         git.run("fetch", "-q", "work", f"+refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
         git.run("checkout", "-q", "-B", branch, f"refs/remotes/work/{branch}")
-        return f"your branch {branch} as you last submitted it ({head[:12]}), on top of {base}"
+        return f"your branch {branch} as last pushed ({head[:12]}), on top of {base}"
     git.run("checkout", "-q", "-B", branch, f"refs/remotes/origin/{base}")
     return f"a new branch {branch} from {base} ({git.run('rev-parse', 'HEAD')[:12]})"
 
@@ -155,6 +155,52 @@ def submit(git, cp, branch):
         git.run("reset", "-q", "--hard", head)
     cp.submit_candidate(head)
     return head
+
+
+# Untracked files larger than this are left out of a work-in-progress commit
+# (build outputs, binaries): the branch is for source.
+MAX_WIP_FILE = 1 << 20
+
+
+def keep_unfinished(git, branch, start):
+    """The step limit ended a run before it offered a candidate: commit what
+    is left (tracked changes, and untracked files up to MAX_WIP_FILE), push
+    the branch (no candidate: nothing is verified) and say what happened, so
+    the owner's reply continues from there instead of from scratch. Returns
+    the text for the owner."""
+    notes = []
+    try:
+        if git.run("status", "--porcelain"):
+            git.run("add", "-u")
+            big = []
+            for f in git.run("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+                if not f:
+                    continue
+                if os.path.getsize(os.path.join(SRC, f)) > MAX_WIP_FILE:
+                    big.append(f)
+                else:
+                    git.run("add", "--", f)
+            if git.run("diff", "--cached", "--name-only"):
+                git.run("commit", "-q", "-m", "Work in progress: the build's step limit was reached")
+                notes.append("Uncommitted changes were committed as work in progress.")
+            if big:
+                notes.append("Left out (over 1 MiB, untracked): " + ", ".join(big[:10]) + ("…" if len(big) > 10 else "") + ".")
+        head = git.run("rev-parse", "HEAD")
+        if head == start:
+            saved = "There was no change to save yet."
+        else:
+            git.run("push", "-q", "work", f"+HEAD:refs/heads/{branch}", remote=True)
+            pushed = git.remote_head(branch)
+            saved = f"The work so far is saved on branch {branch} ({(pushed or head)[:12]}); it was not offered for checking."
+    except (OSError, RuntimeError, ValueError) as e:
+        saved = f"The work so far could not be saved ({type(e).__name__}): the next run starts from the last pushed state."
+        log("wip_not_saved", error=type(e).__name__, detail=str(e)[:300])
+    return "\n".join([
+        "Stopped: this run reached its step limit before it was ready to offer a commit for checking.",
+        saved, *notes,
+        "Reply here to continue: the next run starts from the saved branch with a fresh step allowance. "
+        "Or end the build.",
+    ])
 
 
 def brief(ctx, where):
@@ -278,7 +324,9 @@ def run_build(cp, model, settings, broker_token, model_for=None):
     git = Git(forge, build["repo"], broker_token)
     where = prepare(git, build)
     log("workspace", assignment=a["id"], where=where, runtime=build.get("runtime") or "builder")
-    limit = int(os.environ.get("FAMILIAR_BUILD_REQUESTS", "60"))
+    # Model calls per run (owner, 2026-12-16: 60 stopped a large change).
+    # A run that reaches it saves its work and waits for the owner.
+    limit = int(os.environ.get("FAMILIAR_BUILD_REQUESTS", "150"))
     if build.get("runtime") == "goose":
         run_goose(cp, ctx, git, build, where, broker_token, a.get("model") or os.environ.get("FAMILIAR_MODEL", "claude-opus-5-5"), limit)
         return
@@ -310,7 +358,7 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         DetectLoops(),
     ])
     from pydantic_ai import capture_run_messages
-    from pydantic_ai.exceptions import UnexpectedModelBehavior
+    from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
 
     from .main import tool_entries
 
@@ -330,17 +378,24 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         with capture_run_messages() as messages:
             try:
                 return agent.run_sync(prompt, model_settings=settings, usage_limits=UsageLimits(request_limit=limit)), None
-            except UnexpectedModelBehavior as e:
+            except (UnexpectedModelBehavior, UsageLimitExceeded) as e:
                 # A failed run still leaves a record of what it did.
                 record(messages)
                 return None, (e, list(messages))
 
+    start = git.run("rev-parse", "HEAD")
     result, failed = attempt(brief(ctx, where))
-    if failed and not submitted and cut_off(*failed):
+    if failed and not submitted and not isinstance(failed[0], UsageLimitExceeded) and cut_off(*failed):
         # Once more, told why; the workspace keeps the first attempt's work.
         log("output_limit", error=type(failed[0]).__name__)
         cp.append([{"kind": "assistant", "content": {"text": "(Cut off at the output limit; trying once more from the workspace.)"}}])
         result, failed = attempt(brief(ctx, where) + "\n\n" + CUT_OFF_NOTE)
+    if failed and not submitted and isinstance(failed[0], UsageLimitExceeded):
+        text = keep_unfinished(git, build["branch"], start)
+        cp.append([{"kind": "assistant", "content": {"text": text}}])
+        log("build_step_limit", limit=limit)
+        cp.finish("needs_owner")
+        return
     if failed and not submitted:
         raise failed[0]
     if failed:

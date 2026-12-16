@@ -1414,3 +1414,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - A timer left from another conversation does nothing. Sending a message on a dead stream reopens it at once.
   - Test: `controlplane/internal/api/app/stream_test.mjs` (node, now in `check.sh`); it fails on the old page.
   - Deployed 2026-12-16 (familiar-deploy #65, owner): control plane x-31c2489; `/app/app.js` serves `connectStream`.
+- **2026-12-16: a build's own page offers no Start build.** On a running build's page the composer's Start build
+  button read as a control for that build, but it starts another. A build's page now hides the Discuss/Build tabs;
+  a build started since the page loaded is recognised too. Test: `composer_test.mjs` (node, in `check.sh`).
+  - Deployed 2026-12-16 (familiar-deploy #66, owner): control plane x-ecfd62c.
+- **2026-12-16: the builder's step limit, and retrying a build** (ADR-0014 amendment). A Tomekeeper build used
+  all 60 model calls of its run before offering a candidate, and failed with nothing kept.
+  - The limit is now 150 calls per run.
+  - A run that reaches it keeps its record, pushes its work to the build's branch unverified, and waits for the
+    owner. The owner's reply continues from that branch.
+  - A failed or cancelled build's page offers Retry build: a new build with the same spec, from the base branch.
+  - Tests: two builder tests (they fail on the old builder), and six retry checks in `composer_test.mjs`.

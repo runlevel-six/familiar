@@ -92,7 +92,7 @@ class Builder(unittest.TestCase):
         # The next round starts from the submitted branch.
         shutil.rmtree(b.WORK)
         where = b.prepare(self.git(), self.build)
-        self.assertIn("as you last submitted it", where)
+        self.assertIn("as last pushed", where)
         self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), commit)
 
     def test_submit_adopts_the_resigned_commit(self):
@@ -221,6 +221,49 @@ class Builder(unittest.TestCase):
             b.run_build(cp, FunctionModel(respond), None, "broker-token")
         self.assertEqual(n["calls"], 2)
         self.assertEqual([e["content"]["tool"] for e in cp.appended if e["kind"] == "tool_call"], ["run_command"])
+
+    def limited(self, n, respond):
+        os.environ["FAMILIAR_BUILD_REQUESTS"] = str(n)
+        self.addCleanup(os.environ.pop, "FAMILIAR_BUILD_REQUESTS")
+        return self.run_with(respond)
+
+    def test_step_limit_saves_the_work_and_needs_the_owner(self):
+        """The run reaches its step limit before a candidate: what it did is
+        recorded, its work (committed or not, big untracked files left out)
+        is pushed to the build's branch unverified, and the owner is asked;
+        the next run starts from that branch."""
+        calls = iter([
+            [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})],
+            [ToolCallPart(tool_name="run_command", args={"command": "head -c 2000000 /dev/zero > big.bin && echo x >> main.go"})],
+        ])
+
+        def respond(messages, info):
+            return ModelResponse(parts=next(calls, [ToolCallPart(tool_name="run_command", args={"command": "true"})]))
+
+        cp = self.limited(3, respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertEqual(cp.candidates, [])
+        self.assertEqual([e["content"]["tool"] for e in cp.appended if e["kind"] == "tool_call"][:2], ["write_file", "run_command"])
+        report = cp.appended[-1]["content"]["text"]
+        self.assertIn("step limit", report)
+        self.assertIn("saved on branch familiar/b-1", report)
+        self.assertIn("big.bin", report)
+        head = self.git().remote_head("familiar/b-1")
+        self.assertTrue(head)
+        work = os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git")
+        files = sh(work, "ls-tree", "-r", "--name-only", head).split()
+        self.assertIn("y.go", files)
+        self.assertNotIn("big.bin", files)
+        self.assertIn("x", sh(work, "show", head + ":main.go"))
+        shutil.rmtree(b.WORK)
+        where = b.prepare(self.git(), self.build)
+        self.assertIn("as last pushed (" + head[:12], where)
+
+    def test_step_limit_with_nothing_changed_pushes_nothing(self):
+        cp = self.limited(2, lambda m, i: ModelResponse(parts=[ToolCallPart(tool_name="run_command", args={"command": "true"})]))
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertIn("no change to save", cp.appended[-1]["content"]["text"])
+        self.assertEqual(self.git().remote_head("familiar/b-1"), "")
 
     def fake_goose(self, script):
         bindir = os.path.join(self.tmp, "bin")

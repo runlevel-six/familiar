@@ -155,7 +155,21 @@ evaluation is wanted.
   package to the worker's locked set. Image `familiar-builder-go`: Go 1.27.4 and git; also the verifier image.
 - **Not yet:** the comparative spike (§3); measuring the builder envelope; admission's pending accounting
   counts every heavy start at the reasoning worker's size (builds and verifiers are larger); gcc for
-  `go test -race`; checkpoints of uncommitted work (a lost builder loses only what it hadn't pushed).
+  `go test -race`; checkpoints of uncommitted work (a lost builder loses only what it hadn't pushed; a run that
+  reaches its step limit now pushes its work, see the 2026-12-16 amendment).
+
+## Amendment (2026-12-16): the step limit, and retrying a build
+
+A large change (an OpenID Connect sign-in for one app) used all 60 model calls a builder run allowed before it
+offered a candidate. The run failed and its sandbox, with all its work, went away unrecorded.
+
+- **The limit is 150 model calls per run** (`FAMILIAR_BUILD_REQUESTS`). The spend limit still bounds the cost.
+- **A run that reaches the limit is not a failure.** Its record is kept. Its work is committed and pushed to the
+  build's own branch (tracked changes, and untracked files up to 1 MiB), without being offered for verification.
+  The build then waits for the owner ("needs you"). The owner's reply starts the next run from that branch.
+- **A failed or cancelled build can be retried** from its page: a new build with the same repository, objective,
+  criteria, checks, spend limit and model, from the base branch. Nothing carries over. Revert builds aren't
+  offered this, because they belong to a deployment's rollback.
 
 ## Trade-offs and security / operational impact
 
