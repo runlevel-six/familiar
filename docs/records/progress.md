@@ -1382,4 +1382,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - The worker marks site-wide notes and tells the model when a conversation is general.
   - Test: `TestGeneralConversationsAndSiteNotes`, plus a worker test.
   - Deploy proposed: familiar-deploy #62 (control plane and worker x-e49b8a0, CI green; policy site-15 grants
-    `_site` what `architecture` has, with three scenarios, all 67 passing). Waiting for the owner to merge.
+    `_site` what `architecture` has, with three scenarios, all 67 passing).
+- **2026-12-16: x-e49b8a0 and policy site-15 deployed (familiar-deploy #62, merged by the owner; `deploy.sh` run
+  on the owner's word, 15:12 UTC).**
+  - The diff had only the two image digests and the policy ConfigMap.
+  - Control plane `sha256:202c5027…` is running, with the worker provisioner on `sha256:96ff0b4c…`, and
+    `policy.activated site-15`.
+  - Note: familiar-v3 isn't an Argo CD application, so merging a deploy PR doesn't deploy it.
