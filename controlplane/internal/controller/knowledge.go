@@ -25,6 +25,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -221,14 +222,44 @@ func (c *Controller) OwnerKnowledge(ctx context.Context, owner, project, class s
 	return k, err
 }
 
+// maxSupersedeChain bounds the walk back through a chain of drafts.
+const maxSupersedeChain = 50
+
+// supersedeTx retires what an accepted record replaces. That may be an
+// accepted record, or a proposal GIDEON later revised: confirming the
+// newest draft retires the drafts before it, back to the accepted record the
+// chain started from, if any (found 2026-12-16: confirming a revision of an
+// unconfirmed note failed). Each retired record names its direct successor.
 func (c *Controller) supersedeTx(ctx context.Context, tx *sql.Tx, old, by, project string) error {
-	res, err := tx.ExecContext(ctx, `UPDATE knowledge SET status='superseded', superseded_by=?, updated_ns=? WHERE id=? AND project=? AND status='accepted'`,
-		by, c.Now().UnixNano(), old, project)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return fmt.Errorf("%w: the record to supersede isn't an accepted record of this project", ErrConflict)
+	now := c.Now().UnixNano()
+	for i := 0; old != ""; i++ {
+		if i >= maxSupersedeChain {
+			return fmt.Errorf("%w: the chain of records to supersede is too long", ErrConflict)
+		}
+		var status, next string
+		err := tx.QueryRowContext(ctx, `SELECT status, supersedes FROM knowledge WHERE id=? AND project=?`, old, project).Scan(&status, &next)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("%w: the record to supersede isn't a record of this project", ErrConflict)
+		case status == "retracted":
+			return nil // rejected or withdrawn: nothing left to retire
+		case status == "superseded" && i == 0:
+			// Another version already replaced it: two competing
+			// revisions can't both be confirmed.
+			return fmt.Errorf("%w: the record to supersede was already replaced", ErrConflict)
+		case status != "accepted" && status != "proposed":
+			return nil // the chain ends at a record already retired
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE knowledge SET status='superseded', superseded_by=?, updated_ns=? WHERE id=?`, by, now, old); err != nil {
+			return err
+		}
+		if status == "accepted" {
+			return nil
+		}
+		by, old = old, next
 	}
 	return nil
 }

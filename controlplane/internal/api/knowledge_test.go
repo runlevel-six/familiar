@@ -170,6 +170,77 @@ func TestKnowledgeSupersession(t *testing.T) {
 	}
 }
 
+// GIDEON may revise its own unconfirmed note more than once before the owner
+// looks: confirming the newest draft retires the drafts before it and the
+// accepted record they replace (found 2026-12-16: it failed with a conflict).
+func TestKnowledgeDraftChain(t *testing.T) {
+	e := brokerEnv(t)
+	_, b := e.do(e.owner, req{"POST", "/api/knowledge", `{"project":"app-a","class":"internal-private","kind":"fact","title":"Disk baseline v0","body":"owner's"}`, e.ownerHdr()})
+	root := b["ID"].(string)
+	w := e.newTalk(t, "k-chain", "app-a", "internal-private")
+	propose := func(title, sup string) string {
+		t.Helper()
+		body := `{"kind":"fact","title":"` + title + `","body":"x"`
+		if sup != "" {
+			body += `,"supersedes":"` + sup + `"`
+		}
+		c, b := e.w(w, "/w/knowledge", body+"}")
+		if c != 201 {
+			t.Fatalf("propose %s: %d %v", title, c, b)
+		}
+		return b["id"].(string)
+	}
+	p1 := propose("Disk baseline v1", root)
+	p2 := propose("Disk baseline v2", p1)
+	p3 := propose("Disk baseline v3", p2)
+	q1 := propose("Open question v1", "")
+	q2 := propose("Open question v2", q1)
+	for _, id := range []string{p3, q2} {
+		if c, b := e.do(e.owner, req{"POST", "/api/knowledge/" + id + "/decide", `{"action":"accept"}`, e.ownerHdr()}); c != 200 {
+			t.Fatalf("accept the newest draft %s: %d %v", id, c, b)
+		}
+	}
+	_, all := e.do(e.owner, req{"GET", "/api/knowledge?project=app-a", "", e.ownerHdr()})
+	got := map[string]string{}
+	for _, x := range all["knowledge"].([]any) {
+		m := x.(map[string]any)
+		got[m["ID"].(string)] = m["Status"].(string) + ">" + m["SupersededBy"].(string)
+	}
+	want := map[string]string{root: "superseded>" + p1, p1: "superseded>" + p2, p2: "superseded>" + p3, p3: "accepted>",
+		q1: "superseded>" + q2, q2: "accepted>"}
+	for id, st := range want {
+		if got[id] != st {
+			t.Errorf("%s: got %q, want %q (all: %v)", id, got[id], st, got)
+		}
+	}
+	// A retired draft can't be confirmed afterwards, and the context holds
+	// only the confirmed versions.
+	if c, _ := e.do(e.owner, req{"POST", "/api/knowledge/" + p1 + "/decide", `{"action":"accept"}`, e.ownerHdr()}); c != 409 {
+		t.Fatal("a superseded draft was accepted", c)
+	}
+	if ctx := e.ctxKnowledge(t, w); len(ctx) != 2 || ctx["Disk baseline v3"] != "accepted/gideon" || ctx["Open question v2"] != "accepted/gideon" {
+		t.Fatalf("context after the chain: %v", ctx)
+	}
+	// A revision of a rejected draft can still be confirmed (nothing left to
+	// retire); a competing revision of a record already replaced can't.
+	r1 := propose("Later v1", "")
+	r2 := propose("Later v2", r1)
+	if c, _ := e.do(e.owner, req{"POST", "/api/knowledge/" + r1 + "/decide", `{"action":"reject"}`, e.ownerHdr()}); c != 200 {
+		t.Fatal("reject", c)
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/knowledge/" + r2 + "/decide", `{"action":"accept"}`, e.ownerHdr()}); c != 200 {
+		t.Fatalf("revision of a rejected draft: %d %v", c, b)
+	}
+	x := propose("Competing A", p3)
+	y := propose("Competing B", p3)
+	if c, _ := e.do(e.owner, req{"POST", "/api/knowledge/" + x + "/decide", `{"action":"accept"}`, e.ownerHdr()}); c != 200 {
+		t.Fatal("accept first revision", c)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/knowledge/" + y + "/decide", `{"action":"accept"}`, e.ownerHdr()}); c != 409 {
+		t.Fatal("a competing revision was accepted too", c)
+	}
+}
+
 // Knowledge never reaches policy: the broker's decision on an action the
 // grant doesn't cover is the same before and after records claim authority.
 func TestKnowledgeGrantsNothing(t *testing.T) {
