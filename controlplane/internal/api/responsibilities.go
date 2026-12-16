@@ -140,6 +140,7 @@ type runView struct {
 	Reason   string  `json:"reason"`
 	Created  string  `json:"created"`
 	SpentUSD float64 `json:"spent_usd"`
+	HeldUSD  float64 `json:"held_usd"`
 }
 
 type responsibilityView struct {
@@ -174,7 +175,7 @@ func (s *Service) ownerResponsibilities(mux *http.ServeMux) {
 				return
 			}
 			for _, run := range runs {
-				v.Runs = append(v.Runs, runView{ID: run.ID, State: run.State, Reason: run.Reason, SpentUSD: run.SpentUSD,
+				v.Runs = append(v.Runs, runView{ID: run.ID, State: run.State, Reason: run.Reason, SpentUSD: run.SpentUSD, HeldUSD: run.HeldUSD,
 					Created: time.Unix(0, run.CreatedNS).UTC().Format(time.RFC3339)})
 			}
 			out = append(out, v)

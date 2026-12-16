@@ -151,6 +151,9 @@ function headRow(names, numeric) {
   const tr = el("tr"); for (const h of names) tr.append(el("th", (numeric || []).includes(h) ? "n" : "", h)); return tr;
 }
 const money = (x) => "$" + (x || 0).toFixed((x || 0) < 1 ? 3 : 2);
+// What has really been spent: the server's figure counts a call in progress
+// at its reserved maximum until the call ends (held_usd / HeldUSD).
+const settled = (spent, held) => Math.max(0, (spent || 0) - (held || 0));
 const inProject = (p) => !project || p === project;
 // The site scope: general conversations, and notes every project sees.
 const SITE = "_site";
@@ -363,7 +366,7 @@ function renderHeader() {
 function renderState(s) {
   const changed = state.state !== s.state;
   state = s;
-  current.Model = s.model; current.State = s.state; current.SpentUSD = s.spent_usd; current.BudgetUSD = s.budget_usd; current.Reason = s.reason;
+  current.Model = s.model; current.State = s.state; current.SpentUSD = s.spent_usd; current.HeldUSD = s.held_usd; current.BudgetUSD = s.budget_usd; current.Reason = s.reason;
   const ended = ENDED.has(s.state);
   $("composer").hidden = ended;
   $("end-btn").hidden = ended;
@@ -831,12 +834,15 @@ function renderContext() {
   }
 
   // budget
-  const spent = state.spent_usd ?? current.SpentUSD ?? 0, budget = state.budget_usd ?? current.BudgetUSD ?? 0;
+  const held = state.held_usd ?? current.HeldUSD ?? 0;
+  const spent = settled(state.spent_usd ?? current.SpentUSD ?? 0, held), budget = state.budget_usd ?? current.BudgetUSD ?? 0;
   const frac = budget ? Math.min(1, spent / budget) : 0;
   const bc = ccard("coin", "Budget", Math.round(frac * 100) + "% used");
   const bar = el("div", "bar" + (frac > .9 ? " bad" : (frac > .7 ? " warn" : ""))); const fill = el("i"); fill.style.width = Math.round(frac * 100) + "%"; bar.append(fill);
   const br = el("div", "row"); br.append(el("span", "", money(spent) + " of " + money(budget)), el("span", "muted small", "spend limit"));
-  bc.append(bar, br); out.push(bc);
+  bc.append(bar, br);
+  if (held > 0.0005) bc.append(el("p", "muted small", money(held) + " more is held for a call in progress; when it ends, only its real cost is charged."));
+  out.push(bc);
 
   // recent decisions (filled asynchronously)
   const dec = ccard("pin", "Recent decisions"); dec.append(el("p", "muted small", "…")); out.push(dec);
@@ -911,7 +917,7 @@ async function renderSiteContext() {
 function rowcard(a, extra) {
   const k = kindOf(a);
   const r = el("div", "rowcard"); const ri = el("div", "ri"); ri.append(icon(k.icon));
-  const rt = el("div", "rt"); rt.append(el("strong", "", firstLine(a.Objective) || a.ID), el("span", "", k.word + " · " + pname(a.Project) + " · " + money(a.SpentUSD) + " of " + money(a.BudgetUSD)));
+  const rt = el("div", "rt"); rt.append(el("strong", "", firstLine(a.Objective) || a.ID), el("span", "", k.word + " · " + pname(a.Project) + " · " + money(settled(a.SpentUSD, a.HeldUSD)) + " of " + money(a.BudgetUSD)));
   const words = buildIds.has(a.ID) ? (BUILD_WORDS[a.State] || a.State) : (STATE_WORDS[a.State] || a.State);
   r.append(ri, rt);
   if (stars.has(a.ID)) r.append(icon("star", "s w"));
@@ -1013,7 +1019,7 @@ async function pageBuilds(page) {
     else if (b.candidate) res.append(el("span", "muted", "candidate " + b.candidate.slice(0, 7)));
     const tone = b.state === "completed" ? "ok" : (b.state === "failed" ? "bad" : (["blocked", "suspended"].includes(b.state) ? "you" : ""));
     tr.append(el("td", "", when(nsDate(b.created_ns))), el("td", "", firstSentence(b.objective)), el("td", "", b.repo), el("td", "st " + tone, BUILD_WORDS[b.state] || b.state), res,
-      el("td", "n", money(b.spent_usd) + " of " + money(b.budget_usd)));
+      el("td", "n", money(settled(b.spent_usd, b.held_usd)) + " of " + money(b.budget_usd)));
     tr.onclick = () => { location.hash = "c=" + encodeURIComponent(b.assignment); };
     t.append(tr);
   }
@@ -1177,7 +1183,7 @@ async function pageScheduled(page) {
     if (r.runs.length) {
       const rows = el("div", "rows");
       for (const run of r.runs) {
-        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + run.spent_usd.toFixed(2)));
+        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + settled(run.spent_usd, run.held_usd).toFixed(2)));
         rc.append(rt, pill(STATE_WORDS[run.state] || run.state, run.state === "completed" ? "ok" : (run.state === "failed" ? "bad" : "info"))); rc.onclick = () => { location.hash = "c=" + encodeURIComponent(run.id); }; rows.append(rc);
       }
       c.append(rows);

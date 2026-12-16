@@ -403,15 +403,16 @@ type BuildSummary struct {
 	PRURL        string  `json:"pr_url"`
 	NoPR         bool    `json:"no_pr"`
 	SpentUSD     float64 `json:"spent_usd"`
+	HeldUSD      float64 `json:"held_usd"` // part of SpentUSD still reserved for a call in progress
 	BudgetUSD    float64 `json:"budget_usd"`
 	Created      int64   `json:"created_ns"`
 }
 
 func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT a.id,a.state,a.reason,b.repo,a.objective,b.candidate,
-		COALESCE((SELECT v.status FROM verifications v WHERE v.assignment_id=a.id AND v.artifact_digest='git:'||b.candidate),''),
-		b.pr_url,b.no_pr,a.spent_usd,a.budget_usd,b.created_ns
-		FROM builds b JOIN assignments a ON a.id=b.assignment_id ORDER BY b.created_ns DESC LIMIT ?`, limit)
+	rows, err := c.db.QueryContext(ctx, `SELECT assignments.id,assignments.state,assignments.reason,b.repo,assignments.objective,b.candidate,
+		COALESCE((SELECT v.status FROM verifications v WHERE v.assignment_id=assignments.id AND v.artifact_digest='git:'||b.candidate),''),
+		b.pr_url,b.no_pr,assignments.spent_usd,`+heldSQL+`,assignments.budget_usd,b.created_ns
+		FROM builds b JOIN assignments ON assignments.id=b.assignment_id ORDER BY b.created_ns DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +420,7 @@ func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary,
 	out := []BuildSummary{}
 	for rows.Next() {
 		var s BuildSummary
-		if err := rows.Scan(&s.Assignment, &s.State, &s.Reason, &s.Repo, &s.Objective, &s.Candidate, &s.Verification, &s.PRURL, &s.NoPR, &s.SpentUSD, &s.BudgetUSD, &s.Created); err != nil {
+		if err := rows.Scan(&s.Assignment, &s.State, &s.Reason, &s.Repo, &s.Objective, &s.Candidate, &s.Verification, &s.PRURL, &s.NoPR, &s.SpentUSD, &s.HeldUSD, &s.BudgetUSD, &s.Created); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

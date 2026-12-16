@@ -1436,3 +1436,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tests: `TestWindowReset` and a `Retry-After` check in the gate; two builder tests.
   - Deployed 2026-12-16 (familiar-deploy #68, owner): model gate and builder x-7044420. The gate logs
     `hourly_usd: 15, daily_usd: 25`.
+- **2026-12-16: spend shown is what was really spent.** An assignment's `spent_usd` counts a call in progress at
+  its reserved maximum until the call settles. A build's figure jumped by about $0.50 and back between reloads.
+  - Reads now also give `held_usd`, the open reservations: in the assignment, the live state event, the builds
+    list and responsibility runs.
+  - The front door shows spent minus held, and notes what is held for a call in progress.
+  - The budget checks are unchanged.
+  - Tests: `TestHeldSpendIsReported`, and a check in `composer_test.mjs`.

@@ -113,6 +113,7 @@ type stateEvent struct {
 	Class   string  `json:"class"`
 	Model   string  `json:"model"`
 	Spent   float64 `json:"spent_usd"`
+	Held    float64 `json:"held_usd"` // part of Spent still reserved for a call in progress
 	Budget  float64 `json:"budget_usd"`
 	Project string  `json:"project"`
 }
@@ -175,7 +176,7 @@ func (s *Service) ownerEvents(w http.ResponseWriter, r *http.Request, _ string) 
 		if err != nil {
 			return
 		}
-		st := stateEvent{State: a.State, Reason: a.Reason, Class: a.ContextClass, Model: a.Model, Spent: a.SpentUSD, Budget: a.BudgetUSD, Project: a.Project}
+		st := stateEvent{State: a.State, Reason: a.Reason, Class: a.ContextClass, Model: a.Model, Spent: a.SpentUSD, Held: a.HeldUSD, Budget: a.BudgetUSD, Project: a.Project}
 		if st != lastState {
 			if !send("state", "", st) {
 				return

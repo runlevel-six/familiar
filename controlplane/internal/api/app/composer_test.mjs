@@ -59,4 +59,10 @@ const [m, path, body] = posted[0];
 ok(m === "POST" && path === "/api/assignments" && body.id === id && id !== "build-1" && id.startsWith("build-"), "a new build assignment");
 ok(body.project === "app" && body.context_class === "public" && body.objective === "Add X." && body.budget_usd === 5 && body.model === "m-1", "same objective, project, class, limit, model");
 ok(JSON.stringify(body.build) === JSON.stringify({ repo: "app-a", base_branch: "master", criteria: "1. x", verify: ["go test ./..."], runtime: "", no_pr: true }), "same build spec, from the base branch");
+
+// Spend shown is what was really spent: a call in progress is held at its
+// reserved maximum until it settles.
+const sl = src.split("\n").find((l) => l.startsWith("const settled = "));
+const settled = sl && new Function(sl + "\nreturn settled;")();
+ok(settled && settled(1.01, 0.48).toFixed(2) === "0.53" && settled(0.53, undefined) === 0.53 && settled(0.1, 0.2) === 0, "spend shown leaves out what is held");
 if (process.exitCode) console.log("composer_test: FAILED");
