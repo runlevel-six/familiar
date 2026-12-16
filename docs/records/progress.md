@@ -1434,3 +1434,5 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - The gate's spend-cap refusals carry `Retry-After` and the reset time.
   - The owner raised the gate's hourly cap from $5 to $15. The daily cap stays at $25.
   - Tests: `TestWindowReset` and a `Retry-After` check in the gate; two builder tests.
+  - Deployed 2026-12-16 (familiar-deploy #68, owner): model gate and builder x-7044420. The gate logs
+    `hourly_usd: 15, daily_usd: 25`.
