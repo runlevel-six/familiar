@@ -1381,5 +1381,5 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - `_site` is a conversation scope only once the policy grants it. Until then the front door doesn't offer it.
   - The worker marks site-wide notes and tells the model when a conversation is general.
   - Test: `TestGeneralConversationsAndSiteNotes`, plus a worker test.
-  - Still needed: a deploy, and a policy PR for `_site` grants (the architecture grants' actions, so a private
-    general conversation's scope is granted).
+  - Deploy proposed: familiar-deploy #62 (control plane and worker x-e49b8a0, CI green; policy site-15 grants
+    `_site` what `architecture` has, with three scenarios, all 67 passing). Waiting for the owner to merge.
