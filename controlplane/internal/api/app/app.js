@@ -363,7 +363,7 @@ function renderHeader() {
 function renderState(s) {
   const changed = state.state !== s.state;
   state = s;
-  current.Model = s.model; current.State = s.state; current.SpentUSD = s.spent_usd; current.BudgetUSD = s.budget_usd;
+  current.Model = s.model; current.State = s.state; current.SpentUSD = s.spent_usd; current.BudgetUSD = s.budget_usd; current.Reason = s.reason;
   const ended = ENDED.has(s.state);
   $("composer").hidden = ended;
   $("end-btn").hidden = ended;
@@ -583,6 +583,7 @@ function renderWork() {
 }
 
 function workOverview(body, b, files) {
+  if (canRetry(current)) body.append(retryCard(b), el("div", "spacer"));
   const v = verdictOf(b);
   const g = el("div", "grid3");
   const changed = wcard("code", "What changed", files.length ? el("span", "right small", files.reduce((s, f) => s + f.add, 0) + "+ / " + files.reduce((s, f) => s + f.del, 0) + "−") : null);
@@ -1052,6 +1053,36 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
   say("build started: " + id);
   await loadBuildIds();
   return id;
+}
+
+// A failed or cancelled build can be retried: a new build with the same
+// repository, objective, criteria, checks, spend limit and model, from the
+// base branch. Revert builds belong to a deployment's rollback: not here.
+const canRetry = (a) => ["failed", "cancelled"].includes(a.State) && !a.ID.startsWith("revert-");
+
+async function retryBuild(a, b) {
+  const id = "build-" + Date.now().toString(36);
+  const body = { id, project: a.Project, context_class: a.ContextClass, objective: a.Objective, deadline_hours: 6, budget_usd: a.BudgetUSD,
+    build: { repo: b.repo, base_branch: b.base_branch, criteria: b.criteria, verify: b.verify, runtime: b.runtime || "", no_pr: !!b.no_pr } };
+  if (a.Model) body.model = a.Model;
+  await api("POST", "/api/assignments", body);
+  say("retry started: " + id);
+  await loadBuildIds();
+  return id;
+}
+
+function retryCard(b) {
+  const c = wcard("x", current.State === "failed" ? "This build failed" : "This build was cancelled");
+  c.append(el("p", "", "Retrying starts a new build from " + b.base_branch + " with the same objective, success criteria, checks and spend limit. Nothing from this one carries over."));
+  if (current.Reason) c.append(el("p", "muted small", "Reason recorded: " + current.Reason));
+  const go = el("button", "amber"); go.type = "button"; go.append(icon("play", "s"), "Retry build");
+  go.onclick = async () => {
+    go.disabled = true;
+    try { const id = await retryBuild(current, b); location.hash = "c=" + encodeURIComponent(id); }
+    catch (e) { say(e.message); go.disabled = false; }
+  };
+  c.append(go);
+  return c;
 }
 
 async function pageDeployments(page) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The conversation composer (openConvo in app.js): a build's own page offers
 // no Build tab and no Start build button, and a build started since the page
-// loaded is recognised as one.
+// loaded is recognised as one. And retrying a failed build (retryBuild).
 //
 //   node controlplane/internal/api/app/composer_test.mjs controlplane/internal/api/app/app.js
 
@@ -40,4 +40,23 @@ await openConvo("b2");
 ok(server.loads === before + 1 && tabs.hidden === true, "a build started since the page loaded is recognised");
 await openConvo("b1");
 ok(server.loads === before + 1, "a known build needs no reload of the list");
+
+// Retrying a build: offered for failed and cancelled builds (not revert
+// builds), and the new build copies the old one's spec.
+const r0 = src.indexOf("const canRetry"), r1 = src.indexOf("function retryCard(b)");
+if (r0 < 0 || r1 < r0) { console.log("FAIL retryBuild not found"); process.exit(1); }
+const posted = [];
+const retry = new Function("api", "say", "loadBuildIds", src.slice(r0, r1) + "\nreturn { canRetry, retryBuild };")(
+  async (m, path, body) => { posted.push([m, path, body]); return {}; }, () => {}, async () => {});
+const A = (State, ID = "build-1") => ({ ID, State });
+ok(retry.canRetry(A("failed")) && retry.canRetry(A("cancelled")), "failed and cancelled builds can be retried");
+ok(!retry.canRetry(A("running")) && !retry.canRetry(A("completed")) && !retry.canRetry(A("blocked")), "running, done and waiting builds can't");
+ok(!retry.canRetry(A("failed", "revert-1")), "a revert build is not retried here");
+const old = { ID: "build-1", State: "failed", Project: "app", ContextClass: "public", Objective: "Add X.", BudgetUSD: 5, Model: "m-1" };
+const spec = { repo: "app-a", base_branch: "master", criteria: "1. x", verify: ["go test ./..."], runtime: "", no_pr: true, branch: "familiar/build-1", candidate: "abc" };
+const id = await retry.retryBuild(old, spec);
+const [m, path, body] = posted[0];
+ok(m === "POST" && path === "/api/assignments" && body.id === id && id !== "build-1" && id.startsWith("build-"), "a new build assignment");
+ok(body.project === "app" && body.context_class === "public" && body.objective === "Add X." && body.budget_usd === 5 && body.model === "m-1", "same objective, project, class, limit, model");
+ok(JSON.stringify(body.build) === JSON.stringify({ repo: "app-a", base_branch: "master", criteria: "1. x", verify: ["go test ./..."], runtime: "", no_pr: true }), "same build spec, from the base branch");
 if (process.exitCode) console.log("composer_test: FAILED");
