@@ -43,9 +43,10 @@ for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsi
 	step "spike: $s"
 	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1
 done
-step "front door: live-event reconnect (node)"
+step "front door: live-event reconnect, composer (node)"
 if command -v node >/dev/null; then
 	node controlplane/internal/api/app/stream_test.mjs controlplane/internal/api/app/app.js >/dev/null || { echo "stream_test failed"; fail=1; }
+	node controlplane/internal/api/app/composer_test.mjs controlplane/internal/api/app/app.js >/dev/null || { echo "composer_test failed"; fail=1; }
 else
 	echo "node not found: the front-door test can't run"; fail=1
 fi
