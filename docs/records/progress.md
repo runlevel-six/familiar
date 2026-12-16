@@ -1396,3 +1396,5 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - the worker leaves out a broker the scope rules out, so shareable conversations keep `repo.read` but lose ops.
   - An older control plane or broker keeps the old behaviour.
   - Tests: brokerkit listing, `TestGeneralConversationsAndSiteNotes` (context actions), and two worker tests.
+  - Deployed 2026-12-16 (familiar-deploy #63, merged by the owner; `deploy.sh` on the owner's word). The diff had
+    only the images: tools x-56413ed on 11 brokers and the inventory CronJob, plus control plane and worker.
