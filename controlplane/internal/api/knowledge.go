@@ -28,6 +28,7 @@ type workerKnowledge struct {
 	Rationale  string `json:"rationale,omitempty"`
 	Status     string `json:"status"`
 	By         string `json:"by"` // owner | gideon | site-profile
+	Site       bool   `json:"site,omitempty"` // a site-wide note (every project sees it)
 	Supersedes string `json:"supersedes,omitempty"`
 	Observed   string `json:"observed,omitempty"`
 	Updated    string `json:"updated"`
@@ -44,7 +45,7 @@ func toWorker(ks []controller.Knowledge) []workerKnowledge {
 			by = "site-profile"
 		}
 		w := workerKnowledge{ID: k.ID, Kind: k.Kind, Title: k.Title, Body: k.Body, Rationale: k.Rationale, Status: k.Status, By: by,
-			Supersedes: k.Supersedes, Updated: k.Updated.Format(time.DateOnly)}
+			Site: k.Project == controller.SiteProject, Supersedes: k.Supersedes, Updated: k.Updated.Format(time.DateOnly)}
 		if !k.Observed.IsZero() {
 			w.Observed = k.Observed.Format(time.DateOnly)
 		}
@@ -174,7 +175,8 @@ func (s *Service) ownerKnowledge(mux *http.ServeMux) {
 		if !decodeLimit(w, r, &in, 64<<10) {
 			return
 		}
-		if !slices.Contains(s.Policy.Projects(), in.Project) {
+		// The site scope needs no grant: a note grants nothing (S-14).
+		if in.Project != controller.SiteProject && !slices.Contains(s.Policy.Projects(), in.Project) {
 			fail(w, 400, "unknown project")
 			return
 		}

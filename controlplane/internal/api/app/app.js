@@ -152,6 +152,10 @@ function headRow(names, numeric) {
 }
 const money = (x) => "$" + (x || 0).toFixed((x || 0) < 1 ? 3 : 2);
 const inProject = (p) => !project || p === project;
+// The site scope: general conversations, and notes every project sees.
+const SITE = "_site";
+const pname = (p) => p === SITE ? "General" : p;
+const popt = (p, text) => { const o = el("option", "", text || pname(p)); o.value = p; return o; };
 
 // What kind of work an assignment is, for its icon and words.
 function kindOf(a) {
@@ -180,10 +184,10 @@ function crumbs(...parts) {
 }
 
 function renderProjects() {
-  $("project-name").textContent = project || "All projects";
+  $("project-name").textContent = project ? pname(project) : "All projects";
   const ul = $("project-list"); ul.replaceChildren();
   for (const p of ["", ...projects]) {
-    const li = el("li", p === project ? "on" : "", p || "All projects");
+    const li = el("li", p === project ? "on" : "", p ? pname(p) : "All projects");
     li.prepend(icon("folder", "s"));
     li.setAttribute("role", "option");
     li.onclick = () => { project = p; localStorage.setItem("familiar.project", p); ul.hidden = true; $("project-btn").setAttribute("aria-expanded", "false"); renderProjects(); route(); };
@@ -349,7 +353,7 @@ function renderHeader() {
   $("cicon").replaceChildren(icon(depInfo ? "layers" : k.icon, "l"));
   $("title").textContent = firstLine(current.Objective) || current.ID;
   const chips = $("chips"); chips.replaceChildren();
-  const pc = el("span", "chip"); pc.append(icon("folder", "s"), current.Project); chips.append(pc);
+  const pc = el("span", "chip"); pc.append(icon("folder", "s"), pname(current.Project)); chips.append(pc);
   if (buildInfo) { const bc = el("span", "chip mono"); bc.append(icon("branch", "s"), buildInfo.branch); chips.append(bc); }
   chips.append(statusChip());
   $("star-btn").classList.toggle("on", stars.has(current.ID));
@@ -765,7 +769,7 @@ function renderContext() {
 
   // environment
   const env = ccard("server", "Environment");
-  const rows = [["Project", current.Project, "folder"], ["Privacy", CLASS_SHORT[current.ContextClass] || current.ContextClass, "shield"], ["Model", state.model || current.Model || "default", "cube"]];
+  const rows = [["Project", pname(current.Project), "folder"], ["Privacy", CLASS_SHORT[current.ContextClass] || current.ContextClass, "shield"], ["Model", state.model || current.Model || "default", "cube"]];
   if (buildInfo) rows.push(["Repository", buildInfo.repo, "code"], ["Branch", buildInfo.branch, "branch"]);
   if (depInfo) rows.push(["App", depInfo.app, "layers"]);
   env.append(kvList(rows));
@@ -807,7 +811,7 @@ function renderContext() {
     const ds = knowledge.filter((x) => x.Status === "accepted" && x.Kind === "decision").slice(-3).reverse();
     const ul = el("ul", "list dots");
     for (const x of ds) ul.append(el("li", "", x.Title));
-    dec.replaceChildren(dec.firstChild, ds.length ? ul : el("p", "muted small", "No confirmed decisions in " + current.Project + " yet."));
+    dec.replaceChildren(dec.firstChild, ds.length ? ul : el("p", "muted small", "No confirmed decisions in " + pname(current.Project) + " yet."));
     const a = el("a", "small", "All project notes →"); a.href = "#knowledge"; dec.append(a);
   }).catch(() => {});
 
@@ -874,7 +878,7 @@ async function renderSiteContext() {
 function rowcard(a, extra) {
   const k = kindOf(a);
   const r = el("div", "rowcard"); const ri = el("div", "ri"); ri.append(icon(k.icon));
-  const rt = el("div", "rt"); rt.append(el("strong", "", firstLine(a.Objective) || a.ID), el("span", "", k.word + " · " + a.Project + " · " + money(a.SpentUSD) + " of " + money(a.BudgetUSD)));
+  const rt = el("div", "rt"); rt.append(el("strong", "", firstLine(a.Objective) || a.ID), el("span", "", k.word + " · " + pname(a.Project) + " · " + money(a.SpentUSD) + " of " + money(a.BudgetUSD)));
   const words = buildIds.has(a.ID) ? (BUILD_WORDS[a.State] || a.State) : (STATE_WORDS[a.State] || a.State);
   r.append(ri, rt);
   if (stars.has(a.ID)) r.append(icon("star", "s w"));
@@ -927,10 +931,10 @@ async function pageConversations(page) {
     rows.replaceChildren();
     const xs = assignments.filter((a) => inProject(a.Project) && !buildIds.has(a.ID) && (cb.checked || !ENDED.has(a.State)));
     for (const a of xs) rows.append(rowcard(a));
-    if (!xs.length) rows.append(el("p", "empty", "No conversations" + (project ? " in " + project : "") + (cb.checked ? "." : " open. Tick “show ended” for older ones.")));
+    if (!xs.length) rows.append(el("p", "empty", "No conversations" + (project ? " in " + pname(project) : "") + (cb.checked ? "." : " open. Tick “show ended” for older ones.")));
   };
   cb.onchange = () => { localStorage.setItem("familiar.ended", cb.checked ? "1" : "0"); draw(); };
-  draw(); page.replaceChildren(tb, el("p", "lead", "Talk designs through, investigate, plan. GIDEON keeps notes and decisions for each project between conversations."), rows);
+  draw(); page.replaceChildren(tb, el("p", "lead", "Talk designs through, investigate, plan. GIDEON keeps notes and decisions for each project between conversations. Start a General conversation for anything not about one project: what it keeps, every project sees."), rows);
 }
 
 async function pageWaiting(page) {
@@ -1060,11 +1064,11 @@ async function pageDeployments(page) {
 }
 
 async function pageKnowledge(page) {
-  const [{ knowledge }, { skills }] = await Promise.all([api("GET", "/api/knowledge" + (project ? "?project=" + encodeURIComponent(project) : "")), api("GET", "/api/skills?status=approved")]);
-  page.replaceChildren(el("h1", "", "Knowledge"), el("p", "lead", "What GIDEON keeps between conversations: project notes you confirmed (decisions, facts, preferences) and skills you approved. Confirmed notes are in every later conversation of their project."));
+  const [{ knowledge }, { skills }] = await Promise.all([api("GET", "/api/knowledge"), api("GET", "/api/skills?status=approved")]);
+  page.replaceChildren(el("h1", "", "Knowledge"), el("p", "lead", "What GIDEON keeps between conversations: notes you confirmed (decisions, facts, preferences) and skills you approved. Confirmed notes are in every later private conversation of their project; General notes are in every project's."));
   const add = el("details", "box"); add.append(el("summary", "", "Add a note"));
   const f = el("form", "bform");
-  const pj = el("select"); for (const p of projects) pj.append(el("option", "", p)); if (project) pj.value = project;
+  const pj = el("select"); pj.append(popt(SITE, "General (every project)")); for (const p of projects) if (p !== SITE) pj.append(popt(p)); if (project) pj.value = project;
   const kind = el("select"); for (const k of ["decision", "fact", "preference", "rejected", "question", "observation"]) kind.append(el("option", "", k));
   const cls = el("select"); for (const c of ["internal-private", "internal-shareable", "public"]) cls.append(el("option", "", c));
   const title = el("input"); title.maxLength = 200; title.required = true; title.placeholder = "Title";
@@ -1074,11 +1078,11 @@ async function pageKnowledge(page) {
   f.append(el("label", "", "Project"), pj, el("label", "", "Kind"), kind, el("label", "", "Privacy"), cls, title, body, why, go);
   f.onsubmit = async (ev) => { ev.preventDefault(); try { await api("POST", "/api/knowledge", { project: pj.value, class: cls.value, kind: kind.value, title: title.value, body: body.value, rationale: why.value }); say("recorded"); route(); } catch (e) { say(e.message); } };
   add.append(f); page.append(add);
-  const live = knowledge.filter((k) => (k.Status === "proposed" || k.Status === "accepted") && inProject(k.Project));
+  const live = knowledge.filter((k) => (k.Status === "proposed" || k.Status === "accepted") && (inProject(k.Project) || k.Project === SITE));
   const byProj = new Map(); for (const k of live) { if (!byProj.has(k.Project)) byProj.set(k.Project, []); byProj.get(k.Project).push(k); }
   if (!live.length) page.append(el("p", "empty", "No notes yet."));
   for (const [p, ks] of byProj) {
-    page.append(el("h2", "", p));
+    page.append(el("h2", "", p === SITE ? "General (every project)" : p));
     for (const k of ks) {
       const by = k.Source.startsWith("owner:") ? "you" : (k.Source.startsWith("import:") ? "site profile" : "GIDEON");
       const c = reviewCard(k.Kind, k.Title, (k.Status === "proposed" ? "to confirm" : "confirmed") + " · by " + by + " · " + (CLASS_WORDS[k.Class] || k.Class));
@@ -1093,7 +1097,7 @@ async function pageKnowledge(page) {
   const sk = skills.filter((k) => inProject(k.project));
   if (!sk.length) page.append(el("p", "empty", "None yet: GIDEON proposes them from recurring work, and you approve each exact version."));
   for (const k of sk) {
-    const c = reviewCard(k.kind, k.name + " v" + k.version, k.project + " · approved");
+    const c = reviewCard(k.kind, k.name + " v" + k.version, pname(k.project) + " · approved");
     c.append(el("p", "", k.summary));
     c.append(actions(["Revoke", async () => { if (!confirm("Revoke " + k.name + " v" + k.version + "? Work using it stops taking new actions.")) return; await api("POST", "/api/skills/" + encodeURIComponent(k.name) + "/" + k.version + "/revoke", {}); }, "danger"]));
     page.append(c);
@@ -1106,7 +1110,7 @@ async function pageScheduled(page) {
   const xs = responsibilities.filter((r) => inProject(r.project));
   if (!xs.length) page.append(el("p", "empty", "None (responsibilities are defined in the policy)."));
   for (const r of xs) {
-    const c = reviewCard(r.id, firstLine(r.objective), r.project + " · " + (CLASS_SHORT[r.context_class] || r.context_class) + " · " + cadence(r) + " · up to " + money(r.budget_usd) + " a run");
+    const c = reviewCard(r.id, firstLine(r.objective), pname(r.project) + " · " + (CLASS_SHORT[r.context_class] || r.context_class) + " · " + cadence(r) + " · up to " + money(r.budget_usd) + " a run");
     if (r.runs.length) {
       const rows = el("div", "rows");
       for (const run of r.runs) {
@@ -1239,7 +1243,7 @@ async function renderReview(body, only, quiet) {
     body.append(el("h2", "", "Skills to review"), explain("GIDEON noticed work that recurs and wrote down how to do it. Approved, this exact version is available to every later conversation and run in the project, without asking you each time.",
       "A skill is guidance, not permission: it can only narrow what a task may do (to the actions listed), never add to it. You can revoke a version at any time; work using it then stops taking new actions."));
     for (const k of skills) {
-      const c = reviewCard(k.kind, k.name + " v" + k.version, k.project + " · proposed " + when(nsDate(k.created_ns)));
+      const c = reviewCard(k.kind, k.name + " v" + k.version, pname(k.project) + " · proposed " + when(nsDate(k.created_ns)));
       c.append(el("p", "", k.summary));
       const t = el("div", "rtext"); t.append(mdRender(k.content)); c.append(t);
       c.append(el("p", "rwhy", "May use: " + (k.capabilities.length ? k.capabilities.join(", ") : "anything its task allows (no narrowing)")));
@@ -1277,9 +1281,9 @@ async function renderReview(body, only, quiet) {
   }
 
   if (want("knowledge") && knowledge.length) {
-    body.append(el("h2", "", "Notes to confirm"), el("p", "muted small", "Project notes GIDEON proposed. Confirmed, they're in every later conversation of the project."));
+    body.append(el("h2", "", "Notes to confirm"), el("p", "muted small", "Notes GIDEON proposed. Confirmed, they're in every later conversation of the project (General ones: of every project)."));
     for (const k of knowledge) {
-      const c = reviewCard(k.Kind + " · " + k.Project, k.Title, "proposed " + when(k.Created) + " · " + (CLASS_WORDS[k.Class] || k.Class));
+      const c = reviewCard(k.Kind + " · " + pname(k.Project), k.Title, "proposed " + when(k.Created) + " · " + (CLASS_WORDS[k.Class] || k.Class));
       const t = el("div", "rtext"); t.append(mdRender(k.Body)); c.append(t);
       if (k.Rationale) c.append(el("p", "rwhy", "Why: " + k.Rationale));
       c.append(actions(["Confirm", () => api("POST", "/api/knowledge/" + k.ID + "/decide", { action: "accept" }), "primary"],
@@ -1439,7 +1443,7 @@ async function start() {
   projects = ps; models = m.models; repos = rp.repos || [];
   if (project && !projects.includes(project)) project = "";
   renderProjects();
-  for (const p of projects) $("new-project").append(el("option", "", p));
+  for (const p of projects) $("new-project").append(popt(p));
   for (const x of models) { $("new-model").append(el("option", "", x)); $("model-pick").append(el("option", "", x)); }
   $("project-btn").onclick = () => { const l = $("project-list"); l.hidden = !l.hidden; $("project-btn").setAttribute("aria-expanded", String(!l.hidden)); };
   $("log").addEventListener("scroll", () => { const l = $("log"); atBottom = l.scrollTop + l.clientHeight >= l.scrollHeight - 80; });
