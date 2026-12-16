@@ -902,16 +902,23 @@ type Assignment struct {
 	Scope                                                                                                  Scope
 	Attempt, MaxAttempts, Corrections                                                                      int
 	BudgetUSD, SpentUSD, ChildrenUSD                                                                       float64
-	Heavy                                                                                                  bool // runs in a sandbox (a worker pod)
+	// HeldUSD: the part of SpentUSD that is still a reservation for a call
+	// in progress (settled to the real cost when it ends); for display.
+	HeldUSD float64
+	Heavy   bool // runs in a sandbox (a worker pod)
 }
+
+// heldSQL is an assignments row's open spend reservations (a column
+// expression; the row's table must be named assignments).
+const heldSQL = `COALESCE((SELECT sum(reserved_usd) FROM spend WHERE spend.assignment_id=assignments.id AND spend.status='reserved'),0)`
 
 func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
 	var scope string
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model,`+heldSQL+`
 		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
-		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model)
+		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model, &a.HeldUSD)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -1174,12 +1181,12 @@ func (c *Controller) SetModel(ctx context.Context, id, model string) error {
 type Run struct {
 	ID, State, Reason string
 	CreatedNS         int64
-	SpentUSD          float64
+	SpentUSD, HeldUSD float64
 }
 
 // RunsByOrigin lists the newest assignments an origin created, newest first.
 func (c *Controller) RunsByOrigin(ctx context.Context, origin string, limit int) ([]Run, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id,state,reason,created_ns,spent_usd FROM assignments WHERE origin=? ORDER BY created_ns DESC LIMIT ?`, origin, limit)
+	rows, err := c.db.QueryContext(ctx, `SELECT id,state,reason,created_ns,spent_usd,`+heldSQL+` FROM assignments WHERE origin=? ORDER BY created_ns DESC LIMIT ?`, origin, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,7 +1194,7 @@ func (c *Controller) RunsByOrigin(ctx context.Context, origin string, limit int)
 	var out []Run
 	for rows.Next() {
 		var r Run
-		if err := rows.Scan(&r.ID, &r.State, &r.Reason, &r.CreatedNS, &r.SpentUSD); err != nil {
+		if err := rows.Scan(&r.ID, &r.State, &r.Reason, &r.CreatedNS, &r.SpentUSD, &r.HeldUSD); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

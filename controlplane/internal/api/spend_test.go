@@ -148,3 +148,30 @@ func TestLiveForBrokers(t *testing.T) {
 		t.Fatal("cancelled execution reported live")
 	}
 }
+
+// The owner's pages show spend as settled plus held: a reservation for a
+// call in progress counts in spent_usd and is also given as held_usd until
+// the call settles.
+func TestHeldSpendIsReported(t *testing.T) {
+	e, tok := spendEnv(t, "1")
+	held := func() (float64, float64) {
+		a, err := e.svc.Ctl.Get(context.Background(), "talk-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.SpentUSD, a.HeldUSD
+	}
+	e.decide(t, gateKey, modelCall(tok, "op-1", 0.4))
+	e.decide(t, gateKey, modelCall(tok, "op-2", 0.25))
+	if s, h := held(); s < 0.6499 || s > 0.6501 || h < 0.6499 || h > 0.6501 {
+		t.Fatalf("two calls in progress: spent %v held %v", s, h)
+	}
+	e.post(t, gateKey, "/b/settle", `{"operation_id":"op-1","charged_usd":0.03}`)
+	if s, h := held(); s < 0.2799 || s > 0.2801 || h < 0.2499 || h > 0.2501 {
+		t.Fatalf("one settled: spent %v held %v", s, h)
+	}
+	e.post(t, gateKey, "/b/settle", `{"operation_id":"op-2","charged_usd":0.02}`)
+	if s, h := held(); s < 0.0499 || s > 0.0501 || h != 0 {
+		t.Fatalf("all settled: spent %v held %v", s, h)
+	}
+}
