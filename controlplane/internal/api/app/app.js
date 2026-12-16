@@ -841,6 +841,11 @@ function renderContext() {
   const bar = el("div", "bar" + (frac > .9 ? " bad" : (frac > .7 ? " warn" : ""))); const fill = el("i"); fill.style.width = Math.round(frac * 100) + "%"; bar.append(fill);
   const br = el("div", "row"); br.append(el("span", "", money(spent) + " of " + money(budget)), el("span", "muted small", "spend limit"));
   bc.append(bar, br);
+  if (!ENDED.has(state.state || current.State)) {
+    // A dialog, not a field here: this card is redrawn on every live update.
+    const rb = el("button", "quiet small", "Raise limit…"); rb.type = "button"; rb.onclick = () => openRaise(budget);
+    bc.append(rb);
+  }
   if (held > 0.0005) bc.append(el("p", "muted small", money(held) + " more is held for a call in progress; when it ends, only its real cost is charged."));
   out.push(bc);
 
@@ -1059,6 +1064,18 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
   say("build started: " + id);
   await loadBuildIds();
   return id;
+}
+
+// Raising the spend limit while the work runs (or waits), so it needn't
+// pause at the old one; the parked bar does the same once it has paused.
+function openRaise(budget) {
+  if (!current) return;
+  $("raise-dialog").dataset.id = current.ID;
+  $("raise-note").textContent = "Now " + money(budget) + " (at most $100). Only what the work really costs is charged; the rest of the limit stays unspent.";
+  $("raise-usd").min = String(Math.round((budget + 0.01) * 100) / 100);
+  $("raise-usd").value = String(Math.min(100, Math.max(Math.ceil(budget * 2), Math.ceil(budget + 1))));
+  $("raise-dialog").showModal();
+  $("raise-usd").select();
 }
 
 // A failed or cancelled build can be retried: a new build with the same
@@ -1549,6 +1566,16 @@ async function start() {
     localStorage.setItem("familiar.stars", JSON.stringify([...stars])); renderHeader(); say(stars.has(current.ID) ? "pinned to Home" : "unpinned");
   };
   $("link-btn").onclick = () => { navigator.clipboard.writeText(location.href).then(() => say("link copied")).catch(() => say(location.href)); };
+  $("raise-form").onsubmit = async (ev) => {
+    if (!ev.submitter || ev.submitter.value !== "raise") return;
+    ev.preventDefault();
+    const usd = parseFloat($("raise-usd").value), id = $("raise-dialog").dataset.id;
+    try {
+      const out = await api("POST", "/api/assignments/" + encodeURIComponent(id) + "/budget", { budget_usd: usd });
+      $("raise-dialog").close();
+      say((out.resumed ? "limit raised to " : "limit is now ") + money(usd) + (out.resumed ? "; continuing" : ""));
+    } catch (e) { $("raise-note").textContent = "Not raised: " + e.message; }
+  };
   $("raise-btn").onclick = async () => {
     try {
       const out = await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/budget", { budget_usd: parseFloat($("new-budget").value) });

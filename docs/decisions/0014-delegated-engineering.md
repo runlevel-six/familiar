@@ -155,8 +155,7 @@ evaluation is wanted.
   package to the worker's locked set. Image `familiar-builder-go`: Go 1.27.4 and git; also the verifier image.
 - **Not yet:** the comparative spike (§3); measuring the builder envelope; admission's pending accounting
   counts every heavy start at the reasoning worker's size (builds and verifiers are larger); gcc for
-  `go test -race`; checkpoints of uncommitted work (a lost builder loses only what it hadn't pushed; a run that
-  reaches its step limit now pushes its work, see the 2026-12-16 amendment).
+  `go test -race`. (Checkpoints of uncommitted work: done 2026-12-16, see the amendment.)
 
 ## Amendment (2026-12-16): the step limit, and retrying a build
 
@@ -175,6 +174,18 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
     reset time. The provider SDK waits by itself when that is under a minute.
   - The owner raised the hourly cap to $15. The $25 daily cap is unchanged. An Opus build spends about
     $0.50 a minute.
+- **The builder saves its work every 5 minutes** (`FAMILIAR_BUILD_CHECKPOINT_SECONDS`), same day. The
+  retried build hit its own $5 limit. The control plane paused it and stopped its pod, and the resumed run started
+  over from the base branch: 21 minutes and $3.46 lost. Now, while a run goes on:
+  - Its record so far goes to the control plane, each entry once.
+  - The workspace (HEAD, tracked changes, untracked files up to 1 MiB) is pushed to the build's branch as one
+    unverified commit. It is built through a separate git index, so the agent's index, HEAD and files are
+    untouched.
+  - Snapshots stop once a candidate is offered: submitting holds the same lock.
+  - A run stopped from outside (its own limit, a kill, a restart) loses minutes at most. The next run starts from
+    the branch.
+- **The owner can raise a spend limit while the work runs**, from the Budget card ("Raise limit…"), not only after
+  it pauses.
 - **A failed or cancelled build can be retried** from its page: a new build with the same repository, objective,
   criteria, checks, spend limit and model, from the base branch. Nothing carries over. Revert builds aren't
   offered this, because they belong to a deployment's rollback.

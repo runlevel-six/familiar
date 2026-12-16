@@ -1443,3 +1443,12 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - The front door shows spent minus held, and notes what is held for a call in progress.
   - The budget checks are unchanged.
   - Tests: `TestHeldSpendIsReported`, and a check in `composer_test.mjs`.
+- **2026-12-16: builds save their work every 5 minutes, and limits can be raised while work runs** (ADR-0014
+  amendment). The retried Tomekeeper build hit its own $5 limit at 21:51 UTC. The pause stopped its pod, and the
+  resumed run started over from master: 21 minutes and $3.46 lost. The owner had no way to raise a running
+  build's limit; this session raised it to $20 through the API at the owner's request.
+  - Builder: a checkpoint thread sends the record so far, and pushes the workspace to the build's branch through
+    a separate git index. It never runs after a candidate is offered.
+  - Front door: "Raise limit…" on the Budget card of any work that hasn't ended. It opens a dialog, because the
+    card is redrawn on every live update.
+  - Tests: two builder tests (one fails on the old builder), and two checks in `composer_test.mjs`.
