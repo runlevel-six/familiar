@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -396,6 +397,12 @@ func TestBudgetExhaustionReturns429(t *testing.T) {
 	if a := h.lastAudit(t); a["rejected"] != "hourly_budget_exhausted" {
 		t.Fatalf("audit = %v", a)
 	}
+	// The refusal says when the window opens again.
+	rr := h.do(t, "POST", "/v1/messages", body, nil)
+	ra, err := strconv.Atoi(rr.Header().Get("Retry-After"))
+	if err != nil || ra < 1 || ra > 3600 || !strings.Contains(rr.Body.String(), "it resets at ") {
+		t.Fatalf("Retry-After %q, body %s", rr.Header().Get("Retry-After"), rr.Body.String())
+	}
 	// count_tokens is free and stays available
 	if rr := h.do(t, "POST", "/v1/messages/count_tokens", `{"model":"claude-opus-5-5"}`, nil); rr.Code != 200 {
 		t.Fatalf("count_tokens blocked by budget: %d", rr.Code)
@@ -675,5 +682,18 @@ func TestNoToolsRole(t *testing.T) {
 	structured := `{"model":"claude-opus-5-5","max_tokens":10,"tools":[],"output_config":{"effort":"low","format":{"type":"json_schema","schema":{"type":"object","properties":{"a":{"type":"string","enum":["x"]}},"required":["a"],"additionalProperties":false}}},"messages":[{"role":"user","content":"x"}]}`
 	if rr := h.do(t, "POST", "/v1/messages", structured, nil); rr.Code != 200 || h.calls.Load() != 1 {
 		t.Fatalf("structured output on no_tools role: status %d, calls %d: %s", rr.Code, h.calls.Load(), rr.Body)
+	}
+}
+
+func TestWindowReset(t *testing.T) {
+	now := time.Date(2026, 12, 16, 20, 59, 33, 0, time.UTC)
+	if got := windowReset("hourly_budget_exhausted", now); !got.Equal(time.Date(2026, 12, 16, 21, 0, 0, 0, time.UTC)) {
+		t.Fatalf("hourly: %v", got)
+	}
+	if got := windowReset("daily_budget_exhausted", time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)); !got.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("daily: %v", got)
+	}
+	if !windowReset("concurrency_limit", now).IsZero() || !windowReset("request_exceeds_budget", now).IsZero() {
+		t.Fatal("only the spend windows reset on the clock")
 	}
 }

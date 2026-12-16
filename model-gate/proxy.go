@@ -112,6 +112,12 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 
 	reject := func(rj rejection) {
 		rec.Status, rec.Rejected = rj.status, rj.reason
+		if at := windowReset(rj.reason, start); !at.IsZero() {
+			// A spend window opens again on the clock: say when, so a caller
+			// can wait for it instead of failing (Retry-After, in seconds).
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(at.Sub(start).Seconds()))))
+			rj.msg += "; it resets at " + at.Format(time.RFC3339)
+		}
 		g.metrics.Add("model_gate_rejections_total", 1, "role", role.Name, "reason", rj.reason)
 		g.metrics.Add("model_gate_requests_total", 1, "role", role.Name, "outcome", "rejected", "status", fmt.Sprintf("%dxx", rj.status/100))
 		writeAPIError(w, rj.status, rj.msg)
@@ -416,6 +422,20 @@ func setMaxTokens(body []byte, n int64) ([]byte, error) {
 	}
 	m["max_tokens"] = json.RawMessage(strconv.FormatInt(n, 10))
 	return json.Marshal(m)
+}
+
+// windowReset is when an exhausted spend window (a UTC clock hour or day)
+// opens again; zero for any other refusal.
+func windowReset(reason string, now time.Time) time.Time {
+	u := now.UTC()
+	switch reason {
+	case "hourly_budget_exhausted":
+		return u.Truncate(time.Hour).Add(time.Hour)
+	case "daily_budget_exhausted":
+		y, m, d := u.Date()
+		return time.Date(y, m, d+1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Time{}
 }
 
 func checkRoute(req *http.Request) *rejection {

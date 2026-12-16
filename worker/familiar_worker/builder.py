@@ -162,8 +162,38 @@ def submit(git, cp, branch):
 MAX_WIP_FILE = 1 << 20
 
 
-def keep_unfinished(git, branch, start):
-    """The step limit ended a run before it offered a candidate: commit what
+def stopped(err, limit, now=None):
+    """Why a run stopped before a candidate, and what the owner can do, for
+    the stops that aren't failures: the step limit, and a refused model call
+    (the model gate's spend cap, or the provider's rate limit). None for
+    anything else."""
+    import datetime
+
+    from pydantic_ai.exceptions import ModelRateLimitError, UsageLimitExceeded
+    if isinstance(err, UsageLimitExceeded):
+        return (f"Stopped: this run reached its step limit ({limit} model calls) before it was ready to offer a "
+                "commit for checking.",
+                "Reply here to continue: the next run starts from the saved branch with a fresh step allowance. "
+                "Or end the build.")
+    if not isinstance(err, ModelRateLimitError):
+        return None
+    body = err.body if isinstance(err.body, dict) else {}
+    msg = str((body.get("error") or {}).get("message", "")) if isinstance(body.get("error"), dict) else ""
+    when = ""
+    if err.retry_after:
+        at = (now or datetime.datetime.now(datetime.timezone.utc)) + datetime.timedelta(seconds=err.retry_after)
+        when = at.strftime("%H:%M UTC") if err.retry_after < 20 * 3600 else at.strftime("%Y-%m-%d %H:%M UTC")
+    for window in ("hourly", "daily"):
+        if f"{window} budget exhausted" in msg:
+            return (f"Stopped: Familiar's {window} model spending cap was reached"
+                    + (f"; it resets at {when}." if when else "."),
+                    "Reply here after that to continue: the next run starts from the saved branch. Or end the build.")
+    return ("Stopped: the model provider refused more requests for now (rate limit).",
+            "Reply here in a few minutes to continue: the next run starts from the saved branch. Or end the build.")
+
+
+def keep_unfinished(git, branch, start, why, then):
+    """A run stopped before it offered a candidate (see stopped): commit what
     is left (tracked changes, and untracked files up to MAX_WIP_FILE), push
     the branch (no candidate: nothing is verified) and say what happened, so
     the owner's reply continues from there instead of from scratch. Returns
@@ -181,7 +211,7 @@ def keep_unfinished(git, branch, start):
                 else:
                     git.run("add", "--", f)
             if git.run("diff", "--cached", "--name-only"):
-                git.run("commit", "-q", "-m", "Work in progress: the build's step limit was reached")
+                git.run("commit", "-q", "-m", "Work in progress: the run stopped before it was ready")
                 notes.append("Uncommitted changes were committed as work in progress.")
             if big:
                 notes.append("Left out (over 1 MiB, untracked): " + ", ".join(big[:10]) + ("…" if len(big) > 10 else "") + ".")
@@ -195,12 +225,7 @@ def keep_unfinished(git, branch, start):
     except (OSError, RuntimeError, ValueError) as e:
         saved = f"The work so far could not be saved ({type(e).__name__}): the next run starts from the last pushed state."
         log("wip_not_saved", error=type(e).__name__, detail=str(e)[:300])
-    return "\n".join([
-        "Stopped: this run reached its step limit before it was ready to offer a commit for checking.",
-        saved, *notes,
-        "Reply here to continue: the next run starts from the saved branch with a fresh step allowance. "
-        "Or end the build.",
-    ])
+    return "\n".join([why, saved, *notes, then])
 
 
 def brief(ctx, where):
@@ -358,7 +383,8 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         DetectLoops(),
     ])
     from pydantic_ai import capture_run_messages
-    from pydantic_ai.exceptions import UnexpectedModelBehavior, UsageLimitExceeded
+    from pydantic_ai.exceptions import ModelRateLimitError, UnexpectedModelBehavior, UsageLimitExceeded
+    stops = (UsageLimitExceeded, ModelRateLimitError)  # not failures: see stopped()
 
     from .main import tool_entries
 
@@ -378,22 +404,23 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         with capture_run_messages() as messages:
             try:
                 return agent.run_sync(prompt, model_settings=settings, usage_limits=UsageLimits(request_limit=limit)), None
-            except (UnexpectedModelBehavior, UsageLimitExceeded) as e:
+            except (UnexpectedModelBehavior, *stops) as e:
                 # A failed run still leaves a record of what it did.
                 record(messages)
                 return None, (e, list(messages))
 
     start = git.run("rev-parse", "HEAD")
     result, failed = attempt(brief(ctx, where))
-    if failed and not submitted and not isinstance(failed[0], UsageLimitExceeded) and cut_off(*failed):
+    if failed and not submitted and not isinstance(failed[0], stops) and cut_off(*failed):
         # Once more, told why; the workspace keeps the first attempt's work.
         log("output_limit", error=type(failed[0]).__name__)
         cp.append([{"kind": "assistant", "content": {"text": "(Cut off at the output limit; trying once more from the workspace.)"}}])
         result, failed = attempt(brief(ctx, where) + "\n\n" + CUT_OFF_NOTE)
-    if failed and not submitted and isinstance(failed[0], UsageLimitExceeded):
-        text = keep_unfinished(git, build["branch"], start)
+    if failed and not submitted and isinstance(failed[0], stops):
+        why, then = stopped(failed[0], limit)
+        text = keep_unfinished(git, build["branch"], start, why, then)
         cp.append([{"kind": "assistant", "content": {"text": text}}])
-        log("build_step_limit", limit=limit)
+        log("build_stopped", error=type(failed[0]).__name__, limit=limit, retry_after=getattr(failed[0], "retry_after", None))
         cp.finish("needs_owner")
         return
     if failed and not submitted:

@@ -32,7 +32,7 @@ data:
           "models": ["claude-opus-5-5"],
           "max_tokens_per_request": 16000,
           "allowed_betas": [],
-          "hourly_usd": 5,
+          "hourly_usd": 15,
           "daily_usd": 25,
           "max_concurrent_requests": 4,
           "execution_tokens": true
