@@ -43,6 +43,12 @@ for s in spikes/e02-policy spikes/e05-storage spikes/e03-exec spikes/e07-rightsi
 	step "spike: $s"
 	(cd "$s" && GOWORK=off go vet ./... && GOWORK=off go test -count=1 "${race[@]}" ./...) || fail=1
 done
+step "front door: live-event reconnect (node)"
+if command -v node >/dev/null; then
+	node controlplane/internal/api/app/stream_test.mjs controlplane/internal/api/app/app.js >/dev/null || { echo "stream_test failed"; fail=1; }
+else
+	echo "node not found: the front-door test can't run"; fail=1
+fi
 step "python unit tests"
 for f in deploy/v2/familiar/argus/argus_test.py deploy/v2/familiar/log-keeper/log_keeper_test.py \
 	deploy/v2/familiar/hermes/memory_auditor_test.py deploy/v2/familiar/hermes/memory_pending_test.py; do
