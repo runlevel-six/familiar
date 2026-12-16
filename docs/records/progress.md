@@ -1427,3 +1427,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tests: two builder tests (they fail on the old builder), and six retry checks in `composer_test.mjs`.
   - Deployed 2026-12-16 (familiar-deploy #67, owner): control plane and builder x-8de5b7d; `/app/app.js` serves
     `retryBuild`, and the control plane starts builders from the new image.
+- **2026-12-16: the spend cap stops a build without failing it.** The retried Tomekeeper build met the model gate's
+  $5 hourly cap at 20:59:33 UTC, 27 seconds before it reset, and failed with nothing kept.
+  - The builder handles a rate-limit refusal like the step limit: it saves the work, waits for the owner, and
+    reports which cap was reached and when it resets.
+  - The gate's spend-cap refusals carry `Retry-After` and the reset time.
+  - The owner raised the gate's hourly cap from $5 to $15. The daily cap stays at $25.
+  - Tests: `TestWindowReset` and a `Retry-After` check in the gate; two builder tests.

@@ -167,6 +167,14 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
 - **A run that reaches the limit is not a failure.** Its record is kept. Its work is committed and pushed to the
   build's own branch (tracked changes, and untracked files up to 1 MiB), without being offered for verification.
   The build then waits for the owner ("needs you"). The owner's reply starts the next run from that branch.
+- **A refused model call stops a run the same way** (same day). The retried build met the model gate's $5 hourly
+  spend cap 27 seconds before the hour reset, and failed. Now:
+  - A run refused for a rate limit saves its work and waits for the owner. Its report says which cap, and when
+    it resets.
+  - The gate's spend-cap refusals carry `Retry-After`, the seconds until the window resets, and name the
+    reset time. The provider SDK waits by itself when that is under a minute.
+  - The owner raised the hourly cap to $15. The $25 daily cap is unchanged. An Opus build spends about
+    $0.50 a minute.
 - **A failed or cancelled build can be retried** from its page: a new build with the same repository, objective,
   criteria, checks, spend limit and model, from the base branch. Nothing carries over. Revert builds aren't
   offered this, because they belong to a deployment's rollback.

@@ -265,6 +265,28 @@ class Builder(unittest.TestCase):
         self.assertIn("no change to save", cp.appended[-1]["content"]["text"])
         self.assertEqual(self.git().remote_head("familiar/b-1"), "")
 
+    def test_a_spend_cap_refusal_saves_the_work_and_says_when(self):
+        """The model gate refuses a call because Familiar's hourly spend cap is
+        reached: not a failure. The work is saved as at the step limit, and
+        the report says which cap and when it resets."""
+        from pydantic_ai.exceptions import ModelRateLimitError
+        n = {"calls": 0}
+
+        def respond(messages, info):
+            n["calls"] += 1
+            if n["calls"] == 1:
+                return ModelResponse(parts=[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n"})])
+            raise ModelRateLimitError("claude-opus-5-5", "status_code: 429", retry_after=27.0, body={"type": "error", "error": {
+                "type": "rate_limit_error", "message": "model-gate: hourly budget exhausted for role v3-reasoning; it resets at 2026-12-16T21:00:00Z"}})
+
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        report = cp.appended[-1]["content"]["text"]
+        self.assertIn("hourly model spending cap was reached; it resets at", report)
+        self.assertIn("saved on branch familiar/b-1", report)
+        self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only",
+                                 self.git().remote_head("familiar/b-1")))
+
     def fake_goose(self, script):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir, exist_ok=True)
@@ -321,6 +343,27 @@ class Builder(unittest.TestCase):
         b.run_build(cp, FunctionModel(lambda m, i: ModelResponse(parts=[TextPart(content="Need a decision on the API.")])), None, "t")
         self.assertEqual(cp.finished, "needs_owner")
         self.assertEqual(cp.candidates, [])
+
+
+
+class Stopped(unittest.TestCase):
+    """The report for a run that stopped before a candidate."""
+
+    def test_reports(self):
+        import datetime
+
+        from pydantic_ai.exceptions import ModelRateLimitError, UnexpectedModelBehavior, UsageLimitExceeded
+        now = datetime.datetime(2026, 12, 16, 20, 59, 33, tzinfo=datetime.timezone.utc)
+
+        def gate(window, after):
+            return ModelRateLimitError("m", "429", retry_after=after, body={"type": "error", "error": {
+                "type": "rate_limit_error", "message": f"model-gate: {window} budget exhausted for role r"}})
+        self.assertIn("step limit (150 model calls)", b.stopped(UsageLimitExceeded("x"), 150)[0])
+        self.assertEqual(b.stopped(gate("hourly", 27.0), 150, now)[0],
+                         "Stopped: Familiar's hourly model spending cap was reached; it resets at 21:00 UTC.")
+        self.assertIn("daily model spending cap was reached; it resets at 2026-12-17", b.stopped(gate("daily", 3600 * 23.0), 150, now)[0])
+        self.assertIn("provider refused", b.stopped(ModelRateLimitError("m", "429"), 150, now)[0])
+        self.assertIsNone(b.stopped(UnexpectedModelBehavior("odd"), 150, now))
 
 
 if __name__ == "__main__":
