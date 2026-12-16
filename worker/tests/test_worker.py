@@ -55,8 +55,9 @@ class ToMessages(unittest.TestCase):
 class FakeCP:
     """A control plane worker API good enough to drive a turn."""
 
-    def __init__(self, history, fence_after=None, cls="internal-private", origin="owner:o", knowledge=None, model=""):
+    def __init__(self, history, fence_after=None, cls="internal-private", origin="owner:o", knowledge=None, model="", actions=None):
         self.history, self.appended, self.finished, self.calls = list(history), [], None, []
+        self.actions = actions
         self.fence_after, self.cls, self.origin, self.releases = fence_after, cls, origin, []
         self.knowledge, self.model, self.proposed, self.drafts, self.artifacts = knowledge or [], model, [], [], []
         cp = self
@@ -84,8 +85,10 @@ class FakeCP:
                 hist = [dict(e, seq=i + 1, cls="internal-private") for i, e in enumerate(cp.history)]
                 after = int(self.path.split("after=")[1])
                 page = hist[after:after + 2]
-                self._send(200, {"assignment": {"id": "a1", "objective": "obj", "class": cp.cls, "template": "tmpl-reasoning",
-                                                "attempt": 1, "origin": cp.origin, "model": cp.model}, "history": page, "artifacts": [],
+                a = {"id": "a1", "objective": "obj", "class": cp.cls, "template": "tmpl-reasoning", "attempt": 1, "origin": cp.origin, "model": cp.model}
+                if cp.actions is not None:
+                    a["actions"] = cp.actions
+                self._send(200, {"assignment": a, "history": page, "artifacts": [],
                                  "knowledge": cp.knowledge,
                                  "next_after": after + len(page), "more": after + len(page) < len(hist)})
 
@@ -599,13 +602,16 @@ class Ops(unittest.TestCase):
 class NamedBroker:
     """A read broker double listing the given tool names."""
 
-    def __init__(self, names):
+    def __init__(self, names, action=None):
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_GET(self):
-                data = json.dumps({"broker": "x", "tools": [{"name": n, "description": n, "input_schema": {"type": "object", "properties": {}}} for n in names]}).encode()
+                listing = {"broker": "x", "tools": [{"name": n, "description": n, "input_schema": {"type": "object", "properties": {}}} for n in names]}
+                if action:
+                    listing["action"] = action
+                data = json.dumps(listing).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -630,6 +636,35 @@ class BrokerToolNames(unittest.TestCase):
         self.addCleanup(two.close)
         got = [t.name for t in ops_tools(one.url + "," + two.url, "b", taken=["search", "fetch"])]
         self.assertEqual(got, ["read_file", "list_pods"])
+
+    def test_brokers_outside_the_scope_are_left_out(self):
+        """A shareable conversation's scope has no ops.read: its tools were
+        offered and every call refused (found 2026-12-16)."""
+        from familiar_worker.tools import ops_tools
+        ops, repo, old = NamedBroker(["ceph_status"], "ops.read"), NamedBroker(["read_file"], "repo.read"), NamedBroker(["legacy"])
+        for b in (ops, repo, old):
+            self.addCleanup(b.close)
+        urls = ",".join(b.url for b in (ops, repo, old))
+        shareable = ["model.invoke", "research.search", "research.fetch", "repo.read"]
+        self.assertEqual([t.name for t in ops_tools(urls, "b", actions=shareable)], ["read_file", "legacy"])
+        self.assertEqual([t.name for t in ops_tools(urls, "b", actions=["model.invoke", "ops.*", "repo.read"])], ["ceph_status", "read_file", "legacy"])
+        self.assertEqual([t.name for t in ops_tools(urls, "b")], ["ceph_status", "read_file", "legacy"])  # an older control plane
+
+    def test_a_turn_passes_its_scope_to_the_brokers(self):
+        ops = NamedBroker(["ceph_status"], "ops.read")
+        self.addCleanup(ops.close)
+        os.environ["FAMILIAR_OPS_URLS"] = ops.url
+        self.addCleanup(os.environ.pop, "FAMILIAR_OPS_URLS")
+        events = []
+        real = w.log
+        w.log = lambda ev, **kw: events.append((ev, kw))
+        self.addCleanup(setattr, w, "log", real)
+        f = FakeCP([U("hello")], cls="internal-shareable", actions=["model.invoke", "repo.read"])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.stand_in_model(10), None, "b", "http://search.invalid", "")
+        tools = next(kw["tools"] for ev, kw in events if ev == "context")
+        self.assertNotIn("ceph_status", tools)
+        self.assertIn(("broker_skipped", {"broker": "x", "action": "ops.read", "reason": "outside assignment scope"}), events)
 
     def test_a_shareable_turn_survives_a_clashing_broker(self):
         ops = NamedBroker(["search", "list_repositories"])

@@ -1389,3 +1389,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Control plane `sha256:202c5027…` is running, with the worker provisioner on `sha256:96ff0b4c…`, and
     `policy.activated site-15`.
   - Note: familiar-v3 isn't an Argo CD application, so merging a deploy PR doesn't deploy it.
+- **2026-12-16: read brokers outside a conversation's scope aren't offered.** The first General conversation was
+  shareable, so it had no `ops.read`. GIDEON was still offered the Ceph tools, and both calls were refused. Now:
+  - each broker's listing gives its action;
+  - the worker context carries the scope's actions;
+  - the worker leaves out a broker the scope rules out, so shareable conversations keep `repo.read` but lose ops.
+  - An older control plane or broker keeps the old behaviour.
+  - Tests: brokerkit listing, `TestGeneralConversationsAndSiteNotes` (context actions), and two worker tests.

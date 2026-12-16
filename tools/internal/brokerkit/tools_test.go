@@ -51,7 +51,8 @@ func TestToolServer(t *testing.T) {
 	resp, _ := srv.Client().Get(srv.URL + "/v3/tools")
 	var list map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&list)
-	if tools := list["tools"].([]any); len(tools) != 1 || tools[0].(map[string]any)["name"] != "list_pods" {
+	// The action lets a worker leave out a broker its scope rules out.
+	if tools := list["tools"].([]any); len(tools) != 1 || tools[0].(map[string]any)["name"] != "list_pods" || list["action"] != "ops.read" {
 		t.Fatalf("tool list: %v", list)
 	}
 	if c, m := call("tok", `{"tool":"list_pods","args":{"namespace":"x"}}`); c != 200 || m["class"] != "internal-private" || ran != 1 {

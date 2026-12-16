@@ -174,12 +174,22 @@ def _get(url, timeout=10):
         return None
 
 
-def ops_tools(ops_urls, broker_token, taken=()):
+def _in_scope(patterns, action):
+    """The policy's pattern match (exact, or a trailing *)."""
+    return any(p == action or (p.endswith("*") and action.startswith(p[:-1])) for p in patterns)
+
+
+def ops_tools(ops_urls, broker_token, taken=(), actions=None):
     """Read brokers' tools (M2.2), listed by each broker; every call is decided
     by the control plane, and what comes back raises this conversation's class
     (reading the cluster makes a conversation private). A name already taken
     (the conversation's own tools, `taken`, or an earlier broker's) is skipped:
-    a duplicate would fail the whole turn (found live 2026-12-15)."""
+    a duplicate would fail the whole turn (found live 2026-12-15).
+
+    `actions` is the assignment's scope: a broker whose action it rules out is
+    left out (a shareable conversation has no ops.read: offering the tools only
+    produced refusals, found 2026-12-16). None (an older control plane) or a
+    listing without an action (an older broker) keeps the old behaviour."""
     from pydantic_ai import Tool
     out = []
     seen = set(taken)
@@ -188,6 +198,10 @@ def ops_tools(ops_urls, broker_token, taken=()):
         if not listing:
             continue
         broker = listing.get("broker", "ops")
+        if actions is not None and listing.get("action") and not _in_scope(actions, listing["action"]):
+            from .main import log
+            log("broker_skipped", broker=broker, action=listing["action"], reason="outside assignment scope")
+            continue
         for t in listing.get("tools", [])[:40]:
             name = t.get("name", "")
             if not name.replace("_", "").isalnum():

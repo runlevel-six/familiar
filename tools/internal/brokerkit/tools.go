@@ -6,8 +6,9 @@ package brokerkit
 // tools exposed over one small HTTP surface, every call decided by the
 // control plane first.
 //
-//	GET  /v3/tools  the tool list (name, description, input schema): no secrets,
-//	                so no token needed; the decision is per call
+//	GET  /v3/tools  the tool list (name, description, input schema) and the
+//	                action every call is decided for: no secrets, so no token
+//	                needed; the decision is per call
 //	POST /v3/call   {tool, args, operation_id?} with the execution's broker token
 //
 // Each call asks /b/decide for Action on resource "tool:<broker>/<tool>",
@@ -79,7 +80,7 @@ func (s *ToolServer) Handler() http.Handler {
 		for _, x := range s.Tools {
 			out = append(out, t{x.Name, x.Description, x.InputSchema})
 		}
-		WriteJSON(w, 200, map[string]any{"broker": s.Broker, "result_class": s.ResultClass, "tools": out})
+		WriteJSON(w, 200, map[string]any{"broker": s.Broker, "action": s.Action, "result_class": s.ResultClass, "tools": out})
 	})
 	mux.HandleFunc("POST /v3/call", s.call)
 	return mux
