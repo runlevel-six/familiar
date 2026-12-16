@@ -1405,3 +1405,11 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - A revision of a rejected draft can still be confirmed.
   - A competing revision of a note that was already replaced is still refused.
   - Test: `TestKnowledgeDraftChain`. It fails on the old code.
+  - Deployed 2026-12-16 (familiar-deploy #64, owner): control plane x-a52969d.
+- **2026-12-16: the front door reconnects its live events.** The owner sent a message across that deploy's restart, and
+  neither it nor the reply appeared until a reload. A browser closes an EventSource for good when a reconnect gets
+  an error response, which is what the ingress gives while the control plane restarts.
+  - `connectStream` reopens a closed stream with backoff (1 s doubling to 30 s), after the last entry shown
+    (`?after=`), and shows no entry twice.
+  - A timer left from another conversation does nothing. Sending a message on a dead stream reopens it at once.
+  - Test: `controlplane/internal/api/app/stream_test.mjs` (node, now in `check.sh`); it fails on the old page.

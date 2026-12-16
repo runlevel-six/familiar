@@ -216,6 +216,7 @@ async function showPage(name, quiet) {
   }
   shownPage = name;
   if (stream) { stream.close(); stream = null; }
+  if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; }
   current = null; buildInfo = null; depInfo = null; workKey = "";
   $("convo").hidden = true; $("page").hidden = false;
   $("shell").classList.remove("noctx");
@@ -376,6 +377,7 @@ function renderState(s) {
 
 async function openConvo(id) {
   if (stream) { stream.close(); stream = null; }
+  streamRetry = 0;
   const [{ assignment, events }] = await Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(id)), buildIds.size ? null : loadBuildIds()]);
   current = assignment; current.events = events || []; state = {}; proposedHere = 0; workKey = ""; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
   if (location.hash !== "#c=" + encodeURIComponent(id)) history.replaceState(null, "", "#c=" + encodeURIComponent(id));
@@ -388,13 +390,40 @@ async function openConvo(id) {
   $("log").replaceChildren();
   await refreshWork();
   renderHeader(); renderContext();
-  stream = new EventSource("/api/assignments/" + encodeURIComponent(id) + "/events");
-  stream.addEventListener("entry", (ev) => renderEntry(JSON.parse(ev.data)));
-  stream.addEventListener("state", (ev) => renderState(JSON.parse(ev.data)));
-  stream.addEventListener("draft", (ev) => renderDraft(JSON.parse(ev.data)));
-  stream.onerror = () => say("reconnecting…");
+  connectStream(id, 0);
   setMode("discuss");
   $("text").focus();
+}
+
+// The conversation's live events. A browser gives up on an EventSource for
+// good when a reconnect gets an error response (the control plane restarting
+// behind the ingress, found 2026-12-16: a sent message and its reply never
+// appeared until a reload), so a closed stream is reopened here with backoff,
+// resuming after the last entry shown. A timer left from another conversation
+// does nothing.
+let streamSeq = 0, streamRetry = 0, streamTimer = null;
+function connectStream(id, after) {
+  if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; }
+  if (stream) stream.close();
+  streamSeq = after;
+  const s = new EventSource("/api/assignments/" + encodeURIComponent(id) + "/events" + (after ? "?after=" + after : ""));
+  stream = s;
+  s.addEventListener("entry", (ev) => {
+    const e = JSON.parse(ev.data);
+    if (e.seq && e.seq <= streamSeq) return;
+    if (e.seq) streamSeq = e.seq;
+    renderEntry(e);
+  });
+  s.addEventListener("state", (ev) => renderState(JSON.parse(ev.data)));
+  s.addEventListener("draft", (ev) => renderDraft(JSON.parse(ev.data)));
+  s.onopen = () => { if (streamRetry) say("reconnected"); streamRetry = 0; };
+  s.onerror = () => {
+    if (stream !== s) return;
+    if (s.readyState !== EventSource.CLOSED) { say("reconnecting…"); return; }
+    const wait = Math.min(30000, 1000 * 2 ** streamRetry++);
+    say("live updates lost; retrying in " + Math.round(wait / 1000) + " s");
+    streamTimer = setTimeout(() => { if (stream === s && current && current.ID === id) connectStream(id, streamSeq); }, wait);
+  };
 }
 
 async function openDoc(d) {
@@ -1414,8 +1443,11 @@ function fillBuildDefaults() {
 
 async function send(text) {
   if (!text.trim() || !current) return;
-  try { await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/messages", { text }); $("text").value = ""; }
-  catch (e) { say(e.message); }
+  try {
+    await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/messages", { text }); $("text").value = "";
+    // A dead stream would hide the message and the reply: reopen it now.
+    if (!stream || stream.readyState === EventSource.CLOSED) { streamRetry = 0; connectStream(current.ID, streamSeq); }
+  } catch (e) { say(e.message); }
 }
 
 async function startConversation() {
