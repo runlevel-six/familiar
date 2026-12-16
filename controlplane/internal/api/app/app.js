@@ -378,7 +378,7 @@ function renderState(s) {
 async function openConvo(id) {
   if (stream) { stream.close(); stream = null; }
   streamRetry = 0;
-  const [{ assignment, events }] = await Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(id)), buildIds.size ? null : loadBuildIds()]);
+  const [{ assignment, events }] = await Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(id)), buildIds.has(id) ? null : loadBuildIds()]);
   current = assignment; current.events = events || []; state = {}; proposedHere = 0; workKey = ""; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
   if (location.hash !== "#c=" + encodeURIComponent(id)) history.replaceState(null, "", "#c=" + encodeURIComponent(id));
   $("page").hidden = true; $("convo").hidden = false; $("more-menu").hidden = true;
@@ -392,6 +392,9 @@ async function openConvo(id) {
   renderHeader(); renderContext();
   connectStream(id, 0);
   setMode("discuss");
+  // A build's own page only discusses it: starting another build from there
+  // read like a control for this one.
+  document.querySelector("#composer .ctabs").hidden = buildIds.has(id);
   $("text").focus();
 }
 
