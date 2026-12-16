@@ -287,6 +287,65 @@ class Builder(unittest.TestCase):
         self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only",
                                  self.git().remote_head("familiar/b-1")))
 
+    def checkpointing(self, seconds="0.1"):
+        os.environ["FAMILIAR_BUILD_CHECKPOINT_SECONDS"] = seconds
+        self.addCleanup(os.environ.pop, "FAMILIAR_BUILD_CHECKPOINT_SECONDS")
+
+    def test_checkpoints_save_the_work_while_the_run_goes(self):
+        """A run stopped from outside (here: a failure the builder doesn't
+        handle) has already pushed its workspace, uncommitted files too, to
+        the build's branch, and sent its record, each entry once. The agent's
+        own branch, index and files are untouched."""
+        import time
+
+        from pydantic_ai.exceptions import UnexpectedModelBehavior
+        self.checkpointing()
+        n = {"calls": 0}
+
+        def respond(messages, info):
+            n["calls"] += 1
+            if n["calls"] == 1:
+                return ModelResponse(parts=[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})])
+            if n["calls"] <= 4:
+                time.sleep(0.25)
+                return ModelResponse(parts=[ToolCallPart(tool_name="run_command", args={"command": "true"})])
+            raise UnexpectedModelBehavior("the run is stopped")
+
+        with self.assertRaises(UnexpectedModelBehavior):
+            self.run_with(respond)
+        head = self.git().remote_head("familiar/b-1")
+        self.assertTrue(head, "nothing was pushed while the run went on")
+        work = os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git")
+        self.assertIn("y.go", sh(work, "ls-tree", "-r", "--name-only", head))
+        self.assertIn("saved automatically", sh(work, "log", "-1", "--format=%s", head))
+        # The agent's branch is as the agent left it: y.go uncommitted, not staged.
+        self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), self.base)
+        self.assertEqual(sh(b.SRC, "status", "--porcelain"), "?? y.go")
+
+    def test_records_go_once_and_no_checkpoint_follows_a_candidate(self):
+        import time
+        self.checkpointing()
+        calls = iter([
+            [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})],
+            [ToolCallPart(tool_name="run_command", args={"command": "sleep 0.3; git add y.go && git commit -q -m 'add Y'"})],
+            [ToolCallPart(tool_name="submit_candidate", args={"summary": "Added Y."})],
+            "slow",
+        ])
+
+        def respond(messages, info):
+            step = next(calls)
+            if step == "slow":
+                time.sleep(0.4)  # checkpoints would run now, after the candidate
+                return ModelResponse(parts=[TextPart(content="Done.")])
+            return ModelResponse(parts=step)
+
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual(self.git().remote_head("familiar/b-1"), cp.candidates[0])
+        kinds = [e["kind"] for e in cp.appended]
+        self.assertEqual(kinds.count("tool_call"), 3)
+        self.assertEqual(kinds.count("tool_result"), 3)
+
     def fake_goose(self, script):
         bindir = os.path.join(self.tmp, "bin")
         os.makedirs(bindir, exist_ok=True)

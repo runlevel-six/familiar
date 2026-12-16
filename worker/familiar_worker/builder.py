@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import subprocess
+import threading
 
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import LocalWorkspace
@@ -92,10 +93,11 @@ class Git:
         self._auth_env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
                           "GIT_CONFIG_VALUE_0": "Authorization: Basic " + auth}
 
-    def run(self, *args, remote=False, cwd=None, check=True, timeout=600):
+    def run(self, *args, remote=False, cwd=None, check=True, timeout=600, env=None):
         cwd = cwd or SRC
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
+        extra, env = env, {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG")}
         env["GIT_TERMINAL_PROMPT"] = "0"
+        env.update(extra or {})
         if remote:
             env.update(self._auth_env)
         p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
@@ -162,6 +164,99 @@ def submit(git, cp, branch):
 MAX_WIP_FILE = 1 << 20
 
 
+def stage_untracked(git, env=None):
+    """Stage untracked files up to MAX_WIP_FILE (in the index env names, if
+    any); returns the ones left out."""
+    big = []
+    for f in git.run("ls-files", "--others", "--exclude-standard", "-z", env=env).split("\0"):
+        if not f:
+            continue
+        if os.path.getsize(os.path.join(SRC, f)) > MAX_WIP_FILE:
+            big.append(f)
+        else:
+            git.run("add", "--", f, env=env)
+    return big
+
+
+def snapshot(git, branch, last_tree):
+    """Push the workspace as it is now (HEAD, tracked changes, untracked
+    files up to MAX_WIP_FILE) to the build's branch as one commit, through a
+    separate index: the agent's index, HEAD and files are untouched. Returns
+    the tree pushed, or last_tree when nothing changed."""
+    env = {"GIT_INDEX_FILE": os.path.join(WORK, "tmp", "checkpoint.index")}
+    head = git.run("rev-parse", "HEAD")
+    git.run("read-tree", head, env=env)
+    git.run("add", "-u", env=env)
+    stage_untracked(git, env=env)
+    tree = git.run("write-tree", env=env)
+    if tree == last_tree:
+        return last_tree
+    commit = head if tree == git.run("rev-parse", f"{head}^{{tree}}") else git.run(
+        "commit-tree", tree, "-p", head, "-m", "Work in progress (saved automatically while the build runs)")
+    git.run("push", "-q", "work", f"+{commit}:refs/heads/{branch}", remote=True)
+    log("checkpoint", commit=commit[:12])
+    return tree
+
+
+class Recorder:
+    """A run's record (tool calls and bounded results) sent to the control
+    plane as the run goes, each entry once."""
+
+    def __init__(self, cp):
+        self.cp, self.messages, self.done, self.lock = cp, [], 0, threading.Lock()
+
+    def flush(self):
+        from .main import tool_entries
+        with self.lock:
+            entries = tool_entries(list(self.messages))
+            for e in entries[self.done:]:
+                if e["kind"] == "tool_result":
+                    t = e["content"]["text"]
+                    if len(t) > MAX_TOOL_RESULT_CHARS:
+                        e["content"]["text"] = t[:MAX_TOOL_RESULT_CHARS // 2] + "\n[...]\n" + t[-MAX_TOOL_RESULT_CHARS // 2:]
+            while self.done < len(entries):
+                chunk = entries[self.done:self.done + 60]
+                self.cp.append(chunk)
+                self.done += len(chunk)
+
+
+class Checkpoint(threading.Thread):
+    """While a run goes on, every `every` seconds: the record so far goes to
+    the control plane, and the workspace goes to the build's branch
+    (unverified). A run stopped from outside (its own spend limit pauses it,
+    a kill, a restart) then loses minutes at most; the next run starts from
+    the branch. Never after a candidate is offered: `guard` is held while
+    submitting, and `submitted` says it happened."""
+
+    def __init__(self, git, branch, start, recorder, guard, submitted, every):
+        super().__init__(daemon=True)
+        self.git, self.branch, self.recorder, self.guard, self.submitted, self.every = git, branch, recorder, guard, submitted, every
+        self.tree = git.run("rev-parse", f"{start}^{{tree}}")
+        self.halt = threading.Event()
+
+    def run(self):
+        while not self.halt.wait(self.every):
+            self.tick()
+
+    def tick(self):
+        try:
+            self.recorder.flush()
+        except Exception as e:
+            log("checkpoint_error", part="record", error=type(e).__name__, detail=str(e)[:200])
+        with self.guard:
+            if self.submitted or self.halt.is_set():
+                return
+            try:
+                self.tree = snapshot(self.git, self.branch, self.tree)
+            except Exception as e:
+                log("checkpoint_error", part="workspace", error=type(e).__name__, detail=str(e)[:200])
+
+    def close(self):
+        self.halt.set()
+        if self.is_alive():
+            self.join()
+
+
 def stopped(err, limit, now=None):
     """Why a run stopped before a candidate, and what the owner can do, for
     the stops that aren't failures: the step limit, and a refused model call
@@ -202,14 +297,7 @@ def keep_unfinished(git, branch, start, why, then):
     try:
         if git.run("status", "--porcelain"):
             git.run("add", "-u")
-            big = []
-            for f in git.run("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
-                if not f:
-                    continue
-                if os.path.getsize(os.path.join(SRC, f)) > MAX_WIP_FILE:
-                    big.append(f)
-                else:
-                    git.run("add", "--", f)
+            big = stage_untracked(git)
             if git.run("diff", "--cached", "--name-only"):
                 git.run("commit", "-q", "-m", "Work in progress: the run stopped before it was ready")
                 notes.append("Uncommitted changes were committed as work in progress.")
@@ -360,16 +448,19 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         return
 
     submitted = {}
+    guard = threading.Lock()
+    every = float(os.environ.get("FAMILIAR_BUILD_CHECKPOINT_SECONDS", "300"))
 
     def submit_candidate(summary: str) -> str:
         """Push your committed branch and hand its commit to the independent verifier. Call once, when the
         verification commands pass locally; this run ends after it. `summary`: what you changed and why,
         for the owner (it goes in your report)."""
-        try:
-            commit = submit(git, cp, build["branch"])
-        except (ValueError, RuntimeError) as e:
-            return f"Not submitted: {e}"
-        submitted["commit"], submitted["summary"] = commit, summary[:4000]
+        with guard:  # no checkpoint push while (or after) a candidate is offered
+            try:
+                commit = submit(git, cp, build["branch"])
+            except (ValueError, RuntimeError) as e:
+                return f"Not submitted: {e}"
+            submitted["commit"], submitted["summary"] = commit, summary[:4000]
         log("candidate", commit=commit)
         return f"Submitted {commit}. Stop now: end with your report."
 
@@ -386,30 +477,30 @@ def run_build(cp, model, settings, broker_token, model_for=None):
     from pydantic_ai.exceptions import ModelRateLimitError, UnexpectedModelBehavior, UsageLimitExceeded
     stops = (UsageLimitExceeded, ModelRateLimitError)  # not failures: see stopped()
 
-    from .main import tool_entries
-
-    def record(messages):
-        # The record of what it did (the owner reviews it; the next round's
-        # context is the brief, not this): tool calls and bounded results.
-        entries = tool_entries(messages)
-        for e in entries:
-            if e["kind"] == "tool_result":
-                t = e["content"]["text"]
-                if len(t) > MAX_TOOL_RESULT_CHARS:
-                    e["content"]["text"] = t[:MAX_TOOL_RESULT_CHARS // 2] + "\n[...]\n" + t[-MAX_TOOL_RESULT_CHARS // 2:]
-        for i in range(0, len(entries), 60):
-            cp.append(entries[i:i + 60])
+    start = git.run("rev-parse", "HEAD")
 
     def attempt(prompt):
+        # The record of what it did (the owner reviews it; the next round's
+        # context is the brief, not this) goes as the run goes, and once more
+        # at its end, failed or not.
+        recorder = Recorder(cp)
         with capture_run_messages() as messages:
+            recorder.messages = messages
+            cpt = Checkpoint(git, build["branch"], start, recorder, guard, submitted, every) if every > 0 else None
+            if cpt:
+                cpt.start()
             try:
                 return agent.run_sync(prompt, model_settings=settings, usage_limits=UsageLimits(request_limit=limit)), None
             except (UnexpectedModelBehavior, *stops) as e:
-                # A failed run still leaves a record of what it did.
-                record(messages)
                 return None, (e, list(messages))
+            finally:
+                if cpt:
+                    cpt.close()
+                try:
+                    recorder.flush()
+                except Exception as e:  # never hides how the run ended
+                    log("record_error", error=type(e).__name__, detail=str(e)[:200])
 
-    start = git.run("rev-parse", "HEAD")
     result, failed = attempt(brief(ctx, where))
     if failed and not submitted and not isinstance(failed[0], stops) and cut_off(*failed):
         # Once more, told why; the workspace keeps the first attempt's work.
@@ -432,7 +523,6 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         log("build_turn_done", submitted=True, cut_off=True)
         cp.finish("done")
         return
-    record(result.new_messages())
     text = str(result.output)[:MAX_REPLY_CHARS]
     if submitted:
         text = f"Submitted {submitted['commit']} for verification.\n\n{submitted['summary']}\n\n{text}"[:MAX_REPLY_CHARS]

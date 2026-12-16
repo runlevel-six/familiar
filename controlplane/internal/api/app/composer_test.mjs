@@ -65,4 +65,14 @@ ok(JSON.stringify(body.build) === JSON.stringify({ repo: "app-a", base_branch: "
 const sl = src.split("\n").find((l) => l.startsWith("const settled = "));
 const settled = sl && new Function(sl + "\nreturn settled;")();
 ok(settled && settled(1.01, 0.48).toFixed(2) === "0.53" && settled(0.53, undefined) === 0.53 && settled(0.1, 0.2) === 0, "spend shown leaves out what is held");
+
+// Raising the limit while the work runs: the dialog suggests about double,
+// never past $100, and won't take less than now.
+const o0 = src.indexOf("function openRaise(budget)"), o1 = src.indexOf("// A failed or cancelled build can be retried");
+const dlg = { dataset: {}, showModal() { this.open = true; } }, fields = { "raise-dialog": dlg, "raise-note": {}, "raise-usd": { select() {} } };
+const openRaise = new Function("$", "money", "current", src.slice(o0, o1) + "\nreturn openRaise;")((id) => fields[id], (x) => "$" + x.toFixed(2), { ID: "build-9" });
+openRaise(7.5);
+ok(dlg.open && dlg.dataset.id === "build-9" && fields["raise-usd"].value === "15" && fields["raise-usd"].min === "7.51", "raise suggests double, above now");
+openRaise(80);
+ok(fields["raise-usd"].value === "100", "raise never suggests past $100");
 if (process.exitCode) console.log("composer_test: FAILED");
