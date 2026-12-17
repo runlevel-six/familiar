@@ -142,6 +142,18 @@ class ControlPlane:
                 raise Fenced(f"POST /w/artifacts: {e.code}") from None
             raise ProtocolError(f"POST /w/artifacts: {e.code} {e.read()[:300]!r}") from None
 
+    def get_artifact(self, digest):
+        """One of this assignment's artifacts, as bytes."""
+        req = urllib.request.Request(self.base + "/w/artifacts/" + urllib.parse.quote(digest, safe=":"), method="GET")
+        req.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 409):
+                raise Fenced(f"GET /w/artifacts: {e.code}") from None
+            raise ProtocolError(f"GET /w/artifacts: {e.code} {e.read()[:300]!r}") from None
+
     def draft(self, text, tool=""):
         """The reply so far, for the owner's live view. Best effort, except
         that a dead execution (Fenced) stops the turn."""

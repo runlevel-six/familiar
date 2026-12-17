@@ -115,9 +115,11 @@ class Git:
         return ""
 
 
-def prepare(git, build):
-    """Check out the build's branch: from the work copy if an earlier round
-    pushed it, else from the upstream base. Returns a description."""
+def prepare(git, build, cp=None, bundle=""):
+    """Check out the build's branch: from the git bundle the last run saved
+    when its push failed (bundle: its digest), else from the work copy if an
+    earlier round pushed it, else from the upstream base. Returns a
+    description."""
     os.makedirs(os.path.join(WORK, "home"), exist_ok=True)
     os.makedirs(os.path.join(WORK, "tmp"), exist_ok=True)  # TMPDIR: /tmp is too small for go test
     branch, base = build["branch"], build["base_branch"]
@@ -129,6 +131,10 @@ def prepare(git, build):
         git.run("remote", "add", "origin", git.upstream)
         git.run("remote", "add", "work", git.work)
     git.run("fetch", "-q", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}", remote=True)
+    if bundle and cp is not None:
+        restored = restore(git, cp, branch, bundle)
+        if restored:
+            return f"your branch {branch} as the last run saved it ({restored[:12]}; its push had failed), on top of {base}"
     head = git.remote_head(branch)
     if head:
         git.run("fetch", "-q", "work", f"+refs/heads/{branch}:refs/remotes/work/{branch}", remote=True)
@@ -287,13 +293,15 @@ def stopped(err, limit, now=None):
             "Reply here in a few minutes to continue: the next run starts from the saved branch. Or end the build.")
 
 
-def keep_unfinished(git, branch, start, why, then):
-    """A run stopped before it offered a candidate (see stopped): commit what
-    is left (tracked changes, and untracked files up to MAX_WIP_FILE), push
-    the branch (no candidate: nothing is verified) and say what happened, so
-    the owner's reply continues from there instead of from scratch. Returns
-    the text for the owner."""
-    notes = []
+def keep_unfinished(git, branch, start, why, then, cp=None, base=""):
+    """A run ended before it offered a candidate (stopped, or finished
+    without one): commit what is left (tracked changes, and untracked files
+    up to MAX_WIP_FILE), push the branch (no candidate: nothing is verified)
+    and say what happened, so the owner's reply continues from there instead
+    of from scratch. If the push fails, the work goes to the control plane
+    as a git bundle instead (see save_bundle). Returns (text for the owner,
+    the bundle's digest or "")."""
+    notes, digest = [], ""
     try:
         if git.run("status", "--porcelain"):
             git.run("add", "-u")
@@ -304,16 +312,89 @@ def keep_unfinished(git, branch, start, why, then):
             if big:
                 notes.append("Left out (over 1 MiB, untracked): " + ", ".join(big[:10]) + ("…" if len(big) > 10 else "") + ".")
         head = git.run("rev-parse", "HEAD")
-        if head == start:
-            saved = "There was no change to save yet."
-        else:
-            git.run("push", "-q", "work", f"+HEAD:refs/heads/{branch}", remote=True)
-            pushed = git.remote_head(branch)
-            saved = f"The work so far is saved on branch {branch} ({(pushed or head)[:12]}); it was not offered for checking."
     except (OSError, RuntimeError, ValueError) as e:
-        saved = f"The work so far could not be saved ({type(e).__name__}): the next run starts from the last pushed state."
         log("wip_not_saved", error=type(e).__name__, detail=str(e)[:300])
-    return "\n".join([why, saved, *notes, then])
+        return "\n".join([why, f"The work so far could not be saved ({type(e).__name__}): the next run starts from the "
+                          "last pushed state.", then]), ""
+    if head == start:
+        return "\n".join([why, "There was no change to save yet.", *notes, then]), ""
+    try:
+        git.run("push", "-q", "work", f"+HEAD:refs/heads/{branch}", remote=True)
+        pushed = git.remote_head(branch)
+        saved = f"The work so far is saved on branch {branch} ({(pushed or head)[:12]}); it was not offered for checking."
+    except (OSError, RuntimeError, ValueError) as e:
+        log("wip_push_failed", error=type(e).__name__, detail=str(e)[:300])
+        saved, digest = save_bundle(git, cp, branch, base, head, str(e))
+    return "\n".join([why, saved, *notes, then]), digest
+
+
+# A bundle the control plane will take (its artifact limit is 8 MiB).
+MAX_BUNDLE = 8 << 20
+
+
+def save_bundle(git, cp, branch, base, head, err):
+    """The push of the build's branch failed (typically the forge refused
+    it): store the branch's commits past the base as a git bundle, one of
+    the assignment's artifacts, so the work outlives this pod. The owner can
+    download it, and the next run continues from it (see restore). Returns
+    (text for the owner, digest or "")."""
+    why = f"The work so far could not be pushed to branch {branch}: {err[-300:]}"
+    if cp is None or not base:
+        return why + "\nIt is lost when this run ends.", ""
+    path = os.path.join(WORK, "tmp", "unpushed.bundle")
+    try:
+        git.run("bundle", "create", path, f"refs/heads/{branch}", f"^refs/remotes/origin/{base}")
+        size = os.path.getsize(path)
+        if size > MAX_BUNDLE:
+            return why + f"\nIts git bundle is {size >> 20} MiB, over the {MAX_BUNDLE >> 20} MiB Familiar keeps: it is lost when this run ends.", ""
+        with open(path, "rb") as f:
+            a = cp.put_artifact(f.read(), "application/x-git-bundle")
+    except Exception as e:  # never hides how the run ended
+        log("bundle_not_saved", error=type(e).__name__, detail=str(e)[:300])
+        return why + f"\nSaving it as a git bundle failed too ({type(e).__name__}): it is lost when this run ends.", ""
+    log("bundle_saved", digest=a["digest"], size=a.get("size"), head=head[:12])
+    return (why + f"\nIt is kept here instead, as a git bundle ({head[:12]}, {size} bytes): download it below, or reply "
+            "after the push access is fixed and the next run continues from it."), a["digest"]
+
+
+def check_push(git, branch):
+    """Before any model call: can this build push its branch? A dry run asks
+    the forge the way a real push does (GitHub checks push access on that
+    first request), so a missing App permission is found before spending.
+    Returns "" or why not."""
+    try:
+        git.run("push", "--dry-run", "-q", "work", f"+HEAD:refs/heads/{branch}", remote=True, timeout=120)
+        return ""
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as e:
+        return str(e)[-400:]
+
+
+def last_bundle(history):
+    """The bundle the last run saved, if the last thing a run said carries one
+    (a later run that pushed has said something since)."""
+    for e in reversed(history or []):
+        if e.get("kind") == "assistant":
+            c = e.get("content")
+            return (c.get("bundle") or "") if isinstance(c, dict) else ""
+    return ""
+
+
+def restore(git, cp, branch, digest):
+    """Check out the build's branch from the bundle the last run saved; ""
+    and the workspace as it was, if that fails."""
+    path = os.path.join(WORK, "tmp", "restore.bundle")
+    try:
+        with open(path, "wb") as f:
+            f.write(cp.get_artifact(digest))
+        git.run("bundle", "verify", "-q", path)
+        git.run("fetch", "-q", path, f"+refs/heads/{branch}:refs/remotes/bundle/{branch}")
+        git.run("checkout", "-q", "-B", branch, f"refs/remotes/bundle/{branch}")
+    except Exception as e:
+        log("bundle_not_restored", error=type(e).__name__, detail=str(e)[:300])
+        return ""
+    head = git.run("rev-parse", "HEAD")
+    log("bundle_restored", digest=digest, head=head[:12])
+    return head
 
 
 def brief(ctx, where):
@@ -435,8 +516,19 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         cp.finish("cannot_complete", "NoForge")
         return
     git = Git(forge, build["repo"], broker_token)
-    where = prepare(git, build)
+    where = prepare(git, build, cp, last_bundle(ctx.get("history")))
     log("workspace", assignment=a["id"], where=where, runtime=build.get("runtime") or "builder")
+    refused = check_push(git, build["branch"])
+    if refused:
+        # Nothing spent yet: the owner fixes the access, then replies.
+        log("push_check_failed", detail=refused[-300:])
+        cp.append([{"kind": "assistant", "content": {"text": (
+            f"Not started: Familiar can't push this build's branch {build['branch']}, so its work couldn't be saved or "
+            f"checked. No model calls were made.\nThe forge said: {refused}\n"
+            "Usually the GitHub App that pushes builds (familiar-builder-push) hasn't been given access to the "
+            "repository's copy in the builds organization. Fix that, then reply here to start.")}}])
+        cp.finish("needs_owner")
+        return
     # Model calls per run (owner, 2026-12-16: 60 stopped a large change).
     # A run that reaches it saves its work and waits for the owner.
     limit = int(os.environ.get("FAMILIAR_BUILD_REQUESTS", "150"))
@@ -507,14 +599,27 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         log("output_limit", error=type(failed[0]).__name__)
         cp.append([{"kind": "assistant", "content": {"text": "(Cut off at the output limit; trying once more from the workspace.)"}}])
         result, failed = attempt(brief(ctx, where) + "\n\n" + CUT_OFF_NOTE)
+    def said(text, bundle):
+        content = {"text": text[:MAX_REPLY_CHARS]}
+        if bundle:
+            content["bundle"] = bundle
+        cp.append([{"kind": "assistant", "content": content}])
+
     if failed and not submitted and isinstance(failed[0], stops):
         why, then = stopped(failed[0], limit)
-        text = keep_unfinished(git, build["branch"], start, why, then)
-        cp.append([{"kind": "assistant", "content": {"text": text}}])
+        text, bundle = keep_unfinished(git, build["branch"], start, why, then, cp, build["base_branch"])
+        said(text, bundle)
         log("build_stopped", error=type(failed[0]).__name__, limit=limit, retry_after=getattr(failed[0], "retry_after", None))
         cp.finish("needs_owner")
         return
     if failed and not submitted:
+        # A failure the builder doesn't handle: keep the work, then fail.
+        try:
+            text, bundle = keep_unfinished(git, build["branch"], start, f"Failed: {type(failed[0]).__name__}.",
+                                           "", cp, build["base_branch"])
+            said(text, bundle)
+        except Exception as e:  # never hides the failure itself
+            log("wip_not_saved", error=type(e).__name__, detail=str(e)[:300])
         raise failed[0]
     if failed:
         # Submitted, then cut off writing the report: the candidate stands.
@@ -523,10 +628,14 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         log("build_turn_done", submitted=True, cut_off=True)
         cp.finish("done")
         return
-    text = str(result.output)[:MAX_REPLY_CHARS]
+    text, bundle = str(result.output), ""
     if submitted:
-        text = f"Submitted {submitted['commit']} for verification.\n\n{submitted['summary']}\n\n{text}"[:MAX_REPLY_CHARS]
-    cp.append([{"kind": "assistant", "content": {"text": text}}])
+        text = f"Submitted {submitted['commit']} for verification.\n\n{submitted['summary']}\n\n{text}"
+    elif git.run("status", "--porcelain") or git.run("rev-parse", "HEAD") != start:
+        # Ended without a candidate (a question for the owner): keep the work.
+        saved, bundle = keep_unfinished(git, build["branch"], start, "", "", cp, build["base_branch"])
+        text = text[:MAX_REPLY_CHARS - 2000] + "\n\n" + saved.strip()
+    said(text, bundle)
     u = result.usage
     log("build_turn_done", submitted=bool(submitted), input_tokens=u.input_tokens, output_tokens=u.output_tokens)
     cp.finish("done" if submitted else "needs_owner")

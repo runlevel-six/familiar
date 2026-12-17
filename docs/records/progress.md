@@ -1452,3 +1452,18 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Front door: "Raise limit…" on the Budget card of any work that hasn't ended. It opens a dialog, because the
     card is redrawn on every live update.
   - Tests: two builder tests (one fails on the old builder), and two checks in `composer_test.mjs`.
+  - Deployed 2026-12-17 (familiar-deploy #69, owner): control plane and builder x-e25d683.
+- **2026-12-17: osd.1's drive write cache is off for good** (owner's decision after the trial). Trial 2026-12-16
+  17:25 to 2026-12-17 13:30 UTC, with no rollback trigger. Over the quiet hour, osd.1's latency fell from 136 ms
+  to 1.5 ms, and BlueStore kv_commit from 85 ms to 4.5 ms. A udev rule on the node, matched on the disk's serial,
+  runs `hdparm -W0` (`/etc/udev/rules.d/69-osd1-write-cache-off.rules`).
+- **2026-12-17: builds check push access before they start, and keep unpushable work as a git bundle**
+  (ADR-0014 amendment). The third Tomekeeper run finished its change, then lost it: the push App had no access to
+  the fork, so GitHub refused the push (403).
+  - Builder: a `git push --dry-run` after checkout. If it is refused, the build waits for the owner before any
+    model call.
+  - Every run that ends without a candidate (stopped, a question, a failure) saves its work to the branch.
+  - If that push fails, the work goes to the control plane as a git bundle artifact. The next run restores from
+    it.
+  - Front door: a download link, with the `git fetch` line, on a report that carries a bundle.
+  - Tests: four builder tests, and two checks in `composer_test.mjs`.

@@ -189,6 +189,16 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
 - **A failed or cancelled build can be retried** from its page: a new build with the same repository, objective,
   criteria, checks, spend limit and model, from the base branch. Nothing carries over. Revert builds aren't
   offered this, because they belong to a deployment's rollback.
+- **A build checks it can push before it starts** (2026-12-17). The third Tomekeeper run finished its change, and
+  then GitHub refused the push with a 403. The push App had no access to the fork, and the work was lost with the
+  pod. Now, after checkout, the builder runs `git push --dry-run` of its branch through the broker. GitHub checks
+  push access on that first request. If it is refused, the build waits for the owner before any model call, and
+  says what the forge said.
+- **Work that can't be pushed is kept as a git bundle** (same day). Any run that ends without a candidate (stopped,
+  ended with a question, or failed) commits what is left and pushes it to the branch. If that push fails, the
+  branch's commits past the base go to the control plane as a git bundle, one of the assignment's artifacts (up
+  to 8 MiB). The report links to it for download. The next run checks the branch out from the bundle if the last
+  thing a run said carries one.
 
 ## Trade-offs and security / operational impact
 
