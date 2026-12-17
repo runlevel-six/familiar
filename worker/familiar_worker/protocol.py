@@ -169,6 +169,14 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def ci_log(self, build, check_run):
+        """The log of a check that failed on a pull request of this conversation's builds (ADR-0021 §3);
+        errors come back as data."""
+        try:
+            return self._call("POST", "/w/ci-log", {"build": build, "check_run": int(check_run)})
+        except (ProtocolError, ValueError) as e:
+            return {"error": str(e)}
+
     def propose_skill(self, body):
         """A proposed skill or runbook version (the owner decides); errors come back as data."""
         try:

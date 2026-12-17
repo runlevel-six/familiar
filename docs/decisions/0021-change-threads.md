@@ -235,3 +235,23 @@ its tables loses no work.
 2. Threads in the conversation (§1), with stages reported.
 3. Profiles in each deploy repo (§6), drafted by GIDEON, and the release step with `forge.tag` (§5).
 4. The Watch tier for every app (§7): read access to the Argo CD applications.
+
+## Implementation record
+
+- **Step 1, watching and CI logs (2026-12-17).**
+  - Forge broker, propose role: `POST /v3/watch` (a pull request's state; the check runs on its head and, once
+    merged, on its merge commit) and `POST /v3/ci-log` (a GitHub Actions job's log tail, 64 KiB, cleaned). The
+    log's redirect to blob storage is followed by hand, without the token.
+  - Control plane: migration 22 (`forge_watch`), and `WatchPass` in the scheduler, one look per pull request
+    every 2 minutes. Events go to the thread as `evidence` with a `forge` field: checks failed or passed, merged,
+    the merge commit's checks, closed. Failed checks and finished post-merge checks wake a Blocked thread; the
+    others are only reported. A build a follow-up continues stops being watched. Pull requests that existed
+    before step 1 start done.
+  - `POST /w/ci-log`: only a check the watcher saw fail, only on a build of the caller's own thread, and only if
+    policy allows `forge.ci.read` on `repo:<id>`. It is in conversation scopes and the read-only action set, and
+    the policy needs a grant and an allow rule for it.
+  - GIDEON: a `read_ci_log` tool, a label for forge events, and instructions to diagnose and suggest the fix. The
+    proposal card for "Ask for changes" comes in step 2.
+  - Front door: forge events render as cards (the event, the pull request link, the failed checks as text).
+  - Private repositories need `Checks: read` and `Actions: read` on the read-only App (owner action, when one
+    needs it).

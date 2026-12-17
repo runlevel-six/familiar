@@ -303,6 +303,34 @@ function bundleLink(id, digest) {
   return d;
 }
 
+// What Familiar saw on a pull request one of this conversation's builds
+// opened (ADR-0021 §2). Check names come from the repository's CI: text only.
+const FORGE_EVENTS = {
+  checks_failed: "Pull request checks failed",
+  checks_passed: "Pull request checks passed",
+  merged: "Pull request merged",
+  base_checks_failed: "Checks failed after the merge",
+  base_checks_passed: "Checks passed after the merge",
+  closed: "Pull request closed without merging",
+};
+
+function forgeCard(c) {
+  const bad = /failed/.test(c.forge);
+  const card = el("div", "card forge" + (bad ? " bad" : ""));
+  const head = el("div", "");
+  head.append(el("strong", "", FORGE_EVENTS[c.forge] || c.forge));
+  if (c.pr && /^https:\/\//.test(c.pr)) { const a = el("a", "small", " " + c.pr.replace(/^https:\/\//, "")); a.href = c.pr; a.target = "_blank"; a.rel = "noopener"; head.append(a); }
+  card.append(head);
+  if (Array.isArray(c.failed) && c.failed.length) {
+    const ul = el("ul", "small");
+    for (const f of c.failed.slice(0, 10)) ul.append(el("li", "", String(f.name || "check") + " — " + String(f.conclusion || "failed")));
+    card.append(ul);
+  }
+  const meta = el("div", "muted small", "Build " + (c.build || "") + (c.commit ? " · " + String(c.commit).slice(0, 12) : ""));
+  card.append(meta);
+  return card;
+}
+
 function renderEntry(e) {
   const c = e.content || {};
   const t = e.created ? when(e.created) : "";
@@ -330,6 +358,7 @@ function renderEntry(e) {
       const l = el("div", "activity"); l.append(d); addNode(l); break;
     }
     case "evidence": {
+      if (c.forge) { addNode(forgeCard(c)); break; }
       const card = el("div", "card evidence"); card.append(el("strong", "", "Research results (released by you; public sources)"), mdRender(c.text || JSON.stringify(c))); addNode(card); break;
     }
     case "summary": {

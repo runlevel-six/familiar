@@ -1520,3 +1520,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     Argo CD see a difference, so it runs at the next sync; the owner syncs once to see it pass while there is
     nothing to apply.
   - Scryglass ran golangci-lint `latest`: pinned to v2.15.0 (runlevel-six/scryglass#1, CI green, owner merged).
+- **2026-12-17: ADR-0021 step 1, watching and CI logs.** The watcher looks at Familiar's open pull requests every 2
+  minutes and reports changes into the build's conversation; a failure, or a merge's finished checks, wakes it.
+  GIDEON can read a failed check's log (`forge.ci.read`, policy-gated). Broker `/v3/watch` and `/v3/ci-log`,
+  migration 22, front-door forge cards.
+  - Tests: `TestWatchAndCILog` (broker, including the token not following the log redirect, a bug the test caught
+    first); `TestWatchReportsIntoTheThread` and `TestPRNumberAndVerdict` (control plane); two worker tests; three
+    checks in `composer_test.mjs`.

@@ -124,6 +124,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .card.doc { margin-left: 48px; cursor: pointer; display: flex; align-items: center; gap: .6rem; }
 .card.doc:hover { border-color: var(--accent-line); }
 .card.bundle { margin-top: .5rem; display: flex; flex-direction: column; gap: .25rem; }
+.card.forge { margin-left: 48px; border-left: 3px solid var(--accent-line); }
+.card.forge.bad { border-left-color: var(--red); }
+.card.forge ul { margin: .35rem 0 .2rem 1.1rem; padding: 0; }
 
 /* work panel */
 #work { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); margin: 4px 0 10px; display: flex; flex-direction: column; max-height: 54vh; flex: none; }

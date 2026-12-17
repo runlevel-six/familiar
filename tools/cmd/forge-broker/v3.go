@@ -788,6 +788,8 @@ func runV3(log *slog.Logger) error {
 			pr: app, read: read, privacy: privacy, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken}
 		mux.Handle("/v3/pull", pp)
 		mux.HandleFunc("/v3/pr-status", pp.servePRStatus)
+		mux.HandleFunc("/v3/watch", pp.serveWatch)  // ADR-0021 §2
+		mux.HandleFunc("/v3/ci-log", pp.serveCILog) // ADR-0021 §3
 		mux.HandleFunc("/v3/merge", pp.serveMerge)
 	case "deploy":
 		// M4.3 (ADR-0016): Argo CD, for the listed applications only.
