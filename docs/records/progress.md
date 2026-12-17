@@ -1565,3 +1565,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   calls (`FAMILIAR_TURN_REQUESTS`). At the limit, or when a model call is refused (the gate's cap, the provider's rate
   limit), it records its tool calls and results, says why it stopped, and waits for the owner's reply to continue.
   Scheduled work and research still fail as before. Tests: two worker tests.
+  - Deployed 2026-12-17 (familiar-deploy #77, owner): worker x-4b8bcdf.
