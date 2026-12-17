@@ -1503,3 +1503,13 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     which would reset the user's password on every sync.
   - Live 17:10 UTC: the hook applied 00027 (`user_identities`), the server and worker rolled to v1.6.0, the schema
     is 27 of 27, and /login answers 200. OIDC is off until `TOME_OIDC_*` and an Authelia client exist.
+- **2026-12-17: Tomekeeper single sign-on through Authelia; v1.6.1.** platform/authelia-deploy#8 (a `tomekeeper`
+  OIDC client: PKCE S256, openid only; admins; the digest sealed in `authelia-oidc`; the owner synced it, since
+  platform apps never auto-sync) and apps/tomekeeper-deploy#3 (`TOME_OIDC_*` on the server only; the secret
+  sealed in its Secret). The plaintext existed only in a scratch file, shredded.
+  - Found live: both SSO buttons did nothing. They are forms that redirect to the provider, and the CSP's
+    `form-action 'self'` made browsers refuse the redirect. runlevel-six/tomekeeper#6 allows the issuer's origin
+    when SSO is configured, with a test that fails on v1.6.0, and released it as v1.6.1. The tag is unsigned,
+    made at the owner's request.
+  - apps/tomekeeper-deploy#4: v1.6.1 live at 18:42 UTC, `form-action` allows the Authelia origin. The
+    owner's account was linked at 18:14 (the one attempt that got through on v1.6.0).
