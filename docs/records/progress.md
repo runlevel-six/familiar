@@ -1467,3 +1467,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     it.
   - Front door: a download link, with the `git fetch` line, on a report that carries a bundle.
   - Tests: four builder tests, and two checks in `composer_test.mjs`.
+  - Deployed 2026-12-17 (familiar-deploy #70, owner): control plane and builder x-99fb94f.
