@@ -14,9 +14,10 @@ import (
 )
 
 type fakeWatcher struct {
-	pr   PRWatch
-	logs map[int64]string
-	asks int
+	pr      PRWatch
+	logs    map[int64]string
+	release map[string][]CheckRun
+	asks    int
 }
 
 func (f *fakeWatcher) Watch(_ context.Context, upstream string, number int, _ bool) (PRWatch, error) {
@@ -25,6 +26,10 @@ func (f *fakeWatcher) Watch(_ context.Context, upstream string, number int, _ bo
 		return PRWatch{}, os.ErrNotExist
 	}
 	return f.pr, nil
+}
+
+func (f *fakeWatcher) ReleaseStatus(_ context.Context, _, tag string, _ bool) ([]CheckRun, error) {
+	return f.release[tag], nil
 }
 
 func (f *fakeWatcher) CILog(_ context.Context, _ string, checkRun int64, _ bool) (string, bool, error) {

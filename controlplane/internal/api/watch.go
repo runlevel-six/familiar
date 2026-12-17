@@ -53,6 +53,14 @@ type PRWatch struct {
 type Watcher interface {
 	Watch(ctx context.Context, upstream string, number int, private bool) (PRWatch, error)
 	CILog(ctx context.Context, upstream string, checkRun int64, private bool) (log string, truncated bool, err error)
+	// ReleaseStatus: the workflow runs a release tag's push started (§6).
+	ReleaseStatus(ctx context.Context, upstream, tag string, private bool) ([]CheckRun, error)
+}
+
+// Releaser creates a release tag the owner approved (ADR-0021 §5); nil: tag
+// approvals fail, saying no release credential is configured.
+type Releaser interface {
+	Tag(ctx context.Context, upstream, tag, commit, message string) (created bool, err error)
 }
 
 func (f *ForgeProposer) base() string { return strings.TrimSuffix(f.URL, "/v3/pull") }
@@ -86,6 +94,21 @@ func (f *ForgeProposer) CILog(ctx context.Context, upstream string, checkRun int
 		return "", false, fmt.Errorf("ci log: status %d: %s", code, out.Error)
 	}
 	return out.Log, out.Truncated, nil
+}
+
+func (f *ForgeProposer) ReleaseStatus(ctx context.Context, upstream, tag string, private bool) ([]CheckRun, error) {
+	var out struct {
+		Runs  []CheckRun `json:"runs"`
+		Error string     `json:"error"`
+	}
+	code, err := f.call(ctx, f.base()+"/v3/release-status", map[string]any{"upstream": upstream, "tag": tag, "private": private}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("release status: status %d: %s", code, out.Error)
+	}
+	return out.Runs, nil
 }
 
 var prNumberRe = regexp.MustCompile(`/pulls?/([0-9]{1,9})$`)
@@ -139,6 +162,7 @@ func (s *Service) WatchPass(ctx context.Context) {
 		s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Reason: err.Error()})
 		return
 	}
+	s.releaseWatchPass(ctx)
 	for _, b := range due {
 		repo, ok := s.Policy.Repo(b.Repo)
 		n := prNumber(b.PRURL)
@@ -164,6 +188,37 @@ func (s *Service) WatchPass(ctx context.Context) {
 		for _, e := range events {
 			s.Audit.Emit(audit.Event{Kind: "forge.observed", Actor: "control-plane", Assignment: b.Assignment, Resource: b.PRURL,
 				Outcome: e.Kind + map[bool]string{true: " (thread woken)", false: ""}[e.Wakes()]})
+		}
+	}
+}
+
+// releaseWatchPass follows created release tags until their release runs
+// finish (ADR-0021 §6).
+func (s *Service) releaseWatchPass(ctx context.Context) {
+	due, err := s.Ctl.ReleaseWatchDue(ctx, WatchEvery)
+	if err != nil {
+		s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Reason: err.Error()})
+		return
+	}
+	for _, r := range due {
+		repo, ok := s.Policy.Repo(r.Repo)
+		if !ok {
+			continue
+		}
+		runs, err := s.Watcher.ReleaseStatus(ctx, repo.Upstream, r.Tag, repo.Private)
+		if err != nil {
+			_, _ = s.Ctl.ObserveRelease(ctx, r, "", nil, s.historyLimits()) // a look, even so: it backs off
+			s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Assignment: r.Build, Resource: r.Tag, Reason: err.Error()})
+			continue
+		}
+		v, failed := verdict(runs)
+		kind, err := s.Ctl.ObserveRelease(ctx, r, v, failed, s.historyLimits())
+		if err != nil {
+			s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Assignment: r.Build, Resource: r.Tag, Reason: err.Error()})
+			continue
+		}
+		if kind != "" {
+			s.Audit.Emit(audit.Event{Kind: "forge.observed", Actor: "control-plane", Assignment: r.Build, Resource: r.Tag, Outcome: kind + " (thread woken)"})
 		}
 	}
 }

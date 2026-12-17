@@ -68,6 +68,10 @@ type Repo struct {
 	// Familiar's commits never sign off; squash-merging the pull request,
 	// with its description as the message, is the maintainer's sign-off.
 	SignOff string `json:"signoff,omitempty"`
+	// DeployRepo (optional): the id of the repository that deploys this one
+	// (ADR-0021 §6): a kustomize repository whose PROFILE.md says how the
+	// app releases and deploys. GIDEON proposes its deploy builds there.
+	DeployRepo string `json:"deploy_repo,omitempty"`
 	// DeployApp makes verified PRs on this repository deployable (M4.3,
 	// ADR-0016): the Argo application a merge then syncs, after the owner
 	// approves the exact effect. Empty: Familiar never deploys it.
@@ -459,6 +463,23 @@ func (e *Engine) compile(src []byte) (*compiled, error) {
 			return nil, fmt.Errorf("repo %s: upstream listed twice", r.ID)
 		}
 		upstreams[strings.ToLower(r.Upstream)] = true
+	}
+	for _, r := range d.Repos {
+		if r.DeployRepo == "" {
+			continue
+		}
+		var dr *Repo
+		for i := range d.Repos {
+			if d.Repos[i].ID == r.DeployRepo {
+				dr = &d.Repos[i]
+			}
+		}
+		switch {
+		case dr == nil:
+			return nil, fmt.Errorf("repo %s: deploy_repo %q is not a listed repository", r.ID, r.DeployRepo)
+		case dr.ID == r.ID || dr.Toolchain != "kustomize":
+			return nil, fmt.Errorf("repo %s: deploy_repo %q must be another, kustomize repository", r.ID, r.DeployRepo)
+		}
 	}
 	env := &CompileEnv{Schema: c.schema, Defs: d.Conditions}
 	for name, def := range d.Conditions {

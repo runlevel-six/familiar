@@ -313,6 +313,9 @@ const FORGE_EVENTS = {
   base_checks_failed: "Checks failed after the merge",
   base_checks_passed: "Checks passed after the merge",
   closed: "Pull request closed without merging",
+  released: "Release published",
+  release_failed: "Release run failed",
+  release_not_seen: "No release run seen for the tag",
 };
 
 function forgeCard(c) {
@@ -327,7 +330,7 @@ function forgeCard(c) {
     for (const f of c.failed.slice(0, 10)) ul.append(el("li", "", String(f.name || "check") + " — " + String(f.conclusion || "failed")));
     card.append(ul);
   }
-  const meta = el("div", "muted small", "Build " + (c.build || "") + (c.commit ? " · " + String(c.commit).slice(0, 12) : ""));
+  const meta = el("div", "muted small", (c.tag ? "Tag " + String(c.tag) + " · " : "") + "Build " + (c.build || "") + (c.commit ? " · " + String(c.commit).slice(0, 12) : ""));
   card.append(meta);
   return card;
 }
@@ -1356,8 +1359,17 @@ async function pageSite(page) {
 // A next step GIDEON proposed in a conversation (ADR-0021 §4–§5).
 function stepCard(p) {
   const changes = p.kind === "changes";
-  const c = reviewCard(changes ? "Changes" : "Your action", p.title, "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
+  const c = reviewCard(changes ? "Changes" : (p.kind === "tag" ? "Release tag" : "Your action"), p.title, "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
   if (p.why) c.append(el("p", "rwhy", p.why));
+  if (p.kind === "tag") {
+    const facts = el("ul", "dfacts"), li = el("li"), a = el("a", "", p.build); a.href = "#c=" + encodeURIComponent(p.build);
+    li.append("Creates the tag " + p.body + " on commit " + String(p.commit || "").slice(0, 12) + ", the merge of build ", a, "'s pull request.");
+    facts.append(li, el("li", "", "Nothing else: no other tag or branch changes. The repository's release (its image) starts from the tag."));
+    c.append(facts);
+    c.append(actions(["Create the tag", async () => { const out = await api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "approve" }); say("tagged: " + out.build); }, "amber"],
+      ["Reject", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]));
+    return c;
+  }
   if (changes) {
     const to = el("p", "muted small"); const a = el("a", "", p.build); a.href = "#c=" + encodeURIComponent(p.build);
     to.append("To the pull request of build ", a, ". A follow-up build makes these changes on the same branch:"); c.append(to);
