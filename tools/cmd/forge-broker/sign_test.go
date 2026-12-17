@@ -76,9 +76,9 @@ func TestSignBranch(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("signed %d, %v", n, err)
 	}
-	// Same trees and messages, chained onto the base, with no author: GitHub
-	// fills it in and signs.
-	want := []struct{ msg, tree, parent string }{{"feat: one\n\nbody", "aaaa", baseSHA}, {"feat: two", "bbbb", fmt.Sprintf("%040x", 0xabc1)}}
+	// Same trees and messages (with the Assisted-by trailer), chained onto
+	// the base, with no author: GitHub fills it in and signs.
+	want := []struct{ msg, tree, parent string }{{"feat: one\n\nbody\n\n" + AssistedBy + "\n", "aaaa", baseSHA}, {"feat: two\n\n" + AssistedBy + "\n", "bbbb", fmt.Sprintf("%040x", 0xabc1)}}
 	for i, w := range want {
 		got := f.created[i]
 		if got["message"] != w.msg || got["tree"] != w.tree || got["parents"].([]any)[0] != w.parent {

@@ -461,6 +461,13 @@ func (s *Service) proposal(a controller.Assignment, b controller.Build, repo pol
 		fmt.Fprintf(&sb, "- `%s`\n", strings.ReplaceAll(v, "`", "'"))
 	}
 	fmt.Fprintf(&sb, "\n---\nWritten by Familiar (build assignment `%s`). Review before merging: Familiar never merges.\n", a.ID)
+	if repo.SignOff != "" {
+		// The DCO (ADR-0014 amendment, 2026-12-17): Familiar's commits carry
+		// Assisted-by, never a sign-off. Squash-merging, with this description
+		// as the message, is the maintainer's: the trailer must be the last
+		// paragraph.
+		fmt.Fprintf(&sb, "Its commits carry no sign-off of their own: squash-merging this pull request is the maintainer's DCO sign-off.\n\nSigned-off-by: %s\n", repo.SignOff)
+	}
 	return Proposal{Assignment: a.ID, Upstream: upstream, Branch: b.Branch, BaseBranch: b.BaseBranch, Commit: b.Candidate, Title: title, Body: sb.String(),
 		Private: repo.Private}
 }

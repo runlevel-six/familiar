@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/runlevel-six/familiar/tools/internal/buildtoken"
@@ -96,7 +97,7 @@ func recreate(api func(method, path string, in, out any) error, pushRepo, branch
 		}
 		// No author or committer: GitHub fills both in and signs the commit.
 		if err := api(http.MethodPost, "/repos/"+pushRepo+"/git/commits", map[string]any{
-			"message": cm.Commit.Message, "tree": cm.Commit.Tree.SHA, "parents": []string{parent},
+			"message": assisted(cm.Commit.Message), "tree": cm.Commit.Tree.SHA, "parents": []string{parent},
 		}, &out); err != nil {
 			return 0, err
 		}
@@ -148,3 +149,47 @@ func (b *broker) apiAs(ctx context.Context, tok string) func(method, path string
 		return nil
 	}
 }
+
+// AssistedBy is the trailer on every commit a builder pushes (ADR-0014
+// amendment, 2026-12-17): the work is an AI's, so it never carries a DCO
+// sign-off. The maintainer signs off when merging (the pull request's
+// description ends with it).
+const AssistedBy = "Assisted-by: Familiar (GIDEON)"
+
+// assisted drops any Signed-off-by line from a builder's commit message
+// (a sign-off is a person's statement, which an AI can't make) and ends it
+// with the AssistedBy trailer, in the final trailer paragraph.
+func assisted(msg string) string {
+	var keep []string
+	for _, l := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(l)), "signed-off-by:") {
+			keep = append(keep, l)
+		}
+	}
+	for len(keep) > 0 && strings.TrimSpace(keep[len(keep)-1]) == "" {
+		keep = keep[:len(keep)-1]
+	}
+	if len(keep) == 0 {
+		return AssistedBy + "\n"
+	}
+	last := len(keep) - 1
+	for last >= 0 && strings.TrimSpace(keep[last]) != "" {
+		last--
+	}
+	para := keep[last+1:]
+	trailers := last >= 0 // the subject alone is never a trailer block
+	for _, l := range para {
+		if !trailerRe.MatchString(l) {
+			trailers = false
+		}
+		if strings.TrimSpace(l) == AssistedBy {
+			return strings.Join(keep, "\n") + "\n"
+		}
+	}
+	if trailers {
+		return strings.Join(keep, "\n") + "\n" + AssistedBy + "\n"
+	}
+	return strings.Join(keep, "\n") + "\n\n" + AssistedBy + "\n"
+}
+
+var trailerRe = regexp.MustCompile(`^[A-Za-z0-9-]+: \S`)

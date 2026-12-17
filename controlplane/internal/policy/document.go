@@ -63,6 +63,11 @@ type Repo struct {
 	// commands for this repository (the owner still edits them per build):
 	// 1-8 commands, each one line of at most 500 bytes, as a build's.
 	Verify []string `json:"verify,omitempty"`
+	// SignOff (optional), "Name <email>": the maintainer whose DCO sign-off
+	// ends this repository's pull requests (ADR-0014 amendment, 2026-12-17).
+	// Familiar's commits never sign off; squash-merging the pull request,
+	// with its description as the message, is the maintainer's sign-off.
+	SignOff string `json:"signoff,omitempty"`
 	// DeployApp makes verified PRs on this repository deployable (M4.3,
 	// ADR-0016): the Argo application a merge then syncs, after the owner
 	// approves the exact effect. Empty: Familiar never deploys it.
@@ -91,6 +96,8 @@ func ValidBranch(b string) bool {
 		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".lock") && !strings.HasPrefix(b, "refs/")
 }
 
+var signOffRe = regexp.MustCompile(`^[^<>\x00-\x1f]{1,100} <[^<>\s@]{1,64}@[^<>\s@]{1,190}>$`)
+
 func checkRepo(r Repo, projects map[string]bool) error {
 	switch {
 	case !repoIDRe.MatchString(r.ID):
@@ -111,6 +118,8 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return strings.TrimSpace(v) == "" || len(v) > 500 || strings.ContainsAny(v, "\x00\n\r")
 	}):
 		return errors.New("verify: at most 8 commands, each one line of 1-500 bytes")
+	case r.SignOff != "" && !signOffRe.MatchString(r.SignOff):
+		return errors.New(`signoff: "Name <email>"`)
 	case r.DeployApp != "" && (!appNameRe.MatchString(r.DeployApp) || !strings.HasPrefix(r.Upstream, "gitea:")):
 		return errors.New("deploy_app: an Argo application name, on a gitea repository")
 	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:
