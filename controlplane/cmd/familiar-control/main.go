@@ -262,6 +262,7 @@ func main() {
 			fp := &api.ForgeProposer{URL: *proposeURL, Key: strings.TrimSpace(string(readKey(*proposeKey))),
 				HTTP: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{Proxy: nil}}}
 			svc.Propose = fp
+			svc.Watcher = fp
 			if *deployURL != "" {
 				svc.Deploy = &api.BrokerDeployer{ProposeBase: strings.TrimSuffix(*proposeURL, "/v3/pull"), DeployBase: strings.TrimRight(*deployURL, "/"), F: fp}
 			}
@@ -357,6 +358,7 @@ func main() {
 					log.Error("verifiers", "err", err)
 				}
 				svc.ProposeBuilds(ctx)
+				svc.WatchPass(ctx)
 				svc.DeployPass(ctx)
 			}
 			if rep.Admitted+rep.Deferred+rep.LeasesExpired+rep.Failed+rep.DeadlinesHit+rep.ApprovalsExpired > 0 {

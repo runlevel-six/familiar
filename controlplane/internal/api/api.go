@@ -63,6 +63,9 @@ type Service struct {
 	// Propose opens a verified build's pull request (the forge broker's
 	// propose role, M3); nil: verified builds wait.
 	Propose Proposer
+	// Watcher looks at the pull requests Familiar opened and reads failed
+	// checks' logs (ADR-0021 §2–§3); nil: nothing is watched.
+	Watcher Watcher
 	// Deploy merges and syncs approved deployments (M4.3); nil: none run.
 	Deploy Deployer
 	// BuildRuntimes: coding runtimes a build may name besides the builder's
@@ -305,10 +308,10 @@ const ConversationResponsibility = "conversation"
 // narrows: each call still needs the policy's grant.
 func ConversationScope(class string) (actions, resources []string) {
 	if policy.ClassRank(class) >= 0 && policy.ClassRank(class) <= policy.ClassRank("internal-shareable") {
-		return []string{"model.invoke", "research.search", "research.fetch", RepoReadAction},
+		return []string{"model.invoke", "research.search", "research.fetch", RepoReadAction, CIReadAction},
 			[]string{"model:*", "search:*", "web:*", "repo:*"}
 	}
-	return []string{"model.invoke", "inventory.read", "history.read", "ops.read", RepoReadAction},
+	return []string{"model.invoke", "inventory.read", "history.read", "ops.read", RepoReadAction, CIReadAction},
 		[]string{"model:*", "inventory:*", "history:*", "tool:*", "repo:*"}
 }
 
@@ -496,6 +499,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	s.workerResourceRoutes(mux)
 	mux.HandleFunc("POST /w/draft", s.worker(s.workerDraft))
 	s.workerBuildRoutes(mux)
+	mux.HandleFunc("POST /w/ci-log", s.worker(s.workerCILog))
 	s.workerBuildProposalRoutes(mux)
 	s.workerSkillRoutes(mux)
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
@@ -563,7 +567,7 @@ func (s *Service) WorkerHandler() http.Handler {
 // (documents and knowledge proposals need no grant and change nothing on the
 // site).
 var readOnlyActions = map[string]bool{"model.invoke": true, "research.search": true, "research.fetch": true,
-	"inventory.read": true, "history.read": true, "ops.read": true, RepoReadAction: true}
+	"inventory.read": true, "history.read": true, "ops.read": true, RepoReadAction: true, CIReadAction: true}
 
 // SweepReadOnlyVerifying completes verifying assignments with nothing to
 // verify (read-only scope, not a build): finished before their scope's

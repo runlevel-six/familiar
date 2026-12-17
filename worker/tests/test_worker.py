@@ -308,10 +308,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_skill", "recall", "remember", "save_document", "search", "use_skill"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_skill", "recall", "remember", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_classification", "propose_skill", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_classification", "propose_skill", "read_ci_log", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -349,7 +349,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "propose_skill", "use_skill"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "read_ci_log", "propose_skill", "use_skill"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])
@@ -367,6 +367,33 @@ class AlertEvidence(unittest.TestCase):
         self.assertIn("an alert from the site's monitoring", text)
         self.assertNotIn("research results released", text)
         self.assertIn("CephHealthWarning", text)
+
+
+class ForgeEvidence(unittest.TestCase):
+    """ADR-0021: a forge event is labelled as Familiar's observation, with untrusted check names; GIDEON can read
+    a failed check's log through the control plane."""
+
+    def test_forge_event_is_labelled(self):
+        hist = [{"kind": "evidence", "content": {"forge": "checks_failed", "build": "build-1", "pr": "https://github.com/o/r/pull/3",
+                                                 "failed": [{"id": 9, "name": "Lint", "conclusion": "failure"}], "note": "n"}}]
+        msgs, prompt = w.to_messages("Talk about r.", hist)
+        text = prompt + " ".join(str(p.content) for m in msgs for p in m.parts)
+        self.assertIn("a forge event Familiar observed", text)
+        self.assertNotIn("research results released", text)
+        self.assertIn("checks_failed", text)
+
+    def test_read_ci_log_asks_the_control_plane(self):
+        from familiar_worker.tools import build_proposal_tools
+
+        class CP:
+            def ci_log(self, build, check_run):
+                self.asked = (build, check_run)
+                return {"check": "Lint", "log": "G602"}
+        cp = CP()
+        tool = {t.__name__: t for t in build_proposal_tools(cp)}["read_ci_log"]
+        out = tool("build-1", 9)
+        self.assertEqual(cp.asked, ("build-1", 9))
+        self.assertIn("G602", out)
 
 
 class Mapping(unittest.TestCase):

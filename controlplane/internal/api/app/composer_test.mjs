@@ -100,3 +100,15 @@ ok(!ch.canAskChanges({ State: "completed" }, { pr_url: "" }) && !ch.canAskChange
 const cid = await ch.askChanges("build-1", "Make lint pass.", 4);
 const [cm, cpath, cbody] = asked[0];
 ok(cm === "POST" && cpath === "/api/assignments/build-1/changes" && cbody.id === cid && cid.startsWith("build-") && cbody.changes === "Make lint pass." && cbody.budget_usd === 4, "the request goes to the build it changes");
+
+// Forge events (ADR-0021 §2) render as a card: the event, the PR link (https
+// only), the failed checks as text.
+const g0 = src.indexOf("const FORGE_EVENTS"), g1 = src.indexOf("function renderEntry(");
+if (g0 < 0 || g1 < g0) { console.log("FAIL forgeCard not found"); process.exit(1); }
+const mk2 = (tag, cls, text) => ({ tag, className: cls, textContent: text, kids: [], append(...k) { this.kids.push(...k); } });
+const { forgeCard } = new Function("el", src.slice(g0, g1) + "\nreturn { forgeCard };")(mk2);
+const fc = forgeCard({ forge: "checks_failed", pr: "https://github.com/o/r/pull/3", build: "build-1", commit: "abc", failed: [{ name: "<b>Lint</b>", conclusion: "failure" }] });
+ok(fc.className.includes("bad") && fc.kids[0].kids[0].textContent === "Pull request checks failed" && fc.kids[0].kids[1].href === "https://github.com/o/r/pull/3", "a failed-checks event shows what failed and links the PR");
+ok(fc.kids[1].kids[0].textContent === "<b>Lint</b> — failure", "check names stay text");
+const fj = forgeCard({ forge: "merged", pr: "javascript:alert(1)", build: "b" });
+ok(fj.kids[0].kids.length === 1 && !fj.className.includes("bad"), "a non-https PR link isn't linked");
