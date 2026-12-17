@@ -1479,3 +1479,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - For Tomekeeper itself, at the owner's request: runlevel-six/tomekeeper#2 pins golangci-lint to v2.15.0
     (owner merges). PR #1's commits have no DCO sign-off, so its DCO check (in the same Lint job) will fail once
     lint passes; that one is the owner's.
+  - Deployed 2026-12-17 (familiar-deploy #71, owner): control plane x-ec3360d; migration 21 applied. Tomekeeper #2 (the pin) merged by the owner.
