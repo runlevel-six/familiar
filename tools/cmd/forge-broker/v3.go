@@ -814,6 +814,20 @@ func runV3(log *slog.Logger) error {
 		for _, op := range []string{"/v3/app", "/v3/sync", "/v3/rollback"} {
 			mux.Handle(op, d)
 		}
+		// ADR-0021 §7 (optional): the Watch tier reads these applications'
+		// sync and health with a get-only token of its own.
+		if watch := mcp.Env("WATCH_APPS", ""); watch != "" {
+			wf := mcp.Env("ARGO_WATCH_TOKEN_FILE", "/secrets/argo-watch/token")
+			wd := &v3Deploy{callerSHA256: sum, argoURL: d.argoURL, apps: strings.Split(watch, ","), http: d.http, log: log, metrics: metrics,
+				argoToken: func() (string, error) {
+					b, err := os.ReadFile(wf)
+					if err != nil {
+						return "", err
+					}
+					return strings.TrimSpace(string(b)), nil
+				}}
+			mux.HandleFunc("/v3/app-status", wd.serveAppStatus)
+		}
 		// ADR-0021 §5 (optional): release tags, with their own App. Unset:
 		// /v3/tag is not served and tag approvals fail with that reason.
 		if os.Getenv("GITHUB_RELEASE_APP_ID") != "" {

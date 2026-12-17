@@ -57,6 +57,12 @@ type Watcher interface {
 	ReleaseStatus(ctx context.Context, upstream, tag string, private bool) ([]CheckRun, error)
 }
 
+// AppWatcher reads a watched application's sync and health (ADR-0021 §7,
+// the deploy role's get-only token); nil: merged deploys aren't followed.
+type AppWatcher interface {
+	AppStatus(ctx context.Context, app string) (AppState, error)
+}
+
 // Releaser creates a release tag the owner approved (ADR-0021 §5); nil: tag
 // approvals fail, saying no release credential is configured.
 type Releaser interface {
@@ -163,6 +169,7 @@ func (s *Service) WatchPass(ctx context.Context) {
 		return
 	}
 	s.releaseWatchPass(ctx)
+	s.deployWatchPass(ctx)
 	for _, b := range due {
 		repo, ok := s.Policy.Repo(b.Repo)
 		n := prNumber(b.PRURL)
@@ -188,6 +195,15 @@ func (s *Service) WatchPass(ctx context.Context) {
 		for _, e := range events {
 			s.Audit.Emit(audit.Event{Kind: "forge.observed", Actor: "control-plane", Assignment: b.Assignment, Resource: b.PRURL,
 				Outcome: e.Kind + map[bool]string{true: " (thread woken)", false: ""}[e.Wakes()]})
+			if e.Kind == "merged" && repo.WatchApp != "" && s.AppWatch != nil && e.Commit != "" {
+				observe := time.Duration(repo.ObserveMinutes) * time.Minute
+				if observe <= 0 {
+					observe = 5 * time.Minute
+				}
+				if err := s.Ctl.StartDeployWatch(ctx, b.Assignment, repo.ID, repo.WatchApp, e.Commit, observe); err != nil {
+					s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Assignment: b.Assignment, Resource: repo.WatchApp, Reason: err.Error()})
+				}
+			}
 		}
 	}
 }
@@ -219,6 +235,34 @@ func (s *Service) releaseWatchPass(ctx context.Context) {
 		}
 		if kind != "" {
 			s.Audit.Emit(audit.Event{Kind: "forge.observed", Actor: "control-plane", Assignment: r.Build, Resource: r.Tag, Outcome: kind + " (thread woken)"})
+		}
+	}
+}
+
+// deployWatchPass follows merged deploys of watched applications (ADR-0021
+// §7): read only, through the deploy role's get-only token.
+func (s *Service) deployWatchPass(ctx context.Context) {
+	if s.AppWatch == nil {
+		return
+	}
+	due, err := s.Ctl.DeployWatchDue(ctx, WatchEvery)
+	if err != nil {
+		s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Reason: err.Error()})
+		return
+	}
+	for _, d := range due {
+		st, err := s.AppWatch.AppStatus(ctx, d.App)
+		if err != nil {
+			st = AppState{} // a look, even so: an unreadable app counts toward deploy_not_seen
+			s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Assignment: d.Build, Resource: d.App, Reason: err.Error()})
+		}
+		kind, err := s.Ctl.ObserveDeploy(ctx, d, st.Sync, st.Health, st.Revision, s.historyLimits())
+		if err != nil {
+			s.Audit.Emit(audit.Event{Kind: "forge.watch_failed", Actor: "control-plane", Assignment: d.Build, Resource: d.App, Reason: err.Error()})
+			continue
+		}
+		if kind != "" {
+			s.Audit.Emit(audit.Event{Kind: "forge.observed", Actor: "control-plane", Assignment: d.Build, Resource: d.App, Outcome: kind})
 		}
 	}
 }

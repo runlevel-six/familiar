@@ -51,6 +51,10 @@ there and safe to be (a release guide, a changelog convention); keep everything 
 - Watch (Familiar watches the rollout and reports). Set by the owner; see ADR-0021 §7.
 ```
 
+The tier itself is the owner's, in the policy: a deploy repository's `watch_app` names the Argo CD application
+Familiar watches after a deploy merges (it reads only), and `observe_minutes` how long it must stay healthy.
+`deploy_app` is the Deploy tier (ADR-0016), which only the owner grants, app by app.
+
 ## How a release goes, step by step
 
 Each step waits for you:

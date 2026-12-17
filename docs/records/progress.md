@@ -1542,4 +1542,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     test, one check in `composer_test.mjs`.
   - While writing them I overwrote an existing test file (`internal/api/release_test.go`, the research-release
     tests) with a shell redirect. It was restored from git at once; the new tests are in `tagflow_test.go`.
+- **2026-12-17: ADR-0021 step 4, the Watch tier.** After the owner merges a deploy build on a deploy repo with
+  `watch_app`, Familiar reads the Argo CD application until it runs the merge commit healthily for the window
+  (reported), or isn't healthy or doesn't arrive (reported, waking the conversation). Migration 24; the deploy
+  role's get-only `/v3/app-status`. Tests: `TestAppStatusIsReadOnly` (broker), `TestDeployWatch` (control plane).
+  Not live until the owner mints the get-only Argo token; `watch_app` stays unset until then.
 

@@ -265,7 +265,7 @@ func main() {
 			svc.Watcher = fp
 			if *deployURL != "" {
 				bd := &api.BrokerDeployer{ProposeBase: strings.TrimSuffix(*proposeURL, "/v3/pull"), DeployBase: strings.TrimRight(*deployURL, "/"), F: fp}
-				svc.Deploy, svc.Release = bd, bd
+				svc.Deploy, svc.Release, svc.AppWatch = bd, bd, bd
 			}
 		}
 		prov.Kill(ctx, restoreKill) // executions ended by restore recovery

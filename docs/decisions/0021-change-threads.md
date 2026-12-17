@@ -286,4 +286,15 @@ its tables loses no work.
     `/v3/release-status`, read-only), and reports `released`, `release_failed`, or, after 2 hours,
     `release_not_seen`. It wakes the conversation for the deploy build.
   - Migration 23 holds both tables (it wasn't deployed before step 3).
+- **Step 4, the Watch tier (2026-12-17).**
+  - A deploy repository's policy entry may name `watch_app`, the Argo CD application it deploys. When the owner
+    merges a deploy build's pull request there, the watcher starts a deploy watch (migration 24).
+  - The deploy watch reads the application through the deploy role's `/v3/app-status`: its own get-only Argo token
+    (`ARGO_WATCH_TOKEN_FILE`) and allowlist (`WATCH_APPS`), never the sync token.
+  - Reports: `deployed` (running the merge commit, Synced and Healthy for the observation window,
+    `observe_minutes` or 5; not waking); `deploy_unhealthy` (Degraded or Missing at the merge commit) and
+    `deploy_not_seen` (not running it after 30 minutes), which wake the conversation, where GIDEON diagnoses and
+    may propose a fix or a revert build. Familiar never syncs or rolls back in this tier.
+  - `watch_app` stays unset until the owner mints the watch token. Without it a watch couldn't read the app, and
+    would report `deploy_not_seen`.
 

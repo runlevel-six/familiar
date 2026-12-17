@@ -316,10 +316,13 @@ const FORGE_EVENTS = {
   released: "Release published",
   release_failed: "Release run failed",
   release_not_seen: "No release run seen for the tag",
+  deployed: "Deployed, and healthy",
+  deploy_unhealthy: "Deployed, but not healthy",
+  deploy_not_seen: "The deploy didn't arrive",
 };
 
 function forgeCard(c) {
-  const bad = /failed/.test(c.forge);
+  const bad = /failed|unhealthy|not_seen/.test(c.forge);
   const card = el("div", "card forge" + (bad ? " bad" : ""));
   const head = el("div", "");
   head.append(el("strong", "", FORGE_EVENTS[c.forge] || c.forge));
@@ -330,7 +333,7 @@ function forgeCard(c) {
     for (const f of c.failed.slice(0, 10)) ul.append(el("li", "", String(f.name || "check") + " — " + String(f.conclusion || "failed")));
     card.append(ul);
   }
-  const meta = el("div", "muted small", (c.tag ? "Tag " + String(c.tag) + " · " : "") + "Build " + (c.build || "") + (c.commit ? " · " + String(c.commit).slice(0, 12) : ""));
+  const meta = el("div", "muted small", (c.app ? "App " + String(c.app) + (c.health ? " (" + String(c.health) + ")" : "") + " · " : "") + (c.tag ? "Tag " + String(c.tag) + " · " : "") + "Build " + (c.build || "") + (c.commit ? " · " + String(c.commit).slice(0, 12) : ""));
   card.append(meta);
   return card;
 }

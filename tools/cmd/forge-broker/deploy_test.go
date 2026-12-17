@@ -168,3 +168,41 @@ func TestV3DeployReportsDeployedRevision(t *testing.T) {
 		t.Fatalf("app: %d %v", c, out)
 	}
 }
+
+// The Watch tier's app status (ADR-0021 §7): only listed apps, only GETs,
+// with the watch token.
+func TestAppStatusIsReadOnly(t *testing.T) {
+	var methods []string
+	argo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer watch-tok" {
+			http.Error(w, "auth", 401)
+			return
+		}
+		methods = append(methods, r.Method+" "+r.URL.Path)
+		fmt.Fprintf(w, `{"status":{"sync":{"status":"Synced","revision":%q},"health":{"status":"Healthy"},"history":[{"id":1,"revision":%q}]}}`, mergeC, mergeC)
+	}))
+	defer argo.Close()
+	d := &v3Deploy{callerSHA256: cpHash(t), argoURL: argo.URL, apps: []string{"tomekeeper"},
+		argoToken: func() (string, error) { return "watch-tok", nil }, http: argo.Client(), log: slog.New(slog.NewJSONHandler(io.Discard, nil)), metrics: newV3Metrics()}
+	call := func(body string) (int, map[string]any) {
+		r := httptest.NewRequest("POST", "/v3/app-status", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+cpKey)
+		w := httptest.NewRecorder()
+		d.serveAppStatus(w, r)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	if c, _ := call(`{"app":"familiar-canary"}`); c != 403 {
+		t.Fatal("an unwatched app:", c)
+	}
+	c, out := call(`{"app":"tomekeeper"}`)
+	if c != 200 || out["revision"] != mergeC || out["health"] != "Healthy" || out["sync"] != "Synced" {
+		t.Fatalf("status: %d %v", c, out)
+	}
+	for _, m := range methods {
+		if !strings.HasPrefix(m, "GET ") {
+			t.Fatalf("app status wrote to Argo: %v", methods)
+		}
+	}
+}
