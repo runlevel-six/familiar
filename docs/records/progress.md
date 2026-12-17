@@ -1548,3 +1548,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   role's get-only `/v3/app-status`. Tests: `TestAppStatusIsReadOnly` (broker), `TestDeployWatch` (control plane).
   Not live until the owner mints the get-only Argo token; `watch_app` stays unset until then.
 
+  - Steps 2-4 deployed 2026-12-17 (familiar-deploy #74, owner): control plane, tools and worker x-96c288d; policy site-17 (deploy_repo links). Migrations 23-24 applied; no watch failures. Release tags and the Watch tier wait for their credentials (owner actions).
