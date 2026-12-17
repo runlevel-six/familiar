@@ -1527,3 +1527,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tests: `TestWatchAndCILog` (broker, including the token not following the log redirect, a bug the test caught
     first); `TestWatchReportsIntoTheThread` and `TestPRNumberAndVerdict` (control plane); two worker tests; three
     checks in `composer_test.mjs`.
+  - Deployed 2026-12-17 (familiar-deploy #73, owner): control plane, tools and worker x-0b499b2; policy site-16. First passes: no events and no failures (every pull request that existed before step 1 started done).
