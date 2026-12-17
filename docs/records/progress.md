@@ -1480,3 +1480,11 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     (owner merges). PR #1's commits have no DCO sign-off, so its DCO check (in the same Lint job) will fail once
     lint passes; that one is the owner's.
   - Deployed 2026-12-17 (familiar-deploy #71, owner): control plane x-ec3360d; migration 21 applied. Tomekeeper #2 (the pin) merged by the owner.
+- **2026-12-17: the DCO rule for AI-written commits** (ADR-0014 amendment; owner: for all their repositories).
+  Tomekeeper #1 failed its DCO check on GIDEON's two commits; the owner bypassed it once.
+  - Forge broker: recreated builder commits drop `Signed-off-by` and get `Assisted-by: Familiar (GIDEON)`
+    (`TestAssisted`).
+  - Policy `repos[].signoff`; pull request descriptions end with it (`TestProposalSignOff`).
+  - Tomekeeper: runlevel-six/tomekeeper#3 (check-dco.sh and CONTRIBUTING; owner merges). Squash merges now
+    use the PR title and description (repository setting, changed at the owner's request).
+  - Found: GitHub's web sign-off setting was already on, and the squash merge of #1 still got no sign-off.

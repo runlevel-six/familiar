@@ -211,6 +211,20 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
   - Trade-off: while the follow-up works, the open pull request shows its unverified progress (checkpoints). The
     dialog says to wait for it to finish before merging.
   - A builder still can't change CI workflows, so a fix there is the owner's.
+- **The DCO: an AI never signs off** (owner, 2026-12-17; the rule for all the owner's repositories). A sign-off is
+  a person's statement that they can certify the change. Tomekeeper's first build failed its DCO check because
+  its commits had none.
+  - The forge broker, when it recreates a builder's commits so GitHub signs them, removes any `Signed-off-by`
+    and ends each message with `Assisted-by: Familiar (GIDEON)`.
+  - A repository's policy may name its maintainer's sign-off (`signoff`, "Name <email>"). Familiar's pull
+    request descriptions then end with that `Signed-off-by` line, as the last paragraph.
+  - The repository squash-merges with the pull request's description as the message, so the one commit that
+    lands carries the maintainer's sign-off. Merging is the certification; the maintainer deletes the line, or
+    doesn't merge, if they can't certify.
+  - The repository's DCO check reports a commit by a bot identity, or with an `Assisted-by` trailer, as
+    awaiting the maintainer in a pull request. Pushes to master stay strict.
+  - GitHub's "require sign-off on web-based commits" did not add a sign-off to a squash merge (Tomekeeper #1,
+    3cb9740, with it on), hence the description line.
 
 ## Trade-offs and security / operational impact
 

@@ -167,6 +167,14 @@ func TestRepoValidation(t *testing.T) {
 	if err := load(good("upstream", "gitea:apps/app-a-deploy", "toolchain", "kustomize", "context_class", "internal-private")); err != nil {
 		t.Fatal("gitea repo:", err)
 	}
+	if err := load(good("signoff", "Pat Maintainer <pat@example.com>")); err != nil {
+		t.Fatal("signoff:", err)
+	}
+	for _, bad := range []string{"pat@example.com", "Pat <pat>", "Pat\nX <pat@example.com>", "<pat@example.com>"} {
+		if err := load(good("signoff", bad)); err == nil {
+			t.Errorf("signoff %q accepted", bad)
+		}
+	}
 	priv := good("context_class", "internal-private")
 	priv["private"] = true
 	if err := load(priv); err != nil {
@@ -570,5 +578,22 @@ func TestRequestChanges(t *testing.T) {
 	a, _ = e.svc.Ctl.Get(ctx, "b-1e")
 	if strings.Count(a.Objective, "The original objective:") != 1 || !strings.HasSuffix(a.Objective, "return 404 for unknown stations") {
 		t.Fatalf("second round objective %q", a.Objective)
+	}
+}
+
+// A repository with a maintainer's sign-off: its pull requests end with
+// that sign-off as their last paragraph (the squash-merge message), and
+// one without names none (ADR-0014 amendment, 2026-12-17).
+func TestProposalSignOff(t *testing.T) {
+	e := newEnv(t)
+	a := controller.Assignment{ID: "b-1", Objective: "Add X."}
+	b := controller.Build{BuildSpec: controller.BuildSpec{Criteria: "x", Verify: []string{"go test ./..."}}, Candidate: strings.Repeat("a", 40)}
+	p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a", SignOff: "Pat Maintainer <pat@example.com>"})
+	paras := strings.Split(strings.TrimSpace(p.Body), "\n\n")
+	if last := paras[len(paras)-1]; last != "Signed-off-by: Pat Maintainer <pat@example.com>" {
+		t.Fatalf("last paragraph %q", last)
+	}
+	if p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a"}); strings.Contains(p.Body, "Signed-off-by") {
+		t.Fatal("a sign-off nobody configured")
 	}
 }
