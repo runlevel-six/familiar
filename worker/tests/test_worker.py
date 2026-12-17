@@ -154,6 +154,40 @@ class Turn(unittest.TestCase):
         self.assertNotIn("class", f.appended[0])  # the control plane labels it
         self.assertEqual(f.finished, "needs_owner")
 
+    def _always_a_tool(self):
+        from pydantic_ai.messages import ToolCallPart
+        n = {"i": 0}
+
+        def respond(messages, info):
+            n["i"] += 1
+            return ModelResponse(parts=[ToolCallPart(tool_name="recall", args={"query": f"q{n['i']}"}, tool_call_id=f"c{n['i']}")])
+        return respond
+
+    def test_a_conversation_turn_at_its_step_limit_stops_and_waits(self):
+        """Owner, 2026-12-17: the first turn of a feature request read a repository, reached the per-turn limit,
+        and failed the conversation. Now what it did is kept, it says why it stopped, and it waits."""
+        os.environ["FAMILIAR_TURN_REQUESTS"] = "3"
+        self.addCleanup(os.environ.pop, "FAMILIAR_TURN_REQUESTS")
+        f = FakeCP([U("add a feature")])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(self._always_a_tool()), None, "b", "", "")
+        self.assertEqual(f.finished, "needs_owner")
+        kinds = [e["kind"] for e in f.appended]
+        self.assertGreaterEqual(kinds.count("tool_call"), 2)
+        self.assertEqual(kinds[-1], "assistant")
+        self.assertIn("per-turn limit", f.appended[-1]["content"]["text"])
+        self.assertIn("continue", f.appended[-1]["content"]["text"])
+
+    def test_scheduled_work_at_its_step_limit_still_fails(self):
+        from pydantic_ai.exceptions import UsageLimitExceeded
+        os.environ["FAMILIAR_TURN_REQUESTS"] = "3"
+        self.addCleanup(os.environ.pop, "FAMILIAR_TURN_REQUESTS")
+        f = FakeCP([U("check")], origin="responsibility:r1")
+        self.addCleanup(f.close)
+        with self.assertRaises(UsageLimitExceeded):
+            w.run_turn(ControlPlane(f.url, "t"), w.function_model(self._always_a_tool()), None, "b", "", "")
+        self.assertIsNone(f.finished)
+
     def test_inventory_lookup(self):
         from pydantic_ai.messages import ToolCallPart
         f = FakeCP([U("what runs in shop?")], cls="internal-private")

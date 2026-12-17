@@ -386,15 +386,34 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
         tools = [t for t in tools if getattr(t, "__name__", getattr(t, "name", "")) != "request_research"]
     agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else ""), tools=tools)
     drafts = Drafts(cp)
+    # Model calls per turn (owner, 2026-12-17: 12 ended the first turn of a feature request, which read a
+    # repository first, and failed the conversation). Spend is still bounded by the assignment's limit and the
+    # gate's caps. A conversation that reaches it stops and waits; scheduled work and research still fail.
+    limit = int(os.environ.get("FAMILIAR_TURN_REQUESTS", "40"))
+    from pydantic_ai import capture_run_messages
+    from pydantic_ai.exceptions import ModelRateLimitError, UsageLimitExceeded
+    conversation = not scheduled and not origin.startswith("release:")
+
+    def run(p):
+        with capture_run_messages() as seen:
+            try:
+                return agent.run_sync(p, message_history=msgs or None, model_settings=settings,
+                                      usage_limits=UsageLimits(request_limit=limit), event_stream_handler=drafts.handler), None
+            except (UsageLimitExceeded, ModelRateLimitError) as e:
+                if not conversation:
+                    raise
+                return None, (e, list(seen))
+
     try:
-        result = agent.run_sync(prompt, message_history=msgs or None, model_settings=settings,
-                                usage_limits=UsageLimits(request_limit=12), event_stream_handler=drafts.handler)
+        result, stopped = run(prompt)
     except OutputTokenLimitExceeded as e:
         # A response cut off at the output limit (often mid-tool-call, writing a long document): once more,
         # told why. A second cut-off fails the turn.
         log("output_limit", error=type(e).__name__)
-        result = agent.run_sync(prompt + "\n\n" + OUTPUT_LIMIT_NOTE, message_history=msgs or None, model_settings=settings,
-                                usage_limits=UsageLimits(request_limit=12), event_stream_handler=drafts.handler)
+        result, stopped = run(prompt + "\n\n" + OUTPUT_LIMIT_NOTE)
+    if stopped:
+        keep_stopped_turn(cp, stopped[0], stopped[1], len(msgs or []), limit)
+        return
     text = str(result.output)[:MAX_REPLY_CHARS]
     entries = tool_entries(result.new_messages())
     # The control plane takes at most 64 entries per append.
@@ -412,6 +431,29 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     cp.finish("done" if origin.startswith("release:") or scheduled else "needs_owner")
     u = result.usage
     log("turn_done", reply_chars=len(text), input_tokens=u.input_tokens, output_tokens=u.output_tokens)
+
+
+def keep_stopped_turn(cp, err, seen, earlier, limit):
+    """A conversation turn stopped before its answer: its step limit, or a refused model call (the gate's spend
+    cap, the provider's rate limit). Record what it did (the tool calls and their results, so the next turn sees
+    them), say why it stopped, and wait for the owner, instead of failing the conversation."""
+    from pydantic_ai.exceptions import UsageLimitExceeded
+    entries = tool_entries(seen[earlier + 1:] if len(seen) > earlier else seen)
+    for i in range(0, len(entries), 60):
+        cp.append(entries[i:i + 60])
+    calls = sum(1 for e in entries if e["kind"] == "tool_call")
+    if isinstance(err, UsageLimitExceeded):
+        why = f"I stopped after {limit} steps this turn, the per-turn limit, before I was ready to answer."
+    else:
+        body = getattr(err, "body", None)
+        msg = str(body.get("error", {}).get("message", "")) if isinstance(body, dict) and isinstance(body.get("error"), dict) else ""
+        why = ("I stopped: Familiar's model spending cap was reached (" + msg[:200] + ")." if "budget exhausted" in msg
+               else "I stopped: the model provider refused more requests for now (rate limit).")
+    text = why + (f" What I looked at so far ({calls} tool call{'s' if calls != 1 else ''}) is recorded above." if calls else "") + \
+        " Reply (\"continue\" is enough) and I'll pick up from there."
+    cp.append([{"kind": "assistant", "content": {"text": text}}])
+    log("turn_stopped", error=type(err).__name__, limit=limit, tool_calls=calls)
+    cp.finish("needs_owner")
 
 
 def measure():

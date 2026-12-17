@@ -1559,3 +1559,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     policy site-18 (`watch_app` on their deploy repos), active 23:21 UTC. `/v3/app-status` is served.
   - The read-only App gained Checks: read and Actions: read (private repositories' CI logs).
   - Each credential is first used for real on its first use: a tag approval, a watched deploy, a private repository's failed check.
+- **2026-12-17: conversation turns stop and wait at their limit, instead of failing.** The first turn of the owner's
+  blind test of the new flow read an app's repository (21 `repo.read` calls), reached the per-turn limit of 12 model calls (about $0.29), and
+  the conversation failed with nothing kept, as builds did before this morning's fix. Now a conversation turn has 40
+  calls (`FAMILIAR_TURN_REQUESTS`). At the limit, or when a model call is refused (the gate's cap, the provider's rate
+  limit), it records its tool calls and results, says why it stopped, and waits for the owner's reply to continue.
+  Scheduled work and research still fail as before. Tests: two worker tests.
