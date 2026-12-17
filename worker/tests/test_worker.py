@@ -308,10 +308,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_changes", "propose_owner_action", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_changes", "propose_owner_action", "propose_skill", "read_ci_log", "recall", "remember", "save_document", "search", "use_skill"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_classification", "propose_skill", "read_ci_log", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_relations", "propose_build", "propose_changes", "propose_classification", "propose_owner_action", "propose_skill", "read_ci_log", "recall", "remember", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -349,7 +349,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "read_ci_log", "propose_skill", "use_skill"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "read_ci_log", "propose_changes", "propose_owner_action", "propose_skill", "use_skill"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])
@@ -381,6 +381,31 @@ class ForgeEvidence(unittest.TestCase):
         self.assertIn("a forge event Familiar observed", text)
         self.assertNotIn("research results released", text)
         self.assertIn("checks_failed", text)
+
+    def test_a_decision_on_a_proposal_is_labelled(self):
+        hist = [{"kind": "evidence", "content": {"proposal": "tp-1", "kind": "changes", "title": "Make Lint pass", "outcome": "approved",
+                                                 "result": "build-x", "note": "n"}}]
+        msgs, prompt = w.to_messages("Talk.", hist)
+        text = prompt + " ".join(str(p.content) for m in msgs for p in m.parts)
+        self.assertIn("the owner's decision on a step you proposed", text)
+        self.assertNotIn("research results released", text)
+
+    def test_next_steps_are_proposals(self):
+        from familiar_worker.tools import build_proposal_tools
+
+        class CP:
+            sent = []
+
+            def propose_thread_step(self, body):
+                self.sent.append(body)
+                return {"id": "tp-1", "status": "pending"}
+        cp = CP()
+        tools = {t.__name__: t for t in build_proposal_tools(cp)}
+        tools["propose_changes"]("build-1", "Make Lint pass", "Restructure args handling.", "G602 at cmd/x.go:3")
+        tools["propose_owner_action"]("Pin golangci-lint", "ci.yml: version: v2.15.0", "latest moved")
+        self.assertEqual([b["kind"] for b in cp.sent], ["changes", "owner_action"])
+        self.assertEqual(cp.sent[0]["build"], "build-1")
+        self.assertNotIn("build", cp.sent[1])
 
     def test_read_ci_log_asks_the_control_plane(self):
         from familiar_worker.tools import build_proposal_tools

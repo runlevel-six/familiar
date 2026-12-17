@@ -255,3 +255,17 @@ its tables loses no work.
   - Front door: forge events render as cards (the event, the pull request link, the failed checks as text).
   - Private repositories need `Checks: read` and `Actions: read` on the read-only App (owner action, when one
     needs it).
+- **Step 2, threads and next-step proposals (2026-12-17).**
+  - Migration 23 (`thread_proposals`). GIDEON proposes a next step with `propose_changes` (to a completed build
+    of its own thread that has a pull request) or `propose_owner_action` (an exact change only the owner may
+    make: a CI workflow, a repository setting, an App permission). There are at most three pending per
+    conversation.
+  - `GET /api/thread-proposals`, and `POST …/{id}/decide`: approving changes starts the follow-up build (the same
+    path as the "Ask for changes" button, with the owner's edited text and spend limit); "done" closes an owner
+    action; "reject" either. The decision goes into the conversation as evidence, without waking it.
+  - `GET /api/assignments/{id}/thread`: the builds a conversation started, and their follow-ups, with what the
+    watcher last saw of each pull request.
+  - Front door: "Next steps GIDEON proposes" on the waiting page (counted in the badge), and "This conversation's
+    work" on the conversation page, giving each build's stage in words.
+  - This is §5's settings decision as built: repository settings are owner actions for now.
+

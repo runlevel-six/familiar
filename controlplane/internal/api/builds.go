@@ -154,76 +154,81 @@ func (s *Service) requestChanges(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	id := r.PathValue("id")
-	in.Changes = strings.TrimSpace(in.Changes)
+	if code, msg := s.startChanges(r, user, id, in.ID, in.Changes, in.BudgetUSD); code != 201 {
+		fail(w, code, msg)
+		return
+	}
+	b, _ := s.Ctl.GetBuild(r.Context(), in.ID)
+	writeJSON(w, 201, map[string]string{"id": in.ID, "state": "queued", "branch": b.Branch})
+}
+
+// startChanges starts a follow-up build for the owner's requested changes on
+// a completed build's pull request (the "Ask for changes" button, and an
+// approved changes proposal: ADR-0021 §4). It returns 201 or an HTTP status
+// and message.
+func (s *Service) startChanges(r *http.Request, user, id, newID, changes string, budget float64) (int, string) {
+	changes = strings.TrimSpace(changes)
 	switch {
-	case !idRe.MatchString(in.ID):
-		fail(w, 400, "id: lowercase letters, digits and dashes, 3-63 characters")
-		return
-	case in.Changes == "" || len(in.Changes) > MaxChanges:
-		fail(w, 400, fmt.Sprintf("changes: 1-%d bytes", MaxChanges))
-		return
-	case in.BudgetUSD <= 0 || in.BudgetUSD > maxBudgetUSD:
-		fail(w, 400, "budget_usd must be in (0, 100]")
-		return
+	case !idRe.MatchString(newID):
+		return 400, "id: lowercase letters, digits and dashes, 3-63 characters"
+	case changes == "" || len(changes) > MaxChanges:
+		return 400, fmt.Sprintf("changes: 1-%d bytes", MaxChanges)
+	case budget <= 0 || budget > maxBudgetUSD:
+		return 400, "budget_usd must be in (0, 100]"
 	}
-	a, err := s.Ctl.Get(r.Context(), id)
+	ctx := r.Context()
+	a, err := s.Ctl.Get(ctx, id)
 	if errors.Is(err, controller.ErrNotFound) {
-		fail(w, 404, "no such assignment")
-		return
+		return 404, "no such assignment"
 	} else if err != nil {
-		fail(w, 500, "internal error")
-		return
+		return 500, "internal error"
 	}
-	b, err := s.Ctl.GetBuild(r.Context(), id)
+	b, err := s.Ctl.GetBuild(ctx, id)
 	if errors.Is(err, controller.ErrNotBuild) {
-		fail(w, 404, "not a build")
-		return
+		return 404, "not a build"
 	} else if err != nil {
-		fail(w, 500, "internal error")
-		return
+		return 500, "internal error"
 	}
 	original := a.Objective
 	if i := strings.Index(original, changesMarker); i >= 0 {
 		original = original[i+len(changesMarker):] // a follow-up of a follow-up: the first objective
 	}
 	objective := "Changes requested by the owner on the pull request " + b.PRURL + " (build " + id + "), " +
-		"on its branch " + b.Branch + ":\n" + in.Changes + "\n\nKeep the rest of the change as it is; it was verified." + changesMarker
+		"on its branch " + b.Branch + ":\n" + changes + "\n\nKeep the rest of the change as it is; it was verified." + changesMarker
 	if room := 8000 - len(objective); len(original) > room {
 		original = strings.ToValidUTF8(original[:max(room, 0)], "")
 	}
 	objective += original
-	cr := createReq{ID: in.ID, Project: a.Project, ContextClass: a.ContextClass, Objective: objective, DeadlineHours: 6,
-		BudgetUSD: in.BudgetUSD, Model: a.Model, MaxAttempts: 3,
+	cr := createReq{ID: newID, Project: a.Project, ContextClass: a.ContextClass, Objective: objective, DeadlineHours: 6,
+		BudgetUSD: budget, Model: a.Model, MaxAttempts: 3,
 		Build: &buildReq{Repo: b.Repo, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime}}
 	if !s.modelOK(cr.Model) {
-		fail(w, 400, "the build's model is no longer offered")
-		return
+		return 400, "the build's model is no longer offered"
 	}
 	spec, msg := s.buildSpec(&cr)
 	if spec == nil {
-		fail(w, 400, msg)
-		return
+		return 400, msg
 	}
-	if s.privateCopy(w, r, cr.ContextClass, in.Changes) {
-		return
+	if hit, err := s.Ctl.ContainsPrivateText(ctx, changes); err != nil {
+		return 500, "internal error"
+	} else if hit && (cr.ContextClass == "public" || cr.ContextClass == "internal-shareable") {
+		s.Audit.Emit(audit.Event{Kind: "release.bypass_refused", Actor: "owner", Reason: "text copied from a private context"})
+		return 400, "this text comes from a private conversation; release it from there (the brief is shown and bound to its exact text)"
 	}
-	err = s.Ctl.RequestChanges(r.Context(), id, controller.Spec{ID: cr.ID, Origin: "owner:" + user, Objective: cr.Objective, Project: cr.Project,
+	err = s.Ctl.RequestChanges(ctx, id, controller.Spec{ID: cr.ID, Origin: "owner:" + user, Objective: cr.Objective, Project: cr.Project,
 		ContextClass: cr.ContextClass, Scope: controller.Scope{Actions: cr.Scope.Actions, Resources: cr.Scope.Resources, Namespaces: cr.Scope.Namespaces},
 		MaxAttempts: cr.MaxAttempts, Deadline: time.Duration(cr.DeadlineHours * float64(time.Hour)), BudgetUSD: cr.BudgetUSD, Model: cr.Model, Build: spec})
 	switch {
 	case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrBusy), errors.Is(err, controller.ErrConflict):
-		fail(w, 409, err.Error())
-		return
+		return 409, err.Error()
 	case errors.Is(err, controller.ErrPolicy):
-		fail(w, 400, err.Error())
-		return
+		return 400, err.Error()
 	case err != nil:
-		fail(w, 500, "internal error")
-		return
+		return 500, "internal error"
 	}
-	s.Audit.Emit(audit.Event{Kind: "build.changes_requested", Actor: "owner:" + user, Assignment: in.ID, Resource: "build:" + id,
+	s.Audit.Emit(audit.Event{Kind: "build.changes_requested", Actor: "owner:" + user, Assignment: newID, Resource: "build:" + id,
 		PolicyVersion: s.Policy.Version()})
-	writeJSON(w, 201, map[string]string{"id": in.ID, "state": "queued", "branch": b.Branch})
+	return 201, ""
 }
 
 // changesMarker separates a follow-up's request from the first build's

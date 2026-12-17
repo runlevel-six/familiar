@@ -1528,3 +1528,8 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     first); `TestWatchReportsIntoTheThread` and `TestPRNumberAndVerdict` (control plane); two worker tests; three
     checks in `composer_test.mjs`.
   - Deployed 2026-12-17 (familiar-deploy #73, owner): control plane, tools and worker x-0b499b2; policy site-16. First passes: no events and no failures (every pull request that existed before step 1 started done).
+- **2026-12-17: ADR-0021 step 2, threads and next-step proposals.** GIDEON proposes changes to its own builds'
+  pull requests, and owner actions (exact changes only the owner may make); the owner approves, marks done or
+  rejects, and the decision reaches the conversation. The conversation page shows its builds' stages. Migration
+  23. Tests: `TestThreadProposals` (control plane), three worker tests, three checks in `composer_test.mjs`.
+
