@@ -1549,3 +1549,13 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   Not live until the owner mints the get-only Argo token; `watch_app` stays unset until then.
 
   - Steps 2-4 deployed 2026-12-17 (familiar-deploy #74, owner): control plane, tools and worker x-96c288d; policy site-17 (deploy_repo links). Migrations 23-24 applied; no watch failures. Release tags and the Watch tier wait for their credentials (owner actions).
+- **2026-12-17: ADR-0021's credentials (owner actions), done.**
+  - Release App 6275001 (Contents read & write), key sealed by the owner; familiar-deploy #75 wires it into
+    forge-deploy with egress to api.github.com (the base policy allowed only Argo CD). `/v3/tag` is served.
+  - Watch tier: role `familiar-watch` (get on `apps/*`) and its token created in Argo by the owner;
+    argocd-apps-deploy#4 documents it. Found: Argo owns the apps project's `.spec.roles` (tokens are recorded as
+    `jwtTokens`), so applying `bootstrap/` conflicts there, and forcing it would revoke the canary deploy token;
+    `projects.yaml` now says so. familiar-deploy #76: the token and `WATCH_APPS` (nine apps) on forge-deploy, and
+    policy site-18 (`watch_app` on their deploy repos), active 23:21 UTC. `/v3/app-status` is served.
+  - The read-only App gained Checks: read and Actions: read (private repositories' CI logs).
+  - Each credential is first used for real on its first use: a tag approval, a watched deploy, a private repository's failed check.
