@@ -225,6 +225,9 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
     awaiting the maintainer in a pull request. Pushes to master stay strict.
   - GitHub's "require sign-off on web-based commits" did not add a sign-off to a squash merge (Tomekeeper #1,
     3cb9740, with it on), hence the description line.
+  - GitHub's squash merge appends `---------` and `Co-authored-by:` lines after the description, so the
+    sign-off is not git's trailer block. The repository's check must accept a whole `Signed-off-by` line
+    anywhere in the message, as the usual DCO bots do (Tomekeeper #4).
 
 ## Trade-offs and security / operational impact
 

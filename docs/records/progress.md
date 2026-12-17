@@ -1488,3 +1488,8 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tomekeeper: runlevel-six/tomekeeper#3 (check-dco.sh and CONTRIBUTING; owner merges). Squash merges now
     use the PR title and description (repository setting, changed at the owner's request).
   - Found: GitHub's web sign-off setting was already on, and the squash merge of #1 still got no sign-off.
+  - Deployed 2026-12-17 (familiar-deploy #72, owner): control plane and familiar-tools x-4551c4b; policy site-15
+    (tomekeeper signoff). Tomekeeper #3 merged by the owner.
+  - Found on #3's squash (9ab17cf): GitHub appends `---------` and `Co-authored-by:` after the description, so
+    the sign-off is no longer git's trailer block, and master's check failed. runlevel-six/tomekeeper#4 counts a
+    whole `Signed-off-by: Name <email>` line anywhere in the message (owner merges).
