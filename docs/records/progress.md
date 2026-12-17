@@ -1493,3 +1493,13 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Found on #3's squash (9ab17cf): GitHub appends `---------` and `Co-authored-by:` after the description, so
     the sign-off is no longer git's trailer block, and master's check failed. runlevel-six/tomekeeper#4 counts a
     whole `Signed-off-by: Name <email>` line anywhere in the message (owner merges).
+- **2026-12-17: Tomekeeper v1.6.0 released and deployed** (by owner and implementer; GIDEON's change). ADR-0021
+  (proposed) is the plan for GIDEON to carry this path itself.
+  - runlevel-six/tomekeeper#5 (`release: v1.6.0`; `task release:check` passed). The tag `v1.6.0` on f5c55db is
+    annotated and *unsigned*, made by the implementer at the owner's request: an AI doesn't sign in the owner's
+    name. The release CI published the image and the GitHub release.
+  - apps/tomekeeper-deploy#2: images v1.6.0, and `tome migrate` as an Argo CD PreSync hook. Nothing in that repo
+    ran migrations, and the pods' `await-schema` would have waited forever. The hook leaves out `TOME_PASSWORD`,
+    which would reset the user's password on every sync.
+  - Live 17:10 UTC: the hook applied 00027 (`user_identities`), the server and worker rolled to v1.6.0, the schema
+    is 27 of 27, and /login answers 200. OIDC is off until `TOME_OIDC_*` and an Authelia client exist.
