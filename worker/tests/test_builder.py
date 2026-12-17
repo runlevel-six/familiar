@@ -46,6 +46,16 @@ class FakeCP:
     def finish(self, code, error=""):
         self.finished = code
 
+    def put_artifact(self, data, media_type):
+        import hashlib
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        self.artifacts = getattr(self, "artifacts", {})
+        self.artifacts[digest] = (data, media_type)
+        return {"digest": digest, "class": "public", "size": len(data)}
+
+    def get_artifact(self, digest):
+        return self.artifacts[digest][0]
+
 
 @unittest.skipUnless(HAS_GIT and HAS_HARNESS, "git or Pydantic AI Harness not installed (the reasoning worker image)")
 class Builder(unittest.TestCase):
@@ -311,6 +321,13 @@ class Builder(unittest.TestCase):
                 return ModelResponse(parts=[ToolCallPart(tool_name="run_command", args={"command": "true"})])
             raise UnexpectedModelBehavior("the run is stopped")
 
+        # As if the pod were killed: no save at the end, only the checkpoints.
+        real = b.keep_unfinished
+
+        def killed(*a, **kw):
+            raise RuntimeError("killed")
+        b.keep_unfinished = killed
+        self.addCleanup(setattr, b, "keep_unfinished", real)
         with self.assertRaises(UnexpectedModelBehavior):
             self.run_with(respond)
         head = self.git().remote_head("familiar/b-1")
@@ -321,6 +338,26 @@ class Builder(unittest.TestCase):
         # The agent's branch is as the agent left it: y.go uncommitted, not staged.
         self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), self.base)
         self.assertEqual(sh(b.SRC, "status", "--porcelain"), "?? y.go")
+
+    def test_a_failed_run_saves_its_work_before_it_fails(self):
+        from pydantic_ai.exceptions import UnexpectedModelBehavior
+        calls = iter([[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n"})]])
+
+        def respond(messages, info):
+            for parts in calls:
+                return ModelResponse(parts=parts)
+            raise UnexpectedModelBehavior("broken")
+        with self.assertRaises(UnexpectedModelBehavior):
+            cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
+            self.cp = cp
+            os.environ["FAMILIAR_FORGE_URL"] = self.forge
+            self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
+            b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        text = self.cp.appended[-1]["content"]["text"]
+        self.assertIn("Failed: UnexpectedModelBehavior.", text)
+        self.assertIn("saved on branch familiar/b-1", text)
+        head = self.git().remote_head("familiar/b-1")
+        self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only", head))
 
     def test_records_go_once_and_no_checkpoint_follows_a_candidate(self):
         import time
@@ -394,6 +431,68 @@ class Builder(unittest.TestCase):
             self.assertIn(k, builder.TOOLCHAIN_ENV)
         for k in builder.TOOLCHAIN_ENV:
             self.assertNotRegex(k, "TOKEN|KEY|SECRET|PASSWORD|FAMILIAR_")
+
+    def refuse_push(self, dry_run):
+        """The forge refuses pushes (as GitHub does when the push App has no
+        access to the fork): real ones, and the dry run too if dry_run."""
+        real = b.Git.run
+
+        def run(self_, *args, **kw):
+            if args and args[0] == "push" and (dry_run or "--dry-run" not in args):
+                raise RuntimeError("git push failed (128): remote: Permission to builds/app-a.git denied to push-app[bot].")
+            return real(self_, *args, **kw)
+        b.Git.run = run
+        self.addCleanup(setattr, b.Git, "run", real)
+
+    def test_a_refused_push_check_stops_before_any_model_call(self):
+        self.refuse_push(dry_run=True)
+
+        def respond(messages, info):
+            raise AssertionError("no model call before the push check passes")
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        text = cp.appended[-1]["content"]["text"]
+        self.assertIn("Not started", text)
+        self.assertIn("Permission to builds/app-a.git denied", text)
+        self.assertIn("familiar-builder-push", text)
+
+    def test_a_failed_push_keeps_the_work_as_a_bundle_the_next_run_continues_from(self):
+        """The push check passes but the real push is refused: the stopped
+        run's work goes to the control plane as a git bundle, the report says
+        so and names it, and the next run checks the branch out from it."""
+        self.refuse_push(dry_run=False)
+        calls = iter([[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})]])
+
+        def respond(messages, info):
+            return ModelResponse(parts=next(calls, [ToolCallPart(tool_name="run_command", args={"command": "true"})]))
+        cp = self.limited(3, respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        last = cp.appended[-1]["content"]
+        self.assertIn("could not be pushed", last["text"])
+        self.assertIn("git bundle", last["text"])
+        self.assertIn(last["bundle"], cp.artifacts)
+        self.assertEqual(cp.artifacts[last["bundle"]][1], "application/x-git-bundle")
+        self.assertEqual(self.git().remote_head("familiar/b-1"), "")
+        shutil.rmtree(b.WORK)
+        self.assertEqual(b.last_bundle([*cp.appended[-1:], {"kind": "assistant", "content": {"text": "pushed since"}}]), "")
+        self.assertEqual(b.last_bundle([*cp.appended[-1:], {"kind": "user", "content": {"text": "go on"}}]), last["bundle"])
+        where = b.prepare(self.git(), self.build, cp, last["bundle"])
+        self.assertIn("as the last run saved it", where)
+        self.assertIn("Y = 2", open(os.path.join(b.SRC, "y.go")).read())
+        self.assertEqual(sh(b.SRC, "rev-parse", "--abbrev-ref", "HEAD"), "familiar/b-1")
+
+    def test_a_run_that_ends_with_a_question_keeps_its_work(self):
+        calls = iter([
+            [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n"})],
+            [TextPart(content="Which API should Y use?")],
+        ])
+        cp = self.run_with(lambda m, i: ModelResponse(parts=next(calls)))
+        self.assertEqual(cp.finished, "needs_owner")
+        text = cp.appended[-1]["content"]["text"]
+        self.assertIn("Which API should Y use?", text)
+        self.assertIn("saved on branch familiar/b-1", text)
+        head = self.git().remote_head("familiar/b-1")
+        self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only", head))
 
     def test_no_candidate_needs_owner(self):
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})

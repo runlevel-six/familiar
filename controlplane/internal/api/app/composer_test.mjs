@@ -76,3 +76,13 @@ ok(dlg.open && dlg.dataset.id === "build-9" && fields["raise-usd"].value === "15
 openRaise(80);
 ok(fields["raise-usd"].value === "100", "raise never suggests past $100");
 if (process.exitCode) console.log("composer_test: FAILED");
+
+// A build whose push failed offers its work as a git bundle to download.
+const k0 = src.indexOf("function bundleLink("), k1 = src.indexOf("function renderEntry(");
+if (k0 < 0 || k1 < k0) { console.log("FAIL bundleLink not found"); process.exit(1); }
+const mk = (tag, cls, text) => ({ tag, className: cls, textContent: text, kids: [], append(...k) { this.kids.push(...k); } });
+const { bundleLink } = new Function("el", src.slice(k0, k1) + "\nreturn { bundleLink };")(mk);
+const card = bundleLink("build-x1", "sha256:ab");
+const link = card.kids[0];
+ok(link.tag === "a" && link.href === "/api/assignments/build-x1/artifacts/sha256%3Aab" && link.download === "build-x1.bundle", "the bundle link downloads the build's artifact");
+ok(card.kids[1].textContent.includes("git fetch build-x1.bundle"), "and says how to use it");

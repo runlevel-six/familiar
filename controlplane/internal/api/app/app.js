@@ -292,6 +292,17 @@ function msgRow(who, time, body, extra) {
   return { row, bub, b, head };
 }
 
+// A build whose push failed keeps its work as a git bundle (one of its
+// artifacts): offered for download, with how to use it.
+function bundleLink(id, digest) {
+  const d = el("div", "card bundle");
+  const a = el("a", "", "Download the unsaved work (git bundle)");
+  a.href = "/api/assignments/" + encodeURIComponent(id) + "/artifacts/" + encodeURIComponent(digest);
+  a.download = id + ".bundle";
+  d.append(a, el("div", "muted small", "In a clone of the repository: git fetch " + id + ".bundle 'refs/heads/*:refs/remotes/bundle/*'"));
+  return d;
+}
+
 function renderEntry(e) {
   const c = e.content || {};
   const t = e.created ? when(e.created) : "";
@@ -302,7 +313,9 @@ function renderEntry(e) {
       const m = msgRow("GIDEON", t + (e.class ? " · " + (CLASS_SHORT[e.class] || e.class) : ""), mdRender(c.text || ""), "assistant");
       const tools = el("div", "mtools");
       tools.append(ibtn("copy", "Copy", () => navigator.clipboard.writeText(c.text || "").then(() => say("copied"))));
-      m.head.append(tools); addNode(m.row); break;
+      m.head.append(tools);
+      if (c.bundle && current) m.b.append(bundleLink(current.ID, c.bundle));
+      addNode(m.row); break;
     }
     case "tool_call": {
       const d = el("details"); const args = c.args || {};
