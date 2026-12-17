@@ -1,7 +1,7 @@
 # ADR-0021: Change threads: from a request to production in one conversation
 
-- Status: proposed (implementer, 2026-12-17). It adds new write actions (release tags, repository settings) and a
-  new read surface (CI logs), so it needs the owner.
+- Status: accepted (owner, 2026-12-17), with §8.2 still under discussion. The owner accepted the design (the
+  Tomekeeper examples are fine: it is a public project of theirs) and decided §8.1 and §8.3.
 - Settles / affects: ADR-0014 (builds and their amendments), ADR-0016 (deployment effects), ADR-0017 (skills and
   runbooks), ADR-0020 (repository reads); design R-06, S-04
 
@@ -135,7 +135,8 @@ syncing as it does now. The thread still sees the merge and reports.
 
 ### 8. Open decisions for the owner
 
-1. **The release tag: its own approval, or part of merging the release PR?**
+1. **The release tag: its own approval, or part of merging the release PR?** Decided (owner, 2026-12-17):
+   **separate.**
    - Separate (recommended): the tag is an effect in its own right. The card shows exactly which commit gets
      which tag, after the merge commit exists.
    - Folded: the release PR's description says "merging this tags vX.Y.Z at the merge commit". One click less,
@@ -143,7 +144,10 @@ syncing as it does now. The thread still sees the merge and reports.
 2. **The deploy flow beyond the canary:** for `tomekeeper-deploy` now, or after more canary runs? Tomekeeper
    needs a one-time fix either way: its migration Job as an Argo CD PreSync hook, so every upgrade migrates first.
 3. **The settings action:** build `forge.settings` now, or leave settings as owner actions (Tier B) until a second
-   need appears? Recommended: owner actions for now. One setting changed once doesn't justify a new App.
+   need appears? Decided (owner, 2026-12-17): **build it now, holding only owner actions to start.** GIDEON
+   notices that a setting needs changing and proposes the exact change (setting, old value, new value, why) as a
+   card in the thread; the owner carries it out. No App with administration rights yet; adding one later turns an
+   approved card into a broker action without changing the card.
 
 ## Alternatives considered
 
