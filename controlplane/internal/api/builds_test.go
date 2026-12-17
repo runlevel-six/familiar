@@ -491,3 +491,84 @@ func TestRepoDefaultVerify(t *testing.T) {
 		}
 	}
 }
+
+// Asking for changes on a completed build's pull request (ADR-0014
+// amendment, 2026-12-17): a follow-up build on the same branch, with the
+// same repository, criteria and checks; one live build per branch; the
+// verified follow-up is proposed from that branch, so the open pull
+// request is the one it updates.
+func TestRequestChanges(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	h := e.ownerHdr()
+	verifiedBuild(t, e, "b-1")
+	ask := func(of, body string) (int, map[string]any) {
+		return e.do(e.owner, req{"POST", "/api/assignments/" + of + "/changes", body, h})
+	}
+	const changes = `{"id":"b-1c","changes":"Make the lint pass.","budget_usd":3}`
+	if c, b := ask("b-1", changes); c != 409 {
+		t.Fatalf("changes before the pull request: %d %v", c, b)
+	}
+	fp := &fakeProposer{}
+	e.svc.Propose = fp
+	e.svc.ProposeBuilds(ctx)
+	for name, body := range map[string]string{
+		"no text":    `{"id":"b-1c","changes":"  ","budget_usd":3}`,
+		"no budget":  `{"id":"b-1c","changes":"x","budget_usd":0}`,
+		"bad id":     `{"id":"B 1","changes":"x","budget_usd":3}`,
+		"over limit": `{"id":"b-1c","changes":"x","budget_usd":101}`,
+	} {
+		if c, b := ask("b-1", body); c != 400 {
+			t.Errorf("%s: %d %v", name, c, b)
+		}
+	}
+	if c, _ := ask("nope", changes); c != 404 {
+		t.Fatal("unknown build:", c)
+	}
+	c, b := ask("b-1", changes)
+	if c != 201 || b["branch"] != "familiar/b-1" {
+		t.Fatalf("changes: %d %v", c, b)
+	}
+	fb, err := e.svc.Ctl.GetBuild(ctx, "b-1c")
+	if err != nil || fb.Branch != "familiar/b-1" || fb.Follows != "b-1" || fb.Repo != "app-a" || fb.Criteria != "GET /station/x returns 404" ||
+		strings.Join(fb.Verify, ",") != "go test ./..." || fb.PRURL != "" {
+		t.Fatalf("follow-up build %+v %v", fb, err)
+	}
+	a, _ := e.svc.Ctl.Get(ctx, "b-1c")
+	if a.State != "queued" || a.BudgetUSD != 3 || !strings.Contains(a.Objective, "Make the lint pass.") ||
+		!strings.Contains(a.Objective, "https://github.example/pull/3") || !strings.HasSuffix(a.Objective, "return 404 for unknown stations") {
+		t.Fatalf("follow-up %+v", a)
+	}
+	if c, _ := ask("b-1", strings.Replace(changes, "b-1c", "b-1d", 1)); c != 409 {
+		t.Fatal("a second live build on the branch:", c)
+	}
+	// It pushes to the branch it follows.
+	toks := e.startBoth(t, "b-1c", "tmpl-reasoning")
+	body, _ := json.Marshal(map[string]string{"token": toks.Broker})
+	if c, b := e.do(e.svc.BrokerHandler(), req{"POST", "/b/build", string(body), map[string]string{"Authorization": "Bearer " + forgeKey}}); c != 200 || b["push_branch"] != "familiar/b-1" {
+		t.Fatalf("binding: %d %v", c, b)
+	}
+	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
+	commit := strings.Repeat("f", 40)
+	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + commit + `"}`, wh})
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh})
+	if err := e.svc.Ctl.VerifyDone(ctx, "b-1c", commit, true, "ok", "v"); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.ProposeBuilds(ctx)
+	if p := fp.got[len(fp.got)-1]; p.Branch != "familiar/b-1" || p.Commit != commit {
+		t.Fatalf("proposal %+v", p)
+	}
+	if a, _ := e.svc.Ctl.Get(ctx, "b-1c"); a.State != "completed" {
+		t.Fatalf("follow-up after: %s", a.State)
+	}
+	// A follow-up of the follow-up keeps the first objective, not a nest of them.
+	if c, b := ask("b-1c", strings.Replace(changes, "b-1c", "b-1e", 1)); c != 201 {
+		t.Fatalf("second round: %d %v", c, b)
+	}
+	a, _ = e.svc.Ctl.Get(ctx, "b-1e")
+	if strings.Count(a.Objective, "The original objective:") != 1 || !strings.HasSuffix(a.Objective, "return 404 for unknown stations") {
+		t.Fatalf("second round objective %q", a.Objective)
+	}
+}

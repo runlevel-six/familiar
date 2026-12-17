@@ -130,7 +130,105 @@ func (s *Service) buildRoutes(mux *http.ServeMux) {
 			writeJSON(w, 200, v)
 		}
 	}))
+	mux.HandleFunc("POST /api/assignments/{id}/changes", s.owner(s.requestChanges))
 }
+
+type changesReq struct {
+	ID        string  `json:"id"`
+	Changes   string  `json:"changes"`
+	BudgetUSD float64 `json:"budget_usd"`
+}
+
+// MaxChanges bounds the owner's change request (it becomes part of the
+// follow-up's objective, which is at most 8000 bytes).
+const MaxChanges = 4000
+
+// requestChanges starts a follow-up build that makes the owner's changes on
+// a completed build's pull request (ADR-0014 amendment, 2026-12-17). It is
+// a new build with the same repository, criteria, checks and model, run on
+// the same branch; the repository's policy is checked again, as for any
+// build.
+func (s *Service) requestChanges(w http.ResponseWriter, r *http.Request, user string) {
+	var in changesReq
+	if !decode(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	in.Changes = strings.TrimSpace(in.Changes)
+	switch {
+	case !idRe.MatchString(in.ID):
+		fail(w, 400, "id: lowercase letters, digits and dashes, 3-63 characters")
+		return
+	case in.Changes == "" || len(in.Changes) > MaxChanges:
+		fail(w, 400, fmt.Sprintf("changes: 1-%d bytes", MaxChanges))
+		return
+	case in.BudgetUSD <= 0 || in.BudgetUSD > maxBudgetUSD:
+		fail(w, 400, "budget_usd must be in (0, 100]")
+		return
+	}
+	a, err := s.Ctl.Get(r.Context(), id)
+	if errors.Is(err, controller.ErrNotFound) {
+		fail(w, 404, "no such assignment")
+		return
+	} else if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	b, err := s.Ctl.GetBuild(r.Context(), id)
+	if errors.Is(err, controller.ErrNotBuild) {
+		fail(w, 404, "not a build")
+		return
+	} else if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	original := a.Objective
+	if i := strings.Index(original, changesMarker); i >= 0 {
+		original = original[i+len(changesMarker):] // a follow-up of a follow-up: the first objective
+	}
+	objective := "Changes requested by the owner on the pull request " + b.PRURL + " (build " + id + "), " +
+		"on its branch " + b.Branch + ":\n" + in.Changes + "\n\nKeep the rest of the change as it is; it was verified." + changesMarker
+	if room := 8000 - len(objective); len(original) > room {
+		original = strings.ToValidUTF8(original[:max(room, 0)], "")
+	}
+	objective += original
+	cr := createReq{ID: in.ID, Project: a.Project, ContextClass: a.ContextClass, Objective: objective, DeadlineHours: 6,
+		BudgetUSD: in.BudgetUSD, Model: a.Model, MaxAttempts: 3,
+		Build: &buildReq{Repo: b.Repo, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime}}
+	if !s.modelOK(cr.Model) {
+		fail(w, 400, "the build's model is no longer offered")
+		return
+	}
+	spec, msg := s.buildSpec(&cr)
+	if spec == nil {
+		fail(w, 400, msg)
+		return
+	}
+	if s.privateCopy(w, r, cr.ContextClass, in.Changes) {
+		return
+	}
+	err = s.Ctl.RequestChanges(r.Context(), id, controller.Spec{ID: cr.ID, Origin: "owner:" + user, Objective: cr.Objective, Project: cr.Project,
+		ContextClass: cr.ContextClass, Scope: controller.Scope{Actions: cr.Scope.Actions, Resources: cr.Scope.Resources, Namespaces: cr.Scope.Namespaces},
+		MaxAttempts: cr.MaxAttempts, Deadline: time.Duration(cr.DeadlineHours * float64(time.Hour)), BudgetUSD: cr.BudgetUSD, Model: cr.Model, Build: spec})
+	switch {
+	case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrBusy), errors.Is(err, controller.ErrConflict):
+		fail(w, 409, err.Error())
+		return
+	case errors.Is(err, controller.ErrPolicy):
+		fail(w, 400, err.Error())
+		return
+	case err != nil:
+		fail(w, 500, "internal error")
+		return
+	}
+	s.Audit.Emit(audit.Event{Kind: "build.changes_requested", Actor: "owner:" + user, Assignment: in.ID, Resource: "build:" + id,
+		PolicyVersion: s.Policy.Version()})
+	writeJSON(w, 201, map[string]string{"id": in.ID, "state": "queued", "branch": b.Branch})
+}
+
+// changesMarker separates a follow-up's request from the first build's
+// objective, which follows it.
+const changesMarker = "\n\nThe original objective:\n"
 
 func (s *Service) workerBuildRoutes(mux *http.ServeMux) {
 	// The builder offers a commit it pushed to its branch. The verifier

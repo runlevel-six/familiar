@@ -187,4 +187,5 @@ var Migrations = []string{
 	SkillsSchema,             // 18: M5.1 skill and runbook registry (ADR-0017)
 	BuildDiffSchema,          // 19: a build's pull-request diff, for the front door's review
 	DiffInfoSchema,           // 20: a diff's whole size, hash and files beside its kept text (red-team F-1)
+	BuildFollowsSchema,       // 21: a build that changes an earlier build's pull request (ADR-0014 amendment)
 }
