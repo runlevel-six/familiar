@@ -1513,3 +1513,10 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
     made at the owner's request.
   - apps/tomekeeper-deploy#4: v1.6.1 live at 18:42 UTC, `form-action` allows the Authelia origin. The
     owner's account was linked at 18:14 (the one attempt that got through on v1.6.0).
+- **2026-12-17: the apps survey (ADR-0021 §6–§7).** Ten deployed apps: the thread holds, but release practice,
+  schema handling and stakes vary by app. Profiles go in each deploy repo, with Watch as every app's deploy tier.
+  - A second Postgres app had Tomekeeper's gap: no migrate hook, while every process refuses an old schema. Its
+    deploy repo got its own repository's reference Job as a PreSync hook (owner merged). A hook alone doesn't make
+    Argo CD see a difference, so it runs at the next sync; the owner syncs once to see it pass while there is
+    nothing to apply.
+  - Scryglass ran golangci-lint `latest`: pinned to v2.15.0 (runlevel-six/scryglass#1, CI green, owner merged).
