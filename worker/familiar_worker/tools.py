@@ -243,7 +243,23 @@ def build_proposal_tools(cp):
         and whether this change caused it or something outside it did (a tool version that moved, say); then
         propose a fix if one is yours to make."""
         return _cap(cp.ci_log(build, check_run))
-    return [propose_build, read_ci_log]
+
+    def propose_changes(build: str, title: str, changes: str, why: str = "") -> str:
+        """Propose changes to the pull request of one of this conversation's builds (a completed build with a
+        pull request), for example to fix a check that failed. If the owner approves (they may edit the text), a
+        follow-up build makes the changes on the same branch, so the same pull request updates, and the same checks
+        run again. title: one line. changes: exactly what should change, self-contained, for a builder who sees only
+        this and the code; it goes into the public pull request for a public repository, so no private details. why:
+        the evidence (e.g. the failed check and the line in its log)."""
+        return _cap(cp.propose_thread_step({"kind": "changes", "build": build, "title": title, "body": changes, "why": why}))
+
+    def propose_owner_action(title: str, change: str, why: str = "") -> str:
+        """Propose a change only the owner may make: a CI workflow, a repository setting, a credential or App
+        permission, anything outside what a build may change. Write the exact change (the file and the diff, or the
+        setting with its old and new value), so the owner can carry it out as written; they mark it done or dismiss
+        it. title: one line. why: what it fixes or prevents, and how you know."""
+        return _cap(cp.propose_thread_step({"kind": "owner_action", "title": title, "body": change, "why": why}))
+    return [propose_build, read_ci_log, propose_changes, propose_owner_action]
 
 
 def skill_tools(cp, skills=()):

@@ -239,14 +239,15 @@ async function loadBuildIds() {
 }
 
 async function loadWaiting() {
-  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { proposals }, { deployments }, { skills }] = await Promise.all([
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { proposals }, { deployments }, { skills }, { proposals: steps }] = await Promise.all([
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/build-proposals?status=pending"),
-    api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed")]);
+    api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed"), api("GET", "/api/thread-proposals?status=pending")]);
   const parts = [];
   const add = (n, one, many, route) => { if (n) parts.push({ n, text: n + " " + (n > 1 ? many : one), route }); };
   add(deployments.length, "deployment to approve", "deployments to approve", "waiting");
   add(proposals.length, "build to approve", "builds to approve", "waiting");
+  add(steps.length, "next step to decide", "next steps to decide", "waiting");
   add(skills.length, "skill to review", "skills to review", "waiting");
   add(releases.length, "research brief to release", "research briefs to release", "waiting");
   add((approvals || []).length, "approval", "approvals", "waiting");
@@ -851,6 +852,27 @@ function renderContext() {
     pw.hidden = false;
   }).catch(() => {});
 
+  // this conversation's builds and their stages (ADR-0021 §1)
+  const tw = el("section", "ccard"); tw.hidden = true; out.push(tw);
+  if (!buildIds.has(current.ID)) {
+    Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(current.ID) + "/thread"), api("GET", "/api/thread-proposals?status=pending")]).then(([{ builds }, { proposals }]) => {
+      const mine = proposals.filter((p) => p.conversation === current.ID);
+      if (!builds.length && !mine.length) return;
+      const h = el("h3"); h.append(icon("branch", "s"), "This conversation's work"); tw.append(h);
+      const ul = el("ul", "thread");
+      for (const b of builds) {
+        const st = threadStage(b), li = el("li"), a = el("a", "", firstSentence(b.objective).slice(0, 90));
+        a.href = "#c=" + encodeURIComponent(b.assignment);
+        li.append(a, " ", pill(st.word, st.tone));
+        if (b.pr_url && /^https:\/\//.test(b.pr_url)) { const pr = el("a", "small", " PR"); pr.href = b.pr_url; pr.target = "_blank"; pr.rel = "noopener"; li.append(pr); }
+        ul.append(li);
+      }
+      tw.append(ul);
+      if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#waiting"; tw.append(el("p"), go); }
+      tw.hidden = false;
+    }).catch(() => {});
+  }
+
   // environment
   const env = ccard("server", "Environment");
   const rows = [["Project", pname(current.Project), "folder"], ["Privacy", CLASS_SHORT[current.ContextClass] || current.ContextClass, "shield"], ["Model", state.model || current.Model || "default", "cube"]];
@@ -1331,6 +1353,39 @@ async function pageSite(page) {
 
 // ---------- waiting for you: everything that needs the owner ----------
 
+// A next step GIDEON proposed in a conversation (ADR-0021 §4–§5).
+function stepCard(p) {
+  const changes = p.kind === "changes";
+  const c = reviewCard(changes ? "Changes" : "Your action", p.title, "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
+  if (p.why) c.append(el("p", "rwhy", p.why));
+  if (changes) {
+    const to = el("p", "muted small"); const a = el("a", "", p.build); a.href = "#c=" + encodeURIComponent(p.build);
+    to.append("To the pull request of build ", a, ". A follow-up build makes these changes on the same branch:"); c.append(to);
+    const text = el("textarea"); text.rows = 5; text.value = p.body; c.append(text);
+    const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
+    const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
+    const acts = actions(["Start the changes", async () => {
+      const out = await api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "approve", body: text.value, budget_usd: parseFloat(budget.value) });
+      say("changes started: " + out.build);
+    }, "amber"], ["Reject", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]);
+    acts.prepend(lab); c.append(acts);
+  } else {
+    c.append(el("pre", "mono", p.body));
+    c.append(actions(["I've done it", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "done" }), "primary"],
+      ["Dismiss", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]));
+  }
+  return c;
+}
+
+// threadStage says where a build of a conversation's thread is (ADR-0021 §1).
+function threadStage(b) {
+  if (b.state !== "completed") return { word: STATE_WORDS[b.state] || b.state, tone: ["failed", "cancelled"].includes(b.state) ? "bad" : "wait" };
+  if (!b.pr_url) return { word: "done", tone: "ok" };
+  if (b.merged) return b.base_verdict === "failed" ? { word: "merged · checks failed", tone: "bad" } : { word: b.base_verdict === "passed" ? "merged · checks passed" : "merged", tone: "ok" };
+  if (b.head_verdict === "failed") return { word: "pull request · checks failed", tone: "bad" };
+  return { word: b.head_verdict === "passed" ? "pull request · checks passed" : "pull request open", tone: b.head_verdict === "passed" ? "ok" : "wait" };
+}
+
 function reviewCard(kind, title, meta) {
   const c = el("section", "rcard"); const h = el("div", "rhead");
   h.append(el("span", "rkind", kind)); if (title) h.append(el("strong", "", title)); if (meta) h.append(el("span", "muted small", meta));
@@ -1347,12 +1402,13 @@ function explain(...ps) { const ex = el("div", "rexplain"); for (const p of ps) 
 // only); quiet: no "nothing waiting" line when a section is empty.
 async function renderReview(body, only, quiet) {
   const want = (s) => !only || only.has(s);
-  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { endorsements: accepted }, { proposals }, { deployments }, { skills }] = await Promise.all([
+  const [{ releases }, { approvals }, { knowledge }, { endorsements }, { endorsements: accepted }, { proposals }, { deployments }, { skills }, { proposals: steps }] = await Promise.all([
     api("GET", "/api/releases?status=pending"), api("GET", "/api/approvals?status=pending"), api("GET", "/api/knowledge?status=proposed"),
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted"),
-    api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed")]);
+    api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed"),
+    api("GET", "/api/thread-proposals?status=pending")]);
   body.replaceChildren();
-  const n = [want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("releases") && releases.length,
+  const n = [want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("steps") && steps.length, want("releases") && releases.length,
     want("approvals") && (approvals || []).length, want("knowledge") && knowledge.length, want("endorsements") && endorsements.length].filter(Boolean).length;
   if (!n) { if (!quiet) body.append(el("p", "empty", "Nothing is waiting for you.")); return; }
 
@@ -1402,6 +1458,12 @@ async function renderReview(body, only, quiet) {
       }, "amber"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
       acts.prepend(lab); c.append(acts); body.append(c);
     }
+  }
+
+  if (want("steps") && steps.length) {
+    body.append(el("h2", "", "Next steps GIDEON proposes"), explain("Something happened to a pull request one of GIDEON's builds opened, and it suggests what to do next.",
+      "Changes: approving starts a follow-up build on the same pull request, and the same checks run again; edit the text first if you like. Your actions: a change only you can make, written out exactly; mark it done once you have made it."));
+    for (const p of steps) body.append(stepCard(p));
   }
 
   if (want("skills") && skills.length) {
