@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -142,6 +143,56 @@ func (p *v3Propose) serveWatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	replyJSON(w, http.StatusOK, out)
+}
+
+type releaseStatusReq struct {
+	Upstream string `json:"upstream"`
+	Tag      string `json:"tag"`
+	Private  bool   `json:"private"`
+}
+
+type workflowRun struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	HeadSHA    string `json:"head_sha"`
+	HTMLURL    string `json:"html_url"`
+}
+
+// serveReleaseStatus: POST /v3/release-status (ADR-0021 §6). The workflow
+// runs a release tag's push started, so the watcher can tell when the
+// release (its image) is published.
+func (p *v3Propose) serveReleaseStatus(w http.ResponseWriter, r *http.Request) {
+	if !callerOK(r, p.callerSHA256) {
+		replyJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown caller"})
+		return
+	}
+	var in releaseStatusReq
+	if err := decodeStrict(r, &in); err != nil || !releaseTagRe.MatchString(in.Tag) {
+		replyJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	um := upstreamRe.FindStringSubmatch(in.Upstream)
+	if um == nil || um[1] != "github" {
+		replyJSON(w, http.StatusBadRequest, map[string]string{"error": "GitHub repositories only"})
+		return
+	}
+	api, _, err := p.githubAPIFor(r.Context(), um[2], um[3], in.Private)
+	if err != nil {
+		replyJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	var out struct {
+		WorkflowRuns []workflowRun `json:"workflow_runs"`
+	}
+	if err := api(http.MethodGet, "/repos/"+um[2]+"/"+um[3]+"/actions/runs?event=push&per_page=30&branch="+url.QueryEscape(in.Tag), nil, &out); err != nil {
+		replyJSON(w, http.StatusBadGateway, map[string]string{"error": "reading workflow runs: " + err.Error()})
+		return
+	}
+	if out.WorkflowRuns == nil {
+		out.WorkflowRuns = []workflowRun{}
+	}
+	replyJSON(w, http.StatusOK, map[string]any{"runs": out.WorkflowRuns})
 }
 
 func checkRuns(api func(method, path string, in, out any) error, repo, sha string) ([]checkRun, error) {

@@ -788,8 +788,9 @@ func runV3(log *slog.Logger) error {
 			pr: app, read: read, privacy: privacy, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics, giteaURL: giteaURL, giteaToken: giteaToken}
 		mux.Handle("/v3/pull", pp)
 		mux.HandleFunc("/v3/pr-status", pp.servePRStatus)
-		mux.HandleFunc("/v3/watch", pp.serveWatch)  // ADR-0021 §2
-		mux.HandleFunc("/v3/ci-log", pp.serveCILog) // ADR-0021 §3
+		mux.HandleFunc("/v3/watch", pp.serveWatch)                  // ADR-0021 §2
+		mux.HandleFunc("/v3/ci-log", pp.serveCILog)                 // ADR-0021 §3
+		mux.HandleFunc("/v3/release-status", pp.serveReleaseStatus) // ADR-0021 §6
 		mux.HandleFunc("/v3/merge", pp.serveMerge)
 	case "deploy":
 		// M4.3 (ADR-0016): Argo CD, for the listed applications only.
@@ -812,6 +813,16 @@ func runV3(log *slog.Logger) error {
 			}, http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics}
 		for _, op := range []string{"/v3/app", "/v3/sync", "/v3/rollback"} {
 			mux.Handle(op, d)
+		}
+		// ADR-0021 §5 (optional): release tags, with their own App. Unset:
+		// /v3/tag is not served and tag approvals fail with that reason.
+		if os.Getenv("GITHUB_RELEASE_APP_ID") != "" {
+			app, err := appFrom("GITHUB_RELEASE_APP_ID", "GITHUB_RELEASE_APP_KEY_FILE", "/secrets/github-release-app/key.pem")
+			if err != nil {
+				return err
+			}
+			mux.Handle("/v3/tag", &v3Release{callerSHA256: sum, githubAPI: mcp.Env("GITHUB_API", "https://api.github.com"), app: app,
+				http: &http.Client{Timeout: time.Minute}, log: log, metrics: metrics})
 		}
 	default:
 		return errors.New("V3_ROLE must be push, propose or deploy")

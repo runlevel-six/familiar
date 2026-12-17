@@ -57,11 +57,14 @@ type contextResp struct {
 	Knowledge []workerKnowledge `json:"knowledge"`
 	// References: document sets (name@version) the worker can search with
 	// its knowledge search.
-	References []string                  `json:"references"`
-	History    []controller.HistoryEntry `json:"history"`
-	Artifacts  []controller.Artifact     `json:"artifacts"`
-	NextAfter  int64                     `json:"next_after"`
-	More       bool                      `json:"more"`
+	References []string `json:"references"`
+	// Repos: the project's repositories, and the deploy repositories they
+	// name (ADR-0021 §6), so GIDEON proposes builds on the right ones.
+	Repos     []projectRepo             `json:"repos"`
+	History   []controller.HistoryEntry `json:"history"`
+	Artifacts []controller.Artifact     `json:"artifacts"`
+	NextAfter int64                     `json:"next_after"`
+	More      bool                      `json:"more"`
 }
 
 func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc workerCtx) {
@@ -94,6 +97,7 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 		fail(w, 500, "internal error")
 		return
 	}
+	out.Repos = s.projectRepos(a.Project)
 	if out.Knowledge, out.References, err = s.knowledgeFor(r, a); err != nil {
 		fail(w, 500, "internal error")
 		return
@@ -207,4 +211,40 @@ type skillSummary struct {
 	Version int    `json:"version"`
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"`
+}
+
+type projectRepo struct {
+	ID            string `json:"id"`
+	Upstream      string `json:"upstream"`
+	DefaultBranch string `json:"default_branch"`
+	Class         string `json:"class"`
+	DeployRepo    string `json:"deploy_repo,omitempty"`
+	DeploysFor    string `json:"deploys,omitempty"` // a deploy repository: the app it deploys
+}
+
+// projectRepos lists a project's repositories and the deploy repositories
+// they name.
+func (s *Service) projectRepos(project string) []projectRepo {
+	out := []projectRepo{}
+	seen := map[string]bool{}
+	all := s.Policy.Repos()
+	for _, r := range all {
+		if r.Project != project {
+			continue
+		}
+		out = append(out, projectRepo{ID: r.ID, Upstream: r.Upstream, DefaultBranch: r.DefaultBranch, Class: r.ContextClass, DeployRepo: r.DeployRepo})
+		seen[r.ID] = true
+	}
+	for _, app := range out {
+		if app.DeployRepo == "" || seen[app.DeployRepo] {
+			continue
+		}
+		for _, r := range all {
+			if r.ID == app.DeployRepo {
+				out = append(out, projectRepo{ID: r.ID, Upstream: r.Upstream, DefaultBranch: r.DefaultBranch, Class: r.ContextClass, DeploysFor: app.ID})
+				seen[r.ID] = true
+			}
+		}
+	}
+	return out
 }

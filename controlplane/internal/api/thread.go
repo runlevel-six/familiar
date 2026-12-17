@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
@@ -111,8 +112,28 @@ func (s *Service) threadRoutes(mux *http.ServeMux) {
 				return
 			}
 			status = "approved"
+		case in.Decision == "approve" && p.Kind == "tag":
+			b, err := s.Ctl.GetBuild(r.Context(), p.Build)
+			repo, ok := s.Policy.Repo(b.Repo)
+			if err != nil || !ok {
+				fail(w, 400, "the build's repository is no longer in the policy")
+				return
+			}
+			if s.Release == nil {
+				fail(w, 501, "no release credential is configured (the deploy role's release App): create the tag yourself, then mark this done")
+				return
+			}
+			if _, err := s.Release.Tag(r.Context(), repo.Upstream, p.Body, p.Commit, p.Body+"\n\nTagged by Familiar at the owner's approval (thread proposal "+p.ID+")."); err != nil {
+				if strings.Contains(err.Error(), "404") {
+					fail(w, 501, "no release credential is configured (the deploy role's release App): create the tag yourself, then mark this done")
+					return
+				}
+				fail(w, 502, "creating the tag failed: "+err.Error())
+				return
+			}
+			result, status = p.Body+"@"+p.Commit[:12], "approved"
 		default:
-			fail(w, 400, "decision: approve (changes), done (owner action) or reject")
+			fail(w, 400, "decision: approve (changes, tag), done (owner action) or reject")
 			return
 		}
 		if err := s.Ctl.DecideThreadProposal(r.Context(), p.ID, status, result, "owner:"+user, s.historyLimits()); errors.Is(err, controller.ErrConflict) {
@@ -121,6 +142,13 @@ func (s *Service) threadRoutes(mux *http.ServeMux) {
 		} else if err != nil {
 			fail(w, 500, "internal error")
 			return
+		}
+		if p.Kind == "tag" && status == "approved" {
+			b, _ := s.Ctl.GetBuild(r.Context(), p.Build)
+			if err := s.Ctl.StartReleaseWatch(r.Context(), p, b.Repo); err != nil {
+				fail(w, 500, "internal error")
+				return
+			}
 		}
 		s.Audit.Emit(audit.Event{Kind: "thread.decided", Actor: "owner:" + user, Assignment: p.Conversation, Resource: "thread-proposal:" + p.ID,
 			Outcome: status + map[bool]string{true: " " + result, false: ""}[result != ""]})

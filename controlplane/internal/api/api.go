@@ -66,6 +66,9 @@ type Service struct {
 	// Watcher looks at the pull requests Familiar opened and reads failed
 	// checks' logs (ADR-0021 §2–§3); nil: nothing is watched.
 	Watcher Watcher
+	// Release creates release tags the owner approved (ADR-0021 §5, the
+	// deploy role's optional release App); nil: tag approvals fail.
+	Release Releaser
 	// Deploy merges and syncs approved deployments (M4.3); nil: none run.
 	Deploy Deployer
 	// BuildRuntimes: coding runtimes a build may name besides the builder's

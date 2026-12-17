@@ -268,4 +268,22 @@ its tables loses no work.
   - Front door: "Next steps GIDEON proposes" on the waiting page (counted in the badge), and "This conversation's
     work" on the conversation page, giving each build's stage in words.
   - This is §5's settings decision as built: repository settings are owner actions for now.
+- **Step 3, profiles and the release (2026-12-17).**
+  - Policy `repos[].deploy_repo` links an app to its deploy repository: another, kustomize repository, checked
+    when the policy loads. GIDEON's context lists the project's repositories and the deploy repositories they
+    name (its `repositories` tool).
+  - Profiles are `PROFILE.md` in the deploy repository (`docs/how-to/write-an-app-profile.md`). A deploy build's
+    builder reads it in its own workspace. So GIDEON's conversation never pulls private deployment details in,
+    and its class stays as it was.
+  - Release tags: GIDEON proposes one (`propose_release_tag`) on a merged build of its thread. Its merge commit,
+    as the watcher saw it, is fixed in the proposal. It is refused if the checks after the merge failed. The
+    owner approves that tag on that commit.
+  - The deploy role's optional `/v3/tag` (a release App with Contents: write, unset by default) creates an
+    annotated `vX.Y.Z` tag only if the commit is on the default branch. The same tag on the same commit is a
+    retry; on another commit, a refusal. No other ref, no move, no delete. Without the App, approval fails and
+    says so: the owner tags by hand and marks the step done.
+  - The release watch follows the workflow runs the tag's push started (the propose role's
+    `/v3/release-status`, read-only), and reports `released`, `release_failed`, or, after 2 hours,
+    `release_not_seen`. It wakes the conversation for the deploy build.
+  - Migration 23 holds both tables (it wasn't deployed before step 3).
 

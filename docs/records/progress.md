@@ -1532,4 +1532,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   pull requests, and owner actions (exact changes only the owner may make); the owner approves, marks done or
   rejects, and the decision reaches the conversation. The conversation page shows its builds' stages. Migration
   23. Tests: `TestThreadProposals` (control plane), three worker tests, three checks in `composer_test.mjs`.
+- **2026-12-17: ADR-0021 step 3, profiles and the release.** The policy links apps to deploy repos (`deploy_repo`);
+  PROFILE.md in the deploy repo says how each ships (`docs/how-to/write-an-app-profile.md`). GIDEON proposes the
+  release build, then the tag (the owner approves the exact tag on the exact merge commit), then the deploy build.
+  Familiar follows the tag's release runs and reports when the release is published.
+  - The forge broker's deploy role has an optional `/v3/tag` (its own release App, not yet created: an owner
+    action); the propose role has `/v3/release-status`.
+  - Tests: `TestReleaseTag` (broker), `TestReleaseTagFlow` and `TestDeployRepoLink` (control plane), one worker
+    test, one check in `composer_test.mjs`.
+  - While writing them I overwrote an existing test file (`internal/api/release_test.go`, the research-release
+    tests) with a shell redirect. It was restored from git at once; the new tests are in `tagflow_test.go`.
 

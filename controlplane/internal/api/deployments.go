@@ -70,6 +70,15 @@ type Deployer interface {
 	Rollback(ctx context.Context, app string, historyID int64) (AppState, error)
 }
 
+// Tag creates a release tag through the deploy role's /v3/tag (ADR-0021 §5).
+func (b *BrokerDeployer) Tag(ctx context.Context, upstream, tag, commit, message string) (bool, error) {
+	var out struct {
+		Created bool `json:"created"`
+	}
+	err := b.do(ctx, b.DeployBase+"/v3/tag", map[string]any{"upstream": upstream, "tag": tag, "commit": commit, "message": message}, &out)
+	return out.Created, err
+}
+
 // BrokerDeployer calls the propose role (pr-status, merge) and the deploy
 // role (app, sync, rollback) with the control plane's key.
 type BrokerDeployer struct {

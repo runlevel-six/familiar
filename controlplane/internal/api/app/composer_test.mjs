@@ -135,3 +135,7 @@ btns.length = 0;
 const oc = T.stepCard({ id: "tp-2", kind: "owner_action", title: "Pin lint", body: "version: v2.15.0", created_ns: 1 });
 await btns.find(([l]) => l === "I've done it")[1]();
 ok(oc.kind === "Your action" && oc.kids.some((k) => k.tag === "pre" && k.textContent === "version: v2.15.0") && sent[1][2].decision === "done", "an owner action shows the exact change and is marked done");
+btns.length = 0;
+const tc = T.stepCard({ id: "tp-3", kind: "tag", build: "build-1", title: "Release v1.2.0", body: "v1.2.0", commit: "f".repeat(40), created_ns: 1 });
+await btns.find(([l]) => l === "Create the tag")[1]();
+ok(tc.kind === "Release tag" && JSON.stringify(tc.kids).includes("Creates the tag v1.2.0 on commit ffffffffffff") && sent[2][2].decision === "approve", "a release tag card names the exact tag and commit");

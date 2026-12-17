@@ -8,23 +8,28 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"time"
 )
 
-// ThreadProposalsSchema is migration 23 (ADR-0021 §4–§5): the next steps
+// ThreadProposalsSchema is migration 23 (ADR-0021 §4–§6): the next steps
 // GIDEON proposes in a conversation besides a new build, for the owner to
 // decide. "changes": a follow-up build on a build's pull request (the "Ask for
 // changes" button, proposed with its text). "owner_action": a change GIDEON
 // may not make itself, written out exactly (a CI workflow, a repository
-// setting); the owner does it, then marks it done.
+// setting); the owner does it, then marks it done. "tag": a release tag on the
+// merge commit of a merged build (commit_sha, fixed when proposed). A created
+// tag's release runs are watched (release_watch) until they finish.
 const ThreadProposalsSchema = `
 CREATE TABLE IF NOT EXISTS thread_proposals(
   id TEXT PRIMARY KEY,
   conversation TEXT NOT NULL REFERENCES assignments(id),
-  kind TEXT NOT NULL CHECK(kind IN ('changes','owner_action')),
-  build TEXT NOT NULL DEFAULT '',          -- changes: the build whose pull request changes
+  kind TEXT NOT NULL CHECK(kind IN ('changes','owner_action','tag')),
+  build TEXT NOT NULL DEFAULT '',          -- changes: the build whose pull request changes; tag: the merged build
   title TEXT NOT NULL,
-  body TEXT NOT NULL,                      -- changes: the request; owner_action: the exact change
+  body TEXT NOT NULL,                      -- changes: the request; owner_action: the exact change; tag: the tag
+  commit_sha TEXT NOT NULL DEFAULT '',     -- tag: the commit it goes on
   why TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','done')),
   result TEXT NOT NULL DEFAULT '',         -- changes: the follow-up build it started
@@ -32,6 +37,16 @@ CREATE TABLE IF NOT EXISTS thread_proposals(
   created_ns INTEGER NOT NULL,
   decided_ns INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS tp_status ON thread_proposals(status, created_ns);
+CREATE TABLE IF NOT EXISTS release_watch(
+  proposal TEXT PRIMARY KEY REFERENCES thread_proposals(id),
+  conversation TEXT NOT NULL,
+  build TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  checked_ns INTEGER NOT NULL DEFAULT 0,
+  created_ns INTEGER NOT NULL);
 `
 
 // ThreadProposal is one proposed next step.
@@ -42,6 +57,7 @@ type ThreadProposal struct {
 	Build        string `json:"build,omitempty"`
 	Title        string `json:"title"`
 	Body         string `json:"body"`
+	Commit       string `json:"commit,omitempty"`
 	Why          string `json:"why,omitempty"`
 	Status       string `json:"status"`
 	Result       string `json:"result,omitempty"`
@@ -62,8 +78,10 @@ const (
 func (c *Controller) ProposeThreadStep(ctx context.Context, fence int64, id string, p ThreadProposal) error {
 	p.Title, p.Body, p.Why = strings.TrimSpace(p.Title), strings.TrimSpace(p.Body), strings.TrimSpace(p.Why)
 	switch {
-	case p.Kind != "changes" && p.Kind != "owner_action":
-		return fmt.Errorf("%w: kind is changes or owner_action", ErrPolicy)
+	case p.Kind != "changes" && p.Kind != "owner_action" && p.Kind != "tag":
+		return fmt.Errorf("%w: kind is changes, owner_action or tag", ErrPolicy)
+	case p.Kind == "tag" && !ReleaseTagRe.MatchString(p.Body):
+		return fmt.Errorf("%w: a release tag is vX.Y.Z (optionally -pre)", ErrPolicy)
 	case p.Title == "" || len(p.Title) > MaxProposalTitle:
 		return fmt.Errorf("%w: title 1-%d bytes", ErrPolicy, MaxProposalTitle)
 	case p.Body == "" || len(p.Body) > MaxProposalBody:
@@ -99,6 +117,27 @@ func (c *Controller) ProposeThreadStep(ctx context.Context, fence int64, id stri
 				return fmt.Errorf("%w: changes can be asked of a completed build with a pull request (%s is %s)", ErrPolicy, p.Build, st)
 			}
 		}
+		if p.Kind == "tag" {
+			thread, err := c.threadOf(ctx, tx, p.Build)
+			if err != nil {
+				return err
+			}
+			if thread != conv {
+				return fmt.Errorf("%w: %s is not a build of this conversation", ErrPolicy, p.Build)
+			}
+			var merged int
+			var mergeCommit, baseV string
+			err = tx.QueryRowContext(ctx, `SELECT merged, merge_commit, base_verdict FROM forge_watch WHERE assignment_id=?`, p.Build).Scan(&merged, &mergeCommit, &baseV)
+			if errors.Is(err, sql.ErrNoRows) || merged != 1 || !commitRe.MatchString(mergeCommit) {
+				return fmt.Errorf("%w: %s's pull request isn't merged (as far as Familiar has seen)", ErrPolicy, p.Build)
+			} else if err != nil {
+				return err
+			}
+			if baseV == "failed" {
+				return fmt.Errorf("%w: the checks after %s's merge failed: fix that before tagging", ErrPolicy, p.Build)
+			}
+			p.Commit = mergeCommit
+		}
 		var pending int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM thread_proposals WHERE conversation=? AND status='pending'`, conv).Scan(&pending); err != nil {
 			return err
@@ -106,15 +145,15 @@ func (c *Controller) ProposeThreadStep(ctx context.Context, fence int64, id stri
 		if pending >= 3 {
 			return fmt.Errorf("%w: three proposals already wait for the owner", ErrQuota)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO thread_proposals(id,conversation,kind,build,title,body,why,status,created_ns) VALUES(?,?,?,?,?,?,?,'pending',?)`,
-			id, conv, p.Kind, p.Build, p.Title, p.Body, p.Why, c.Now().UnixNano())
+		_, err = tx.ExecContext(ctx, `INSERT INTO thread_proposals(id,conversation,kind,build,title,body,commit_sha,why,status,created_ns) VALUES(?,?,?,?,?,?,?,?,'pending',?)`,
+			id, conv, p.Kind, p.Build, p.Title, p.Body, p.Commit, p.Why, c.Now().UnixNano())
 		return err
 	})
 }
 
 // ThreadProposals lists proposals by status ("" for all), newest first.
 func (c *Controller) ThreadProposals(ctx context.Context, status string) ([]ThreadProposal, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id,conversation,kind,build,title,body,why,status,result,created_ns FROM thread_proposals
+	rows, err := c.db.QueryContext(ctx, `SELECT id,conversation,kind,build,title,body,commit_sha,why,status,result,created_ns FROM thread_proposals
 		WHERE ?='' OR status=? ORDER BY created_ns DESC LIMIT 200`, status, status)
 	if err != nil {
 		return nil, err
@@ -123,7 +162,7 @@ func (c *Controller) ThreadProposals(ctx context.Context, status string) ([]Thre
 	out := []ThreadProposal{}
 	for rows.Next() {
 		var p ThreadProposal
-		if err := rows.Scan(&p.ID, &p.Conversation, &p.Kind, &p.Build, &p.Title, &p.Body, &p.Why, &p.Status, &p.Result, &p.CreatedNS); err != nil {
+		if err := rows.Scan(&p.ID, &p.Conversation, &p.Kind, &p.Build, &p.Title, &p.Body, &p.Commit, &p.Why, &p.Status, &p.Result, &p.CreatedNS); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -134,8 +173,8 @@ func (c *Controller) ThreadProposals(ctx context.Context, status string) ([]Thre
 // GetThreadProposal returns one proposal (ErrNotFound if none).
 func (c *Controller) GetThreadProposal(ctx context.Context, id string) (ThreadProposal, error) {
 	var p ThreadProposal
-	err := c.db.QueryRowContext(ctx, `SELECT id,conversation,kind,build,title,body,why,status,result,created_ns FROM thread_proposals WHERE id=?`, id).
-		Scan(&p.ID, &p.Conversation, &p.Kind, &p.Build, &p.Title, &p.Body, &p.Why, &p.Status, &p.Result, &p.CreatedNS)
+	err := c.db.QueryRowContext(ctx, `SELECT id,conversation,kind,build,title,body,commit_sha,why,status,result,created_ns FROM thread_proposals WHERE id=?`, id).
+		Scan(&p.ID, &p.Conversation, &p.Kind, &p.Build, &p.Title, &p.Body, &p.Commit, &p.Why, &p.Status, &p.Result, &p.CreatedNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -212,4 +251,87 @@ func (c *Controller) ThreadBuilds(ctx context.Context, conv string) ([]ThreadBui
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+// ReleaseTagRe is a release tag Familiar may propose: vX.Y.Z, optionally a
+// pre-release suffix (the forge broker checks the same).
+var ReleaseTagRe = regexp.MustCompile(`^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z][0-9A-Za-z.-]{0,40})?$`)
+
+// StartReleaseWatch records a created tag whose release runs the watcher
+// follows (ADR-0021 §6), reported into the tag proposal's conversation.
+func (c *Controller) StartReleaseWatch(ctx context.Context, p ThreadProposal, repo string) error {
+	_, err := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO release_watch(proposal,conversation,build,repo,tag,commit_sha,created_ns) VALUES(?,?,?,?,?,?,?)`,
+		p.ID, p.Conversation, p.Build, repo, p.Body, p.Commit, c.Now().UnixNano())
+	return err
+}
+
+// ReleaseWatch is a created tag whose release is being followed.
+type ReleaseWatch struct {
+	Proposal, Conversation, Build, Repo, Tag, Commit string
+	CreatedNS                                        int64
+}
+
+// ReleaseWatchDue lists release watches not looked at for `every`.
+func (c *Controller) ReleaseWatchDue(ctx context.Context, every time.Duration) ([]ReleaseWatch, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT proposal,conversation,build,repo,tag,commit_sha,created_ns FROM release_watch
+		WHERE done=0 AND checked_ns < ? ORDER BY checked_ns LIMIT 20`, c.Now().Add(-every).UnixNano())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReleaseWatch
+	for rows.Next() {
+		var r ReleaseWatch
+		if err := rows.Scan(&r.Proposal, &r.Conversation, &r.Build, &r.Repo, &r.Tag, &r.Commit, &r.CreatedNS); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// releaseQuiet is how long a tag may go without a finished release run
+// before the watcher stops and says so.
+const releaseQuiet = 2 * time.Hour
+
+// ObserveRelease records one look at a tag's release runs: verdict "" while
+// they run (or none has started), passed or failed. A final verdict, or
+// releaseQuiet with none, ends the watch and is reported into the
+// conversation, waking it (the next step is GIDEON's to propose).
+func (c *Controller) ObserveRelease(ctx context.Context, r ReleaseWatch, verdict string, failed []CheckRef, lim HistoryLimits) (string, error) {
+	kind := ""
+	err := c.tx(ctx, func(tx *sql.Tx) error {
+		now := c.Now()
+		switch {
+		case verdict == "passed":
+			kind = "released"
+		case verdict == "failed":
+			kind = "release_failed"
+		case now.Sub(time.Unix(0, r.CreatedNS)) > releaseQuiet:
+			kind = "release_not_seen"
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE release_watch SET checked_ns=?, done=? WHERE proposal=?`, now.UnixNano(), boolInt(kind != ""), r.Proposal); err != nil {
+			return err
+		}
+		if kind == "" {
+			return nil
+		}
+		var class string
+		if err := tx.QueryRowContext(ctx, `SELECT context_class FROM assignments WHERE id=?`, r.Build).Scan(&class); err != nil {
+			return err
+		}
+		content, _ := json.Marshal(ForgeEvent{Kind: kind, Build: r.Build, Tag: r.Tag, Commit: r.Commit, Failed: failed, Note: forgeNote})
+		if _, err := c.appendTx(ctx, tx, r.Conversation, "forge:"+r.Build, []HistoryEntry{{Kind: "evidence", Content: content, Class: class}}, lim); err != nil {
+			return err
+		}
+		var st State
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM assignments WHERE id=?`, r.Conversation).Scan(&st); err != nil {
+			return err
+		}
+		if st == Blocked {
+			return c.move(ctx, tx, r.Conversation, Queued, "forge: "+kind+" "+r.Tag, "")
+		}
+		return nil
+	})
+	return kind, err
 }

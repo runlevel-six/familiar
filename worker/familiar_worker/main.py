@@ -57,7 +57,14 @@ INSTRUCTIONS = (
     "For a fix in the change, propose it with `propose_changes` (the owner approves, and a follow-up build makes it "
     "on the same pull request). A fix you may not make (a CI workflow, a repository setting, an App permission) is "
     "the owner's: propose it with `propose_owner_action`, written out exactly. "
-    "When a merge's checks pass, say so and what the next step is."
+    "When a merge's checks pass, say so and what the next step is. "
+    "Shipping a change (ADR-0021): when a merged change should reach users, propose a release build on the app "
+    "repository that follows its release guide (the repository's own docs, or the deploy repository's PROFILE.md), "
+    "with the version it should get. When that release build's pull request is merged and the checks after the merge "
+    "pass, propose the tag with `propose_release_tag`. When Familiar reports the release published, propose a build on "
+    "the app's deploy repository (see `repositories`) whose objective is to follow its PROFILE.md for that version; "
+    "if the deploy repository has no PROFILE.md yet, propose a build that writes one first, from the deploy "
+    "repository and the app's release documentation. Every step waits for the owner."
 )
 SCHEDULED_INSTRUCTIONS = (
     "This run is scheduled work (one of the owner's responsibilities): nobody is reading live and you cannot ask "
@@ -364,7 +371,7 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     msgs, prompt = to_messages(a["objective"], ctx["history"], knowledge=ctx.get("knowledge"), references=ctx.get("references"),
                                general=a.get("project") == SITE_PROJECT)
     from .tools import ops_tools
-    own = build_tools(a["class"], broker_token, cp, search_url, fetch_url, ctx.get("skills") or ())
+    own = build_tools(a["class"], broker_token, cp, search_url, fetch_url, ctx.get("skills") or (), ctx.get("repos") or ())
     tools = own + ops_tools(os.environ.get("FAMILIAR_OPS_URLS", ""), broker_token,
                             taken=[getattr(t, "name", getattr(t, "__name__", "")) for t in own], actions=a.get("actions"))
     log("context", assignment=a["id"], cls=a["class"], entries=len(ctx["history"]), messages=len(msgs), prompt_chars=len(prompt),
