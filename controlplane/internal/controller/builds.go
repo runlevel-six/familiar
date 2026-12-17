@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS builds(
   created_ns INTEGER NOT NULL);
 `
 
+// BuildFollowsSchema is migration 21 (ADR-0014 amendment, 2026-12-17): a
+// build that changes an earlier build's pull request names it.
+const BuildFollowsSchema = `ALTER TABLE builds ADD COLUMN follows TEXT NOT NULL DEFAULT '';`
+
 // BuildsRuntimeSchema is migration 15 (ADR-0014 §3): a build's coding
 // runtime (” = the builder's own; 'goose' only for the comparison) and
 // whether a verified candidate becomes a pull request.
@@ -47,6 +51,9 @@ type BuildSpec struct {
 	Verify     []string `json:"verify"`
 	Runtime    string   `json:"runtime,omitempty"` // '' (the builder) or a comparison runtime
 	NoPR       bool     `json:"no_pr,omitempty"`   // verified candidates complete without a pull request
+	// Set only by RequestChanges, never from the owner's JSON: a follow-up
+	// works on the branch of the build it follows.
+	branch, follows string
 }
 
 type Build struct {
@@ -57,6 +64,8 @@ type Build struct {
 	VerifyPod    string `json:"verify_pod"`
 	VerifyDetail string `json:"verify_detail"`
 	PRURL        string `json:"pr_url"`
+	// Follows: the build whose pull request this one changes ("" for most).
+	Follows string `json:"follows,omitempty"`
 }
 
 var (
@@ -96,15 +105,19 @@ func (c *Controller) insertBuild(ctx context.Context, tx *sql.Tx, id string, b B
 		return fmt.Errorf("%w: %v", ErrPolicy, err)
 	}
 	v, _ := json.Marshal(b.Verify)
-	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,created_ns) VALUES(?,?,?,?,?,?,?,?,?)`,
-		id, b.Repo, b.BaseBranch, BuildBranch(id), b.Criteria, string(v), b.Runtime, b.NoPR, now)
+	branch := BuildBranch(id)
+	if b.branch != "" {
+		branch = b.branch
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,follows,created_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, b.Repo, b.BaseBranch, branch, b.Criteria, string(v), b.Runtime, b.NoPR, b.follows, now)
 	return err
 }
 
 func scanBuild(row interface{ Scan(...any) error }) (Build, error) {
 	var b Build
 	var v string
-	err := row.Scan(&b.Assignment, &b.Repo, &b.BaseBranch, &b.Branch, &b.Criteria, &v, &b.Candidate, &b.VerifyPod, &b.VerifyDetail, &b.PRURL, &b.Runtime, &b.NoPR)
+	err := row.Scan(&b.Assignment, &b.Repo, &b.BaseBranch, &b.Branch, &b.Criteria, &v, &b.Candidate, &b.VerifyPod, &b.VerifyDetail, &b.PRURL, &b.Runtime, &b.NoPR, &b.Follows)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrNotBuild
 	}
@@ -114,7 +127,7 @@ func scanBuild(row interface{ Scan(...any) error }) (Build, error) {
 	return b, err
 }
 
-const buildCols = `assignment_id,repo,base_branch,branch,criteria,verify,candidate,verify_pod,verify_detail,pr_url,runtime,no_pr`
+const buildCols = `assignment_id,repo,base_branch,branch,criteria,verify,candidate,verify_pod,verify_detail,pr_url,runtime,no_pr,follows`
 
 // GetBuild returns an assignment's build (ErrNotBuild if it is none).
 func (c *Controller) GetBuild(ctx context.Context, id string) (Build, error) {
@@ -149,7 +162,7 @@ func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit st
 // BuildsToVerify lists verifying builds with a candidate and no verdict on
 // it yet: the provisioner starts or watches their verifiers.
 func (c *Controller) BuildsToVerify(ctx context.Context) ([]Build, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr
+	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr,b.follows
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.candidate<>''
 		  AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate)
@@ -211,7 +224,7 @@ func (c *Controller) VerifyDone(ctx context.Context, id, candidate string, passe
 // BuildsToPropose lists verifying builds whose current candidate passed and
 // have no pull request yet.
 func (c *Controller) BuildsToPropose(ctx context.Context) ([]Build, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr
+	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr,b.follows
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
 		JOIN verifications v ON v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate AND v.status='passed'
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.pr_url=''
@@ -426,4 +439,43 @@ func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary,
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// RequestChanges starts a follow-up build for the owner's requested changes
+// to a completed build's pull request (ADR-0014 amendment, 2026-12-17). The
+// follow-up works on that build's branch, so its pushes update the same pull
+// request, and the propose step finds that pull request open. Only one live
+// build per branch: two would push over each other.
+func (c *Controller) RequestChanges(ctx context.Context, follows string, s Spec) error {
+	if s.Build == nil {
+		return fmt.Errorf("%w: not a build", ErrPolicy)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var branch, pr string
+		var noPR bool
+		err := tx.QueryRowContext(ctx, `SELECT a.state,b.branch,b.pr_url,b.no_pr FROM assignments a JOIN builds b ON b.assignment_id=a.id WHERE a.id=?`,
+			follows).Scan(&st, &branch, &pr, &noPR)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if st != Completed || pr == "" || noPR {
+			return fmt.Errorf("%w: changes can be asked of a completed build with a pull request (this one is %s)", ErrTransition, st)
+		}
+		var live int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM builds b JOIN assignments a ON a.id=b.assignment_id
+			WHERE b.branch=? AND a.state NOT IN ('completed','failed','cancelled')`, branch).Scan(&live); err != nil {
+			return err
+		}
+		if live > 0 {
+			return fmt.Errorf("%w: another build is already working on %s", ErrBusy, branch)
+		}
+		b := *s.Build
+		b.branch, b.follows = branch, follows
+		s.Build = &b
+		return c.submit(ctx, tx, s)
+	})
 }

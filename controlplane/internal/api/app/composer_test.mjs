@@ -86,3 +86,17 @@ const card = bundleLink("build-x1", "sha256:ab");
 const link = card.kids[0];
 ok(link.tag === "a" && link.href === "/api/assignments/build-x1/artifacts/sha256%3Aab" && link.download === "build-x1.bundle", "the bundle link downloads the build's artifact");
 ok(card.kids[1].textContent.includes("git fetch build-x1.bundle"), "and says how to use it");
+
+// Asking for changes: offered on a completed build whose pull request is
+// open; it posts the request to the build it changes.
+const q0 = src.indexOf("const canAskChanges"), q1 = src.indexOf("// A failed or cancelled build can be retried");
+if (q0 < 0 || q1 < q0) { console.log("FAIL changes code not found"); process.exit(1); }
+const asked = [];
+const ch = new Function("api", "loadBuildIds", src.slice(q0, q1) + "\nreturn { canAskChanges, askChanges };")(
+  async (m, path, body) => { asked.push([m, path, body]); return {}; }, async () => {});
+ok(ch.canAskChanges({ State: "completed" }, { pr_url: "https://x/pull/1" }), "a completed build with a pull request can be changed");
+ok(!ch.canAskChanges({ State: "completed" }, { pr_url: "" }) && !ch.canAskChanges({ State: "verifying" }, { pr_url: "https://x/pull/1" })
+  && !ch.canAskChanges({ State: "completed" }, { pr_url: "https://x/pull/1", no_pr: true }), "not without one, not before it ends, not a no-PR build");
+const cid = await ch.askChanges("build-1", "Make lint pass.", 4);
+const [cm, cpath, cbody] = asked[0];
+ok(cm === "POST" && cpath === "/api/assignments/build-1/changes" && cbody.id === cid && cid.startsWith("build-") && cbody.changes === "Make lint pass." && cbody.budget_usd === 4, "the request goes to the build it changes");

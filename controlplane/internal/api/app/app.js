@@ -600,6 +600,12 @@ function renderWork() {
 
 function workOverview(body, b, files) {
   if (canRetry(current)) body.append(retryCard(b), el("div", "spacer"));
+  if (canAskChanges(current, b)) body.append(changesCard(b), el("div", "spacer"));
+  if (b.follows) {
+    const f = el("p", "muted small"); const a = el("a", "", b.follows); a.href = "#c=" + encodeURIComponent(b.follows);
+    f.append("Changes to the pull request of build ", a, ", on its branch " + b.branch + ".");
+    body.append(f);
+  }
   const v = verdictOf(b);
   const g = el("div", "grid3");
   const changed = wcard("code", "What changed", files.length ? el("span", "right small", files.reduce((s, f) => s + f.add, 0) + "+ / " + files.reduce((s, f) => s + f.del, 0) + "−") : null);
@@ -1089,6 +1095,37 @@ function openRaise(budget) {
   $("raise-usd").value = String(Math.min(100, Math.max(Math.ceil(budget * 2), Math.ceil(budget + 1))));
   $("raise-dialog").showModal();
   $("raise-usd").select();
+}
+
+// A completed build's pull request can be changed (ADR-0014 amendment,
+// 2026-12-17): a follow-up build on the same branch, so the same pull
+// request updates. A dialog, because this card is redrawn on live updates.
+const canAskChanges = (a, b) => a.State === "completed" && !!b.pr_url && !b.no_pr;
+
+function changesCard(b) {
+  const c = wcard("code", "Pull request open");
+  const link = el("a", "", b.pr_url); link.href = b.pr_url; link.target = "_blank"; link.rel = "noopener";
+  const p = el("p", ""); p.append("If a check fails or you want something different, ask GIDEON for changes. It works on the same branch, so ", link, " updates; your checks run again before it counts as done.");
+  const go = el("button", "amber"); go.type = "button"; go.append(icon("wrench", "s"), "Ask for changes…");
+  go.onclick = () => openChanges(b);
+  c.append(p, go);
+  return c;
+}
+
+function openChanges(b) {
+  if (!current) return;
+  $("changes-dialog").dataset.id = current.ID;
+  $("changes-note").textContent = "A new build on " + b.branch + " with the same checks and success criteria. While it works, the pull request shows its work in progress: wait for it to finish before merging.";
+  $("changes-usd").value = String(Math.min(100, Math.max(1, current.BudgetUSD || 5)));
+  $("changes-dialog").showModal();
+  $("changes-text").focus();
+}
+
+async function askChanges(of, changes, usd) {
+  const id = "build-" + Date.now().toString(36);
+  await api("POST", "/api/assignments/" + encodeURIComponent(of) + "/changes", { id, changes, budget_usd: usd });
+  await loadBuildIds();
+  return id;
 }
 
 // A failed or cancelled build can be retried: a new build with the same
@@ -1588,6 +1625,16 @@ async function start() {
       $("raise-dialog").close();
       say((out.resumed ? "limit raised to " : "limit is now ") + money(usd) + (out.resumed ? "; continuing" : ""));
     } catch (e) { $("raise-note").textContent = "Not raised: " + e.message; }
+  };
+  $("changes-form").onsubmit = async (ev) => {
+    if (!ev.submitter || ev.submitter.value !== "ask") return;
+    ev.preventDefault();
+    try {
+      const id = await askChanges($("changes-dialog").dataset.id, $("changes-text").value, parseFloat($("changes-usd").value));
+      $("changes-dialog").close(); $("changes-text").value = "";
+      say("changes started: " + id);
+      location.hash = "c=" + encodeURIComponent(id);
+    } catch (e) { $("changes-note").textContent = "Not started: " + e.message; }
   };
   $("raise-btn").onclick = async () => {
     try {

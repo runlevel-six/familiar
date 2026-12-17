@@ -199,6 +199,18 @@ offered a candidate. The run failed and its sandbox, with all its work, went awa
   branch's commits past the base go to the control plane as a git bundle, one of the assignment's artifacts (up
   to 8 MiB). The report links to it for download. The next run checks the branch out from the bundle if the last
   thing a run said carries one.
+- **The owner can ask for changes on a completed build's pull request** (2026-12-17). The Tomekeeper build's pull
+  request failed a CI check the owner's verify commands don't run (a linter at `version: latest` that moved). A
+  completed build is final, and a retry starts again from the base branch. Now the page of a completed build with
+  an open pull request offers "Ask for changes…" (`POST /api/assignments/{id}/changes`):
+  - It starts a follow-up build with the same repository, criteria, checks and model. Its objective is the
+    owner's request, then the first build's objective. The repository's policy is checked again.
+  - The follow-up works on the same branch (`builds.follows` names the build it follows). Its pushes update the
+    same pull request, and the propose step finds that pull request open and records it.
+  - Only one live build per branch, so two can't push over each other.
+  - Trade-off: while the follow-up works, the open pull request shows its unverified progress (checkpoints). The
+    dialog says to wait for it to finish before merging.
+  - A builder still can't change CI workflows, so a fix there is the owner's.
 
 ## Trade-offs and security / operational impact
 

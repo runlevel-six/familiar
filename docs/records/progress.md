@@ -1468,3 +1468,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Front door: a download link, with the `git fetch` line, on a report that carries a bundle.
   - Tests: four builder tests, and two checks in `composer_test.mjs`.
   - Deployed 2026-12-17 (familiar-deploy #70, owner): control plane and builder x-99fb94f.
+- **2026-12-17: ask for changes on a completed build's pull request** (ADR-0014 amendment). Tomekeeper's build
+  completed (verified, PR runlevel-six/tomekeeper#1, $3.68), but the PR's Lint check failed. golangci-lint
+  `latest` had moved to v2.16.0, which flags code already on master. A completed build couldn't be sent back.
+  - Control plane: `POST /api/assignments/{id}/changes` starts a follow-up build on the same branch (migration
+    21: `builds.follows`), with one live build per branch.
+  - Front door: "Ask for changes…" (a dialog) on a completed build with an open pull request. A follow-up's
+    page links the build it follows.
+  - Tests: `TestRequestChanges`, and three checks in `composer_test.mjs`.
+  - For Tomekeeper itself, at the owner's request: runlevel-six/tomekeeper#2 pins golangci-lint to v2.15.0
+    (owner merges). PR #1's commits have no DCO sign-off, so its DCO check (in the same Lint job) will fail once
+    lint passes; that one is the owner's.

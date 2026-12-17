@@ -118,6 +118,16 @@
   </form>
 </dialog>
 
+<dialog id="changes-dialog">
+  <form id="changes-form" method="dialog">
+    <h2>Ask for changes</h2>
+    <p id="changes-note" class="muted small"></p>
+    <label>What should change <textarea id="changes-text" rows="6" maxlength="4000" required placeholder="For example: the Lint check fails on cmd/tome/user.go; make it pass without changing behaviour."></textarea></label>
+    <label>Spend limit for this round (USD) <input id="changes-usd" type="number" min="0.5" max="100" step="0.5" required></label>
+    <div class="drow"><button type="submit" value="ask" class="primary">Start the changes</button><button type="submit" value="cancel" formnovalidate class="quiet">Cancel</button></div>
+  </form>
+</dialog>
+
 <dialog id="doc-dialog">
   <div class="doc-head"><strong id="doc-title"></strong> <span id="doc-meta" class="muted small"></span>
     <a id="doc-download" download>Download (.md)</a> <button type="button" id="doc-close" class="quiet">Close</button></div>
