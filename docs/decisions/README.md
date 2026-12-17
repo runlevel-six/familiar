@@ -38,7 +38,7 @@ in the design; an ADR that settles or changes one names it.
 | [0018](0018-private-github-repositories.md) | Builds on private GitHub repositories | accepted | §4.1, §7.3, X-3 |
 | [0019](0019-node-and-python-toolchains.md) | Node.js and Python toolchains for builds | accepted | §7.3, X-1, X-2 |
 | [0020](0020-repository-reads-in-conversations.md) | Repository reads in conversations | accepted | §9.4a, X-4 |
-| [0021](0021-change-threads.md) | Change threads: from a request to production in one conversation | accepted (owner; §8.2 under discussion) | R-06, S-04; ADR-0014, 0016, 0017 |
+| [0021](0021-change-threads.md) | Change threads: from a request to production in one conversation | accepted (owner) | R-06, S-04; ADR-0014, 0016, 0017 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 

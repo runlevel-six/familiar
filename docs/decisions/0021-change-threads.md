@@ -1,6 +1,6 @@
 # ADR-0021: Change threads: from a request to production in one conversation
 
-- Status: accepted (owner, 2026-12-17), with §8.2 still under discussion. The owner accepted the design (the
+- Status: accepted (owner, 2026-12-17). The owner accepted the design (the
   Tomekeeper examples are fine: it is a public project of theirs) and decided §8.1 and §8.3.
 - Settles / affects: ADR-0014 (builds and their amendments), ADR-0016 (deployment effects), ADR-0017 (skills and
   runbooks), ADR-0020 (repository reads); design R-06, S-04
@@ -112,26 +112,62 @@ action in the thread, with a ready-to-apply diff. The owner applies it, or asks 
 no pull request for it, and no Familiar identity gains workflow permission. That is what the implementer did with
 the linter pin, done GIDEON's way.
 
-### 6. Runbooks hold how a project ships
+### 6. Each app's profile says how it ships
 
-How a project releases and deploys is per-project knowledge, kept in the ADR-0017 registry as runbooks, a
-version the owner approves:
+Tomekeeper was the first example, not the template. A survey of the owner's ten deployed apps on 2026-12-17
+found the thread's shape holds everywhere, but three things vary by app:
 
-- **release:** for Tomekeeper, its `docs/how-to/cut-a-release.md` (a minor version when a migration is added, the
-  changelog section, the version pins, `task release:check`);
-- **deploy:** for Tomekeeper, the image pin in `tomekeeper-deploy`, and the migration first (the `await-schema`
-  init containers wait for it).
+- **How it releases.** Every app tags `v*` and its CI publishes the image on the tag. But only one keeps a
+  changelog with GitHub releases, three have a release check, and the deploy repos pin `0.15.0`, `v0.4.2`
+  or `v0.5.1@sha256:…`.
+- **How its schema changes reach the database.** Three kinds, which decide the deploy step and whether a
+  rollback is safe:
+  - **none** (three stateless apps): rollback is trivially safe;
+  - **SQLite migrated at start-up** (five apps): the deploy is a rollout. A rollback puts an older binary on a
+    newer schema, which is untested;
+  - **an explicit migrate step behind a schema check** (two Postgres apps): the migration must run before the
+    rollout (an Argo CD PreSync hook), and an automatic rollback of a release that adds one fails. The survey
+    found the second of these without its hook, as Tomekeeper had been. It was fixed the same day.
+- **What is at stake.** One app trades with real money, one is a network path, one is a family member's.
 
-GIDEON follows the approved version and may propose a new one, for example after a release goes differently. A
-runbook confers no power (ADR-0017): its steps are still proposals and grants. Rules that hold for every project,
-like the DCO rule (ADR-0014 amendment, 2026-12-17), stay site notes the owner confirms.
+So each app has a **profile**, kept **in its deploy repo** (owner, 2026-12-17). The deploy repos are private,
+and a profile names site details: the deploy files to bump, hooks, secret names, health checks. A profile may
+point into the app's own repository for steps that are already public there and safe to be, such as
+Tomekeeper's `docs/how-to/cut-a-release.md`. Nothing site-specific moves into a public repository.
 
-### 7. Deploying a project
+A profile holds:
 
-ADR-0016's deployment flow stays the deploy step: approve the exact rendered diff, Familiar merges the deploy
-repo, syncs, watches health and rolls back. It reaches a new application only when the owner adds it, per §8's
-decision. Until then, a thread's deploy step is a checked Gitea pull request the owner merges, with Argo CD
-syncing as it does now. The thread still sees the merge and reports.
+- **release:** the steps, or a pointer to them; the version scheme (a minor version when a migration is added);
+  how the tag becomes an image tag; the release check, if any;
+- **schema:** none, at start-up, or explicit, and the hook that runs it;
+- **deploy:** the files and image references to bump, and the health signals to watch;
+- **deploy tier** (§7).
+
+**Approving a profile is merging it.** The owner already reviews and merges deploy-repo PRs. Familiar reads the
+profile at the commit it was merged at, and that commit is the approved version (the ADR-0017 registry entry
+names it). GIDEON drafts an app's first profile from its repository and CI, and proposes changes later, each as a
+deploy-repo PR. A profile confers no power (ADR-0017): its steps are still proposals and grants. Rules for every
+project, like the DCO rule (ADR-0014 amendment, 2026-12-17), stay site notes the owner confirms.
+
+Third-party apps (media servers, photo galleries, search, sync) don't fit a code-change thread: their changes
+are upstream version bumps. They are out of scope here.
+
+### 7. Deploy tiers
+
+How far Familiar goes after the deploy PR is set **per app**, in its profile, by the owner:
+
+| Tier | The owner | Familiar | Fits |
+|---|---|---|---|
+| **Watch** (the default for every app) | merges the deploy PR; Argo CD syncs as now (auto-sync and self-heal stay on) | watches the rollout and health for the app's window, reports into the thread, and on failure proposes a revert PR | everything |
+| **Deploy** (ADR-0016) | approves the exact rendered diff | merges, syncs, watches, rolls back, and suspends on failure; the app moves to manual sync | apps where rollback is proven safe and the stakes are low |
+| **Watch only, permanently** | as Watch | as Watch; never more | apps the owner names: money, network paths |
+
+The Deploy tier reaches an app only when the owner sets it, after Watch has a record there, and after its
+rollback has been tested. For an app with an explicit migrate step, Familiar refuses automatic rollback of a
+release that adds a migration: the card says so, and a failure suspends and goes to the owner.
+
+Watching needs read access to the Argo CD application (its sync and health), which Familiar's read-only cluster
+access doesn't cover yet. It is the §2 watcher pointed at Argo CD.
 
 ### 8. Open decisions for the owner
 
@@ -141,8 +177,8 @@ syncing as it does now. The thread still sees the merge and reports.
      which tag, after the merge commit exists.
    - Folded: the release PR's description says "merging this tags vX.Y.Z at the merge commit". One click less,
      but the approval comes before the exact commit is known.
-2. **The deploy flow beyond the canary:** for `tomekeeper-deploy` now, or after more canary runs? Tomekeeper
-   needs a one-time fix either way: its migration Job as an Argo CD PreSync hook, so every upgrade migrates first.
+2. **The deploy flow beyond the canary:** for `tomekeeper-deploy` now, or after more canary runs? Decided (owner,
+   2026-12-17): **per app, with Watch as the default** (§7). No app gets the Deploy tier yet.
 3. **The settings action:** build `forge.settings` now, or leave settings as owner actions (Tier B) until a second
    need appears? Decided (owner, 2026-12-17): **build it now, holding only owner actions to start.** GIDEON
    notices that a setting needs changing and proposes the exact change (setting, old value, new value, why) as a
@@ -197,5 +233,5 @@ its tables loses no work.
 1. The watcher (§2) and `forge.ci.read` (§3): the thread starts to feel continuous ("your PR's Lint failed, here's
    why, want me to fix it?").
 2. Threads in the conversation (§1), with stages reported.
-3. Runbooks for Tomekeeper's release and deploy (§6), and the release step with `forge.tag` (§5).
-4. The deploy step (§7), per the owner's decision on the canary.
+3. Profiles in each deploy repo (§6), drafted by GIDEON, and the release step with `forge.tag` (§5).
+4. The Watch tier for every app (§7): read access to the Argo CD applications.
