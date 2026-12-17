@@ -72,6 +72,10 @@ type Repo struct {
 	// (ADR-0021 §6): a kustomize repository whose PROFILE.md says how the
 	// app releases and deploys. GIDEON proposes its deploy builds there.
 	DeployRepo string `json:"deploy_repo,omitempty"`
+	// WatchApp (optional, on a deploy repository): the Argo CD application
+	// Familiar watches after the owner merges a deploy build (ADR-0021 §7,
+	// the Watch tier). Read only: it never merges or syncs it.
+	WatchApp string `json:"watch_app,omitempty"`
 	// DeployApp makes verified PRs on this repository deployable (M4.3,
 	// ADR-0016): the Argo application a merge then syncs, after the owner
 	// approves the exact effect. Empty: Familiar never deploys it.
@@ -124,6 +128,8 @@ func checkRepo(r Repo, projects map[string]bool) error {
 		return errors.New("verify: at most 8 commands, each one line of 1-500 bytes")
 	case r.SignOff != "" && !signOffRe.MatchString(r.SignOff):
 		return errors.New(`signoff: "Name <email>"`)
+	case r.WatchApp != "" && (!appNameRe.MatchString(r.WatchApp) || r.Toolchain != "kustomize"):
+		return errors.New("watch_app: an Argo application name, on a kustomize repository")
 	case r.DeployApp != "" && (!appNameRe.MatchString(r.DeployApp) || !strings.HasPrefix(r.Upstream, "gitea:")):
 		return errors.New("deploy_app: an Argo application name, on a gitea repository")
 	case r.ObserveMinutes < 0 || r.ObserveMinutes > 120:

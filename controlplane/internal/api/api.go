@@ -69,6 +69,9 @@ type Service struct {
 	// Release creates release tags the owner approved (ADR-0021 §5, the
 	// deploy role's optional release App); nil: tag approvals fail.
 	Release Releaser
+	// AppWatch reads watched applications' health (ADR-0021 §7, the Watch
+	// tier); nil: merged deploys aren't followed.
+	AppWatch AppWatcher
 	// Deploy merges and syncs approved deployments (M4.3); nil: none run.
 	Deploy Deployer
 	// BuildRuntimes: coding runtimes a build may name besides the builder's

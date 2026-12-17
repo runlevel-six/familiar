@@ -14,6 +14,12 @@ import (
 // a fresh worker header for the conversation.
 func threadedBuild(t *testing.T, e *env) (string, map[string]string) {
 	t.Helper()
+	return threadedBuildOn(t, e, "app-a")
+}
+
+// threadedBuildOn: the same, on another of the policy's repositories.
+func threadedBuildOn(t *testing.T, e *env, repo string) (string, map[string]string) {
+	t.Helper()
 	ctx := context.Background()
 	conv := strings.Replace(create, `"project":"app-a"`, `"project":"app-a","responsibility":"conversation"`, 1)
 	if c, b := e.do(e.owner, req{"POST", "/api/assignments", conv, e.ownerHdr()}); c != 201 {
@@ -21,8 +27,8 @@ func threadedBuild(t *testing.T, e *env) (string, map[string]string) {
 	}
 	toks := e.startBoth(t, "deps-1", "tmpl-reasoning")
 	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
-	_, b := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"app-a","objective":"Return 404 for unknown stations.","criteria":"GET /station/x is 404"}`, wh})
-	pid := b["id"].(string)
+	_, b := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"` + repo + `","objective":"Return 404 for unknown stations.","criteria":"GET /station/x is 404","verify":["make check"]}`, wh})
+	pid, _ := b["id"].(string)
 	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"needs_owner"}`, wh})
 	if c, b := e.do(e.owner, req{"POST", "/api/build-proposals/" + pid + "/decide", `{"approve":true,"budget_usd":2}`, e.ownerHdr()}); c != 201 {
 		t.Fatalf("approve: %d %v", c, b)

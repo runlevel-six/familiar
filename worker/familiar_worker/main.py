@@ -64,7 +64,9 @@ INSTRUCTIONS = (
     "pass, propose the tag with `propose_release_tag`. When Familiar reports the release published, propose a build on "
     "the app's deploy repository (see `repositories`) whose objective is to follow its PROFILE.md for that version; "
     "if the deploy repository has no PROFILE.md yet, propose a build that writes one first, from the deploy "
-    "repository and the app's release documentation. Every step waits for the owner."
+    "repository and the app's release documentation. Every step waits for the owner. After the owner merges a "
+    "deploy, Familiar watches the application and reports whether it runs the new version healthily; if not, say "
+    "what Argo CD reported and propose the fix or a revert build on the deploy repository."
 )
 SCHEDULED_INSTRUCTIONS = (
     "This run is scheduled work (one of the owner's responsibilities): nobody is reading live and you cannot ask "

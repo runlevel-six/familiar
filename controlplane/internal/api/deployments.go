@@ -70,6 +70,13 @@ type Deployer interface {
 	Rollback(ctx context.Context, app string, historyID int64) (AppState, error)
 }
 
+// AppStatus reads a watched application through the deploy role's
+// get-only /v3/app-status (ADR-0021 §7).
+func (b *BrokerDeployer) AppStatus(ctx context.Context, app string) (AppState, error) {
+	var out AppState
+	return out, b.do(ctx, b.DeployBase+"/v3/app-status", map[string]any{"app": app}, &out)
+}
+
 // Tag creates a release tag through the deploy role's /v3/tag (ADR-0021 §5).
 func (b *BrokerDeployer) Tag(ctx context.Context, upstream, tag, commit, message string) (bool, error) {
 	var out struct {

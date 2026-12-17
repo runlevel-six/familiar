@@ -384,3 +384,27 @@ func (d *v3Deploy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	replyJSON(w, http.StatusOK, st)
 }
+
+// serveAppStatus: POST /v3/app-status (ADR-0021 §7, the Watch tier). An
+// application's sync and health, read with a get-only Argo token, for the
+// applications in WATCH_APPS: watching an app never needs, or gets, the
+// sync token.
+func (d *v3Deploy) serveAppStatus(w http.ResponseWriter, r *http.Request) {
+	if !callerOK(r, d.callerSHA256) {
+		replyJSON(w, http.StatusUnauthorized, map[string]string{"error": "unknown caller"})
+		return
+	}
+	var in struct {
+		App string `json:"app"`
+	}
+	if err := decodeStrict(r, &in); err != nil || !slices.Contains(d.apps, in.App) {
+		replyJSON(w, http.StatusForbidden, map[string]string{"error": "not an application this role watches"})
+		return
+	}
+	st, err := d.status(r.Context(), in.App)
+	if err != nil {
+		replyJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	replyJSON(w, http.StatusOK, st)
+}

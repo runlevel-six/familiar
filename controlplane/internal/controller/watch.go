@@ -105,10 +105,12 @@ func prefixed(p, cols string) string {
 
 // ForgeEvent is one change the watcher reports.
 type ForgeEvent struct {
-	Kind   string     `json:"forge"` // checks_failed, checks_passed, merged, base_checks_failed, base_checks_passed, closed; released, release_failed, release_not_seen
+	Kind   string     `json:"forge"` // checks_failed, checks_passed, merged, base_checks_failed, base_checks_passed, closed; released, release_failed, release_not_seen; deployed, deploy_unhealthy, deploy_not_seen
 	Build  string     `json:"build"`
 	PR     string     `json:"pr,omitempty"`
 	Tag    string     `json:"tag,omitempty"`
+	App    string     `json:"app,omitempty"`    // deploy watch: the Argo CD application
+	Health string     `json:"health,omitempty"` // deploy watch: what Argo CD reported
 	Commit string     `json:"commit,omitempty"`
 	Failed []CheckRef `json:"failed,omitempty"`
 	Note   string     `json:"note"`
