@@ -1619,3 +1619,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   standard-library advisories, whatever its own `go.mod` asked for. The blind test's toolchain bump could never pass
   its check, a point GIDEON raised itself. Familiar's own control and tools images stay on 1.27.4 for now. The ⋯ menu's
   "End this conversation" on a build's page now reads "Cancel this build" (the owner had to ask).
+  - Deployed 2026-12-18 (familiar-deploy #82, owner): control and builder x-d120b56 (retry in the thread, migration 25; Go 1.27.5 build image).
