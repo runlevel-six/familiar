@@ -191,4 +191,5 @@ var Migrations = []string{
 	ForgeWatchSchema,         // 22: what the watcher last saw of each build's pull request (ADR-0021 §2)
 	ThreadProposalsSchema,    // 23: next steps GIDEON proposes; release watches (ADR-0021 §4–§6)
 	DeployWatchSchema,        // 24: the Watch tier's rollouts (ADR-0021 §7)
+	BuildRetrySchema,         // 25: a build that retries a failed one, in its thread
 }

@@ -42,7 +42,7 @@ await openConvo("b1");
 ok(server.loads === before + 1, "a known build needs no reload of the list");
 
 // Retrying a build: offered for failed and cancelled builds (not revert
-// builds), and the new build copies the old one's spec.
+// builds); the server copies the old build's spec (and keeps its thread).
 const r0 = src.indexOf("const canRetry"), r1 = src.indexOf("function retryCard(b)");
 if (r0 < 0 || r1 < r0) { console.log("FAIL retryBuild not found"); process.exit(1); }
 const posted = [];
@@ -53,12 +53,10 @@ ok(retry.canRetry(A("failed")) && retry.canRetry(A("cancelled")), "failed and ca
 ok(!retry.canRetry(A("running")) && !retry.canRetry(A("completed")) && !retry.canRetry(A("blocked")), "running, done and waiting builds can't");
 ok(!retry.canRetry(A("failed", "revert-1")), "a revert build is not retried here");
 const old = { ID: "build-1", State: "failed", Project: "app", ContextClass: "public", Objective: "Add X.", BudgetUSD: 5, Model: "m-1" };
-const spec = { repo: "app-a", base_branch: "master", criteria: "1. x", verify: ["go test ./..."], runtime: "", no_pr: true, branch: "familiar/build-1", candidate: "abc" };
-const id = await retry.retryBuild(old, spec);
+const id = await retry.retryBuild(old);
 const [m, path, body] = posted[0];
-ok(m === "POST" && path === "/api/assignments" && body.id === id && id !== "build-1" && id.startsWith("build-"), "a new build assignment");
-ok(body.project === "app" && body.context_class === "public" && body.objective === "Add X." && body.budget_usd === 5 && body.model === "m-1", "same objective, project, class, limit, model");
-ok(JSON.stringify(body.build) === JSON.stringify({ repo: "app-a", base_branch: "master", criteria: "1. x", verify: ["go test ./..."], runtime: "", no_pr: true }), "same build spec, from the base branch");
+ok(m === "POST" && path === "/api/assignments/build-1/retry" && id !== "build-1" && id.startsWith("build-"), "retried through the old build");
+ok(JSON.stringify(body) === JSON.stringify({ id }), "only the new id is sent: the server copies the rest");
 
 // Spend shown is what was really spent: a call in progress is held at its
 // reserved maximum until it settles.

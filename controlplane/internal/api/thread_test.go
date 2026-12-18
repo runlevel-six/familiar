@@ -166,3 +166,78 @@ func TestResumeConversation(t *testing.T) {
 		t.Fatalf("the owner's message didn't queue it: %s", a.State)
 	}
 }
+
+// Retrying a failed or cancelled build (2026-12-18): the new build copies the
+// old one's spec, read on the server, and stays in its conversation's thread.
+// A plain retry starts from the base branch; a retried follow-up works on the
+// branch it followed again. One live retry at a time; only failed or
+// cancelled builds.
+func TestRetryBuildStaysInThread(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	h := e.ownerHdr()
+	retry := func(of, id string) (int, map[string]any) {
+		return e.do(e.owner, req{"POST", "/api/assignments/" + of + "/retry", `{"id":"` + id + `"}`, h})
+	}
+	build, _ := threadedBuild(t, e)
+	if c, b := retry(build, "r-0"); c != 409 {
+		t.Fatalf("retry of a completed build: %d %v", c, b)
+	}
+	if c, _ := retry("nope-1", "r-0"); c != 404 {
+		t.Fatal("retry of an unknown build:", c)
+	}
+	if c, _ := retry(build, "B 1"); c != 400 {
+		t.Fatal("bad id:", c)
+	}
+
+	// A follow-up that was cancelled, retried: same branch, same follows.
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments/" + build + "/changes", `{"id":"fu-1","changes":"Make the lint pass.","budget_usd":2}`, h}); c != 201 {
+		t.Fatalf("changes: %d %v", c, b)
+	}
+	e.do(e.owner, req{"POST", "/api/assignments/fu-1/cancel", "{}", h})
+	if c, b := retry("fu-1", "fu-1r"); c != 201 || b["id"] != "fu-1r" {
+		t.Fatalf("retry: %d %v", c, b)
+	}
+	old, _ := e.svc.Ctl.Get(ctx, "fu-1")
+	a, _ := e.svc.Ctl.Get(ctx, "fu-1r")
+	if a.State != "queued" || a.Objective != old.Objective || a.BudgetUSD != old.BudgetUSD || a.Project != old.Project {
+		t.Fatalf("retry %+v", a)
+	}
+	ob, _ := e.svc.Ctl.GetBuild(ctx, "fu-1")
+	rb, _ := e.svc.Ctl.GetBuild(ctx, "fu-1r")
+	if rb.Branch != ob.Branch || rb.Follows != build || rb.Repo != ob.Repo || rb.Criteria != ob.Criteria || strings.Join(rb.Verify, ",") != strings.Join(ob.Verify, ",") {
+		t.Fatalf("retried follow-up %+v (old %+v)", rb, ob)
+	}
+	if c, _ := retry("fu-1", "fu-1s"); c != 409 {
+		t.Fatal("a second live retry:", c)
+	}
+	if th, err := e.svc.Ctl.ThreadOf(ctx, "fu-1r"); err != nil || th != "deps-1" {
+		t.Fatalf("thread of the retry: %q %v", th, err)
+	}
+
+	// A plain build of the thread, cancelled before it ran, retried: from the
+	// base branch, and in the thread through retry_of.
+	e.do(e.owner, req{"POST", "/api/assignments/fu-1r/cancel", "{}", h})
+	if _, err := e.svc.Ctl.DB().ExecContext(ctx, `UPDATE assignments SET state='failed' WHERE id=?`, build); err != nil {
+		t.Fatal(err)
+	}
+	if c, b := retry(build, "r-1"); c != 201 {
+		t.Fatalf("plain retry: %d %v", c, b)
+	}
+	r1, _ := e.svc.Ctl.GetBuild(ctx, "r-1")
+	if r1.Branch != "familiar/r-1" || r1.Follows != "" {
+		t.Fatalf("plain retry %+v", r1)
+	}
+	if th, err := e.svc.Ctl.ThreadOf(ctx, "r-1"); err != nil || th != "deps-1" {
+		t.Fatalf("thread of the plain retry: %q %v", th, err)
+	}
+	_, th := e.do(e.owner, req{"GET", "/api/assignments/deps-1/thread", "", h})
+	var ids []string
+	for _, b := range th["builds"].([]any) {
+		ids = append(ids, b.(map[string]any)["assignment"].(string))
+	}
+	if got := strings.Join(ids, ","); got != build+",fu-1,fu-1r,r-1" {
+		t.Fatalf("thread builds: %s", got)
+	}
+}

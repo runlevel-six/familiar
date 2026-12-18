@@ -1608,3 +1608,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   deployed. Tests: `TestResubmittedCandidateIsVerifiedAgain`, `TestAnOldPassDoesNotStandForANewRound` (both fail on
   the old code).
   - Deployed 2026-12-18 (familiar-deploy #81, owner): control x-5b8c853 (re-verify a resubmitted candidate).
+- **2026-12-18: a retried build stays in its conversation's thread.** The blind test's bump build failed overnight
+  ("deadline passed": the re-verify fix came after it), and Retry build started an unlinked build, so its pull
+  request would not have reached GIDEON. Retry is now `POST /api/assignments/{id}/retry`: the server copies the
+  spec and records `retry_of` (migration 25), which the thread walk and list follow. A retried follow-up keeps its
+  branch. Test: `TestRetryBuildStaysInThread`; the front-door test checks that only the new id is sent. The owner's
+  earlier unlinked retry stays as it is.

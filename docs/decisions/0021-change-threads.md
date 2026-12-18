@@ -298,3 +298,9 @@ its tables loses no work.
   - `watch_app` stays unset until the owner mints the watch token. Without it a watch couldn't read the app, and
     would report `deploy_not_seen`.
 
+- **Retried builds stay in the thread** (2026-12-18, migration 25). The owner found that Retry build started an
+  unlinked build: its pull request's checks would never reach the conversation. Retry is now a server route
+  (`POST /api/assignments/{id}/retry`, owner only; only a failed or cancelled build, one live retry at a time). It
+  copies the old build's spec on the server and records `retry_of`. The thread walk and the thread's build list
+  follow `retry_of` as they follow `follows`. A plain retry starts from the base branch. A retried follow-up
+  (asked-for changes) works on the branch it followed again, so the change it adjusts is kept.

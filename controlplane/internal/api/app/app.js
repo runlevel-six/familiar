@@ -1198,12 +1198,11 @@ const canResume = (a, isBuild) => !!a && a.State === "failed" && a.Responsibilit
 // base branch. Revert builds belong to a deployment's rollback: not here.
 const canRetry = (a) => ["failed", "cancelled"].includes(a.State) && !a.ID.startsWith("revert-");
 
-async function retryBuild(a, b) {
+async function retryBuild(a) {
   const id = "build-" + Date.now().toString(36);
-  const body = { id, project: a.Project, context_class: a.ContextClass, objective: a.Objective, deadline_hours: 6, budget_usd: a.BudgetUSD,
-    build: { repo: b.repo, base_branch: b.base_branch, criteria: b.criteria, verify: b.verify, runtime: b.runtime || "", no_pr: !!b.no_pr } };
-  if (a.Model) body.model = a.Model;
-  await api("POST", "/api/assignments", body);
+  // The server copies the old build's objective, checks, limit and model,
+  // and keeps the new one in the same conversation's thread.
+  await api("POST", "/api/assignments/" + encodeURIComponent(a.ID) + "/retry", { id });
   say("retry started: " + id);
   await loadBuildIds();
   return id;
@@ -1211,12 +1210,13 @@ async function retryBuild(a, b) {
 
 function retryCard(b) {
   const c = wcard("x", current.State === "failed" ? "This build failed" : "This build was cancelled");
-  c.append(el("p", "", "Retrying starts a new build from " + b.base_branch + " with the same objective, success criteria, checks and spend limit. Nothing from this one carries over."));
+  c.append(el("p", "", (b.follows ? "Retrying starts a new build on the same pull request's branch" : "Retrying starts a new build from " + b.base_branch) +
+    " with the same objective, success criteria, checks and spend limit. This build's own work doesn't carry over. If it came from a conversation, GIDEON hears how the new one goes there."));
   if (current.Reason) c.append(el("p", "muted small", "Reason recorded: " + current.Reason));
   const go = el("button", "amber"); go.type = "button"; go.append(icon("play", "s"), "Retry build");
   go.onclick = async () => {
     go.disabled = true;
-    try { const id = await retryBuild(current, b); location.hash = "c=" + encodeURIComponent(id); }
+    try { const id = await retryBuild(current); location.hash = "c=" + encodeURIComponent(id); }
     catch (e) { say(e.message); go.disabled = false; }
   };
   c.append(go);
