@@ -159,13 +159,20 @@ func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit st
 	return id, err
 }
 
+// freshVerdict: a verification counts only if it was recorded since the build
+// last entered verifying (a column condition on v, with b the build). A
+// candidate resubmitted unchanged, after a fix outside the repository such as
+// a tool added to the build image, is checked again instead of keeping its old
+// verdict (2026-12-18: such a build waited in verifying with no verifier).
+const freshVerdict = `v.recorded_ns >= COALESCE((SELECT max(e.at_ns) FROM events e WHERE e.assignment_id=b.assignment_id AND e.to_state='verifying'),0)`
+
 // BuildsToVerify lists verifying builds with a candidate and no verdict on
 // it yet: the provisioner starts or watches their verifiers.
 func (c *Controller) BuildsToVerify(ctx context.Context) ([]Build, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr,b.follows
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.candidate<>''
-		  AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate)
+		  AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate AND `+freshVerdict+`)
 		ORDER BY a.updated_ns`)
 	if err != nil {
 		return nil, err
@@ -226,7 +233,7 @@ func (c *Controller) VerifyDone(ctx context.Context, id, candidate string, passe
 func (c *Controller) BuildsToPropose(ctx context.Context) ([]Build, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT b.assignment_id,b.repo,b.base_branch,b.branch,b.criteria,b.verify,b.candidate,b.verify_pod,b.verify_detail,b.pr_url,b.runtime,b.no_pr,b.follows
 		FROM builds b JOIN assignments a ON a.id=b.assignment_id
-		JOIN verifications v ON v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate AND v.status='passed'
+		JOIN verifications v ON v.assignment_id=b.assignment_id AND v.artifact_digest='git:'||b.candidate AND v.status='passed' AND `+freshVerdict+`
 		WHERE a.state='verifying' AND a.cancel_requested=0 AND b.pr_url=''
 		ORDER BY a.updated_ns`)
 	if err != nil {
