@@ -398,7 +398,7 @@ function statusChip() {
   let words = STATE_WORDS[state.state || current.State] || state.state || current.State, t = tone(state.state || current.State);
   if (buildInfo) {
     words = BUILD_WORDS[current.State] || words;
-    if (buildInfo.pr_url && current.State === "completed") words = "pull request open";
+    if (buildInfo.pr_url && current.State === "completed") { const p = prStage(buildInfo); words = p.word; t = p.tone === "bad" ? "bad" : p.tone === "ok" ? "ok" : t; }
   }
   if (depInfo) { words = DEP_WORDS[depInfo.status] || depInfo.status; t = depInfo.status === "succeeded" ? "ok" : (["failed", "rolled_back", "rolling_back"].includes(depInfo.status) ? "bad" : ""); }
   return el("span", "chip status " + t, (depInfo ? "Deployment" : k.word) + " · " + words);
@@ -1101,7 +1101,7 @@ async function pageBuilds(page) {
   for (const b of xs) {
     const tr = el("tr", "click");
     const res = el("td");
-    if (b.pr_url) res.append(el("span", "", "pull request open"));
+    if (b.pr_url) res.append(el("span", "", b.state === "completed" ? prStage(b).word : "pull request open"));
     else if (b.verification === "passed") res.append(el("span", "", b.no_pr ? "checked; no pull request asked" : "checked; opening pull request"));
     else if (b.verification === "failed") res.append(el("span", "", "check failed: GIDEON corrects it"));
     else if (b.candidate) res.append(el("span", "muted", "candidate " + b.candidate.slice(0, 7)));
@@ -1407,6 +1407,11 @@ function stepCard(p) {
 function threadStage(b) {
   if (b.state !== "completed") return { word: STATE_WORDS[b.state] || b.state, tone: ["failed", "cancelled"].includes(b.state) ? "bad" : "wait" };
   if (!b.pr_url) return { word: "done", tone: "ok" };
+  return prStage(b);
+}
+
+// prStage: a completed build's pull request as the watcher last saw it.
+function prStage(b) {
   if (b.merged) return b.base_verdict === "failed" ? { word: "merged · checks failed", tone: "bad" } : { word: b.base_verdict === "passed" ? "merged · checks passed" : "merged", tone: "ok" };
   if (b.head_verdict === "failed") return { word: "pull request · checks failed", tone: "bad" };
   return { word: b.head_verdict === "passed" ? "pull request · checks passed" : "pull request open", tone: b.head_verdict === "passed" ? "ok" : "wait" };
