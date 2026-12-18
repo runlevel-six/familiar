@@ -82,8 +82,12 @@ spec:
           rules:
             dns:
               - matchName: api.github.com
+              # ADR-0021 §3: /v3/ci-log follows GitHub's redirect for an Actions
+              # job log to its blob storage (as v2's dispatcher did, D46).
+              - matchPattern: productionresultssa*.blob.core.windows.net
     - toFQDNs:
         - matchName: api.github.com
+        - matchPattern: productionresultssa*.blob.core.windows.net
       toPorts: [{ports: [{port: "443", protocol: TCP}]}]
 ---
 # The control plane: forge-push may reach its broker API, and it may reach
