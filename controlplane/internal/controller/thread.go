@@ -229,7 +229,7 @@ type ThreadBuild struct {
 func (c *Controller) ThreadBuilds(ctx context.Context, conv string) ([]ThreadBuild, error) {
 	rows, err := c.db.QueryContext(ctx, `WITH RECURSIVE t(id) AS (
 			SELECT build FROM build_proposals WHERE conversation=? AND status='approved' AND build<>''
-			UNION SELECT b.assignment_id FROM builds b JOIN t ON b.follows=t.id)
+			UNION SELECT b.assignment_id FROM builds b JOIN t ON b.follows=t.id OR b.retry_of=t.id)
 		SELECT b.assignment_id, b.repo, a.state, a.objective, b.follows, b.pr_url, b.candidate,
 		       COALESCE(w.head_verdict,''), COALESCE(w.merged,0), COALESCE(w.base_verdict,''), b.created_ns
 		FROM t JOIN builds b ON b.assignment_id=t.id JOIN assignments a ON a.id=b.assignment_id

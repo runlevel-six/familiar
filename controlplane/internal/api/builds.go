@@ -131,6 +131,7 @@ func (s *Service) buildRoutes(mux *http.ServeMux) {
 		}
 	}))
 	mux.HandleFunc("POST /api/assignments/{id}/changes", s.owner(s.requestChanges))
+	mux.HandleFunc("POST /api/assignments/{id}/retry", s.owner(s.retryBuild))
 }
 
 type changesReq struct {
@@ -160,6 +161,73 @@ func (s *Service) requestChanges(w http.ResponseWriter, r *http.Request, user st
 	}
 	b, _ := s.Ctl.GetBuild(r.Context(), in.ID)
 	writeJSON(w, 201, map[string]string{"id": in.ID, "state": "queued", "branch": b.Branch})
+}
+
+// retryBuild starts a new build for a failed or cancelled one: the same
+// objective, project, class, spending limit, model and build spec, read here
+// from the old build (the owner sends only the new id). It starts from the
+// base branch, and stays in the old build's thread (ADR-0021).
+func (s *Service) retryBuild(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !idRe.MatchString(in.ID) {
+		fail(w, 400, "id: lowercase letters, digits and dashes, 3-63 characters")
+		return
+	}
+	ctx := r.Context()
+	id := r.PathValue("id")
+	a, err := s.Ctl.Get(ctx, id)
+	if errors.Is(err, controller.ErrNotFound) {
+		fail(w, 404, "no such assignment")
+		return
+	} else if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	b, err := s.Ctl.GetBuild(ctx, id)
+	if errors.Is(err, controller.ErrNotBuild) {
+		fail(w, 404, "not a build")
+		return
+	} else if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	cr := createReq{ID: in.ID, Project: a.Project, ContextClass: a.ContextClass, Objective: a.Objective, DeadlineHours: 6,
+		BudgetUSD: a.BudgetUSD, Model: a.Model, MaxAttempts: 3,
+		Build: &buildReq{Repo: b.Repo, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR}}
+	if !s.modelOK(cr.Model) {
+		fail(w, 400, "the build's model is no longer offered")
+		return
+	}
+	spec, msg := s.buildSpec(&cr)
+	if spec == nil {
+		fail(w, 400, msg)
+		return
+	}
+	err = s.Ctl.RetryBuild(ctx, id, controller.Spec{ID: cr.ID, Origin: "owner:" + user, Objective: cr.Objective, Project: cr.Project,
+		ContextClass: cr.ContextClass, Scope: controller.Scope{Actions: cr.Scope.Actions, Resources: cr.Scope.Resources, Namespaces: cr.Scope.Namespaces},
+		MaxAttempts: cr.MaxAttempts, Deadline: time.Duration(cr.DeadlineHours * float64(time.Hour)), BudgetUSD: cr.BudgetUSD, Model: cr.Model, Build: spec})
+	switch {
+	case errors.Is(err, controller.ErrNotFound):
+		fail(w, 404, "no such assignment")
+		return
+	case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrBusy), errors.Is(err, controller.ErrConflict):
+		fail(w, 409, err.Error())
+		return
+	case errors.Is(err, controller.ErrPolicy):
+		fail(w, 400, err.Error())
+		return
+	case err != nil:
+		fail(w, 500, "internal error")
+		return
+	}
+	s.Audit.Emit(audit.Event{Kind: "build.retried", Actor: "owner:" + user, Assignment: in.ID, Resource: "build:" + id,
+		PolicyVersion: s.Policy.Version()})
+	writeJSON(w, 201, map[string]string{"id": in.ID, "state": "queued"})
 }
 
 // startChanges starts a follow-up build for the owner's requested changes on

@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS builds(
 // build that changes an earlier build's pull request names it.
 const BuildFollowsSchema = `ALTER TABLE builds ADD COLUMN follows TEXT NOT NULL DEFAULT '';`
 
+// BuildRetrySchema is migration 25 (2026-12-18): a build that retries a
+// failed or cancelled one. It starts afresh from the base branch, and stays in
+// the thread of the build it retries (ADR-0021): the watcher reports its pull
+// request into the same conversation.
+const BuildRetrySchema = `ALTER TABLE builds ADD COLUMN retry_of TEXT NOT NULL DEFAULT '';`
+
 // BuildsRuntimeSchema is migration 15 (ADR-0014 §3): a build's coding
 // runtime (” = the builder's own; 'goose' only for the comparison) and
 // whether a verified candidate becomes a pull request.
@@ -54,6 +60,8 @@ type BuildSpec struct {
 	// Set only by RequestChanges, never from the owner's JSON: a follow-up
 	// works on the branch of the build it follows.
 	branch, follows string
+	// Set only by RetryBuild: the failed or cancelled build this one retries.
+	retryOf string
 }
 
 type Build struct {
@@ -109,8 +117,8 @@ func (c *Controller) insertBuild(ctx context.Context, tx *sql.Tx, id string, b B
 	if b.branch != "" {
 		branch = b.branch
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,follows,created_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		id, b.Repo, b.BaseBranch, branch, b.Criteria, string(v), b.Runtime, b.NoPR, b.follows, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,follows,retry_of,created_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		id, b.Repo, b.BaseBranch, branch, b.Criteria, string(v), b.Runtime, b.NoPR, b.follows, b.retryOf, now)
 	return err
 }
 
@@ -446,6 +454,53 @@ func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary,
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// RetryBuild starts a new build for a failed or cancelled one with its spec
+// (s, made from the old build by the caller), linked to it so it stays in the
+// same thread. It starts from the base branch; a retried follow-up (asked-for
+// changes) works on the branch it followed again, so the change it adjusts is
+// kept. One live retry of a build at a time, and one live build per branch.
+func (c *Controller) RetryBuild(ctx context.Context, of string, s Spec) error {
+	if s.Build == nil {
+		return fmt.Errorf("%w: not a build", ErrPolicy)
+	}
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var branch, follows string
+		err := tx.QueryRowContext(ctx, `SELECT a.state,b.branch,b.follows FROM assignments a JOIN builds b ON b.assignment_id=a.id WHERE a.id=?`, of).Scan(&st, &branch, &follows)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if st != Failed && st != Cancelled {
+			return fmt.Errorf("%w: a failed or cancelled build can be retried (this one is %s)", ErrTransition, st)
+		}
+		var live int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM builds b JOIN assignments a ON a.id=b.assignment_id
+			WHERE b.retry_of=? AND a.state NOT IN ('completed','failed','cancelled')`, of).Scan(&live); err != nil {
+			return err
+		}
+		if live > 0 {
+			return fmt.Errorf("%w: a retry of this build is already running", ErrBusy)
+		}
+		b := *s.Build
+		b.retryOf = of
+		if follows != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM builds b JOIN assignments a ON a.id=b.assignment_id
+				WHERE b.branch=? AND a.state NOT IN ('completed','failed','cancelled')`, branch).Scan(&live); err != nil {
+				return err
+			}
+			if live > 0 {
+				return fmt.Errorf("%w: another build is already working on %s", ErrBusy, branch)
+			}
+			b.branch, b.follows = branch, follows
+		}
+		s.Build = &b
+		return c.submit(ctx, tx, s)
+	})
 }
 
 // RequestChanges starts a follow-up build for the owner's requested changes

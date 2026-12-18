@@ -275,12 +275,15 @@ func (c *Controller) threadOf(ctx context.Context, tx *sql.Tx, build string) (st
 		if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		var follows string
-		if err := tx.QueryRowContext(ctx, `SELECT follows FROM builds WHERE assignment_id=?`, id).Scan(&follows); err != nil {
+		var follows, retryOf string
+		if err := tx.QueryRowContext(ctx, `SELECT follows,retry_of FROM builds WHERE assignment_id=?`, id).Scan(&follows, &retryOf); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return build, nil
 			}
 			return "", err
+		}
+		if follows == "" {
+			follows = retryOf // a retry is in the thread of the build it retries
 		}
 		if follows == "" {
 			return build, nil
