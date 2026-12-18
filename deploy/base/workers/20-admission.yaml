@@ -64,8 +64,11 @@ spec:
       message: "a verifier: the builder image pinned by digest"
     - expression: "variables.all.all(x, has(x.securityContext) && x.securityContext.readOnlyRootFilesystem == true && x.securityContext.allowPrivilegeEscalation == false && (!has(x.securityContext.privileged) || !x.securityContext.privileged))"
       message: "read-only root, no privilege escalation"
-    - expression: "variables.all.all(x, has(x.resources.limits) && 'memory' in x.resources.limits && quantity(x.resources.limits['memory']).isLessThan(quantity(variables.reasoning ? '513Mi' : '2049Mi')))"
-      message: "memory limit at most 512Mi (OD-10), 2Gi for builders and verifiers (ADR-0014: measure, then the owner sets the envelope)"
+    - expression: "variables.all.all(x, has(x.resources.limits) && 'memory' in x.resources.limits && quantity(x.resources.limits['memory']).isLessThan(quantity(variables.reasoning ? '513Mi' : '2561Mi')))"
+      # Builders and verifiers: 2560Mi since 2026-12-18 (owner; govulncheck on a
+      # cold cache was killed at 1536Mi). The control plane's -builder-memory
+      # must stay at or under this, or every build pod is refused.
+      message: "memory limit at most 512Mi (OD-10), 2560Mi for builders and verifiers (ADR-0014: measure, then the owner sets the envelope)"
     # Volumes: exactly the pod's own token Secret and emptyDirs (the
     # provisioner bounds them; the policy schema has no type for sizeLimit).
     - expression: "!variables.reasoning || (object.spec.volumes.size() == 2 && object.spec.volumes.exists(v, v.name == 'tokens' && has(v.secret) && v.secret.secretName == object.metadata.name + '-tokens') && object.spec.volumes.exists(v, v.name == 'tmp' && has(v.emptyDir)))"

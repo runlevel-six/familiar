@@ -1628,3 +1628,8 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   rounds.
   - Deployed 2026-12-18 (familiar-deploy #83, owner): builder x-c935178 (gcc), workers base c935178 (vuln.go.dev).
   - Deployed 2026-12-18 (familiar-deploy #84, owner): builder and verifier memory limit 2560Mi (govulncheck on a cold cache).
+- **2026-12-18: the builder memory cap was raised to match the limit.** #84 set `-builder-memory=2560Mi`, but the
+  worker-pod admission policy capped builders and verifiers at 2Gi. Every build pod was refused, and the blind test's
+  build failed to start three times ("sandbox start failed"). I had not checked the policy before proposing the
+  number. The policy's cap is now 2560Mi (owner-approved limit), with a comment that `-builder-memory` must stay
+  within it. Lesson: a resource change goes through every guard that names the resource.
