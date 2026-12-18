@@ -1626,3 +1626,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   `libc6-dev`. The builder and verifier network rules allow `vuln.go.dev:443`, the one internet host (ADR-0019
   amendment). The owner was told not to send the digest until this is live, so the build keeps its correction
   rounds.
+  - Deployed 2026-12-18 (familiar-deploy #83, owner): builder x-c935178 (gcc), workers base c935178 (vuln.go.dev).
