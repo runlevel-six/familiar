@@ -232,6 +232,9 @@ async function showPage(name, quiet) {
 
 // ---------- shared loaders ----------
 
+const endLabel = (id, isBuild) => !isBuild ? "End this conversation" : id.startsWith("revert-") ? "Cancel this revert build" : "Cancel this build";
+const endConfirm = (id, isBuild) => isBuild ? endLabel(id, true) + "? Work it saved on its branch stays, and it can be retried." : "End this conversation? Its notes and documents stay.";
+
 async function loadBuildIds() {
   const { builds } = await api("GET", "/api/builds");
   buildIds = new Map(builds.map((b) => [b.assignment, b]));
@@ -1717,11 +1720,16 @@ async function start() {
     } catch (e) { say(e.message); }
     b.disabled = false;
   };
-  $("more-btn").onclick = () => { $("more-menu").hidden = !$("more-menu").hidden; };
+  $("more-btn").onclick = () => {
+    // On a build's page the same action cancels the build (2026-12-18: the
+    // owner had to ask whether "End this conversation" was the way).
+    if (current) $("end-label").textContent = endLabel(current.ID, buildIds.has(current.ID));
+    $("more-menu").hidden = !$("more-menu").hidden;
+  };
   $("ctx-btn").onclick = () => { const off = !$("shell").classList.contains("noctx"); $("shell").classList.toggle("noctx", off); localStorage.setItem("familiar.ctx", off ? "off" : "on"); $("more-menu").hidden = true; };
   $("end-btn").onclick = async () => {
     $("more-menu").hidden = true;
-    if (!current || !confirm("End this conversation? Its notes and documents stay.")) return;
+    if (!current || !confirm(endConfirm(current.ID, buildIds.has(current.ID)))) return;
     try { await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/cancel", {}); } catch (e) { say(e.message); }
   };
   $("star-btn").onclick = () => {

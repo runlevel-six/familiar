@@ -7,8 +7,11 @@
 # image runs the clean-room verifier (git fetch, then the owner's commands). Non-root, read-only root: everything writable is
 # the /work and /tmp volumes the pod mounts.
 # Bases pinned by digest: python:3.13.18-slim (bookworm, as the worker) and
-# golang:1.27.4 (bookworm, as tools/Dockerfile).
-FROM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS go
+# golang:1.27.5 (2026-12-18: builds and verifiers run checks such as
+# govulncheck under this Go, with GOTOOLCHAIN=local; on 1.27.4 every Go
+# repository's check reported its standard-library advisories). Familiar's
+# own images move to 1.27.5 separately.
+FROM docker.io/library/golang@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS go
 
 FROM docker.io/library/python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 \

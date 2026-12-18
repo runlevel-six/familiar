@@ -58,6 +58,13 @@ const [m, path, body] = posted[0];
 ok(m === "POST" && path === "/api/assignments/build-1/retry" && id !== "build-1" && id.startsWith("build-"), "retried through the old build");
 ok(JSON.stringify(body) === JSON.stringify({ id }), "only the new id is sent: the server copies the rest");
 
+// The end action is named for what it ends: a build is cancelled.
+const e0 = src.indexOf("const endLabel"), e1 = src.indexOf("async function loadBuildIds");
+const ends = e0 >= 0 && e1 > e0 && new Function(src.slice(e0, e1) + "\nreturn { endLabel, endConfirm };")();
+ok(ends && ends.endLabel("c-1", false) === "End this conversation" && ends.endLabel("build-1", true) === "Cancel this build" &&
+  ends.endLabel("revert-1", true) === "Cancel this revert build", "the end action names a build's cancel");
+ok(ends && ends.endConfirm("build-1", true).startsWith("Cancel this build?") && ends.endConfirm("c-1", false).startsWith("End this conversation?"), "and asks to confirm in the same words");
+
 // Spend shown is what was really spent: a call in progress is held at its
 // reserved maximum until it settles.
 const sl = src.split("\n").find((l) => l.startsWith("const settled = "));
