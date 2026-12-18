@@ -1633,8 +1633,12 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   build failed to start three times ("sandbox start failed"). I had not checked the policy before proposing the
   number. The policy's cap is now 2560Mi (owner-approved limit), with a comment that `-builder-memory` must stay
   within it. Lesson: a resource change goes through every guard that names the resource.
+  - Deployed 2026-12-18 (familiar-deploy #85, owner): workers base 92d7219 (admission cap 2560Mi).
 - **2026-12-18: a build's page and the Builds list say where its pull request is.** After the owner merged the blind
   test's bump PR, its build page still read "pull request open". Only the thread panel used the watcher's view. The
   build view and the Builds list now carry `head_verdict`, `merged` and `base_verdict` from `forge_watch`, and show
   the thread panel's words ("pull request · checks failed", "merged · checks passed"…). Test:
   `TestBuildShowsPRStatus`.
+  - Deployed 2026-12-18 (familiar-deploy #86 and #87, owner): control x-65c7a7b; #87 gives the blind test's repo a
+    `signoff`, as Tomekeeper has. Its four PRs had been merge-committed, so seven bot commits reached main with no
+    sign-off; the owner made that repo squash-only (message = PR description) and left the history as it is.
