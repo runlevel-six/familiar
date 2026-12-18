@@ -1601,3 +1601,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   the build sandbox can't look up a container image digest (no registry access), and govulncheck ran out of memory
   in the builder; both are on the review list.
   - Deployed 2026-12-18 (familiar-deploy #80, owner): builder x-0749d60 (make).
+- **2026-12-18: an unchanged candidate is verified again.** After `make` was added, the blind test's bump build
+  resubmitted the same commit, which needed no change. Its earlier verdict (failed: no `make`) still counted, so no
+  verifier started, and the build waited in verifying. A verdict now counts only if it was recorded since the
+  build last entered verifying, for listing verifiers and for proposing. That also releases the waiting build once
+  deployed. Tests: `TestResubmittedCandidateIsVerifiedAgain`, `TestAnOldPassDoesNotStandForANewRound` (both fail on
+  the old code).

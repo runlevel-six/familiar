@@ -116,6 +116,57 @@ func TestBuildVerifyLoop(t *testing.T) {
 	}
 }
 
+// A candidate resubmitted unchanged after a failed verification (the fix was
+// outside the repository: a tool added to the build image) is verified again,
+// and an old verdict never stands in for a new round (2026-12-18).
+func TestResubmittedCandidateIsVerifiedAgain(t *testing.T) {
+	c, clk, _ := newCtrl(t, Config{})
+	_ = c.Submit(bg, buildSpec("b1"))
+	f := startOne(t, c, "b1", "sandbox-1")
+	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_ = c.Finish(bg, f, Verifying, "worker: done")
+	_ = c.SetVerifyPod(bg, "b1", commitA, "v-1")
+	if err := c.VerifyDone(bg, "b1", commitA, false, "sh: make: not found", "verifier:v-1"); err != nil {
+		t.Fatal(err)
+	}
+	want(t, c, "b1", Queued)
+	clk.add(time.Second)
+	f2 := startOne(t, c, "b1", "sandbox-2")
+	_, _ = c.SubmitCandidate(bg, f2, commitA) // the same commit
+	_ = c.Finish(bg, f2, Verifying, "worker: done")
+	bs, _ := c.BuildsToVerify(bg)
+	if len(bs) != 1 || bs[0].Candidate != commitA {
+		t.Fatalf("an unchanged candidate wasn't verified again: %+v", bs)
+	}
+	clk.add(time.Second)
+	_ = c.VerifyDone(bg, "b1", commitA, true, "ok", "verifier:v-2")
+	if bs, _ := c.BuildsToPropose(bg); len(bs) != 1 {
+		t.Fatalf("the new verdict wasn't used: %+v", bs)
+	}
+}
+
+// A passed verdict from an earlier round doesn't open a pull request for a
+// later round of the same commit before that round is verified.
+func TestAnOldPassDoesNotStandForANewRound(t *testing.T) {
+	c, clk, _ := newCtrl(t, Config{})
+	_ = c.Submit(bg, buildSpec("b1"))
+	f := startOne(t, c, "b1", "sandbox-1")
+	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_ = c.Finish(bg, f, Verifying, "worker: done")
+	_ = c.RecordVerification(bg, "b1", CandidateDigest(commitA), "passed", "verifier:old")
+	clk.add(time.Second)
+	// A new round enters verifying after the old pass was recorded.
+	if _, err := c.DB().ExecContext(bg, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES('b1','running','verifying','again',?)`, c.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if bs, _ := c.BuildsToPropose(bg); len(bs) != 0 {
+		t.Fatal("an old pass opened a pull request for a new round")
+	}
+	if bs, _ := c.BuildsToVerify(bg); len(bs) != 1 {
+		t.Fatal("the new round wasn't listed for verification")
+	}
+}
+
 // Corrections run out: the third failure fails the assignment.
 func TestBuildCorrectionsExhausted(t *testing.T) {
 	c, _, _ := newCtrl(t, Config{})
