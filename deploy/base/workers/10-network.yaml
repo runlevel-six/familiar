@@ -43,7 +43,9 @@ spec:
 ---
 # Builders (M3, ADR-0014): the worker API and the model gateway as workers
 # do, the forge broker's push role, and Go modules through the in-cluster
-# go-proxy only (owner, 2026-12-13). No research, no read brokers, no internet.
+# go-proxy only (owner, 2026-12-13). No research, no read brokers. The one
+# internet host is vuln.go.dev, Go's public read-only advisory database, for
+# repositories that check with govulncheck (owner, 2026-12-18).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: builder-egress, namespace: familiar-v3-workers}
@@ -63,6 +65,10 @@ spec:
               - matchName: model-gate.familiar-v3-gate.svc.cluster.local
               - matchName: forge-push.familiar-v3-forge.svc.cluster.local
               - matchName: go-proxy.familiar-v3-forge.svc.cluster.local
+              - matchName: vuln.go.dev
+    - toFQDNs:
+        - matchName: vuln.go.dev
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3
@@ -85,7 +91,8 @@ spec:
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
 # Verifiers (M3): the forge broker (fetch only, by their token) and the
-# in-cluster go-proxy. Not the control plane, not the model, no internet.
+# in-cluster go-proxy. Not the control plane, not the model. The one internet
+# host is vuln.go.dev, as builders (owner, 2026-12-18).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: verifier-egress, namespace: familiar-v3-workers}
@@ -102,6 +109,10 @@ spec:
             dns:
               - matchName: forge-push.familiar-v3-forge.svc.cluster.local
               - matchName: go-proxy.familiar-v3-forge.svc.cluster.local
+              - matchName: vuln.go.dev
+    - toFQDNs:
+        - matchName: vuln.go.dev
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
