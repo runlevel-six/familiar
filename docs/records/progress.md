@@ -1614,3 +1614,8 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   spec and records `retry_of` (migration 25), which the thread walk and list follow. A retried follow-up keeps its
   branch. Test: `TestRetryBuildStaysInThread`; the front-door test checks that only the new id is sent. The owner's
   earlier unlinked retry stays as it is.
+- **2026-12-18: the build image moves to Go 1.27.5, and a build's page says "Cancel this build".** Builds and
+  verifiers run Go 1.27.4 with `GOTOOLCHAIN=local`, so any repository's `govulncheck` check reported 1.27.4's
+  standard-library advisories, whatever its own `go.mod` asked for. The blind test's toolchain bump could never pass
+  its check, a point GIDEON raised itself. Familiar's own control and tools images stay on 1.27.4 for now. The ⋯ menu's
+  "End this conversation" on a build's page now reads "Cancel this build" (the owner had to ask).
