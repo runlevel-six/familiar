@@ -419,6 +419,10 @@ function renderState(s) {
   const ended = ENDED.has(s.state);
   $("composer").hidden = ended;
   $("end-btn").hidden = ended;
+  // A conversation that ended with an error can be resumed (2026-12-18).
+  const resumable = canResume(current, buildIds.has(current.ID));
+  $("resumable").hidden = !resumable;
+  $("resumable-reason").textContent = resumable ? "This conversation stopped with an error (" + (s.reason || "unknown") + "). Its history, builds and proposals are kept; resume it to carry on here." : "";
   const parked = s.state === "suspended" && s.reason.startsWith("budget: ");
   $("parked").hidden = !parked;
   $("parked-reason").textContent = parked ? "Paused: " + s.reason.slice(8) + "." : "";
@@ -1185,6 +1189,10 @@ async function askChanges(of, changes, usd) {
   return id;
 }
 
+// A conversation that failed (not a build, not scheduled work) can be resumed:
+// it waits for the owner again, with everything it had (2026-12-18).
+const canResume = (a, isBuild) => !!a && a.State === "failed" && a.Responsibility === "conversation" && !isBuild;
+
 // A failed or cancelled build can be retried: a new build with the same
 // repository, objective, criteria, checks, spend limit and model, from the
 // base branch. Revert builds belong to a deployment's rollback: not here.
@@ -1741,6 +1749,13 @@ async function start() {
       say("changes started: " + id);
       location.hash = "c=" + encodeURIComponent(id);
     } catch (e) { $("changes-note").textContent = "Not started: " + e.message; }
+  };
+  $("resume-btn").onclick = async () => {
+    try {
+      await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/resume", {});
+      say("resumed: it's your turn");
+      openConvo(current.ID);
+    } catch (e) { say(e.message); }
   };
   $("raise-btn").onclick = async () => {
     try {

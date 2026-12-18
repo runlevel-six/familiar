@@ -154,6 +154,27 @@ func (s *Service) threadRoutes(mux *http.ServeMux) {
 			Outcome: status + map[bool]string{true: " " + result, false: ""}[result != ""]})
 		writeJSON(w, 200, map[string]string{"status": status, "build": result})
 	}))
+	// Resume a failed conversation: it waits for the owner again (2026-12-18).
+	mux.HandleFunc("POST /api/assignments/{id}/resume", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		id := r.PathValue("id")
+		switch err := s.Ctl.ResumeConversation(r.Context(), id, "owner:"+user); {
+		case errors.Is(err, controller.ErrNotFound):
+			fail(w, 404, "no such assignment")
+			return
+		case errors.Is(err, controller.ErrPolicy):
+			fail(w, 400, err.Error())
+			return
+		case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrConflict):
+			fail(w, 409, err.Error())
+			return
+		case err != nil:
+			fail(w, 500, "internal error")
+			return
+		}
+		s.Audit.Emit(audit.Event{Kind: "assignment.resumed", Actor: "owner:" + user, Assignment: id})
+		s.changed(id)
+		writeJSON(w, 200, map[string]string{"state": "blocked"})
+	}))
 	mux.HandleFunc("GET /api/assignments/{id}/thread", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		bs, err := s.Ctl.ThreadBuilds(r.Context(), r.PathValue("id"))
 		if err != nil {
