@@ -1566,3 +1566,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   limit), it records its tool calls and results, says why it stopped, and waits for the owner's reply to continue.
   Scheduled work and research still fail as before. Tests: two worker tests.
   - Deployed 2026-12-17 (familiar-deploy #77, owner): worker x-4b8bcdf.
+- **2026-12-17: CI logs couldn't be read: the propose role's egress.** In the blind test, GIDEON's `read_ci_log`
+  failed twice with a 502. GitHub redirects an Actions job log to its blob storage
+  (`productionresultssa<N>.blob.core.windows.net`), and the forge-propose network policy allowed only
+  `api.github.com`. The broker test served the blob from a local fake, so it couldn't catch this. The policy gains
+  v2's rule for that storage (D46). GIDEON said it couldn't read the log, reasoned from the workflow which steps
+  could fail, and proposed nothing without evidence.
