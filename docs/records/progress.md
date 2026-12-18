@@ -1627,3 +1627,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   amendment). The owner was told not to send the digest until this is live, so the build keeps its correction
   rounds.
   - Deployed 2026-12-18 (familiar-deploy #83, owner): builder x-c935178 (gcc), workers base c935178 (vuln.go.dev).
+  - Deployed 2026-12-18 (familiar-deploy #84, owner): builder and verifier memory limit 2560Mi (govulncheck on a cold cache).
