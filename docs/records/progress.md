@@ -1607,3 +1607,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   build last entered verifying, for listing verifiers and for proposing. That also releases the waiting build once
   deployed. Tests: `TestResubmittedCandidateIsVerifiedAgain`, `TestAnOldPassDoesNotStandForANewRound` (both fail on
   the old code).
+  - Deployed 2026-12-18 (familiar-deploy #81, owner): control x-5b8c853 (re-verify a resubmitted candidate).
