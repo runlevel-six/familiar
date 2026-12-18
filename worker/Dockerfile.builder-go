@@ -20,7 +20,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # libatomic1: Node.js needs it (absent from the slim base).
 # make: many repositories run their checks through a Makefile (2026-12-18: a
 # build's `make test` failed in the builder and the verifier, which has none).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 make && rm -rf /var/lib/apt/lists/*
+# gcc, libc6-dev: cgo, which `go test -race` needs (owner, 2026-12-18).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 make gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 # kustomize (M3.4: deploy repositories render as their check), v5.8.3, pinned
 # by the release's sha256.

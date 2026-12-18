@@ -99,3 +99,8 @@ Leave `ECOSYSTEMS` at `go` (the default), or remove the egress hosts: npm and pi
 nothing else changes. Builds on `go` and `kustomize` repositories are unaffected. A policy naming `node` or
 `python` loads only on a control plane that knows them; on an older one it is refused at load, and the previous
 policy stays active.
+
+## Amendment (2026-12-18, owner)
+Builders and verifiers may reach one internet host: `vuln.go.dev`, Go's public read-only vulnerability database,
+over HTTPS, so repositories whose checks run `govulncheck` can be checked. Nothing else changes; requests to it reveal
+only which advisories a check looks up. The build image also carries `gcc` and `libc6-dev`, for cgo (`go test -race`).

@@ -1620,3 +1620,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   its check, a point GIDEON raised itself. Familiar's own control and tools images stay on 1.27.4 for now. The ⋯ menu's
   "End this conversation" on a build's page now reads "Cancel this build" (the owner had to ask).
   - Deployed 2026-12-18 (familiar-deploy #82, owner): control and builder x-d120b56 (retry in the thread, migration 25; Go 1.27.5 build image).
+- **2026-12-18: builds and checks can run `go test -race` and `govulncheck` (owner-approved).** The blind test's
+  retried bump build found both missing: there was no C compiler for cgo, and no route to `vuln.go.dev`. Its checks
+  (`make test`, `make vuln`) would have failed in the verifier for the same reasons. The build image gains `gcc` and
+  `libc6-dev`. The builder and verifier network rules allow `vuln.go.dev:443`, the one internet host (ADR-0019
+  amendment). The owner was told not to send the digest until this is live, so the build keeps its correction
+  rounds.
