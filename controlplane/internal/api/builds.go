@@ -88,6 +88,8 @@ type buildView struct {
 	// PRDiffInfo: the whole diff's size and files, and whether PRDiff is
 	// only its start.
 	PRDiffInfo *controller.DiffInfo `json:"pr_diff_info,omitempty"`
+	// The pull request as the watcher last saw it: checks, merged.
+	controller.PRStatus
 }
 
 func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
@@ -114,6 +116,11 @@ func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
 	if info != "" {
 		d := controller.ParseDiffInfo(info)
 		v.PRDiffInfo = &d
+	}
+	if b.PRURL != "" {
+		if v.PRStatus, err = s.Ctl.PRStatusOf(r.Context(), id); err != nil {
+			return nil, err
+		}
 	}
 	return v, nil
 }

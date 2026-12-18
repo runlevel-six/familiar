@@ -132,6 +132,9 @@ const T = new Function("el", "reviewCard", "actions", "api", "say", "when", "nsD
   async (m, path, body) => { sent.push([m, path, body]); return { build: "build-z" }; }, () => {}, () => "now", (x) => x, { running: "thinking" });
 ok(T.threadStage({ state: "running" }).word === "thinking" && T.threadStage({ state: "completed", pr_url: "https://x/pull/1", head_verdict: "failed" }).tone === "bad"
   && T.threadStage({ state: "completed", pr_url: "https://x/pull/1", merged: true, base_verdict: "passed" }).word === "merged · checks passed", "a build's stage reads plainly");
+// The build page and the Builds list use the same words (2026-12-18: a merged
+// pull request still read "pull request open" there).
+ok(src.includes("prStage(buildInfo)") && src.includes("prStage(b).word"), "the build page and list say where the pull request is");
 const cc = T.stepCard({ id: "tp-1", kind: "changes", build: "build-1", title: "Make Lint pass", body: "Fix G602.", why: "Lint failed", created_ns: 1 });
 const area = cc.kids.find((k) => k.tag === "textarea"); area.value = "Fix G602; keep behaviour.";
 await btns.find(([l]) => l === "Start the changes")[1]();

@@ -241,3 +241,30 @@ func TestRetryBuildStaysInThread(t *testing.T) {
 		t.Fatalf("thread builds: %s", got)
 	}
 }
+
+// A build's page and the Builds list say where its pull request is, as the
+// watcher last saw it (2026-12-18: a merged one still read "pull request open").
+func TestBuildShowsPRStatus(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	build, _ := threadedBuild(t, e)
+	if _, err := e.svc.Ctl.DB().ExecContext(ctx, `INSERT INTO forge_watch(assignment_id,head_verdict,merged,base_verdict) VALUES(?,'passed',1,'')
+		ON CONFLICT(assignment_id) DO UPDATE SET head_verdict='passed',merged=1,base_verdict=''`, build); err != nil {
+		t.Fatal(err)
+	}
+	c, v := e.do(e.owner, req{"GET", "/api/assignments/" + build + "/build", "", e.ownerHdr()})
+	if c != 200 || v["merged"] != true || v["head_verdict"] != "passed" {
+		t.Fatalf("build view: %d merged=%v head=%v", c, v["merged"], v["head_verdict"])
+	}
+	c, l := e.do(e.owner, req{"GET", "/api/builds", "", e.ownerHdr()})
+	var found bool
+	for _, x := range l["builds"].([]any) {
+		if b := x.(map[string]any); b["assignment"] == build {
+			found = b["merged"] == true && b["head_verdict"] == "passed"
+		}
+	}
+	if c != 200 || !found {
+		t.Fatalf("builds list: %d %v", c, l)
+	}
+}

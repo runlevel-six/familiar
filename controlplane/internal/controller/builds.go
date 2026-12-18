@@ -434,13 +434,34 @@ type BuildSummary struct {
 	HeldUSD      float64 `json:"held_usd"` // part of SpentUSD still reserved for a call in progress
 	BudgetUSD    float64 `json:"budget_usd"`
 	Created      int64   `json:"created_ns"`
+	PRStatus
+}
+
+// PRStatus is what the watcher last saw of a build's pull request (ADR-0021
+// §2): its head's checks, whether it merged, and the merge commit's checks.
+type PRStatus struct {
+	HeadVerdict string `json:"head_verdict"` // '' (pending or not watched), passed, failed
+	Merged      bool   `json:"merged"`
+	BaseVerdict string `json:"base_verdict"`
+}
+
+// PRStatusOf is the watcher's view of a build's pull request (zero if none).
+func (c *Controller) PRStatusOf(ctx context.Context, id string) (PRStatus, error) {
+	var s PRStatus
+	err := c.db.QueryRowContext(ctx, `SELECT head_verdict,merged,base_verdict FROM forge_watch WHERE assignment_id=?`, id).Scan(&s.HeadVerdict, &s.Merged, &s.BaseVerdict)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PRStatus{}, nil
+	}
+	return s, err
 }
 
 func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary, error) {
 	rows, err := c.db.QueryContext(ctx, `SELECT assignments.id,assignments.state,assignments.reason,b.repo,assignments.objective,b.candidate,
 		COALESCE((SELECT v.status FROM verifications v WHERE v.assignment_id=assignments.id AND v.artifact_digest='git:'||b.candidate),''),
-		b.pr_url,b.no_pr,assignments.spent_usd,`+heldSQL+`,assignments.budget_usd,b.created_ns
-		FROM builds b JOIN assignments ON assignments.id=b.assignment_id ORDER BY b.created_ns DESC LIMIT ?`, limit)
+		b.pr_url,b.no_pr,assignments.spent_usd,`+heldSQL+`,assignments.budget_usd,b.created_ns,
+		COALESCE(w.head_verdict,''),COALESCE(w.merged,0),COALESCE(w.base_verdict,'')
+		FROM builds b JOIN assignments ON assignments.id=b.assignment_id LEFT JOIN forge_watch w ON w.assignment_id=b.assignment_id
+		ORDER BY b.created_ns DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +469,8 @@ func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary,
 	out := []BuildSummary{}
 	for rows.Next() {
 		var s BuildSummary
-		if err := rows.Scan(&s.Assignment, &s.State, &s.Reason, &s.Repo, &s.Objective, &s.Candidate, &s.Verification, &s.PRURL, &s.NoPR, &s.SpentUSD, &s.HeldUSD, &s.BudgetUSD, &s.Created); err != nil {
+		if err := rows.Scan(&s.Assignment, &s.State, &s.Reason, &s.Repo, &s.Objective, &s.Candidate, &s.Verification, &s.PRURL, &s.NoPR, &s.SpentUSD, &s.HeldUSD, &s.BudgetUSD, &s.Created,
+			&s.HeadVerdict, &s.Merged, &s.BaseVerdict); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
