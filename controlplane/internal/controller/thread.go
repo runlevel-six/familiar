@@ -335,3 +335,52 @@ func (c *Controller) ObserveRelease(ctx context.Context, r ReleaseWatch, verdict
 	})
 	return kind, err
 }
+
+// resumeDeadline: a resumed conversation's deadline is at least this far off.
+const resumeDeadline = 7 * 24 * time.Hour
+
+// ResumeConversation puts a failed conversation back to waiting for the owner
+// (owner, 2026-12-18: faults in Familiar had ended conversations mid-thread).
+// Only a conversation (responsibility "conversation", no parent); the failure
+// count restarts, and the deadline moves out if it is near. What failing
+// ended (pending approvals and research requests) stays ended; its history,
+// builds and proposals are as they were. The owner's next message runs it.
+func (c *Controller) ResumeConversation(ctx context.Context, id, by string) error {
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		var st State
+		var resp string
+		var parent sql.NullString
+		var deadline int64
+		err := tx.QueryRowContext(ctx, `SELECT state, responsibility, parent_id, deadline_ns FROM assignments WHERE id=?`, id).Scan(&st, &resp, &parent, &deadline)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if resp != "conversation" || parent.Valid {
+			return fmt.Errorf("%w: only a conversation can be resumed", ErrPolicy)
+		}
+		if st != Failed {
+			return fmt.Errorf("%w: the conversation is %s, not failed", ErrTransition, st)
+		}
+		now := c.Now()
+		if min := now.Add(resumeDeadline).UnixNano(); deadline < min {
+			deadline = min
+		}
+		// Not through move: terminal states have no exits in the transition
+		// table (an invariant its test keeps), and this is the one deliberate
+		// exception, taken only here, recorded as an event like any move.
+		res, err := tx.ExecContext(ctx, `UPDATE assignments SET state=?, version=version+1, reason=?, updated_ns=?, failures=0, deadline_ns=?
+			WHERE id=? AND state=?`, Blocked, "resumed by "+by, now.UnixNano(), deadline, id, Failed)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`,
+			id, Failed, Blocked, "resumed by "+by, now.UnixNano())
+		return err
+	})
+}
+

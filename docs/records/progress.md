@@ -1583,3 +1583,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Broker: a CI log tail is 32 KiB (was 64). A failed fetch from GitHub's log storage gives the host and reason,
     never the signed URL, which had pushed the reason out of the bounded error and into history.
   - Tests: two worker tests; the broker's CI-log test covers the error.
+- **2026-12-18: a conversation no longer fails for an error, and a failed one can be resumed** (owner). Two faults
+  in Familiar (the per-turn limit, then a refused record) each ended the blind test's conversation mid-thread.
+  - Worker: in a conversation, an unexpected error stops the turn with a short note and waits for the owner.
+    Scheduled work and research still fail.
+  - Control plane: `POST /api/assignments/{id}/resume`. A failed conversation goes back to waiting for the owner,
+    with its failure count reset and its deadline at least 7 days out; the owner's next message runs it. Only a
+    conversation (not a build, not scheduled work). Terminal states keep no exits in the transition table; this is
+    one explicit, recorded update.
+  - Front door: a failed conversation shows the reason and "Resume conversation".
+  - Tests: `TestResumeConversation`, three worker tests (one updated: a second output cut-off now waits), two
+    checks in `composer_test.mjs`.

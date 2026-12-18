@@ -139,3 +139,11 @@ btns.length = 0;
 const tc = T.stepCard({ id: "tp-3", kind: "tag", build: "build-1", title: "Release v1.2.0", body: "v1.2.0", commit: "f".repeat(40), created_ns: 1 });
 await btns.find(([l]) => l === "Create the tag")[1]();
 ok(tc.kind === "Release tag" && JSON.stringify(tc.kids).includes("Creates the tag v1.2.0 on commit ffffffffffff") && sent[2][2].decision === "approve", "a release tag card names the exact tag and commit");
+
+// Resuming a failed conversation (2026-12-18): offered for a failed
+// conversation only, never a build or scheduled work.
+const z0 = src.indexOf("const canResume"), z1 = src.indexOf("// A failed or cancelled build can be retried");
+const { canResume } = new Function(src.slice(z0, z1) + "\nreturn { canResume };")();
+ok(canResume({ State: "failed", Responsibility: "conversation" }, false), "a failed conversation can be resumed");
+ok(!canResume({ State: "failed", Responsibility: "conversation" }, true) && !canResume({ State: "failed", Responsibility: "deps" }, false)
+  && !canResume({ State: "blocked", Responsibility: "conversation" }, false), "not a build, not scheduled work, not a live conversation");

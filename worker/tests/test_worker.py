@@ -178,6 +178,25 @@ class Turn(unittest.TestCase):
         self.assertIn("per-turn limit", f.appended[-1]["content"]["text"])
         self.assertIn("continue", f.appended[-1]["content"]["text"])
 
+    def test_an_unexpected_error_in_a_conversation_waits_for_the_owner(self):
+        def broken(messages, info):
+            raise RuntimeError("something in Familiar broke")
+        f = FakeCP([U("hello")])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(broken), None, "b", "", "")
+        self.assertEqual(f.finished, "needs_owner")
+        self.assertIn("I stopped this turn because of an error", f.appended[-1]["content"]["text"])
+        self.assertIn("RuntimeError", f.appended[-1]["content"]["text"])
+
+    def test_an_unexpected_error_in_scheduled_work_still_fails(self):
+        def broken(messages, info):
+            raise RuntimeError("broke")
+        f = FakeCP([U("check")], origin="responsibility:r1")
+        self.addCleanup(f.close)
+        with self.assertRaises(RuntimeError):
+            w.run_turn(ControlPlane(f.url, "t"), w.function_model(broken), None, "b", "", "")
+        self.assertIsNone(f.finished)
+
     def test_scheduled_work_at_its_step_limit_still_fails(self):
         from pydantic_ai.exceptions import UsageLimitExceeded
         os.environ["FAMILIAR_TURN_REQUESTS"] = "3"
@@ -261,14 +280,15 @@ class Turn(unittest.TestCase):
         self.assertIn("output limit", calls[1])
         self.assertEqual(f.appended[-1]["content"]["text"], "short now")
 
-    def test_output_limit_twice_fails_the_turn(self):
-        from pydantic_ai.exceptions import OutputTokenLimitExceeded
+    def test_output_limit_twice_stops_the_turn_and_waits(self):
+        # Since 2026-12-18 a conversation turn that can't finish waits for the owner instead of failing.
         f = FakeCP([U("write the report")], cls="internal-private")
         self.addCleanup(f.close)
         calls = self._limited_agent(2)
-        with self.assertRaises(OutputTokenLimitExceeded):
-            w.run_turn(ControlPlane(f.url, "t"), w.function_model(lambda m, i: None), None, "b", "", "")
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(lambda m, i: None), None, "b", "", "")
         self.assertEqual(len(calls), 2)
+        self.assertEqual(f.finished, "needs_owner")
+        self.assertIn("I stopped this turn because of an error", f.appended[-1]["content"]["text"])
 
     def test_scheduled_work_reports_and_ends(self):
         f = FakeCP([], origin="responsibility:deps-report", cls="internal-private")

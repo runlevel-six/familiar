@@ -408,6 +408,30 @@ def summarize_if_long(cp, model, settings, history, reply):
 
 
 def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url="", model_for=None):
+    """One turn. In a conversation, an unexpected error stops the turn and waits for the owner, saying what went
+    wrong, instead of failing the conversation (owner, 2026-12-18: two infrastructure faults in Familiar ended the
+    blind test's conversations). Scheduled work and research still fail; so does a turn whose note can't be kept."""
+    seen = {}
+    try:
+        return _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_for, seen)
+    except Fenced:
+        raise
+    except Exception as e:
+        if not seen.get("conversation"):
+            raise
+        log("turn_error", error=type(e).__name__, detail=str(e)[:300])
+        try:
+            cp.append([{"kind": "assistant", "content": {"text": (
+                f"I stopped this turn because of an error ({type(e).__name__}). It isn't something you did. "
+                "Anything I proposed before it is on the waiting page. Reply to try again; if it keeps happening, "
+                "Familiar's logs say more.")}}])
+            cp.finish("needs_owner")
+        except Exception:
+            raise e
+        return None
+
+
+def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_for, seen):
     ctx = cp.context()
     a = ctx["assignment"]
     if model_for is not None:
@@ -435,6 +459,7 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
     from pydantic_ai import capture_run_messages
     from pydantic_ai.exceptions import ModelRateLimitError, UsageLimitExceeded
     conversation = not scheduled and not origin.startswith("release:")
+    seen["conversation"] = conversation
 
     def run(p):
         with capture_run_messages() as seen:

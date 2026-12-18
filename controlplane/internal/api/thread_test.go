@@ -131,3 +131,38 @@ func TestThreadProposals(t *testing.T) {
 		t.Fatalf("thread: %v", bs)
 	}
 }
+
+// Resuming a failed conversation (2026-12-18): back to waiting for the owner,
+// whose next message runs it. Only a failed conversation.
+func TestResumeConversation(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	ctx := context.Background()
+	build, wh := threadedBuild(t, e)
+	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"cannot_complete","error":"ProtocolError"}`, wh})
+	if a, _ := e.svc.Ctl.Get(ctx, "deps-1"); a.State != "failed" {
+		t.Fatalf("setup: conversation %s", a.State)
+	}
+	resume := func(id string) (int, map[string]any) {
+		return e.do(e.owner, req{"POST", "/api/assignments/" + id + "/resume", `{}`, e.ownerHdr()})
+	}
+	if c, _ := resume(build); c != 400 && c != 409 {
+		t.Fatal("a build was resumed:", c)
+	}
+	if c, b := resume("deps-1"); c != 200 || b["state"] != "blocked" {
+		t.Fatalf("resume: %d %v", c, b)
+	}
+	if c, _ := resume("deps-1"); c != 409 {
+		t.Fatal("resumed twice:", c)
+	}
+	a, _ := e.svc.Ctl.Get(ctx, "deps-1")
+	if a.State != "blocked" {
+		t.Fatalf("after resume: %s", a.State)
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments/deps-1/messages", `{"text":"Try again."}`, e.ownerHdr()}); c/100 != 2 {
+		t.Fatalf("message after resume: %d %v", c, b)
+	}
+	if a, _ := e.svc.Ctl.Get(ctx, "deps-1"); a.State != "queued" {
+		t.Fatalf("the owner's message didn't queue it: %s", a.State)
+	}
+}
