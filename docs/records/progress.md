@@ -1594,3 +1594,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Front door: a failed conversation shows the reason and "Resume conversation".
   - Tests: `TestResumeConversation`, three worker tests (one updated: a second output cut-off now waits), two
     checks in `composer_test.mjs`.
+  - Deployed 2026-12-18 (familiar-deploy #79, owner): control plane and worker x-dfbba5b, tools x-0e2b2b7.
