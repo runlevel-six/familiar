@@ -1600,3 +1600,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   (one for every toolchain, ADR-0019) had no `make`. The builder reported it and stopped, which was right. Also seen:
   the build sandbox can't look up a container image digest (no registry access), and govulncheck ran out of memory
   in the builder; both are on the review list.
+  - Deployed 2026-12-18 (familiar-deploy #80, owner): builder x-0749d60 (make).
