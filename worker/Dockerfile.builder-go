@@ -15,7 +15,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     PYDANTIC_AI_NO_VERSION_CHECK=1 PYDANTIC_AI_NO_BANNER=1 DO_NOT_TRACK=1 \
     PATH=/usr/local/go/bin:/usr/local/node/bin:$PATH GOTOOLCHAIN=local GOTELEMETRY=off
 # libatomic1: Node.js needs it (absent from the slim base).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 && rm -rf /var/lib/apt/lists/*
+# make: many repositories run their checks through a Makefile (2026-12-18: a
+# build's `make test` failed in the builder and the verifier, which has none).
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 make && rm -rf /var/lib/apt/lists/*
 COPY --from=go /usr/local/go /usr/local/go
 # kustomize (M3.4: deploy repositories render as their check), v5.8.3, pinned
 # by the release's sha256.

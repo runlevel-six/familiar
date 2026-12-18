@@ -1595,3 +1595,8 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Tests: `TestResumeConversation`, three worker tests (one updated: a second output cut-off now waits), two
     checks in `composer_test.mjs`.
   - Deployed 2026-12-18 (familiar-deploy #79, owner): control plane and worker x-dfbba5b, tools x-0e2b2b7.
+- **2026-12-18: the build image gains `make`.** In the blind test, a build whose checks run through the repository's
+  Makefile (`make test`, `make vuln`, `make licenses-go`) failed in the builder and then the verifier: the image
+  (one for every toolchain, ADR-0019) had no `make`. The builder reported it and stopped, which was right. Also seen:
+  the build sandbox can't look up a container image digest (no registry access), and govulncheck ran out of memory
+  in the builder; both are on the review list.
