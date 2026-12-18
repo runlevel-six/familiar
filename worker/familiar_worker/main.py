@@ -304,8 +304,50 @@ def tool_entries(messages):
                 out.append({"kind": "tool_call", "op_id": p.tool_call_id or "", "content": {"tool": p.tool_name, "args": args}})
             elif isinstance(p, ToolReturnPart):
                 out.append({"kind": "tool_result", "op_id": p.tool_call_id or "",
-                            "content": {"tool": p.tool_name, "text": str(p.content)[:MAX_REPLY_CHARS]}})
+                            "content": {"tool": p.tool_name, "text": bounded(str(p.content))}})
     return out
+
+
+# A recorded tool result's text, as JSON, stays under this (the control plane
+# takes entries up to 64 KiB of JSON). Counted encoded, not in characters: a CI
+# log's newlines, quotes and escape codes grow when encoded (2026-12-18: three
+# logs of 60,000 characters were refused, and the turn failed).
+MAX_RECORDED_JSON = 56 << 10
+
+
+def bounded(text, limit=MAX_RECORDED_JSON):
+    """The text, or its head and tail with the middle cut, so that its JSON encoding fits in limit bytes."""
+    def size(t):
+        return len(json.dumps(t).encode())
+    if size(text) <= limit:
+        return text
+    keep = len(text)
+    while keep > 200:
+        keep = keep * limit // max(size(text[:keep // 2] + text[-(keep // 2):]) + 64, 1) * 9 // 10
+        cut = text[:keep // 2] + "\n[...cut to fit the record...]\n" + text[-(keep // 2):]
+        if size(cut) <= limit:
+            return cut
+    return text[:100] + "\n[...cut to fit the record...]"
+
+
+def append_entries(cp, entries):
+    """Record entries in chunks. A chunk the control plane refuses goes entry by entry, and an entry it still
+    refuses is replaced by a short note: a record that can't be kept costs that entry, never the turn."""
+    from .protocol import ProtocolError
+    for i in range(0, len(entries), 60):
+        chunk = entries[i:i + 60]
+        try:
+            cp.append(chunk)
+            continue
+        except ProtocolError as e:
+            log("record_refused", entries=len(chunk), detail=str(e)[:200])
+        for e in chunk:
+            try:
+                cp.append([e])
+            except ProtocolError:
+                c = e.get("content") or {}
+                cp.append([{"kind": e["kind"], "op_id": e.get("op_id", ""),
+                            "content": {"tool": c.get("tool", ""), "text": "(not recorded: too large to keep)"}}])
 
 
 class Drafts:
@@ -416,9 +458,8 @@ def run_turn(cp, model, settings=None, broker_token="", search_url="", fetch_url
         return
     text = str(result.output)[:MAX_REPLY_CHARS]
     entries = tool_entries(result.new_messages())
-    # The control plane takes at most 64 entries per append.
-    for i in range(0, len(entries), 60):
-        cp.append(entries[i:i + 60])
+    # The control plane takes at most 64 entries per append (append_entries chunks them).
+    append_entries(cp, entries)
     cp.append([{"kind": "assistant", "content": {"text": text}}])
     try:
         summarize_if_long(cp, model, settings, ctx["history"], text)
@@ -439,8 +480,7 @@ def keep_stopped_turn(cp, err, seen, earlier, limit):
     them), say why it stopped, and wait for the owner, instead of failing the conversation."""
     from pydantic_ai.exceptions import UsageLimitExceeded
     entries = tool_entries(seen[earlier + 1:] if len(seen) > earlier else seen)
-    for i in range(0, len(entries), 60):
-        cp.append(entries[i:i + 60])
+    append_entries(cp, entries)
     calls = sum(1 for e in entries if e["kind"] == "tool_call")
     if isinstance(err, UsageLimitExceeded):
         why = f"I stopped after {limit} steps this turn, the per-turn limit, before I was ready to answer."

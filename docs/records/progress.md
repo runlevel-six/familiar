@@ -1572,3 +1572,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   `api.github.com`. The broker test served the blob from a local fake, so it couldn't catch this. The policy gains
   v2's rule for that storage (D46). GIDEON said it couldn't read the log, reasoned from the workflow which steps
   could fail, and proposed nothing without evidence.
+- **2026-12-18: a turn that read three CI logs failed while saving its record.** With log storage reachable, GIDEON
+  read the blind test's three failed logs and diagnosed both pull requests well. An end-to-end selector matched two
+  file inputs, so it proposed changes. `govulncheck` failed on main itself (new Go and go-jose advisories, not
+  caused by either change), so it proposed a separate build to bump them. Then the turn's record was refused, and
+  the conversation failed. Each recorded tool result was capped at 60,000 characters, but a log's escapes made the
+  JSON larger than the control plane's 64 KiB per entry.
+  - Worker: recorded results are bounded by encoded size (56 KiB, head and tail kept), and a record still refused
+    costs only that entry, never the turn.
+  - Broker: a CI log tail is 32 KiB (was 64). A failed fetch from GitHub's log storage gives the host and reason,
+    never the signed URL, which had pushed the reason out of the bounded error and into history.
+  - Tests: two worker tests; the broker's CI-log test covers the error.

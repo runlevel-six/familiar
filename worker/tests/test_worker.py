@@ -403,6 +403,36 @@ class AlertEvidence(unittest.TestCase):
         self.assertIn("CephHealthWarning", text)
 
 
+class Recording(unittest.TestCase):
+    """2026-12-18: three CI logs of 60,000 characters grew past the control plane's 64 KiB per entry once
+    JSON-encoded; the record was refused and the turn failed. Recorded results are bounded by encoded size, and a
+    record the control plane still refuses costs that entry, not the turn."""
+
+    def test_recorded_results_fit_encoded(self):
+        log_text = ("FAIL \"x\" \\ \x1b[31mred\x1b[0m\n") * 6000
+        m = ModelRequest(parts=[w.ToolReturnPart(tool_name="read_ci_log", content=log_text, tool_call_id="c1")])
+        e = w.tool_entries([m])[0]
+        self.assertLessEqual(len(json.dumps(e["content"]).encode()), 64 << 10)
+        self.assertIn("cut to fit the record", e["content"]["text"])
+        self.assertTrue(e["content"]["text"].startswith("FAIL"))
+
+    def test_a_refused_record_costs_the_entry_not_the_turn(self):
+        from familiar_worker.protocol import ProtocolError
+
+        class CP:
+            got = []
+
+            def append(self, entries):
+                if any(len(json.dumps(e)) > 1000 for e in entries):
+                    raise ProtocolError("POST /w/history: 400")
+                self.got.extend(entries)
+        cp = CP()
+        w.append_entries(cp, [{"kind": "tool_call", "content": {"tool": "t", "args": {}}},
+                              {"kind": "tool_result", "content": {"tool": "t", "text": "x" * 5000}}])
+        self.assertEqual([e["kind"] for e in cp.got], ["tool_call", "tool_result"])
+        self.assertIn("not recorded", cp.got[1]["content"]["text"])
+
+
 class ForgeEvidence(unittest.TestCase):
     """ADR-0021: a forge event is labelled as Familiar's observation, with untrusted check names; GIDEON can read
     a failed check's log through the control plane."""

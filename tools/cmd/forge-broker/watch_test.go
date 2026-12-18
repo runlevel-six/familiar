@@ -45,6 +45,8 @@ func TestWatchAndCILog(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": []map[string]any{{"id": 11, "name": "Lint", "status": "in_progress"}}})
 		case "/repos/runlevel-six/tomekeeper/actions/jobs/9/logs":
 			http.Redirect(w, r, blob.URL+"/log", http.StatusFound)
+		case "/repos/runlevel-six/tomekeeper/actions/jobs/8/logs":
+			http.Redirect(w, r, "http://127.0.0.1:1/logs/job.txt?sig=SECRET", http.StatusFound)
 		default:
 			http.Error(w, "unhandled "+r.URL.Path, 404)
 		}
@@ -87,6 +89,12 @@ func TestWatchAndCILog(t *testing.T) {
 	c, out = call(p.serveCILog, "/v3/ci-log", `{"upstream":"github:runlevel-six/tomekeeper","check_run":9}`, key)
 	if c != 200 || out["log"] != "run lint\ncmd/tome/user.go:34:23: G602 (gosec)" || out["truncated"] != false {
 		t.Fatalf("ci log: %d %q", c, out)
+	}
+	// Storage that can't be reached: the reason, and its host, but never the
+	// signed URL (2026-12-18).
+	if c, out := call(p.serveCILog, "/v3/ci-log", `{"upstream":"github:runlevel-six/tomekeeper","check_run":8}`, key); c != 502 ||
+		strings.Contains(out["error"].(string), "SECRET") || !strings.Contains(out["error"].(string), "log storage (127.0.0.1:1)") {
+		t.Fatalf("unreachable storage: %d %v", c, out)
 	}
 	if c, _ := call(p.serveCILog, "/v3/ci-log", `{"upstream":"gitea:apps/x-deploy","check_run":9}`, key); c != 400 {
 		t.Fatal("a Gitea CI log was asked for:", c)

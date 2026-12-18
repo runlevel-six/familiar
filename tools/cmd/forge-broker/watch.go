@@ -19,6 +19,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,8 +58,10 @@ type ciLogReq struct {
 	Private  bool   `json:"private"`
 }
 
-// ciLogMax bounds the tail returned (ADR-0021 §3).
-const ciLogMax = 64 << 10
+// ciLogMax bounds the tail returned (ADR-0021 §3). 32 KiB: a failure is at the
+// end, and the whole tail goes into GIDEON's context (2026-12-18: three tails of
+// 64 KiB in one turn).
+const ciLogMax = 32 << 10
 
 // githubAPIFor returns an API caller for the owner's repository: the PR App
 // for a public one, the read App after the privacy check for a private one.
@@ -265,10 +268,16 @@ func (p *v3Propose) jobLogTail(ctx context.Context, repo string, job int64, tok 
 		}
 		blob, err := http.NewRequestWithContext(ctx, http.MethodGet, loc.String(), nil)
 		if err != nil {
-			return "", false, err
+			return "", false, errors.New("job log: unusable redirect")
 		}
 		if resp, err = once.Do(blob); err != nil {
-			return "", false, err
+			// Never the URL: it is signed, and it would push the reason out of
+			// the bounded error the control plane keeps (2026-12-18).
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
+			return "", false, fmt.Errorf("job log: fetching it from GitHub's log storage (%s) failed: %v", loc.Host, err)
 		}
 		defer resp.Body.Close()
 	}
