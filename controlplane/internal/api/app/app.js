@@ -953,10 +953,11 @@ function renderContext() {
     const trail = (current.events || []).map((e) => e.split("→").pop().trim()).filter(Boolean);
     steps.append(stepItem("y", "checkc", k.word + " started", "", false));
     if (trail.includes("running") || trail.includes("blocked")) steps.append(stepItem("y", "checkc", "GIDEON worked on it", "", false));
-    steps.append(stepItem(ENDED.has(st) ? (st === "completed" ? "y" : "n") : (st === "blocked" ? "w" : "w"), ENDED.has(st) ? (st === "completed" ? "checkc" : "xc") : "half",
-      st === "blocked" ? "Your turn" : (ENDED.has(st) ? "Ended: " + (STATE_WORDS[st] || st) : "In progress: " + (STATE_WORDS[st] || st)), "", !ENDED.has(st)));
+    const fin = endedWords(st, state.reason || current.Reason, current.Responsibility === "conversation" && !buildInfo);
+    steps.append(stepItem(ENDED.has(st) ? (fin.ok ? "y" : "n") : "w", ENDED.has(st) ? (fin.ok ? "checkc" : "xc") : "half",
+      st === "blocked" ? "Your turn" : (ENDED.has(st) ? fin.word : "In progress: " + (STATE_WORDS[st] || st)), "", !ENDED.has(st)));
     sc.append(steps);
-    if (state.reason && st !== "blocked" && st !== "running") sc.append(el("p", "muted small", state.reason));
+    if (state.reason && st !== "blocked" && st !== "running" && !fin.quiet) sc.append(el("p", "muted small", state.reason));
   }
   out.push(sc);
 
@@ -1454,9 +1455,13 @@ function retryCard(b) {
   return c;
 }
 
+const ROLLOUT_WORDS = { "": { word: "watching", tone: "" }, deployed: { word: "deployed, healthy", tone: "ok" },
+  deploy_unhealthy: { word: "deployed, not healthy", tone: "bad" }, deploy_not_seen: { word: "didn't arrive", tone: "bad" }, ended: { word: "watch ended", tone: "" } };
+
 async function pageDeployments(page) {
   const [dep, { evidence }] = await Promise.all([api("GET", "/api/deployments"), api("GET", "/api/promotion-evidence")]);
-  page.replaceChildren(el("h1", "", "Deployments"), el("p", "lead", "A verified change to a deployable app becomes a deployment you approve by its exact effect. Familiar merges it, syncs the app, and watches its health; if it fails, it rolls back on its own and pauses that app until you resume."));
+  const { rollouts } = await api("GET", "/api/watched-rollouts").catch(() => ({ rollouts: [] }));
+  page.replaceChildren(el("h1", "", "Deployments"), el("p", "lead", "Most apps deploy when you merge their deploy pull request: Argo CD syncs it, and Familiar watches until it runs healthy and tells the conversation. For an app set to deploy through Familiar, you approve a deployment by its exact effect; Familiar merges it, syncs the app, watches its health, and rolls back on its own if it fails."));
   for (const x of dep.suspensions) {
     const box = el("div", "suspended"); box.append(icon("shield"), el("span", "", "Deployments paused" + (x.scope === "*" ? " everywhere" : " for " + x.scope) + ": " + x.reason));
     const b = el("button", "primary", "Resume"); b.type = "button";
@@ -1465,7 +1470,22 @@ async function pageDeployments(page) {
   }
   const body = el("div"); page.append(body);
   await renderReview(body, new Set(["deployments"]), true);
-  page.append(el("h2", "", "History"));
+  // Deploys the owner merged, which Familiar watched (ADR-0021 §7).
+  page.append(el("h2", "", "Deploys you merged"));
+  if (!rollouts.length) page.append(el("p", "empty", "None watched yet. Familiar watches a deploy pull request that one of GIDEON's builds opened, once you merge it."));
+  else {
+    const t = el("table", "t");
+    t.append(headRow(["when", "app", "change", "result"]));
+    for (const w of rollouts.slice(0, 30)) {
+      const ro = ROLLOUT_WORDS[w.outcome] || ROLLOUT_WORDS[""];
+      const tr = el("tr", "click");
+      tr.append(el("td", "", when(nsDate(w.created_ns))), el("td", "", w.app), el("td", "", firstSentence(w.objective).slice(0, 90)), el("td", "st " + ro.tone, ro.word));
+      tr.onclick = () => { location.hash = "c=" + encodeURIComponent(w.conversation || w.build); };
+      t.append(tr);
+    }
+    page.append(t);
+  }
+  page.append(el("h2", "", "Deploys through Familiar"));
   if (!dep.deployments.length) page.append(el("p", "empty", "No deployments yet."));
   else {
     const t = el("table", "t"); const head = el("tr");
@@ -1564,13 +1584,26 @@ async function pageSite(page) {
     api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease"), api("GET", "/api/inventory/drift")]);
   const c = collections[0];
   const tiles = el("div", "tiles");
-  const tile = (num, lbl) => { const t = el("div", "tile"); t.append(el("span", "num", String(num)), el("span", "lbl", lbl)); tiles.append(t); };
-  tile(c ? c.entities : 0, "inventory entities"); tile(c ? c.relations : 0, "relations"); tile(drift.unclassified_namespaces.length, "namespaces unclassified");
+  // Counts, not links (owner, 2026-12-19), except unclassified namespaces,
+  // which leads to the list that needs the owner.
+  const tile = (num, lbl, go) => {
+    const t = el(go ? "button" : "div", "tile" + (go ? "" : " stat")); t.append(el("span", "num", String(num)), el("span", "lbl", lbl));
+    if (go) { t.type = "button"; t.onclick = go; } tiles.append(t);
+  };
+  const unc = drift.unclassified_namespaces.length;
+  tile(c ? c.entities : 0, "inventory entities"); tile(c ? c.relations : 0, "relations");
+  tile(unc, "namespaces unclassified", unc ? () => $("unclassified").scrollIntoView({ behavior: "smooth", block: "center" }) : null);
   tile(days.filter((d) => d.status === "complete" && d.kind === "workload").length, "days of resource history");
   page.append(tiles);
   page.append(el("h2", "", "Inventory"), el("p", "", c ? (c.entities + " entities, " + c.relations + " relations, " + c.unknown.length + " unknown · " + (c.complete ? "complete" : "partial: " + c.kinds.length + " kinds read") + " · " + when(c.started) + " · " + c.source) : "No collection yet (scripts/inventory-collect.py)."));
-  page.append(el("p", "muted", drift.endorsed_but_missing.length + " endorsed but missing · " + drift.endorsed_but_stale.length + " endorsed but stale" +
-    (drift.unclassified_namespaces.length ? " · unclassified: " + drift.unclassified_namespaces.slice(0, 12).join(", ") + (drift.unclassified_namespaces.length > 12 ? ", …" : "") : "")));
+  page.append(el("p", "muted", drift.endorsed_but_missing.length + " endorsed but missing · " + drift.endorsed_but_stale.length + " endorsed but stale"));
+  if (unc) {
+    const u = el("div", "box"); u.id = "unclassified";
+    u.append(el("strong", "", unc + " namespace" + (unc > 1 ? "s aren't" : " isn't") + " classified yet"),
+      el("p", "muted small", "A namespace's class (private, shareable or public) decides what GIDEON may bring into which conversations. Ask GIDEON to propose classes for them; you confirm each one under Needs you on Home."),
+      el("p", "small mono", drift.unclassified_namespaces.join(", ")));
+    page.append(u);
+  }
   page.append(el("h2", "", "Right-sizing (" + rep.from + " to " + rep.to + ")"),
     el("p", "", Object.entries(rep.summary.actions || {}).map(([k, v]) => v + " " + k).join(", ") + " · requests freed " + mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note),
     el("p", "muted", "Physical: " + (rep.summary.physical_check || "no cluster aggregates yet")));
@@ -1629,6 +1662,18 @@ function stepCard(p) {
       ["Dismiss", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]));
   }
   return c;
+}
+
+// endedWords: how a finished assignment ended, in the owner's terms. A
+// conversation the owner ended is ended, not cancelled (2026-12-19); one
+// closed after the approval's lifetime says so.
+function endedWords(st, reason, conversation) {
+  const r = reason || "";
+  if (st === "completed") return { word: "Done", ok: true };
+  if (st === "cancelled" && conversation && /^(ended by the owner|cancelled by owner)$/.test(r)) return { word: "Ended by you", ok: true, quiet: true };
+  if (st === "cancelled" && r.startsWith("expired: ")) return { word: "Closed after " + r.replace(/^expired: no owner action for /, "") + " without your input", ok: true, quiet: true };
+  if (st === "cancelled") return { word: "Cancelled", ok: false };
+  return { word: "Ended: " + (STATE_WORDS[st] || st), ok: false };
 }
 
 // threadChanges groups a thread's builds into changes (ADR-0023 §3): a build

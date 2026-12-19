@@ -219,7 +219,13 @@ func (s *Service) OwnerHandler() http.Handler {
 			return
 		}
 		id := r.PathValue("id")
-		kill, err := s.Ctl.Cancel(r.Context(), id, "cancelled by owner")
+		// Ending a conversation isn't abandoning work (owner, 2026-12-19): it
+		// reads as ended; stopping a build or other work is a cancel.
+		why := "cancelled by owner"
+		if a, err := s.Ctl.Get(r.Context(), id); err == nil && a.Responsibility == ConversationResponsibility && !a.Build {
+			why = "ended by the owner"
+		}
+		kill, err := s.Ctl.Cancel(r.Context(), id, why)
 		switch {
 		case errors.Is(err, controller.ErrNotFound):
 			fail(w, 404, "no such assignment")

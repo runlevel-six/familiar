@@ -363,6 +363,16 @@ func (s *Service) openRevert(ctx context.Context, d controller.Deployment) strin
 }
 
 func (s *Service) deploymentRoutes(mux *http.ServeMux) {
+	// Rollouts the owner deploys by merging, which Familiar watches (ADR-0021
+	// §7), for the Deployments page beside the deploys Familiar carries out.
+	mux.HandleFunc("GET /api/watched-rollouts", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ws, err := s.Ctl.WatchedRollouts(r.Context(), 50)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"rollouts": ws})
+	}))
 	mux.HandleFunc("GET /api/deployments", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		ds, err := s.Ctl.Deployments(r.Context(), r.URL.Query().Get("status"), 50)
 		if err != nil {

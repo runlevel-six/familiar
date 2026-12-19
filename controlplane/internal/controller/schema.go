@@ -194,7 +194,17 @@ var Migrations = []string{
 	BuildRetrySchema,         // 25: a build that retries a failed one, in its thread
 	WorkTimeSchema,           // 26: work time apart from the approval's lifetime (ADR-0022 §2)
 	SeenSchema,               // 27: when the owner last looked at each conversation (ADR-0023 §2)
+	DeployOutcomeSchema,      // 28: how a watched rollout ended, for the Deployments page
 }
+
+// DeployOutcomeSchema: how each watched rollout (ADR-0021 §7) ended, so the
+// Deployments page lists them beside the deploys Familiar carries out. Rows
+// already done and healthy were deployed; the others can't be told apart.
+var DeployOutcomeSchema = `
+ALTER TABLE deploy_watch ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+UPDATE deploy_watch SET outcome='deployed' WHERE done=1 AND healthy_since_ns>0;
+UPDATE deploy_watch SET outcome='ended' WHERE done=1 AND outcome='';
+`
 
 // SeenSchema: when the owner last had each conversation open, so the recap
 // ("since you were last here") is the same on every device (ADR-0023 §2).

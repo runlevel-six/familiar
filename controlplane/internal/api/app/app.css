@@ -267,6 +267,7 @@ ul.thread li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem 1rem; cursor: pointer; display: flex; flex-direction: column; gap: .2rem; }
 .tile:hover { border-color: var(--accent-line); }
+.tile.stat { cursor: default; } .tile.stat:hover { border-color: var(--line); }
 .tile .num { font-size: 26px; font-weight: 700; }
 .tile .lbl { color: var(--muted); font-size: 13px; }
 .tile.hot { border-color: rgba(245, 184, 65, .55); } .tile.hot .num { color: var(--amber); }

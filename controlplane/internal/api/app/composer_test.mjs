@@ -215,6 +215,13 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     && ch[2].builds.map((b) => b.assignment).join() === "b3,b4" && ch[4].stage.word === "deployed · healthy" && ch.every((c) => c.stage.done),
     "one card per change: follow-ups and retries join it, merged-through-a-follow-up counts, a finished change folds");
   ok(!threadChanges([{ assignment: "x", objective: "o", state: "running" }], new Map())[0].stage.done, "work in progress stays open");
+  const e0 = src.indexOf("function endedWords("), e1 = src.indexOf("// threadChanges groups");
+  const { endedWords } = new Function("STATE_WORDS", src.slice(e0, e1) + "\nreturn { endedWords };")({ failed: "failed" });
+  ok(endedWords("cancelled", "ended by the owner", true).word === "Ended by you" && endedWords("cancelled", "cancelled by owner", true).ok
+    && endedWords("cancelled", "cancelled by owner", false).word === "Cancelled" && /Closed after 30 days/.test(endedWords("cancelled", "expired: no owner action for 30 days", true).word),
+    "a conversation the owner ended reads as ended, not cancelled; a build stays cancelled");
+  ok(src.includes('"/api/watched-rollouts"') && src.includes('"Deploys you merged"'), "the Deployments page lists the deploys the owner merged, which Familiar watched");
+  ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];
   const elx = (tag, cls, text) => { const n = { tag, cls, text, kids: [], append(...k) { this.kids.push(...k); } }; made.push(n); return n; };

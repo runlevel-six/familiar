@@ -6,7 +6,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
 
@@ -118,5 +120,22 @@ func TestSeen(t *testing.T) {
 	}
 	if c, _ := e.do(e.owner, req{"POST", "/api/assignments/nope/seen", `{}`, e.ownerHdr()}); c != 404 {
 		t.Fatalf("unknown: %d", c)
+	}
+}
+
+// Ending a conversation reads as ended, not cancelled (owner, 2026-12-19).
+func TestEndingAConversation(t *testing.T) {
+	e, _ := spendEnv(t, "1")
+	if err := e.svc.Ctl.Submit(context.Background(), controller.Spec{ID: "chat-1", Origin: "owner:jase", Responsibility: ConversationResponsibility,
+		MaxAttempts: 3, Deadline: time.Hour, BudgetUSD: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"chat-1": "ended by the owner", "talk-1": "cancelled by owner"} {
+		if c, _ := e.do(e.owner, req{"POST", "/api/assignments/" + id + "/cancel", `{}`, e.ownerHdr()}); c != 200 {
+			t.Fatalf("end %s: %d", id, c)
+		}
+		if a, _ := e.svc.Ctl.Get(context.Background(), id); a.State != "cancelled" || a.Reason != want {
+			t.Fatalf("%s: %s %q, want %q", id, a.State, a.Reason, want)
+		}
 	}
 }

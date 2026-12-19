@@ -90,6 +90,12 @@ func TestDeployWatch(t *testing.T) {
 	if len(events()) != n {
 		t.Fatal("a finished deploy watch reported again")
 	}
+	// The Deployments page lists it, with how it ended.
+	if c, out := e.do(e.owner, req{"GET", "/api/watched-rollouts", "", e.ownerHdr()}); c != 200 {
+		t.Fatalf("watched rollouts: %d", c)
+	} else if rs, _ := out["rollouts"].([]any); len(rs) != 1 || rs[0].(map[string]any)["outcome"] != "deployed" || rs[0].(map[string]any)["build"] != build {
+		t.Fatalf("watched rollouts: %v", out)
+	}
 
 	// Another deploy that goes unhealthy wakes the conversation.
 	_, _ = e.svc.Ctl.DB().ExecContext(ctx, `UPDATE deploy_watch SET done=0, healthy_since_ns=0 WHERE build=?`, build)

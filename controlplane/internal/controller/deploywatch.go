@@ -99,8 +99,8 @@ func (c *Controller) ObserveDeploy(ctx context.Context, d DeployWatch, sync, hea
 				kind = "deploy_not_seen"
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE deploy_watch SET checked_ns=?, healthy_since_ns=?, done=? WHERE build=?`,
-			now.UnixNano(), since, boolInt(kind != ""), d.Build); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE deploy_watch SET checked_ns=?, healthy_since_ns=?, done=?, outcome=? WHERE build=?`,
+			now.UnixNano(), since, boolInt(kind != ""), kind, d.Build); err != nil {
 			return err
 		}
 		if kind == "" {
@@ -128,4 +128,42 @@ func (c *Controller) ObserveDeploy(ctx context.Context, d DeployWatch, sync, hea
 		return nil
 	})
 	return kind, err
+}
+
+// WatchedRollout is a watched rollout for the Deployments page: an app the
+// owner deploys by merging its deploy pull request, which Familiar follows
+// until it runs healthy (ADR-0021 §7).
+type WatchedRollout struct {
+	Build        string `json:"build"`
+	Conversation string `json:"conversation"`
+	Repo         string `json:"repo"`
+	App          string `json:"app"`
+	Commit       string `json:"commit"`
+	Objective    string `json:"objective"`
+	PRURL        string `json:"pr_url,omitempty"`
+	Outcome      string `json:"outcome"` // "" while watching; deployed, deploy_unhealthy, deploy_not_seen, ended
+	HealthySince int64  `json:"healthy_since_ns,omitempty"`
+	CreatedNS    int64  `json:"created_ns"`
+	CheckedNS    int64  `json:"checked_ns,omitempty"`
+}
+
+// WatchedRollouts lists watched rollouts, newest first.
+func (c *Controller) WatchedRollouts(ctx context.Context, limit int) ([]WatchedRollout, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT w.build, w.conversation, w.repo, w.app, w.commit_sha, a.objective, COALESCE(b.pr_url,''),
+		w.outcome, w.healthy_since_ns, w.created_ns, w.checked_ns
+		FROM deploy_watch w JOIN assignments a ON a.id=w.build LEFT JOIN builds b ON b.assignment_id=w.build
+		ORDER BY w.created_ns DESC LIMIT ?`, min(max(limit, 1), 200))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WatchedRollout{}
+	for rows.Next() {
+		var w WatchedRollout
+		if err := rows.Scan(&w.Build, &w.Conversation, &w.Repo, &w.App, &w.Commit, &w.Objective, &w.PRURL, &w.Outcome, &w.HealthySince, &w.CreatedNS, &w.CheckedNS); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
 }
