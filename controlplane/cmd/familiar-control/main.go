@@ -94,6 +94,8 @@ func main() {
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	// M3 (ADR-0014): build assignments.
+	approvalLife := flag.Duration("approval-lifetime", 30*24*time.Hour, "how long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2; 0: off)")
+	buildWork := flag.Duration("build-work-time", 9*time.Hour, "a build's work time, counted only while it holds compute (ADR-0022 §2; 0: no limit)")
 	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
 	builderMemory := flag.String("builder-memory", "1536Mi", "builder and verifier memory limit (to measure, ADR-0014)")
 	buildMiB := flag.Int64("build-request-mib", 1344, "memory a starting build commits before metrics show it, MiB (builder request + Kata overhead)")
@@ -121,7 +123,7 @@ func main() {
 	}
 	defer d.Close()
 
-	ctl := controller.New(d, controller.Config{})
+	ctl := controller.New(d, controller.Config{ApprovalLifetime: *approvalLife, BuildWorkTime: *buildWork})
 	if rel, err := filepath.Rel(filepath.Dir(*dbPath), *witnessFile); err == nil && !strings.HasPrefix(rel, "..") {
 		log.Error("the witness must not be in the database's directory (a restore would bring it back too)")
 		os.Exit(2)

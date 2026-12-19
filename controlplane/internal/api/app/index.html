@@ -67,6 +67,10 @@
         <input id="new-budget" type="number" min="0.01" max="100" step="0.01" value="5" aria-label="New spend limit in USD">
         <button type="button" id="raise-btn" class="amber">Raise limit and continue</button>
       </div>
+      <div id="parked-time" hidden>
+        <span id="parked-time-reason"></span>
+        <button type="button" id="more-time-btn" class="amber">Give it more time…</button>
+      </div>
       <form id="composer" hidden>
         <div class="ctabs" role="tablist">
           <button type="button" data-mode="discuss" class="on" role="tab"><span data-icon="chat"></span>Discuss</button>
@@ -110,6 +114,15 @@
     <label>Spend limit (USD) <input id="new-budget-usd" type="number" min="0.01" max="100" step="0.01" value="2"></label>
     <label>First message <textarea id="new-text" rows="5" maxlength="60000" required></textarea></label>
     <div class="drow"><button type="submit" class="primary" value="start">Start</button> <button type="button" id="new-cancel" class="quiet">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="time-dialog">
+  <form id="time-form" method="dialog">
+    <h2>Give it more time</h2>
+    <p id="time-note" class="muted small"></p>
+    <label>New work time (hours) <input id="time-hours" type="number" min="1" max="72" step="1" required></label>
+    <div class="drow"><button type="submit" value="raise" class="primary">Give it more time</button><button type="submit" value="cancel" formnovalidate class="quiet">Cancel</button></div>
   </form>
 </dialog>
 

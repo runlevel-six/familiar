@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/runlevel-six/familiar/controlplane/internal/db"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,15 @@ type Config struct {
 	RetryBase        time.Duration // backoff base (doubles per attempt)
 	RetryMax         time.Duration // backoff cap
 	MaxStartFailures int           // sandbox start failures before the assignment fails
+	// ApprovalLifetime (ADR-0022 §2): how long the owner's last approval or
+	// message keeps their builds and conversations alive. Each owner action
+	// on one extends its deadline to at least now plus this; when it lapses,
+	// the work expires (cancelled, "expired"), it doesn't fail. 0: off.
+	ApprovalLifetime time.Duration
+	// BuildWorkTime (ADR-0022 §2): a build's work time, counted only while
+	// it holds compute. Reaching it suspends the build until the owner gives
+	// it more time or ends it. 0: no limit.
+	BuildWorkTime time.Duration
 	// Effects is the trusted per-kind effect policy; unknown kinds are refused.
 	Effects map[string]EffectPolicy
 }
@@ -157,6 +167,16 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 	now := c.Now().UnixNano()
 	q := `UPDATE assignments SET state=?, version=version+1, reason=?, updated_ns=?`
 	a := []any{to, reason, now}
+	// Work time (ADR-0022 §2) counts only while the work holds compute.
+	switch {
+	case working(from) && !working(to):
+		// Work running since before migration 26 has no start: it isn't charged.
+		q += `, work_used_ns=work_used_ns+CASE WHEN active_since_ns>0 THEN max(0, ?-active_since_ns) ELSE 0 END, active_since_ns=0`
+		a = append(a, now)
+	case !working(from) && working(to):
+		q += `, active_since_ns=?`
+		a = append(a, now)
+	}
 	if set != "" {
 		q += ", " + set
 		a = append(a, args...)
@@ -194,6 +214,95 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 		return c.settleWithParent(ctx, tx, id)
 	}
 	return nil
+}
+
+// working reports whether an assignment in state s holds compute, so its
+// work time runs (ADR-0022 §2).
+func working(s State) bool { return s == Admitted || s == Running }
+
+// ownerWork: the owner's builds and conversations, whose deadline is the
+// approval's lifetime (ADR-0022 §2). Scheduled and triggered work keeps its
+// wall-clock deadline.
+func (c *Controller) ownerWork(origin, responsibility string, build bool) bool {
+	return c.cfg.ApprovalLifetime > 0 && strings.HasPrefix(origin, "owner:") && (build || responsibility == "conversation")
+}
+
+// touch extends an owner's build or conversation's deadline to at least the
+// approval's lifetime from now: the owner acted on it (ADR-0022 §2).
+func (c *Controller) touch(ctx context.Context, tx *sql.Tx, id string) error {
+	if c.cfg.ApprovalLifetime <= 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE assignments SET deadline_ns=max(deadline_ns, ?)
+		WHERE id=? AND origin LIKE 'owner:%' AND state NOT IN ('completed','failed','cancelled')
+		AND (responsibility='conversation' OR EXISTS(SELECT 1 FROM builds WHERE builds.assignment_id=assignments.id))`,
+		c.Now().Add(c.cfg.ApprovalLifetime).UnixNano(), id)
+	return err
+}
+
+// WorkTimeSuspension starts the reason of a build suspended at its work time;
+// giving it more time resumes it (ADR-0022 §2).
+const WorkTimeSuspension = "work time: "
+
+// RaiseWorkTime sets an assignment's work-time limit to d (never lowers it;
+// at most max). A build suspended at its work time goes back to the queue in
+// the same step if no effects are unresolved and budget remains. It is an
+// owner action, so the approval's lifetime starts again.
+func (c *Controller) RaiseWorkTime(ctx context.Context, id string, d, maxD time.Duration) (resumed bool, err error) {
+	if d <= 0 || d > maxD {
+		return false, fmt.Errorf("%w: work time must be in (0, %s]", ErrPolicy, maxD)
+	}
+	err = c.tx(ctx, func(tx *sql.Tx) error {
+		var state, reason string
+		var limit, open int64
+		var budget, spent, children float64
+		err := tx.QueryRowContext(ctx, `SELECT state, reason, work_limit_ns, budget_usd, spent_usd, children_reserved_usd,
+			(SELECT count(*) FROM operations WHERE assignment_id=? AND status IN ('needs_owner','conflict','dispatched','uncertain'))
+			FROM assignments WHERE id=?`, id, id).Scan(&state, &reason, &limit, &budget, &spent, &children, &open)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
+			return err
+		case State(state).Terminal():
+			return fmt.Errorf("%w: assignment is %s", ErrTransition, state)
+		case limit == 0:
+			return fmt.Errorf("%w: this work has no work-time limit", ErrConflict)
+		case int64(d) <= limit:
+			return fmt.Errorf("%w: the work time is already %s; it can only be raised", ErrConflict, time.Duration(limit))
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET work_limit_ns=? WHERE id=?`, int64(d), id); err != nil {
+			return err
+		}
+		if err := c.touch(ctx, tx, id); err != nil {
+			return err
+		}
+		if State(state) == Suspended && strings.HasPrefix(reason, WorkTimeSuspension) && spent+children < budget && open == 0 {
+			resumed = true
+			return c.move(ctx, tx, id, Queued, "work time raised to "+hours(d), "")
+		}
+		return nil
+	})
+	return resumed, err
+}
+
+// ExpiredReason starts the reason of the owner's work closed because the
+// approval's lifetime lapsed (ADR-0022 §2): cancelled, not failed.
+const ExpiredReason = "expired: "
+
+// hours renders a duration for the owner: "30 days", "9h", "1h30m", "45m".
+func hours(d time.Duration) string {
+	d = d.Round(time.Minute)
+	h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	switch {
+	case m == 0 && h >= 48 && h%24 == 0:
+		return fmt.Sprintf("%d days", h/24)
+	case m == 0:
+		return fmt.Sprintf("%dh", h)
+	case h == 0:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dh%02dm", h, m)
 }
 
 // --- submission, triggers, budgets ---
@@ -267,9 +376,18 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 	if !modelRe.MatchString(s.Model) {
 		return fmt.Errorf("%w: model id", ErrPolicy)
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,context_class,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns,model)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, contextClass(s.ContextClass), s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
-		now.Add(s.Deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano(), s.Model)
+	deadline, workLimit := s.Deadline, time.Duration(0)
+	if c.ownerWork(s.Origin, s.Responsibility, s.Build != nil) {
+		// ADR-0022 §2: the deadline is the approval's lifetime; a build's
+		// running is bounded by its work time instead.
+		deadline = max(deadline, c.cfg.ApprovalLifetime)
+		if s.Build != nil {
+			workLimit = c.cfg.BuildWorkTime
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO assignments(id,parent_id,state,origin,objective,project,responsibility,context_class,scope,dedupe_key,priority,heavy,max_attempts,deadline_ns,budget_usd,created_ns,updated_ns,model,work_limit_ns)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.ID, parent, Queued, s.Origin, s.Objective, s.Project, s.Responsibility, contextClass(s.ContextClass), s.Scope.json(), s.DedupeKey, s.Priority, heavy, s.MaxAttempts,
+		now.Add(deadline).UnixNano(), s.BudgetUSD, now.UnixNano(), now.UnixNano(), s.Model, int64(workLimit))
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
@@ -386,8 +504,8 @@ func (c *Controller) ReserveSpend(ctx context.Context, fence int64, usd float64)
 type AdmitFunc func(id string, heavy bool) (admit bool, retryAfter time.Duration, reason string)
 
 type TickReport struct {
-	LeasesExpired, Retried, Failed, DeadlinesHit, Woken, ApprovalsExpired, Admitted, Deferred int
-	Kill                                                                                      []string // holders whose sandboxes must be terminated
+	LeasesExpired, Retried, Failed, DeadlinesHit, WorkTimeHit, Woken, ApprovalsExpired, Admitted, Deferred int
+	Kill                                                                                                   []string // holders whose sandboxes must be terminated
 }
 
 // Tick runs one scheduler pass. Each step is its own transaction, so a crash
@@ -464,10 +582,47 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			if err := c.cancelOps(ctx, tx, id); err != nil {
 				return err
 			}
-			if err := c.move(ctx, tx, id, Failed, "deadline passed", ""); err != nil {
+			// ADR-0022 §2: the owner's builds and conversations expire when
+			// the approval's lifetime lapses; that isn't a failure.
+			var origin, resp string
+			var build bool
+			if err := tx.QueryRowContext(ctx, `SELECT origin, responsibility, EXISTS(SELECT 1 FROM builds WHERE assignment_id=?) FROM assignments WHERE id=?`, id, id).
+				Scan(&origin, &resp, &build); err != nil {
+				return err
+			}
+			to, why := Failed, "deadline passed"
+			if c.ownerWork(origin, resp, build) {
+				to, why = Cancelled, fmt.Sprintf("%sno owner action for %s", ExpiredReason, hours(c.cfg.ApprovalLifetime))
+			}
+			if err := c.move(ctx, tx, id, to, why, ""); err != nil {
 				return err
 			}
 			r.DeadlinesHit++
+		}
+		// Work time (ADR-0022 §2): a running build that has used its work
+		// time stops and waits for the owner, its saved work kept.
+		if ids, err = c.ids(ctx, tx, `SELECT id FROM assignments WHERE state='running' AND work_limit_ns>0 AND active_since_ns>0
+			AND work_used_ns+(?-active_since_ns)>=work_limit_ns`, now); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			var limit int64
+			if err := tx.QueryRowContext(ctx, `SELECT work_limit_ns FROM assignments WHERE id=?`, id).Scan(&limit); err != nil {
+				return err
+			}
+			holders, err := c.closeOpen(ctx, tx, id, "work time")
+			if err != nil {
+				return err
+			}
+			r.Kill = append(r.Kill, holders...)
+			if err := c.cancelOps(ctx, tx, id); err != nil {
+				return err
+			}
+			if err := c.move(ctx, tx, id, Suspended, WorkTimeSuspension+"it has worked "+hours(time.Duration(limit))+
+				", its limit. Its work is saved: give it more time to continue, or end it.", ""); err != nil {
+				return err
+			}
+			r.WorkTimeHit++
 		}
 		if ids, err = c.ids(ctx, tx, `SELECT id FROM assignments WHERE state='deferred' AND wake_ns<=?`, now); err != nil {
 			return err
@@ -720,6 +875,9 @@ func (c *Controller) Decide(ctx context.Context, approvalID string, approve bool
 		if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status=?, decided_by=? WHERE id=?`, status, approver, approvalID); err != nil {
 			return err
 		}
+		if err := c.touch(ctx, tx, id); err != nil {
+			return err
+		}
 		return c.move(ctx, tx, id, to, "approval "+status+" by "+approver, "")
 	})
 }
@@ -906,6 +1064,9 @@ type Assignment struct {
 	// in progress (settled to the real cost when it ends); for display.
 	HeldUSD float64
 	Heavy   bool // runs in a sandbox (a worker pod)
+	// ADR-0022 §2: when the approval's lifetime lapses (DeadlineNS), and
+	// work time used (including the current run) of its limit (0: none).
+	DeadlineNS, WorkUsedNS, WorkLimitNS int64
 }
 
 // heldSQL is an assignments row's open spend reservations (a column
@@ -916,9 +1077,10 @@ func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var a Assignment
 	var p sql.NullString
 	var scope string
-	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model,`+heldSQL+`
-		FROM assignments WHERE id=?`, id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
-		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model, &a.HeldUSD)
+	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model,`+heldSQL+`,
+		deadline_ns, work_used_ns+CASE WHEN active_since_ns>0 THEN max(0, ?-active_since_ns) ELSE 0 END, work_limit_ns
+		FROM assignments WHERE id=?`, c.Now().UnixNano(), id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
+		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model, &a.HeldUSD, &a.DeadlineNS, &a.WorkUsedNS, &a.WorkLimitNS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}

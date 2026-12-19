@@ -72,8 +72,9 @@ wait, a fault in Familiar) **parks** it.
     itself when that happens (ADR-0021's watcher), and costs nothing meanwhile.
   - **Familiar's fault:** a sandbox that wouldn't start, a lost lease, a verifier that never ran. It retries by
     itself with backoff, within the limits the owner already approved (§3).
-- In the state diagram parked is the existing `suspended` (Familiar's fault, waiting) and `blocked` (needs you),
-  with the reason class recorded. No new state, and no new exit from a terminal state.
+- In the state diagram parked is the existing `suspended` and `blocked`, with the reason recorded (a limit
+  suspends, as the spend limit already does; a pending decision blocks). No new state, and no new exit from a
+  terminal state.
 
 ### 2. Two clocks instead of one deadline
 
@@ -133,8 +134,9 @@ it, and its resume note.
 ### 6. Open decisions for the owner
 
 1. **The approval lifetime:** 30 days (recommended, like Claude's idle sessions), or another length? Decided
-   (owner, 2026-12-19): **30 days by default, as a site setting the operator can change** (in the policy, so a
-   change is a reviewed merge). Cards show the lifetime that applies.
+   (owner, 2026-12-19): **30 days by default, as a site setting the operator can change** (the control plane's
+   `-approval-lifetime`, set in the deploy repository, so a change is a reviewed merge). Cards show the lifetime
+   that applies.
 2. **Familiar's faults retry by themselves** within approved limits, up to the circuit breaker (recommended)? Or
    does every retry wait for the owner? Decided (owner, 2026-12-19): **retry by itself only when there is good
    reason to expect a different result, and stop early when a retry would spend model money on a likely repeat.**
@@ -192,3 +194,21 @@ it, and its resume note.
 4. **The reason class and words on every parked item** (§1), for the front door ADR to show.
 
 Then a second blind test from a fresh request, with the owner walking away at least once mid-build.
+
+## Implementation record
+
+- **Step 1, two clocks (2026-12-19).**
+  - Migration 26: `work_limit_ns`, `work_used_ns`, `active_since_ns`. Work time accrues in every state change
+    into or out of admitted or running.
+  - The owner's builds and conversations get a deadline of at least `-approval-lifetime` (default 720h). Every
+    owner action on one extends it: a message, an approval, a decided build or thread proposal, a raised limit,
+    a resume. When it lapses they are cancelled with "expired: …", not failed. Scheduled and triggered work
+    keeps its wall-clock deadline.
+  - A build gets `-build-work-time` (default 9h). At it, a running build is suspended ("work time: …"), and
+    `POST /api/assignments/{id}/worktime` (owner, at most 72 hours) raises it and resumes the build.
+  - Front door: a Work time card with "Give it more time…", a paused banner, "stays open until …", and an
+    expired conversation can be resumed.
+  - Tests: six in `worktime_test.go` (one: work running before the migration is not charged), `TestWorkTimeEndpoint`, three checks in `composer_test.mjs`.
+  - Known limit until step 2: a build pod still stops at the execution token's lifetime (2 hours), and that
+    counts as a lost lease, which spends one of three attempts. Until faults stop spending attempts, a build gets
+    about 6 hours of work, not 9.

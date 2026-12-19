@@ -1642,3 +1642,14 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   - Deployed 2026-12-18 (familiar-deploy #86 and #87, owner): control x-65c7a7b; #87 gives the blind test's repo a
     `signoff`, as Tomekeeper has. Its four PRs had been merge-committed, so seven bot commits reached main with no
     sign-off; the owner made that repo squash-only (message = PR description) and left the history as it is.
+- **2026-12-19: the first blind test of change threads ended deployed and healthy**, and two ADRs came out of it.
+  The request went from conversation to builds, four merged pull requests, a v0.16.0 tag, a deploy PR and a
+  healthy rollout. The owner's takeaways: the flow is still rough; screens are busy; work must keep its place
+  while the owner is away; mobile needs design. A survey of other assistants' UX (general, coding and operations
+  agents) fed ADR-0022 (park, don't fail; accepted, work time 9h) and ADR-0023 (a front door built around what
+  needs you; accepted, Web Push).
+- **2026-12-19: ADR-0022 step 1, two clocks** (owner). A build's 6-hour wall-clock deadline is now 9 hours of work
+  time, counted only while it holds compute; the owner's builds and conversations stay open 30 days from the
+  owner's last action (`-approval-lifetime`), and then expire rather than fail. "Give it more time…" raises a
+  build's work time and resumes it. Details in the ADR's implementation record. Until step 2, the 2-hour pod
+  lifetime still spends attempts, so a build gets about 6 hours.

@@ -408,15 +408,22 @@ func (c *Controller) DecideBuildProposal(ctx context.Context, id string, approve
 	if approved {
 		st = "approved"
 	}
-	res, err := c.db.ExecContext(ctx, `UPDATE build_proposals SET status=?, build=?, decided_by=?, decided_ns=? WHERE id=? AND status='pending'`,
-		st, build, by, c.Now().UnixNano(), id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrConflict
-	}
-	return nil
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE build_proposals SET status=?, build=?, decided_by=?, decided_ns=? WHERE id=? AND status='pending'`,
+			st, build, by, c.Now().UnixNano(), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrConflict
+		}
+		// The owner acted in the conversation that proposed it (ADR-0022 §2).
+		var conv string
+		if err := tx.QueryRowContext(ctx, `SELECT conversation FROM build_proposals WHERE id=?`, id).Scan(&conv); err != nil {
+			return err
+		}
+		return c.touch(ctx, tx, conv)
+	})
 }
 
 // BuildSummary is a build as the owner's list shows it.

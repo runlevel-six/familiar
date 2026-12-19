@@ -152,6 +152,13 @@ ok(tc.kind === "Release tag" && JSON.stringify(tc.kids).includes("Creates the ta
 // conversation only, never a build or scheduled work.
 const z0 = src.indexOf("const canResume"), z1 = src.indexOf("// A failed or cancelled build can be retried");
 const { canResume } = new Function(src.slice(z0, z1) + "\nreturn { canResume };")();
+ok(canResume({ State: "cancelled", Reason: "expired: no owner action for 30 days", Responsibility: "conversation" }, false)
+  && !canResume({ State: "cancelled", Reason: "cancelled by owner", Responsibility: "conversation" }, false),
+  "an expired conversation can be resumed, one the owner ended can't (ADR-0022)");
+const h0 = src.indexOf("const hm = "), h1 = src.indexOf("function openMoreTime");
+const { hm } = new Function(src.slice(h0, h1) + "\nreturn { hm };")();
+ok(hm(540) === "9h" && hm(130) === "2h 10m" && hm(45) === "45m", "work time reads as hours and minutes");
+ok(src.includes('"/worktime"') && src.includes('s.reason.startsWith(WORK_TIME)'), "a build out of work time offers more time");
 ok(canResume({ State: "failed", Responsibility: "conversation" }, false), "a failed conversation can be resumed");
 ok(!canResume({ State: "failed", Responsibility: "conversation" }, true) && !canResume({ State: "failed", Responsibility: "deps" }, false)
   && !canResume({ State: "blocked", Responsibility: "conversation" }, false), "not a build, not scheduled work, not a live conversation");

@@ -116,6 +116,11 @@ type stateEvent struct {
 	Held    float64 `json:"held_usd"` // part of Spent still reserved for a call in progress
 	Budget  float64 `json:"budget_usd"`
 	Project string  `json:"project"`
+	// ADR-0022 §2: work time used and its limit, in whole minutes (0 limit:
+	// none), and when the approval's lifetime lapses.
+	WorkUsedMin  int64 `json:"work_used_min"`
+	WorkLimitMin int64 `json:"work_limit_min"`
+	ExpiresNS    int64 `json:"expires_ns"`
 }
 
 // ownerEvents: GET /api/assignments/{id}/events (SSE). Events: "entry"
@@ -176,7 +181,8 @@ func (s *Service) ownerEvents(w http.ResponseWriter, r *http.Request, _ string) 
 		if err != nil {
 			return
 		}
-		st := stateEvent{State: a.State, Reason: a.Reason, Class: a.ContextClass, Model: a.Model, Spent: a.SpentUSD, Held: a.HeldUSD, Budget: a.BudgetUSD, Project: a.Project}
+		st := stateEvent{State: a.State, Reason: a.Reason, Class: a.ContextClass, Model: a.Model, Spent: a.SpentUSD, Held: a.HeldUSD, Budget: a.BudgetUSD, Project: a.Project,
+			WorkUsedMin: a.WorkUsedNS / int64(time.Minute), WorkLimitMin: a.WorkLimitNS / int64(time.Minute), ExpiresNS: a.DeadlineNS}
 		if st != lastState {
 			if !send("state", "", st) {
 				return
