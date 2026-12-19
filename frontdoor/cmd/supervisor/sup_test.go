@@ -606,6 +606,12 @@ func TestWatchdog(t *testing.T) {
 	if n := c.until("_supervisor/notice"); !strings.Contains(string(n.Params), "watchdog") {
 		t.Fatalf("notice: %s", n.Params)
 	}
+	// The notice and the cancel go out together; on a busy runner the fake
+	// engine may record the cancel just after the notice arrives (flaked in
+	// CI twice on 2026-12-19), so wait for it briefly.
+	for deadline := time.Now().Add(2 * time.Second); len(h.eng.sawMethod("session/cancel")) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if len(h.eng.sawMethod("session/cancel")) != 1 {
 		t.Fatal("no cancel")
 	}
