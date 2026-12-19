@@ -221,6 +221,10 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     && endedWords("cancelled", "cancelled by owner", false).word === "Cancelled" && /Closed after 30 days/.test(endedWords("cancelled", "expired: no owner action for 30 days", true).word),
     "a conversation the owner ended reads as ended, not cancelled; a build stays cancelled");
   ok(src.includes('"/api/watched-rollouts"') && src.includes('"Deploys you merged"'), "the Deployments page lists the deploys the owner merged, which Familiar watched");
+  ok(src.includes('$("rail-btn").onclick = toggleRail') && src.includes('localStorage.getItem("familiar.rail") === "on"') && src.includes('ev.key !== "["'),
+    "the navigation collapses to a rail, remembered per device, with [ as its key (ADR-0023 §4)");
+  ok(src.includes('$("bb-more").onclick') && src.includes('if (small()) {') && src.includes('$("bb-count").hidden = !n'),
+    "small screens: a bottom bar with the Needs you count; the navigation and side column open as sheets (ADR-0023 §5)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

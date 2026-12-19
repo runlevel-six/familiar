@@ -11,7 +11,8 @@
 <body>
 <div id="shell">
   <nav id="nav" aria-label="Main">
-    <div class="brand"><span class="logo" data-logo></span><div><strong>GIDEON</strong><span>AI engineering colleague</span></div></div>
+    <div class="brand"><span class="logo" data-logo></span><div><strong>GIDEON</strong><span>AI engineering colleague</span></div>
+      <button type="button" class="icon" id="rail-btn" title="Collapse the navigation ( [ )" aria-pressed="false"><span data-icon="rail"></span></button></div>
     <div class="navlabel">Project</div>
     <div>
       <button type="button" id="project-btn" aria-haspopup="listbox" aria-expanded="false"><span class="pname"><span data-icon="folder"></span><span id="project-name">All projects</span></span><span data-icon="chev"></span></button>
@@ -98,6 +99,15 @@
   </main>
 
   <aside id="ctx" aria-label="Context"></aside>
+
+  <!-- ADR-0023 §5: on a small screen, a bottom bar; the navigation and the
+       side column open as sheets over the page. -->
+  <nav id="bottombar" aria-label="Sections">
+    <a href="#home" data-route="home"><span data-icon="home"></span><span>Needs you</span><span class="count" id="bb-count" hidden></span></a>
+    <a href="#conversations" data-route="conversations"><span data-icon="chat"></span><span>Conversations</span></a>
+    <a href="#builds" data-route="builds"><span data-icon="code"></span><span>Builds</span></a>
+    <button type="button" id="bb-more"><span data-icon="dots"></span><span>More</span></button>
+  </nav>
 </div>
 
 <dialog id="new-dialog">

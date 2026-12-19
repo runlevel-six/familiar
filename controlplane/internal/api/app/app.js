@@ -31,6 +31,7 @@ const ICONS = {
   link: ["M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1", "M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"],
   dots: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   panel: ["M4 4h16v16H4z", "M15 4v16"],
+  rail: ["M4 4h16v16H4z", "M9 4v16", "M14 10l-2 2 2 2"],
   x: ["M6 6l12 12", "M18 6L6 18"],
   play: ["M7 4l13 8-13 8z"],
   cube: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M12 12l8-4.5", "M12 12v9", "M12 12L4 7.5"],
@@ -179,7 +180,7 @@ function tone(stateName) {
 // ---------- navigation, project, routing ----------
 
 function setNav(route) {
-  for (const a of document.querySelectorAll(".navlist a")) a.classList.toggle("on", a.dataset.route === route);
+  for (const a of document.querySelectorAll(".navlist a, #bottombar a")) a.classList.toggle("on", a.dataset.route === route);
 }
 function crumbs(...parts) {
   const c = $("crumbs"); c.replaceChildren();
@@ -264,6 +265,7 @@ async function loadWaiting() {
   try { const { assignments } = await api("GET", "/api/assignments"); waiting.held = assignments.filter((a) => a.Wait === "needs_you" || a.Wait === "familiar").length; } catch { /* the cards still count */ }
   const n = waiting.count + waiting.held;
   $("nav-waiting").hidden = !n; $("nav-waiting").textContent = String(n);
+  $("bb-count").hidden = !n; $("bb-count").textContent = String(n);
 }
 
 async function loadHealth() {
@@ -1353,6 +1355,15 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 
 // Raising the spend limit while the work runs (or waits), so it needn't
 // pause at the old one; the parked bar does the same once it has paused.
+// applyRail collapses the navigation to icons or expands it (ADR-0023 §4),
+// remembered per device. Each link keeps its name as a tooltip.
+function applyRail(on) {
+  $("shell").classList.toggle("rail", on);
+  $("rail-btn").setAttribute("aria-pressed", String(on));
+  $("rail-btn").title = (on ? "Expand" : "Collapse") + " the navigation ( [ )";
+  for (const a of document.querySelectorAll("#nav .navlist a, #new-btn")) a.title = on ? a.textContent.trim().replace(/\d+$/, "") : "";
+}
+
 // applyCtx shows or hides the side column. Hidden, its toggle shows a dot
 // when the work is stopped for the owner (ADR-0023 §4).
 let ctxNeedsYou = false;
@@ -2034,8 +2045,26 @@ async function start() {
     if (current) $("end-label").textContent = endLabel(current.ID, buildIds.has(current.ID));
     $("more-menu").hidden = !$("more-menu").hidden;
   };
+  applyRail(localStorage.getItem("familiar.rail") === "on");
+  const toggleRail = () => { const on = !$("shell").classList.contains("rail"); applyRail(on); localStorage.setItem("familiar.rail", on ? "on" : "off"); };
+  $("rail-btn").onclick = toggleRail;
+  // ADR-0023 §5: small screens. More opens the navigation as a sheet; the
+  // header's side-column button opens the side column as one. Either closes
+  // when a link in it is followed.
+  const small = () => matchMedia("(max-width: 960px)").matches;
+  $("bb-more").onclick = () => { $("shell").classList.remove("ctxsheet"); $("shell").classList.toggle("navsheet"); };
+  $("nav").addEventListener("click", (ev) => { if (ev.target.closest("a, #new-btn")) $("shell").classList.remove("navsheet"); });
+  $("ctx").addEventListener("click", (ev) => { if (ev.target.closest("a")) $("shell").classList.remove("ctxsheet"); });
+  window.addEventListener("hashchange", () => $("shell").classList.remove("navsheet", "ctxsheet"));
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "[" || ev.ctrlKey || ev.metaKey || ev.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") || document.activeElement?.isContentEditable) return;
+    toggleRail();
+  });
   // ADR-0023 §4: the side column's toggle is in the header, remembered per device.
-  $("ctx-toggle").onclick = () => { const off = !$("shell").classList.contains("noctx"); applyCtx(off); localStorage.setItem("familiar.ctx", off ? "off" : "on"); };
+  $("ctx-toggle").onclick = () => {
+    if (small()) { $("shell").classList.remove("navsheet"); $("shell").classList.toggle("ctxsheet"); return; } // a sheet, not the desktop column
+    const off = !$("shell").classList.contains("noctx"); applyCtx(off); localStorage.setItem("familiar.ctx", off ? "off" : "on");
+  };
   $("end-btn").onclick = async () => {
     $("more-menu").hidden = true;
     if (!current || !confirm(endConfirm(current.ID, buildIds.has(current.ID)))) return;

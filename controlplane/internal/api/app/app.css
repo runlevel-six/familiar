@@ -341,9 +341,42 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
   #shell { grid-template-columns: 220px minmax(0, 1fr) 300px; }
   .grid3 { grid-template-columns: 1fr 1fr; }
 }
+/* ADR-0023 §4: the navigation collapses to a rail of icons, its counts kept. */
+.brand #rail-btn { margin-left: auto; }
+#shell.rail { grid-template-columns: 64px minmax(0, 1fr) 352px; }
+#shell.rail.noctx { grid-template-columns: 64px minmax(0, 1fr); }
+#shell.rail #nav { padding: 16px 8px; align-items: stretch; }
+#shell.rail .brand { flex-direction: column; padding: 2px 0 10px; }
+#shell.rail .brand > div, #shell.rail .navlabel, #shell.rail #project-btn, #shell.rail #project-list, #shell.rail #status-card > div { display: none; }
+#shell.rail .brand #rail-btn { margin: 4px 0 0; }
+#shell.rail #new-btn { font-size: 0; gap: 0; padding: .55rem; }
+#shell.rail .navlist a { font-size: 0; gap: 0; justify-content: center; padding: .55rem; position: relative; }
+#shell.rail .navlist .count { position: absolute; top: 1px; right: 1px; padding: 0 .3rem; font-size: 10.5px; }
+#shell.rail #status-card { justify-content: center; padding: .6rem 0; }
+#bottombar { display: none; }
 @media (max-width: 960px) {
-  #shell, #shell.noctx { grid-template-columns: minmax(0, 1fr); }
-  #nav, #ctx { display: none; }
+  #shell, #shell.noctx, #shell.rail, #shell.rail.noctx { grid-template-columns: minmax(0, 1fr); }
+  #nav, #ctx, #shell.noctx #ctx { display: none; }
+  #main { height: calc(100dvh - 60px); }
+  #page { padding: 8px 14px 20px; }
+  #convo { padding: 0 8px 10px; }
+  .hello .avatar { display: none; }
+  #bottombar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 60px; padding-bottom: env(safe-area-inset-bottom);
+    background: var(--panel); border-top: 1px solid var(--line); z-index: 30; }
+  #bottombar a, #bottombar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 11px; color: var(--soft); background: none; border: 0; border-radius: 0; position: relative; padding: 0; }
+  #bottombar a.on { color: var(--accent); }
+  #bottombar .count { position: absolute; top: 5px; left: calc(50% + 6px); background: var(--amber); color: #1a1405; border-radius: 8px; padding: 0 .35rem; font-size: 10.5px; font-weight: 700; }
+  /* the navigation, and the side column, as sheets */
+  #shell.navsheet #nav { display: flex; position: fixed; left: 0; right: 0; bottom: 60px; max-height: 80dvh; z-index: 29;
+    border-top: 1px solid var(--line2); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .45); }
+  #shell.ctxsheet #ctx, #shell.ctxsheet.noctx #ctx { display: block; position: fixed; left: 0; right: 0; bottom: 60px; max-height: 75dvh; overflow-y: auto; z-index: 29;
+    background: var(--panel); border-top: 1px solid var(--line2); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .45); padding: 6px 12px 12px; }
+  #shell.rail #nav .navlist a { font-size: 14px; } /* the rail is a desktop choice */
+  #rail-btn { display: none; }
+  /* approval cards fill the width; their buttons are easy to tap */
+  .rcard .ractions { flex-wrap: wrap; } .rcard .ractions button { flex: 1 1 auto; min-height: 42px; }
+  .cactions #star-btn, .cactions #link-btn { display: none; }
 }
 .spacer { height: 12px; }
 .mtools { opacity: 0; transition: opacity .15s; } .msg:hover .mtools, .mtools:focus-within { opacity: 1; }
