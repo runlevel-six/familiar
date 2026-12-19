@@ -54,7 +54,8 @@ func TestWaitingDoesNotSpendWorkTime(t *testing.T) {
 	if err := c.Finish(bg, f, Verifying, "worker: done"); err != nil {
 		t.Fatal(err)
 	}
-	clk.add(20 * time.Hour) // no verifier comes
+	_ = c.SetVerifyPod(bg, "b1", commitA, "v-1") // a check runs, slowly
+	clk.add(20 * time.Hour)
 	if _, err := c.Tick(bg, admitAll); err != nil {
 		t.Fatal(err)
 	}

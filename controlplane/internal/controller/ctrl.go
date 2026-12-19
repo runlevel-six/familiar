@@ -504,8 +504,8 @@ func (c *Controller) ReserveSpend(ctx context.Context, fence int64, usd float64)
 type AdmitFunc func(id string, heavy bool) (admit bool, retryAfter time.Duration, reason string)
 
 type TickReport struct {
-	LeasesExpired, Retried, Failed, DeadlinesHit, WorkTimeHit, Woken, ApprovalsExpired, Admitted, Deferred int
-	Kill                                                                                                   []string // holders whose sandboxes must be terminated
+	LeasesExpired, Retried, Failed, DeadlinesHit, WorkTimeHit, Watchdog, Woken, ApprovalsExpired, Admitted, Deferred int
+	Kill                                                                                                             []string // holders whose sandboxes must be terminated
 }
 
 // Tick runs one scheduler pass. Each step is its own transaction, so a crash
@@ -547,17 +547,8 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			r.Kill = append(r.Kill, l.holder)
 			// max_attempts bounds executions that were lost, not the
 			// turns of a conversation (each a normal execution).
-			failures := l.failed + 1
-			if failures < l.maxTries {
-				if err := c.move(ctx, tx, l.id, Queued, "lease expired; retry", "failures=?, not_before_ns=?", failures, c.Now().Add(c.backoff(failures)).UnixNano()); err != nil {
-					return err
-				}
-				r.Retried++
-			} else {
-				if err := c.move(ctx, tx, l.id, Failed, "lease expired; attempts exhausted", "failures=?", failures); err != nil {
-					return err
-				}
-				r.Failed++
+			if err := c.leaseLost(ctx, tx, l.fence, l.id, l.failed, l.maxTries, &r); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -624,6 +615,12 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			}
 			r.WorkTimeHit++
 		}
+		// A build waiting for a check that never started (ADR-0022 §3).
+		n, err := c.watchVerifiers(ctx, tx, now)
+		if err != nil {
+			return err
+		}
+		r.Watchdog += n
 		if ids, err = c.ids(ctx, tx, `SELECT id FROM assignments WHERE state='deferred' AND wake_ns<=?`, now); err != nil {
 			return err
 		}
@@ -980,17 +977,7 @@ func (c *Controller) Resume(ctx context.Context, id, reason string, check func(A
 // started: back to the queue with backoff, or failed after too many. The
 // caller cleans up whatever partial resources the provisioner created.
 func (c *Controller) StartFailed(ctx context.Context, id, reason string) error {
-	return c.tx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT start_failures FROM assignments WHERE id=?`, id).Scan(&n); err != nil {
-			return err
-		}
-		n++
-		if n >= c.cfg.MaxStartFailures {
-			return c.move(ctx, tx, id, Failed, "sandbox start failed "+fmt.Sprint(n)+" times: "+reason, "start_failures=?", n)
-		}
-		return c.move(ctx, tx, id, Queued, "sandbox start failed: "+reason, "start_failures=?, not_before_ns=?", n, c.Now().Add(c.backoff(n)).UnixNano())
-	})
+	return c.tx(ctx, func(tx *sql.Tx) error { return c.startFailure(ctx, tx, id, reason) })
 }
 
 // StartAborted undoes a Start whose sandbox could not be created: the
@@ -1005,15 +992,7 @@ func (c *Controller) StartAborted(ctx context.Context, fence int64, reason strin
 		if err := c.endExecution(ctx, tx, fence, "start_failed"); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT start_failures FROM assignments WHERE id=?`, id).Scan(&n); err != nil {
-			return err
-		}
-		n++
-		if n >= c.cfg.MaxStartFailures {
-			return c.move(ctx, tx, id, Failed, "sandbox start failed "+fmt.Sprint(n)+" times: "+reason, "start_failures=?", n)
-		}
-		return c.move(ctx, tx, id, Queued, "sandbox start failed: "+reason, "start_failures=?, not_before_ns=?", n, c.Now().Add(c.backoff(n)).UnixNano())
+		return c.startFailure(ctx, tx, id, reason)
 	})
 }
 
