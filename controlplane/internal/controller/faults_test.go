@@ -224,3 +224,25 @@ func TestResumeNoteAtWorkTime(t *testing.T) {
 		t.Fatalf("%v", ns)
 	}
 }
+
+// Home groups work by what it needs (ADR-0023 §1).
+func TestWaitClass(t *testing.T) {
+	for _, c := range []struct {
+		a    Assignment
+		want string
+	}{
+		{Assignment{State: "running"}, WaitWorking},
+		{Assignment{State: "verifying"}, WaitWorking},
+		{Assignment{State: "deferred"}, WaitWaiting},
+		{Assignment{State: "suspended", Reason: WorkTimeSuspension + "it has worked 9h"}, WaitNeedsYou},
+		{Assignment{State: "suspended", Reason: BudgetSuspension + "the next call needs $0.20"}, WaitNeedsYou},
+		{Assignment{State: "blocked", Reason: FaultReason + "it couldn't start", Build: true}, WaitFamiliar},
+		{Assignment{State: "blocked", Reason: "step limit", Build: true}, WaitNeedsYou},
+		{Assignment{State: "blocked", Reason: "worker: answered", Responsibility: "conversation"}, WaitYourTurn},
+		{Assignment{State: "cancelled", Reason: ExpiredReason + "no owner action for 30 days"}, WaitDone},
+	} {
+		if got := WaitClass(c.a); got != c.want {
+			t.Errorf("%s %q build=%t: %s, want %s", c.a.State, c.a.Reason, c.a.Build, got, c.want)
+		}
+	}
+}

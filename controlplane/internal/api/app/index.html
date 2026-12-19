@@ -19,9 +19,8 @@
     </div>
     <button type="button" id="new-btn" class="primary"><span data-icon="plus"></span>New conversation</button>
     <ul class="navlist">
-      <li><a href="#home" data-route="home"><span data-icon="home"></span>Home</a></li>
+      <li><a href="#home" data-route="home"><span data-icon="home"></span>Home<span class="count" id="nav-waiting" hidden title="things that need you"></span></a></li>
       <li><a href="#conversations" data-route="conversations"><span data-icon="chat"></span>Conversations</a></li>
-      <li><a href="#waiting" data-route="waiting"><span data-icon="inbox"></span>Waiting for you<span class="count" id="nav-waiting" hidden></span></a></li>
       <li><a href="#research" data-route="research"><span data-icon="search"></span>Research</a></li>
       <li><a href="#builds" data-route="builds"><span data-icon="code"></span>Builds</a></li>
       <li><a href="#deployments" data-route="deployments"><span data-icon="layers"></span>Deployments</a></li>
@@ -47,11 +46,11 @@
           <div class="chips" id="chips"></div>
         </div>
         <div class="cactions">
+          <button type="button" class="icon" id="ctx-toggle" title="Show or hide the side column" aria-pressed="true"><span data-icon="panel"></span><i class="dot" id="ctx-dot" hidden></i></button>
           <button type="button" class="icon" id="star-btn" title="Pin to Home"><span data-icon="star"></span></button>
           <button type="button" class="icon" id="link-btn" title="Copy a link to this conversation"><span data-icon="link"></span></button>
           <button type="button" class="icon" id="more-btn" title="More" aria-haspopup="menu"><span data-icon="dots"></span></button>
           <div id="more-menu" role="menu" hidden>
-            <button type="button" id="ctx-btn" role="menuitem"><span data-icon="panel"></span>Show or hide the context column</button>
             <button type="button" id="end-btn" role="menuitem"><span data-icon="x"></span><span id="end-label">End this conversation</span></button>
           </div>
         </div>

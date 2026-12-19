@@ -204,7 +204,8 @@ function route() {
   showPage(h.split("?")[0]).catch((e) => say(e.message));
 }
 
-const PAGES = { home: ["Home", pageHome], conversations: ["Conversations", pageConversations], waiting: ["Waiting for you", pageWaiting],
+// "Waiting for you" is Home's first group now (ADR-0023 §1); old links land there.
+const PAGES = { home: ["Home", pageHome], conversations: ["Conversations", pageConversations], waiting: ["Home", pageHome],
   research: ["Research", pageResearch], builds: ["Builds", pageBuilds], deployments: ["Deployments", pageDeployments],
   knowledge: ["Knowledge", pageKnowledge], scheduled: ["Scheduled work", pageScheduled], site: ["Site", pageSite] };
 
@@ -217,6 +218,7 @@ async function showPage(name, quiet) {
     try { await PAGES[name][1](fresh); $("page").replaceChildren(...fresh.childNodes); } catch { /* keep what is shown */ }
     renderSiteContext(); return;
   }
+  if (name !== "home") homeSince = null; // the next visit to Home starts a new "since"
   shownPage = name;
   if (stream) { stream.close(); stream = null; }
   if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; }
@@ -256,8 +258,11 @@ async function loadWaiting() {
   add((approvals || []).length, "approval", "approvals", "waiting");
   add(knowledge.length, "note to confirm", "notes to confirm", "waiting");
   add(endorsements.length, "classification to confirm", "classifications to confirm", "waiting");
-  waiting = { count: parts.reduce((s, p) => s + p.n, 0), parts };
-  $("nav-waiting").hidden = !waiting.count; $("nav-waiting").textContent = String(waiting.count);
+  waiting = { count: parts.reduce((s, p) => s + p.n, 0), parts, held: 0 };
+  // Work stopped for the owner counts too (ADR-0023 §1).
+  try { const { assignments } = await api("GET", "/api/assignments"); waiting.held = assignments.filter((a) => a.Wait === "needs_you" || a.Wait === "familiar").length; } catch { /* the cards still count */ }
+  const n = waiting.count + waiting.held;
+  $("nav-waiting").hidden = !n; $("nav-waiting").textContent = String(n);
 }
 
 async function loadHealth() {
@@ -441,6 +446,7 @@ function renderState(s) {
   const fault = s.state === "blocked" && s.reason.startsWith(FAULT);
   $("fault").hidden = !fault;
   $("fault-reason").textContent = fault ? "Waiting because of a problem in Familiar, not in this work: " + s.reason.slice(FAULT.length) : "";
+  ctxNeedsYou = parked || outOfTime || fault; applyCtx($("shell").classList.contains("noctx"));
   $("model-pick").value = s.model || (models[0] || "");
   if (changed && buildInfo) refreshWork().catch(() => {});
   renderHeader(); renderContext();
@@ -453,7 +459,7 @@ async function openConvo(id) {
   current = assignment; current.events = events || []; state = {}; proposedHere = 0; workKey = ""; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
   if (location.hash !== "#c=" + encodeURIComponent(id)) history.replaceState(null, "", "#c=" + encodeURIComponent(id));
   $("page").hidden = true; $("convo").hidden = false; $("more-menu").hidden = true;
-  $("shell").classList.toggle("noctx", localStorage.getItem("familiar.ctx") === "off");
+  applyCtx(localStorage.getItem("familiar.ctx") === "off");
   const k = kindOf(current);
   setNav(k.word.includes("Build") ? "builds" : (k.word === "Research" ? "research" : (k.word === "Conversation" ? "conversations" : "scheduled")));
   const short = firstLine(current.Objective) || id;
@@ -873,7 +879,7 @@ function renderContext() {
     const ul = el("ul", "checks");
     for (const line of p.criteria.split("\n").map((x) => x.replace(/^\s*(\d+[.)]|[-*])\s*/, "").trim()).filter(Boolean)) { const li = el("li"); li.append(icon("ring", "s o"), line); ul.append(li); }
     pw.append(ul);
-    const go = el("a", "small", "Review and start it →"); go.href = "#waiting"; pw.append(el("p"), go);
+    const go = el("a", "small", "Review and start it →"); go.href = "#home"; pw.append(el("p"), go);
     pw.hidden = false;
   }).catch(() => {});
 
@@ -893,7 +899,7 @@ function renderContext() {
         ul.append(li);
       }
       tw.append(ul);
-      if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#waiting"; tw.append(el("p"), go); }
+      if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#home"; tw.append(el("p"), go); }
       tw.hidden = false;
     }).catch(() => {});
   }
@@ -1016,7 +1022,7 @@ async function renderSiteContext() {
     hc.append(el("p", "muted small", "What admission uses: heavy work starts only when the site is healthy and has room."));
   } else hc.append(el("p", "muted small", "No resource reading yet."));
   const wc = ccard("inbox", "Waiting for you", waiting.count ? pill(String(waiting.count), "wait") : pill("none", "ok"));
-  if (waiting.count) { const ul = el("ul", "list dots"); for (const p of waiting.parts) ul.append(el("li", "", p.text)); wc.append(ul); const a = el("a", "small", "Review →"); a.href = "#waiting"; wc.append(a); }
+  if (waiting.count) { const ul = el("ul", "list dots"); for (const p of waiting.parts) ul.append(el("li", "", p.text)); wc.append(ul); const a = el("a", "small", "Review →"); a.href = "#home"; wc.append(a); }
   else wc.append(el("p", "muted small", "Nothing needs a decision."));
   const sc = ccard("clock", "Scheduled work");
   ctx.replaceChildren(head, hc, wc, sc);
@@ -1045,36 +1051,87 @@ function rowcard(a, extra) {
   return r;
 }
 
+// ADR-0023 §1: Home is where things stand, grouped by what each item needs.
+// homeSince: the start of "done since you were last here" for this visit.
+let homeSince = null;
+const HOME_SEEN = "familiar.homeSeen";
+
+// whyLine: one line on why an item is where it is, and the action it needs.
+function whyLine(a) {
+  const r = a.Reason || "";
+  if (a.Wait === "familiar") return { why: "Problem in Familiar: " + r.slice("familiar: ".length).split(". ")[0], act: "reply to try again" };
+  if (r.startsWith("work time: ")) return { why: "Out of work time", act: "give it more time" };
+  if (r.startsWith("budget: ")) return { why: "Spend limit reached", act: "raise the limit" };
+  if (a.State === "awaiting_approval") return { why: "Waiting for your approval", act: "approve or reject" };
+  if (a.Wait === "needs_you") return { why: firstSentence(r) || "Stopped for you", act: "open" };
+  if (a.Wait === "your_turn") return { why: "Your turn", act: "" };
+  if (a.Wait === "working") return { why: a.State === "verifying" ? "Being checked" : "Working", act: "" };
+  if (a.Wait === "waiting") return { why: a.State === "deferred" ? "Waiting for room on the node" : (r.startsWith("sandbox start failed") || r.startsWith("lease expired") || r.startsWith("its run stopped") ? "Retrying after a problem in Familiar" : "Starting"), act: "" };
+  return { why: "", act: "" };
+}
+
+// homeGroups sorts the open work (ADR-0023 §1). Completed builds whose pull
+// request isn't merged yet wait on CI or the owner's merge.
+function homeGroups(assignments, builds, since) {
+  const g = { needs: [], working: [], waiting: [], turn: [], done: [] };
+  for (const a of assignments) {
+    const b = builds.get(a.ID);
+    if (a.Wait === "needs_you" || a.Wait === "familiar") g.needs.push(a);
+    else if (a.Wait === "working") g.working.push(a);
+    else if (a.Wait === "waiting") g.waiting.push(a);
+    else if (a.Wait === "your_turn") g.turn.push(a);
+    else if (a.Wait === "done") {
+      if (b && b.pr_url && a.State === "completed" && !b.merged) g.waiting.push(a);
+      else if ((a.UpdatedNS || 0) > since) g.done.push(a);
+    }
+  }
+  return g;
+}
+
+function homeRow(a, extra) {
+  const r = rowcard(a, extra);
+  const w = whyLine(a); const b = buildIds.get(a.ID);
+  const why = a.Wait === "done" && b && b.pr_url ? prStage(b).word : w.why + (w.act ? " · " + w.act : "");
+  if (why) r.querySelector(".rt").append(el("span", "why", why));
+  return r;
+}
+
 async function pageHome(page) {
   const { assignments } = await api("GET", "/api/assignments");
+  if (homeSince === null) {
+    homeSince = parseInt(localStorage.getItem(HOME_SEEN) || "0", 10) || 0;
+    localStorage.setItem(HOME_SEEN, String(Date.now() * 1e6));
+  }
   const mine = assignments.filter((a) => inProject(a.Project));
-  const active = mine.filter((a) => !ENDED.has(a.State));
+  const g = homeGroups(mine, buildIds, homeSince);
+  const needs = waiting.count + g.needs.length;
   const hour = new Date().getHours();
   const hello = el("div", "hello"); const av = el("div", "avatar g"); av.append(logo());
   const ht = el("div"); ht.append(el("h1", "", (hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")) + "."),
-    el("p", "lead", waiting.count ? waiting.count + " thing" + (waiting.count > 1 ? "s wait" : " waits") + " for your decision. Nothing happens until you decide." : "Nothing waits for you. Start a conversation, or pick up where you left off."));
-  hello.append(av, ht); page.replaceChildren(hello);
-  const tiles = el("div", "tiles");
-  const tile = (num, lbl, route, hot) => { const t = el("div", "tile" + (hot ? " hot" : "")); t.append(el("span", "num", String(num)), el("span", "lbl", lbl)); t.onclick = () => { location.hash = route; }; tiles.append(t); };
-  tile(waiting.count, "waiting for you", "waiting", waiting.count > 0);
-  tile(active.filter((a) => a.State === "blocked").length, "conversations on your turn", "conversations");
-  tile([...buildIds.values()].filter((b) => !ENDED.has(b.state) && inProject(assignments.find((a) => a.ID === b.assignment)?.Project)).length, "builds in progress", "builds");
-  tile(health ? (health.state === "normal" ? "OK" : health.state) : "–", "site health", "site", health && health.state !== "normal");
-  page.append(tiles);
-  if (waiting.count) {
-    page.append(el("h2", "", "Waiting for you"));
-    const rows = el("div", "rows");
-    for (const p of waiting.parts) { const r = el("div", "rowcard"); const ri = el("div", "ri"); ri.append(icon("inbox")); const rt = el("div", "rt"); rt.append(el("strong", "", p.text)); r.append(ri, rt, pill("review", "wait")); r.onclick = () => { location.hash = "waiting"; }; rows.append(r); }
-    page.append(rows);
+    el("p", "lead", needs ? needs + " thing" + (needs > 1 ? "s need" : " needs") + " you. Nothing happens until you decide." : "Nothing needs you. Start a conversation, or pick up where you left off."));
+  const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = () => $("new-dialog").showModal();
+  hello.append(av, ht, el("span", "grow"), nb); page.replaceChildren(hello);
+  const section = (title, xs, empty) => {
+    page.append(el("h2", "", title + (xs.length ? " (" + xs.length + ")" : "")));
+    if (!xs.length) { if (empty) page.append(el("p", "empty", empty)); return; }
+    const rows = el("div", "rows"); for (const a of xs) rows.append(homeRow(a)); page.append(rows);
+  };
+  // Needs you: GIDEON's requests and proposals, then work stopped for you.
+  page.append(el("h2", "", "Needs you" + (needs ? " (" + needs + ")" : "")));
+  const body = el("div"); page.append(body);
+  if (waiting.count) await renderReview(body, null);
+  if (g.needs.length) { const rows = el("div", "rows"); for (const a of g.needs) rows.append(homeRow(a)); page.append(rows); }
+  if (!needs) page.append(el("p", "empty", "Nothing needs you."));
+  section("Working", g.working);
+  section("Waiting", g.waiting);
+  section("Your turn", g.turn);
+  const pinned = mine.filter((a) => stars.has(a.ID) && a.Wait === "done");
+  if (pinned.length) section("Pinned", pinned);
+  if (!g.working.length && !g.waiting.length && !g.turn.length) page.append(el("p", "empty", "Nothing else is open."));
+  if (g.done.length) {
+    const d = el("details", "done-since"); d.append(el("summary", "", "Done since you were last here (" + g.done.length + ")"));
+    const rows = el("div", "rows"); for (const a of g.done) rows.append(homeRow(a)); d.append(rows); page.append(d);
   }
-  const pinned = mine.filter((a) => stars.has(a.ID));
-  if (pinned.length) { page.append(el("h2", "", "Pinned")); const rows = el("div", "rows"); for (const a of pinned) rows.append(rowcard(a)); page.append(rows); }
-  page.append(el("h2", "", "Active work"));
-  const rows = el("div", "rows");
-  for (const a of active.slice(0, 8)) rows.append(rowcard(a));
-  page.append(active.length ? rows : el("p", "empty", "Nothing is running."));
-  const recent = mine.filter((a) => ENDED.has(a.State)).slice(0, 5);
-  if (recent.length) { page.append(el("h2", "", "Recently finished")); const r2 = el("div", "rows"); for (const a of recent) r2.append(rowcard(a)); page.append(r2); }
 }
 
 async function pageConversations(page) {
@@ -1092,12 +1149,6 @@ async function pageConversations(page) {
   };
   cb.onchange = () => { localStorage.setItem("familiar.ended", cb.checked ? "1" : "0"); draw(); };
   draw(); page.replaceChildren(tb, el("p", "lead", "Talk designs through, investigate, plan. GIDEON keeps notes and decisions for each project between conversations. Start a General conversation for anything not about one project: what it keeps, every project sees."), rows);
-}
-
-async function pageWaiting(page) {
-  page.replaceChildren(el("h1", "", "Waiting for you"), el("p", "lead", "GIDEON's requests and proposals. Nothing here happens until you decide, and rejecting is always safe."));
-  const body = el("div"); page.append(body);
-  await renderReview(body, null);
 }
 
 async function pageResearch(page) {
@@ -1181,6 +1232,15 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 
 // Raising the spend limit while the work runs (or waits), so it needn't
 // pause at the old one; the parked bar does the same once it has paused.
+// applyCtx shows or hides the side column. Hidden, its toggle shows a dot
+// when the work is stopped for the owner (ADR-0023 §4).
+let ctxNeedsYou = false;
+function applyCtx(off) {
+  $("shell").classList.toggle("noctx", off);
+  $("ctx-toggle").setAttribute("aria-pressed", String(!off));
+  $("ctx-dot").hidden = !(off && ctxNeedsYou);
+}
+
 // hm renders minutes for the owner: "9h", "2h 10m", "45m".
 const hm = (min) => { const h = Math.floor(min / 60), m = min % 60; return h && m ? h + "h " + m + "m" : (h ? h + "h" : m + "m"); };
 const WORK_TIME = "work time: ", EXPIRED = "expired: ", FAULT = "familiar: ";
@@ -1779,7 +1839,8 @@ async function start() {
     if (current) $("end-label").textContent = endLabel(current.ID, buildIds.has(current.ID));
     $("more-menu").hidden = !$("more-menu").hidden;
   };
-  $("ctx-btn").onclick = () => { const off = !$("shell").classList.contains("noctx"); $("shell").classList.toggle("noctx", off); localStorage.setItem("familiar.ctx", off ? "off" : "on"); $("more-menu").hidden = true; };
+  // ADR-0023 §4: the side column's toggle is in the header, remembered per device.
+  $("ctx-toggle").onclick = () => { const off = !$("shell").classList.contains("noctx"); applyCtx(off); localStorage.setItem("familiar.ctx", off ? "off" : "on"); };
   $("end-btn").onclick = async () => {
     $("more-menu").hidden = true;
     if (!current || !confirm(endConfirm(current.ID, buildIds.has(current.ID)))) return;

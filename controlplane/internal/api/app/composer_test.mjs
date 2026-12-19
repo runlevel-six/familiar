@@ -21,7 +21,7 @@ const ctx = {
   location: { hash: "" }, history: { replaceState() {} }, localStorage: { getItem: () => null },
   api: async (m, path) => ({ assignment: { ID: decodeURIComponent(path.split("/").pop()), Objective: "x" }, events: [] }),
   kindOf: () => ({ word: "Conversation" }), setNav() {}, crumbs() {}, firstLine: (s) => s, refreshWork: async () => {},
-  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {},
+  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {}, applyCtx() {},
 };
 const run = new Function(...Object.keys(ctx),
   "let stream = null, streamRetry = 0, current = null, state = {}, proposedHere = 0, workKey = '', docs = [], draftEl = null, buildInfo = null, depInfo = null, workTab = '';\n" +
@@ -158,6 +158,30 @@ ok(canResume({ State: "cancelled", Reason: "expired: no owner action for 30 days
 const h0 = src.indexOf("const hm = "), h1 = src.indexOf("function openMoreTime");
 const { hm } = new Function(src.slice(h0, h1) + "\nreturn { hm };")();
 ok(hm(540) === "9h" && hm(130) === "2h 10m" && hm(45) === "45m", "work time reads as hours and minutes");
+// ADR-0023 §1: Home's groups and one-line reasons.
+const hw0 = src.indexOf("function whyLine(a)"), hw1 = src.indexOf("function homeRow(a");
+const firstSent = (x) => (x || "").split(". ")[0];
+const home = new Function("firstSentence", src.slice(hw0, hw1) + "\nreturn { whyLine, homeGroups };")(firstSent);
+{
+  const as = [
+    { ID: "c1", Wait: "your_turn", State: "blocked" },
+    { ID: "b1", Wait: "familiar", State: "blocked", Reason: "familiar: it couldn't start: status 422. Reply here to try again." },
+    { ID: "b2", Wait: "needs_you", State: "suspended", Reason: "work time: it has worked 9h" },
+    { ID: "b3", Wait: "working", State: "running" },
+    { ID: "b4", Wait: "done", State: "completed", UpdatedNS: 5 },
+    { ID: "b5", Wait: "done", State: "completed", UpdatedNS: 50 },
+    { ID: "b6", Wait: "waiting", State: "deferred" },
+  ];
+  const builds = new Map([["b4", { pr_url: "x", merged: false }], ["b5", { pr_url: "y", merged: true }]]);
+  const g = home.homeGroups(as, builds, 10);
+  ok(g.needs.map((a) => a.ID).join() === "b1,b2" && g.working.map((a) => a.ID).join() === "b3" && g.turn.map((a) => a.ID).join() === "c1"
+    && g.waiting.map((a) => a.ID).join() === "b4,b6" && g.done.map((a) => a.ID).join() === "b5",
+    "Home groups: needs you, working, waiting (an unmerged PR waits), your turn, done since last here");
+  ok(home.whyLine(as[1]).why === "Problem in Familiar: it couldn't start: status 422" && home.whyLine(as[2]).act === "give it more time"
+    && home.whyLine(as[6]).why === "Waiting for room on the node", "each Home row says why it's there and what it needs");
+}
+ok(!src.includes('"#waiting"') && src.includes('waiting: ["Home", pageHome]'), "Waiting for you is Home's first group; old links land on Home");
+ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden = !(off && ctxNeedsYou)'), "the side column's toggle is in the header, with a dot when hidden work needs you");
 ok(src.includes('if (c.resume)') && src.includes('"Where the last run stopped"'), "a resume note shows as Familiar's note (ADR-0022 §4)");
 ok(src.includes('s.reason.startsWith(FAULT)') && src.includes('FAULT = "familiar: "'), "work waiting for a fault in Familiar says so (ADR-0022 §3)");
 ok(src.includes('"/worktime"') && src.includes('s.reason.startsWith(WORK_TIME)'), "a build out of work time offers more time");

@@ -1054,6 +1054,41 @@ type Assignment struct {
 	// ADR-0022 §2: when the approval's lifetime lapses (DeadlineNS), and
 	// work time used (including the current run) of its limit (0: none).
 	DeadlineNS, WorkUsedNS, WorkLimitNS int64
+	Build                               bool  // a build assignment
+	UpdatedNS                           int64 // its last change
+	// Wait (ADR-0022 §1, ADR-0023 §1): what the work needs, for Home.
+	Wait string
+}
+
+// What work needs (ADR-0022 §1, ADR-0023 §1), from its state and reason.
+const (
+	WaitNeedsYou = "needs_you" // a limit reached, an approval, a stopped build: the owner continues it
+	WaitFamiliar = "familiar"  // waiting because of a fault in Familiar; the owner's reply tries again
+	WaitYourTurn = "your_turn" // a conversation whose turn is the owner's
+	WaitWorking  = "working"   // holding compute now
+	WaitWaiting  = "waiting"   // queued or deferred: it goes on by itself
+	WaitDone     = "done"
+)
+
+// WaitClass says what an assignment needs. Pending cards (proposals,
+// approvals of effects) are the front door's to add.
+func WaitClass(a Assignment) string {
+	switch State(a.State) {
+	case Completed, Failed, Cancelled:
+		return WaitDone
+	case Admitted, Running, Verifying:
+		return WaitWorking
+	case Queued, Deferred:
+		return WaitWaiting
+	case Blocked:
+		switch {
+		case strings.HasPrefix(a.Reason, FaultReason):
+			return WaitFamiliar
+		case a.Responsibility == "conversation" && !a.Build:
+			return WaitYourTurn
+		}
+	}
+	return WaitNeedsYou // suspended, awaiting approval, a blocked build
 }
 
 // heldSQL is an assignments row's open spend reservations (a column
@@ -1065,9 +1100,11 @@ func (c *Controller) Get(ctx context.Context, id string) (Assignment, error) {
 	var p sql.NullString
 	var scope string
 	err := c.db.QueryRowContext(ctx, `SELECT id,state,reason,checkpoint,parent_id,origin,objective,project,responsibility,context_class,scope,heavy,attempt,max_attempts,corrections,budget_usd,spent_usd,children_reserved_usd,model,`+heldSQL+`,
-		deadline_ns, work_used_ns+CASE WHEN active_since_ns>0 THEN max(0, ?-active_since_ns) ELSE 0 END, work_limit_ns
+		deadline_ns, work_used_ns+CASE WHEN active_since_ns>0 THEN max(0, ?-active_since_ns) ELSE 0 END, work_limit_ns,
+		EXISTS(SELECT 1 FROM builds WHERE builds.assignment_id=assignments.id), updated_ns
 		FROM assignments WHERE id=?`, c.Now().UnixNano(), id).Scan(&a.ID, &a.State, &a.Reason, &a.Checkpoint, &p, &a.Origin, &a.Objective, &a.Project, &a.Responsibility, &a.ContextClass, &scope, &a.Heavy, &a.Attempt, &a.MaxAttempts, &a.Corrections,
-		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model, &a.HeldUSD, &a.DeadlineNS, &a.WorkUsedNS, &a.WorkLimitNS)
+		&a.BudgetUSD, &a.SpentUSD, &a.ChildrenUSD, &a.Model, &a.HeldUSD, &a.DeadlineNS, &a.WorkUsedNS, &a.WorkLimitNS, &a.Build, &a.UpdatedNS)
+	a.Wait = WaitClass(a)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
