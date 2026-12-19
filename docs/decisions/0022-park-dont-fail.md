@@ -227,3 +227,17 @@ Then a second blind test from a fresh request, with the owner walking away at le
   - Scheduled and triggered work fails as before.
   - Front door: a banner says the work is waiting because of a problem in Familiar, not in the work.
   - Tests: seven in `faults_test.go`, one more check in `composer_test.mjs`.
+- **Step 3, the resume note (2026-12-19).**
+  - Whenever the owner's work stops part-way, the control plane appends an evidence entry
+    `{"resume": true, "text": …}`. That covers a lost run (continuing, retried or waiting), the work-time limit,
+    and the verifier watchdog.
+  - The note gives the facts from its records: when the run started and stopped, and why. It says when its
+    record (and for a build, its workspace) was last saved and how long before the stop; that anything after
+    that, including a command in progress, didn't finish; the build's branch and last candidate; and what comes
+    next.
+  - The builder's brief and GIDEON's turns label it as Familiar's note, not verification or research. The front
+    door shows it as "Where the last run stopped".
+  - The model's own words come from its existing stop reports (step and spend limits), so no extra model call is
+    made at a stop.
+  - A history that is full goes without the note; the stop still happens.
+  - Tests: `TestResumeNotes`, `TestResumeNoteAtWorkTime`, a builder and a worker test, a front-door check.

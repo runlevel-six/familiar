@@ -1662,3 +1662,7 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   tries. One that saved nothing is retried once. A build with no check started 30 minutes after it finished waits
   for the owner. Details in the ADR's implementation record.
   - Deployed 2026-12-19 (familiar-deploy #89, owner): control x-ccf7482; pod ready, no errors in its first minutes.
+- **2026-12-19: ADR-0022 step 3, the resume note.** When the owner's work stops part-way (a lost run, its work
+  time, the verifier watchdog), Familiar records where it stopped: when, why, when it last saved, that anything
+  after that didn't finish, the branch, and what's next. The next run (builder or GIDEON) reads it as Familiar's
+  facts; the front door shows it as "Where the last run stopped". Control, worker and builder images.

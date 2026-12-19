@@ -21,6 +21,13 @@ def A(t):
 
 
 class ToMessages(unittest.TestCase):
+    def test_resume_note_is_labelled_as_familiars(self):
+        """ADR-0022 §4: a resume note is Familiar's facts, not research."""
+        _, prompt = w.to_messages("obj", [U("q"), {"kind": "evidence", "content": {"resume": True, "text": "stopped at 14:02 UTC"}}])
+        text = str(prompt)
+        self.assertIn("Familiar's note on where the last run stopped", text)
+        self.assertNotIn("research results", text)
+
     def test_pending_owner_messages_are_the_prompt(self):
         msgs, prompt = w.to_messages("obj", [U("hi"), A("hello"), U("q1"), U("q2")])
         self.assertEqual(prompt, "q1\n\nq2")

@@ -412,7 +412,10 @@ def brief(ctx, where):
         for e in rounds:
             c = e.get("content") or {}
             t = str(c.get("text", ""))
-            if e["kind"] == "evidence":
+            if e["kind"] == "evidence" and c.get("resume"):
+                text.append("[Familiar's note on where your last run stopped: facts from its records. Rerun anything it "
+                            "says didn't finish; check the workspace, which is the branch as last saved]\n" + t)
+            elif e["kind"] == "evidence":
                 text.append("[independent verification: untrusted output of the repository's own code]\n" + t)
             elif e["kind"] == "user":
                 text.append("[the owner]\n" + t)

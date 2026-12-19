@@ -162,3 +162,65 @@ func TestVerifyWatchdog(t *testing.T) {
 		t.Fatalf("report %+v, reason %q", r, reasonOf(t, c, "b1"))
 	}
 }
+
+// notes returns the resume notes recorded for an assignment, oldest first.
+func notes(t *testing.T, c *Controller, id string) []string {
+	t.Helper()
+	rows, err := c.db.Query(`SELECT content FROM history WHERE assignment_id=? AND kind='evidence' AND source='control-plane' ORDER BY seq`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		_ = rows.Scan(&s)
+		if strings.Contains(s, `"resume":true`) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ADR-0022 §4: each stop leaves a note of where the run stopped, what was
+// saved and what was lost, for the next run (and the owner) to read.
+func TestResumeNotes(t *testing.T) {
+	c, clk, _ := newCtrl(t, shortLease)
+	_ = c.Submit(bg, ownerBuild("b1"))
+	clk.add(time.Hour)
+	f := startOne(t, c, "b1", "sandbox")
+	clk.add(30 * time.Second)
+	_, _ = c.AppendWorkerHistory(bg, f, []HistoryEntry{{Kind: "tool_call", Content: []byte(`{"tool":"bash"}`)}}, DefaultHistoryLimits)
+	clk.add(2 * time.Minute)
+	if _, err := c.Tick(bg, admitAll); err != nil {
+		t.Fatal(err)
+	}
+	ns := notes(t, c, "b1")
+	if len(ns) != 1 || !strings.Contains(ns[0], "last saved at") || !strings.Contains(ns[0], "2m before it stopped") ||
+		!strings.Contains(ns[0], "branch familiar/") || !strings.Contains(ns[0], "continues from the saved work") {
+		t.Fatalf("after a lost run with progress: %v", ns)
+	}
+	// A run that saves nothing: the note says so.
+	clk.add(time.Hour)
+	if st := state(t, c, "b1"); st == Queued {
+		startOne(t, c, "b1", "sandbox-2")
+	} else {
+		_, _, _ = c.Start(bg, "b1", "sandbox-2")
+	}
+	clk.add(2 * time.Minute)
+	_, _ = c.Tick(bg, admitAll)
+	if ns = notes(t, c, "b1"); len(ns) != 2 || !strings.Contains(ns[1], "saved nothing") || !strings.Contains(ns[1], "tried once more") {
+		t.Fatalf("after a lost run without progress: %v", ns)
+	}
+}
+
+func TestResumeNoteAtWorkTime(t *testing.T) {
+	c, clk, _ := newCtrl(t, twoClocks)
+	_ = c.Submit(bg, ownerBuild("b1"))
+	startOne(t, c, "b1", "sandbox-1")
+	clk.add(9 * time.Hour)
+	_, _ = c.Tick(bg, admitAll)
+	if ns := notes(t, c, "b1"); len(ns) != 1 || !strings.Contains(ns[0], "work time of 9h") || !strings.Contains(ns[0], "saved nothing") {
+		t.Fatalf("%v", ns)
+	}
+}
