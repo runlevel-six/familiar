@@ -1,6 +1,6 @@
 # ADR-0023: A front door built around what needs you
 
-- Status: proposed (implementer, 2026-12-19, for the owner's review)
+- Status: accepted (owner, 2026-12-19; decisions in §7)
 - Settles / affects: ADR-0007 (owner UI), ADR-0021 (change threads), ADR-0022 (park, don't fail)
 
 ## Context
@@ -46,7 +46,8 @@ Home groups everything open (conversations, builds, releases, deployments) by wh
 - **Done since you were last here**, then collapsed.
 
 Each item is one line: its title, its stage, why it's there, and the one action it needs. "Waiting for you"
-becomes Home's first group, not its own page.
+becomes Home's first group, not its own page. Home also starts things: a new conversation can be started from
+it, on the desktop and the phone.
 
 ### 2. "Since you were last here"
 
@@ -94,9 +95,11 @@ browser vendors' push services. That route is an owner decision (§7).
 
 1. **The push channel:** standard Web Push through the browser vendors' services (recommended: content-free
    notices, nothing new to run), a self-hosted relay such as ntfy (one more service, and the phone still needs
-   its maker's push service to wake), or no push for now?
-2. **Home replaces "Waiting for you"** (recommended), or both stay?
-3. **The phone's limits** (§5): is raising one item's limit from the phone acceptable, or desktop only?
+   its maker's push service to wake), or no push for now? Decided (owner, 2026-12-19): **Web Push.**
+2. **Home replaces "Waiting for you"** (recommended), or both stay? Decided (owner, 2026-12-19): **Home replaces
+   it**, and a new conversation can be started from Home (§1).
+3. **The phone's limits** (§5): is raising one item's limit from the phone acceptable, or desktop only? Decided
+   (owner, 2026-12-19): **raising a limit from the phone is fine.**
 
 ## Alternatives considered
 

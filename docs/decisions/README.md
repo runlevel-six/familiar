@@ -40,7 +40,7 @@ in the design; an ADR that settles or changes one names it.
 | [0020](0020-repository-reads-in-conversations.md) | Repository reads in conversations | accepted | §9.4a, X-4 |
 | [0021](0021-change-threads.md) | Change threads: from a request to production in one conversation | accepted (owner) | R-06, S-04; ADR-0014, 0016, 0017 |
 | [0022](0022-park-dont-fail.md) | Park, don't fail: work that waits keeps its place | proposed (implementer, for owner review) | §6.1; ADR-0005, 0014, 0015, 0021 |
-| [0023](0023-front-door-what-needs-you.md) | A front door built around what needs you | proposed (implementer, for owner review) | ADR-0007, 0021, 0022 |
+| [0023](0023-front-door-what-needs-you.md) | A front door built around what needs you | accepted (owner) | ADR-0007, 0021, 0022 |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 

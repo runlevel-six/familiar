@@ -132,9 +132,21 @@ it, and its resume note.
 
 ### 6. Open decisions for the owner
 
-1. **The approval lifetime:** 30 days (recommended, like Claude's idle sessions), or another length?
+1. **The approval lifetime:** 30 days (recommended, like Claude's idle sessions), or another length? Decided
+   (owner, 2026-12-19): **30 days by default, as a site setting the operator can change** (in the policy, so a
+   change is a reviewed merge). Cards show the lifetime that applies.
 2. **Familiar's faults retry by themselves** within approved limits, up to the circuit breaker (recommended)? Or
-   does every retry wait for the owner?
+   does every retry wait for the owner? Decided (owner, 2026-12-19): **retry by itself only when there is good
+   reason to expect a different result, and stop early when a retry would spend model money on a likely repeat.**
+   So each fault reason is classed:
+   - **Transient** (admission deferred for memory, a node under pressure, a lost lease, a network error to a
+     broker): retried with backoff, up to the circuit breaker.
+   - **Deterministic** (a pod refused by admission policy, an image that can't be pulled, a configuration
+     error): parks as needs you on the **first** occurrence. Trying again can't change it.
+   - **Unknown:** treated as deterministic.
+   - A retry that would repeat model work (a run lost after it started) is retried once from its last
+     checkpoint, then parks. A retry before any model call (a sandbox that didn't start) costs nothing and may
+     run up to the circuit breaker.
 3. **A build's work time:** keep 6 hours (recommended: it was set for running time, and waiting no longer counts),
    or change it?
 
