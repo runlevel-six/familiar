@@ -1205,7 +1205,7 @@ function homeGroups(assignments, builds, since) {
   // Completed (owner, 2026-12-19): finished work, newest first, collapsed on
   // Home; what finished since the last visit is counted as new.
   g.done.sort((x, y) => (y.UpdatedNS || 0) - (x.UpdatedNS || 0));
-  g.fresh = g.done.filter((a) => (a.UpdatedNS || 0) > since).length;
+  g.fresh = since ? g.done.filter((a) => (a.UpdatedNS || 0) > since).length : 0; // a first visit has no "since"
   g.done = g.done.slice(0, 25);
   return g;
 }
