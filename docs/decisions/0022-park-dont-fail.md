@@ -1,6 +1,6 @@
 # ADR-0022: Park, don't fail: work that waits keeps its place
 
-- Status: proposed (implementer, 2026-12-19, for the owner's review)
+- Status: accepted (owner, 2026-12-19; decisions in §6)
 - Settles / affects: ADR-0005 (durable execution: deadlines and the state diagram), ADR-0014 (builds), ADR-0015
   (sandbox lifecycle), ADR-0021 (change threads); design §6.1
 
@@ -81,7 +81,7 @@ A deadline today does two jobs: it bounds how long the work may run, and how lon
 split:
 
 - **Work time** counts only while the work holds compute (admitted, running, verifying with a verifier). Parked
-  time doesn't count. A build's default stays 6 hours of work; a conversation's turns are bounded by their step
+  time doesn't count. A build's default is 9 hours of work (§6.3); a conversation's turns are bounded by their step
   limit as now. Reaching it parks the work as **needs you**, with "Give it more time…" (like "Raise limit…"): the
   owner extends it, or ends it.
 - **The approval's lifetime** is wall-clock time from the owner's last approval or message: 30 days by default,
@@ -148,7 +148,8 @@ it, and its resume note.
      checkpoint, then parks. A retry before any model call (a sandbox that didn't start) costs nothing and may
      run up to the circuit breaker.
 3. **A build's work time:** keep 6 hours (recommended: it was set for running time, and waiting no longer counts),
-   or change it?
+   or change it? Decided (owner, 2026-12-19): **9 hours**, a full night's work while the owner is away; the
+   spend limit still bounds it.
 
 ## Alternatives considered
 
