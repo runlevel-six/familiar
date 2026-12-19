@@ -1720,26 +1720,35 @@ const MAP_COLS = ["Argo CD", "Ingress", "Service", "Workload", "Volume", "Storag
 
 // overviewLayers: each connected namespace's column, by the longest chain of
 // "may reach" ending at it (cycles stop after a bound); unconnected apart.
+// Hubs, namespaces most others connect to (the ingress controller,
+// monitoring, Familiar's own), take a "Shared" column of their own at the
+// right and are left out of the layering, which they would otherwise tangle
+// (seen on the site's data, 2026-12-19: three namespaces held 31 of 84 ends).
+const HUB_DEGREE = 8;
 function overviewLayers(nodes, edges) {
-  const layer = new Map(), linked = new Set();
-  for (const e of edges) { linked.add(e.from); linked.add(e.to); }
-  for (const n of nodes) if (linked.has(n.id)) layer.set(n.id, 0);
+  const layer = new Map(), linked = new Set(), deg = new Map();
+  for (const e of edges) { linked.add(e.from); linked.add(e.to); deg.set(e.from, (deg.get(e.from) || 0) + 1); deg.set(e.to, (deg.get(e.to) || 0) + 1); }
+  const hubs = new Set([...deg].filter(([, d]) => d >= HUB_DEGREE).map(([id]) => id));
+  const core = edges.filter((e) => !hubs.has(e.from) && !hubs.has(e.to));
+  for (const n of nodes) if (linked.has(n.id) && !hubs.has(n.id)) layer.set(n.id, 0);
   for (let i = 0; i < nodes.length; i++) {
     let moved = false;
-    for (const e of edges) { const want = layer.get(e.from) + 1; if (want > layer.get(e.to) && want < 8) { layer.set(e.to, want); moved = true; } }
+    for (const e of core) { const want = layer.get(e.from) + 1; if (want > layer.get(e.to) && want < 8) { layer.set(e.to, want); moved = true; } }
     if (!moved) break;
   }
-  return { layer, loose: nodes.filter((n) => !linked.has(n.id)) };
+  const last = Math.max(0, ...layer.values()) + 1;
+  for (const h of hubs) layer.set(h, last);
+  return { layer, hubs, shared: hubs.size ? last : -1, loose: nodes.filter((n) => !linked.has(n.id)) };
 }
 
 const svg = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; };
 const gib = (mib) => mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : mib + " MiB";
 
 function drawMap(data, mode) {
-  const W = 168, H = 38, GX = 64, GY = 12, PAD = 16, TOP = mode === "namespace" ? 26 : 8;
-  let cols = new Map(), loose = [];
+  const W = mode === "namespace" ? 150 : 168, H = 38, GX = mode === "namespace" ? 40 : 64, GY = 12, PAD = 16, TOP = 26;
+  let cols = new Map(), loose = [], hubs = new Set(), shared = -1;
   if (mode === "overview") {
-    const l = overviewLayers(data.nodes, data.edges); loose = l.loose;
+    const l = overviewLayers(data.nodes, data.edges); loose = l.loose; hubs = l.hubs; shared = l.shared;
     for (const n of data.nodes) if (l.layer.has(n.id)) { const c = l.layer.get(n.id); if (!cols.has(c)) cols.set(c, []); cols.get(c).push(n); }
   } else {
     for (const n of data.nodes) { if (!cols.has(n.layer)) cols.set(n.layer, []); cols.get(n.layer).push(n); }
@@ -1754,10 +1763,14 @@ function drawMap(data, mode) {
   }
   const width = PAD * 2 + Math.max(1, keys.length) * W + Math.max(0, keys.length - 1) * GX;
   const height = TOP + maxRows * (H + GY) + PAD;
-  const s = svg("svg", { viewBox: "0 0 " + width + " " + height, width, height, class: "sitemap", role: "img", "aria-label": mode === "overview" ? "Site map" : "Namespace map" });
+  // Fits its frame (scaled down, never up); a narrow screen scrolls instead
+  // of shrinking the text past reading.
+  const s = svg("svg", { viewBox: "0 0 " + width + " " + height, width: "100%", class: "sitemap", role: "img", "aria-label": mode === "overview" ? "Site map" : "Namespace map" });
+  s.style.maxWidth = width + "px"; s.style.minWidth = Math.min(width, Math.max(640, Math.round(width * 0.7))) + "px";
   const defs = svg("defs"); const mk = svg("marker", { id: "arrow-" + mode, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
   mk.append(svg("path", { d: "M0 0L10 5L0 10z", class: "arrowhead" })); defs.append(mk); s.append(defs);
   if (mode === "namespace") for (const k of keys) { const t = svg("text", { x: colX.get(k), y: 14, class: "colhead" }); t.textContent = MAP_COLS[k] || ""; s.append(t); }
+  if (shared >= 0) { const t = svg("text", { x: colX.get(shared), y: 14, class: "colhead" }); t.textContent = "Shared"; s.append(t); }
   for (const e of data.edges) {
     const a = pos.get(e.from), b = pos.get(e.to);
     if (!a || !b) continue;
@@ -1765,7 +1778,7 @@ function drawMap(data, mode) {
     const back = x2 <= a.x;
     const d = back ? "M" + (a.x + W / 2) + " " + a.y + " C" + (a.x + W / 2) + " " + (a.y - 40) + " " + (b.x + W / 2) + " " + (b.y - 40) + " " + (b.x + W / 2) + " " + b.y
       : "M" + x1 + " " + y1 + " C" + (x1 + GX / 2) + " " + y1 + " " + (x2 - GX / 2) + " " + y2 + " " + x2 + " " + y2;
-    const p = svg("path", { d, class: "edge rel-" + e.rel + (e.inferred ? " inferred" : ""), "marker-end": "url(#arrow-" + mode + ")" });
+    const p = svg("path", { d, class: "edge rel-" + e.rel + (e.inferred ? " inferred" : "") + (hubs.has(e.from) || hubs.has(e.to) ? " hub" : ""), "marker-end": "url(#arrow-" + mode + ")" });
     const tt = svg("title"); tt.textContent = (REL_OUT[e.rel] || e.rel).toLowerCase() + (e.count > 1 ? " (" + e.count + " rules)" : "") + (e.ports && e.ports.length ? " · " + e.ports.join(", ") : "");
     p.append(tt); s.append(p);
   }
