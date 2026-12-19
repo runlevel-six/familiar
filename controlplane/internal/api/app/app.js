@@ -1021,8 +1021,13 @@ async function renderSiteContext() {
     }
     hc.append(el("p", "muted small", "What admission uses: heavy work starts only when the site is healthy and has room."));
   } else hc.append(el("p", "muted small", "No resource reading yet."));
-  const wc = ccard("inbox", "Waiting for you", waiting.count ? pill(String(waiting.count), "wait") : pill("none", "ok"));
-  if (waiting.count) { const ul = el("ul", "list dots"); for (const p of waiting.parts) ul.append(el("li", "", p.text)); wc.append(ul); const a = el("a", "small", "Review →"); a.href = "#home"; wc.append(a); }
+  const wn = waiting.count + (waiting.held || 0);
+  const wc = ccard("inbox", "Needs you", wn ? pill(String(wn), "wait") : pill("none", "ok"));
+  if (wn) {
+    const ul = el("ul", "list dots"); for (const p of waiting.parts) ul.append(el("li", "", p.text));
+    if (waiting.held) ul.append(el("li", "", waiting.held + " stopped for you"));
+    wc.append(ul); const a = el("a", "small", "Review →"); a.href = "#home"; wc.append(a);
+  }
   else wc.append(el("p", "muted small", "Nothing needs a decision."));
   const sc = ccard("clock", "Scheduled work");
   ctx.replaceChildren(head, hc, wc, sc);
@@ -1070,10 +1075,13 @@ function whyLine(a) {
   return { why: "", act: "" };
 }
 
-// homeGroups sorts the open work (ADR-0023 §1). Completed builds whose pull
-// request isn't merged yet wait on CI or the owner's merge.
+// homeGroups sorts the open work (ADR-0023 §1). A completed build whose pull
+// request Familiar watches (ADR-0021) and nobody has merged waits on CI or the
+// owner's merge. Pull requests from before the watcher, or merged through a
+// follow-up build of the same pull request, don't.
 function homeGroups(assignments, builds, since) {
   const g = { needs: [], working: [], waiting: [], turn: [], done: [] };
+  const merged = new Set([...builds.values()].filter((b) => b.pr_url && b.merged).map((b) => b.pr_url));
   for (const a of assignments) {
     const b = builds.get(a.ID);
     if (a.Wait === "needs_you" || a.Wait === "familiar") g.needs.push(a);
@@ -1081,7 +1089,7 @@ function homeGroups(assignments, builds, since) {
     else if (a.Wait === "waiting") g.waiting.push(a);
     else if (a.Wait === "your_turn") g.turn.push(a);
     else if (a.Wait === "done") {
-      if (b && b.pr_url && a.State === "completed" && !b.merged) g.waiting.push(a);
+      if (b && b.pr_url && a.State === "completed" && b.head_verdict && !b.merged && !merged.has(b.pr_url)) g.waiting.push(a);
       else if ((a.UpdatedNS || 0) > since) g.done.push(a);
     }
   }
@@ -1111,9 +1119,9 @@ async function pageHome(page) {
     el("p", "lead", needs ? needs + " thing" + (needs > 1 ? "s need" : " needs") + " you. Nothing happens until you decide." : "Nothing needs you. Start a conversation, or pick up where you left off."));
   const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = () => $("new-dialog").showModal();
   hello.append(av, ht, el("span", "grow"), nb); page.replaceChildren(hello);
-  const section = (title, xs, empty) => {
-    page.append(el("h2", "", title + (xs.length ? " (" + xs.length + ")" : "")));
-    if (!xs.length) { if (empty) page.append(el("p", "empty", empty)); return; }
+  const section = (title, xs) => {
+    if (!xs.length) return; // an empty group says nothing
+    page.append(el("h2", "", title + " (" + xs.length + ")"));
     const rows = el("div", "rows"); for (const a of xs) rows.append(homeRow(a)); page.append(rows);
   };
   // Needs you: GIDEON's requests and proposals, then work stopped for you.

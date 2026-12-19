@@ -171,12 +171,15 @@ const home = new Function("firstSentence", src.slice(hw0, hw1) + "\nreturn { why
     { ID: "b4", Wait: "done", State: "completed", UpdatedNS: 5 },
     { ID: "b5", Wait: "done", State: "completed", UpdatedNS: 50 },
     { ID: "b6", Wait: "waiting", State: "deferred" },
+    { ID: "b7", Wait: "done", State: "completed", UpdatedNS: 1 }, // a PR from before the watcher
+    { ID: "b8", Wait: "done", State: "completed", UpdatedNS: 1 }, // its PR merged through a follow-up
   ];
-  const builds = new Map([["b4", { pr_url: "x", merged: false }], ["b5", { pr_url: "y", merged: true }]]);
+  const builds = new Map([["b4", { pr_url: "x", head_verdict: "passed", merged: false }], ["b5", { pr_url: "y", merged: true }],
+    ["b7", { pr_url: "z", merged: false }], ["b8", { pr_url: "w", head_verdict: "failed", merged: false }], ["b9", { pr_url: "w", head_verdict: "passed", merged: true }]]);
   const g = home.homeGroups(as, builds, 10);
   ok(g.needs.map((a) => a.ID).join() === "b1,b2" && g.working.map((a) => a.ID).join() === "b3" && g.turn.map((a) => a.ID).join() === "c1"
     && g.waiting.map((a) => a.ID).join() === "b4,b6" && g.done.map((a) => a.ID).join() === "b5",
-    "Home groups: needs you, working, waiting (an unmerged PR waits), your turn, done since last here");
+    "Home groups: needs you, working, waiting (a watched, unmerged PR waits; not pre-watcher or merged by a follow-up), your turn, done since last here");
   ok(home.whyLine(as[1]).why === "Problem in Familiar: it couldn't start: status 422" && home.whyLine(as[2]).act === "give it more time"
     && home.whyLine(as[6]).why === "Waiting for room on the node", "each Home row says why it's there and what it needs");
 }
