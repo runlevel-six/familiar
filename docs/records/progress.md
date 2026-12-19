@@ -1661,3 +1661,4 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   continues from it with no count, so builder pods stopping at their 2-hour lifetime no longer use up a build's
   tries. One that saved nothing is retried once. A build with no check started 30 minutes after it finished waits
   for the owner. Details in the ADR's implementation record.
+  - Deployed 2026-12-19 (familiar-deploy #89, owner): control x-ccf7482; pod ready, no errors in its first minutes.
