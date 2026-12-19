@@ -106,7 +106,7 @@ spec:
         - name: brokers
           secret: {secretName: familiar-brokers, defaultMode: 0440, items: [{key: brokers.json, path: brokers.json}]}
         - name: keys
-          secret: {secretName: familiar-control-keys, defaultMode: 0440, items: [{key: execution, path: execution}, {key: csrf, path: csrf}]}
+          secret: {secretName: familiar-control-keys, defaultMode: 0440, items: [{key: execution, path: execution}, {key: csrf, path: csrf}, {key: push-vapid, path: push-vapid}]}
 ---
 # One Service per listener, so each network policy and client names exactly
 # the port it may use.
