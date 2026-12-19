@@ -239,6 +239,11 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     { from: "workload/shop/Deployment/web", rel: "in", to: "namespace/shop", status: "observed" }]);
   ok(gs.get("May reach")[0].other === "workload/db/StatefulSet/pg" && gs.get("Gets traffic from service")[0].inferred && gs.get("In namespace").length === 1,
     "an entity's connections read from its own side, both ways (ADR-0024 §3)");
+  const ol0 = src.indexOf("function overviewLayers("), ol1 = src.indexOf("const svg = (tag");
+  const { overviewLayers } = new Function(src.slice(ol0, ol1) + "\nreturn { overviewLayers };")();
+  const ov = overviewLayers([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "lonely" }], [{ from: "a", to: "b" }, { from: "b", to: "c" }, { from: "c", to: "b" }]);
+  ok(ov.layer.get("a") === 0 && ov.layer.get("b") >= 1 && ov.layer.get("c") >= 2 && ov.loose.map((n) => n.id).join() === "lonely",
+    "the overview's columns follow who may reach whom; a cycle stops; unconnected namespaces sit apart (ADR-0024 §3)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

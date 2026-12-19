@@ -1683,6 +1683,11 @@ async function pageEntity(page) {
     page.append(el("h2", "", "What it is"));
     page.append(kvList(attrs.map(([k, v]) => [k.replace(/_/g, " "), typeof v === "object" ? el("code", "small", JSON.stringify(v)) : String(v)])));
   }
+  if (e.kind === "namespace") {
+    // A namespace's own map (ADR-0024 §3): drill-down from the overview.
+    const m = await api("GET", "/api/inventory/graph?namespace=" + encodeURIComponent(e.name)).catch(() => null);
+    if (m && m.nodes.length) { page.append(el("h2", "", "Map"), drawMap(m, "namespace"), el("p", "muted small", "Arrows read left to right; \u201cmay reach\u201d arrows are what network policies allow. Dashed: inferred from labels. Click anything to open it.")); }
+  }
   const groups = relGroups(id, relations);
   page.append(el("h2", "", "Connections" + (relations.length ? " (" + relations.length + ")" : "")));
   if (!groups.size) page.append(el("p", "empty", "Nothing in the inventory connects to it."));
@@ -1703,6 +1708,88 @@ async function pageEntity(page) {
     d.append(ul); page.append(d);
   }
   page.append(el("p", "muted small", "From the latest inventory collection (every 6 hours). \"May reach\" is what a network policy allows, not traffic seen."));
+}
+
+// ---------- the site map's drawing (ADR-0024 §3) ----------
+// A layered layout, left to right, drawn as SVG: no graph library. In the
+// overview, namespaces sit in columns by dependency (a namespace that may
+// reach another sits to its left); ones no policy connects sit apart. In a
+// namespace's map the columns are fixed: Argo CD, ingress, service, workload,
+// volume, storage, then everything outside the namespace.
+const MAP_COLS = ["Argo CD", "Ingress", "Service", "Workload", "Volume", "Storage", "Outside"];
+
+// overviewLayers: each connected namespace's column, by the longest chain of
+// "may reach" ending at it (cycles stop after a bound); unconnected apart.
+function overviewLayers(nodes, edges) {
+  const layer = new Map(), linked = new Set();
+  for (const e of edges) { linked.add(e.from); linked.add(e.to); }
+  for (const n of nodes) if (linked.has(n.id)) layer.set(n.id, 0);
+  for (let i = 0; i < nodes.length; i++) {
+    let moved = false;
+    for (const e of edges) { const want = layer.get(e.from) + 1; if (want > layer.get(e.to) && want < 8) { layer.set(e.to, want); moved = true; } }
+    if (!moved) break;
+  }
+  return { layer, loose: nodes.filter((n) => !linked.has(n.id)) };
+}
+
+const svg = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; };
+const gib = (mib) => mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : mib + " MiB";
+
+function drawMap(data, mode) {
+  const W = 168, H = 38, GX = 64, GY = 12, PAD = 16, TOP = mode === "namespace" ? 26 : 8;
+  let cols = new Map(), loose = [];
+  if (mode === "overview") {
+    const l = overviewLayers(data.nodes, data.edges); loose = l.loose;
+    for (const n of data.nodes) if (l.layer.has(n.id)) { const c = l.layer.get(n.id); if (!cols.has(c)) cols.set(c, []); cols.get(c).push(n); }
+  } else {
+    for (const n of data.nodes) { if (!cols.has(n.layer)) cols.set(n.layer, []); cols.get(n.layer).push(n); }
+  }
+  const keys = [...cols.keys()].sort((a, b) => a - b);
+  const colX = new Map(keys.map((k, i) => [k, PAD + i * (W + GX)]));
+  const pos = new Map(); let maxRows = 0;
+  for (const k of keys) {
+    const xs = cols.get(k).sort((a, b) => (a.project || "").localeCompare(b.project || "") || a.name.localeCompare(b.name));
+    xs.forEach((n, i) => pos.set(n.id, { x: colX.get(k), y: TOP + i * (H + GY) }));
+    maxRows = Math.max(maxRows, xs.length);
+  }
+  const width = PAD * 2 + Math.max(1, keys.length) * W + Math.max(0, keys.length - 1) * GX;
+  const height = TOP + maxRows * (H + GY) + PAD;
+  const s = svg("svg", { viewBox: "0 0 " + width + " " + height, width, height, class: "sitemap", role: "img", "aria-label": mode === "overview" ? "Site map" : "Namespace map" });
+  const defs = svg("defs"); const mk = svg("marker", { id: "arrow-" + mode, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
+  mk.append(svg("path", { d: "M0 0L10 5L0 10z", class: "arrowhead" })); defs.append(mk); s.append(defs);
+  if (mode === "namespace") for (const k of keys) { const t = svg("text", { x: colX.get(k), y: 14, class: "colhead" }); t.textContent = MAP_COLS[k] || ""; s.append(t); }
+  for (const e of data.edges) {
+    const a = pos.get(e.from), b = pos.get(e.to);
+    if (!a || !b) continue;
+    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
+    const back = x2 <= a.x;
+    const d = back ? "M" + (a.x + W / 2) + " " + a.y + " C" + (a.x + W / 2) + " " + (a.y - 40) + " " + (b.x + W / 2) + " " + (b.y - 40) + " " + (b.x + W / 2) + " " + b.y
+      : "M" + x1 + " " + y1 + " C" + (x1 + GX / 2) + " " + y1 + " " + (x2 - GX / 2) + " " + y2 + " " + x2 + " " + y2;
+    const p = svg("path", { d, class: "edge rel-" + e.rel + (e.inferred ? " inferred" : ""), "marker-end": "url(#arrow-" + mode + ")" });
+    const tt = svg("title"); tt.textContent = (REL_OUT[e.rel] || e.rel).toLowerCase() + (e.count > 1 ? " (" + e.count + " rules)" : "") + (e.ports && e.ports.length ? " · " + e.ports.join(", ") : "");
+    p.append(tt); s.append(p);
+  }
+  for (const n of data.nodes) {
+    const at = pos.get(n.id); if (!at) continue;
+    const g = svg("g", { class: "node kind-" + n.kind + (n.peer ? " peer" : ""), transform: "translate(" + at.x + " " + at.y + ")", tabindex: "0", role: "link" });
+    g.append(svg("rect", { width: W, height: H, rx: 8 }));
+    const t1 = svg("text", { x: 10, y: 16, class: "n1" }); t1.textContent = n.name.length > 22 ? n.name.slice(0, 21) + "…" : n.name;
+    const sub = mode === "overview" ? (n.workloads ? n.workloads + " workload" + (n.workloads > 1 ? "s" : "") + (n.memory_mib ? " · " + gib(n.memory_mib) : "") : "no workloads") + (n.outside ? " · ↗" + n.outside : "")
+      : n.kind + (n.peer && n.namespace ? " · " + n.namespace : "");
+    const t2 = svg("text", { x: 10, y: 30, class: "n2" }); t2.textContent = sub;
+    const tt = svg("title"); tt.textContent = n.name + (n.project ? " · project " + n.project : "") + (n.outside ? " · may reach " + n.outside + " outside name" + (n.outside > 1 ? "s" : "") : "");
+    g.append(tt, t1, t2);
+    const go = () => { location.hash = "e=" + encodeURIComponent(n.id); };
+    g.addEventListener("click", go); g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
+    s.append(g);
+  }
+  const box = el("div", "mapbox"); box.append(s);
+  if (loose.length) {
+    const p = el("p", "muted small", "No network policy connects these: ");
+    loose.sort((a, b) => a.name.localeCompare(b.name)).forEach((n, i) => { if (i) p.append(", "); p.append(entityLink(n.id, { name: n.name, kind: "namespace" })); });
+    box.append(p);
+  }
+  return box;
 }
 
 // Search the inventory by name (ADR-0024 §3), on the Site page.
@@ -1731,6 +1818,9 @@ function siteSearch() {
 
 async function pageSite(page) {
   page.replaceChildren(el("h1", "", "Site"), el("p", "lead", "What Familiar observed about the site, and the right-sizing it proposes. Observation and proposals only: nothing here changes the cluster."), siteSearch());
+  // The overview (ADR-0024 §3, owner: overview first, then drill down).
+  const ov = await api("GET", "/api/inventory/graph").catch(() => null);
+  if (ov && ov.nodes.length) page.append(el("h2", "", "Site map"), el("p", "muted small", "One box per namespace (workloads and memory requested; ↗ outside names it may reach). An arrow is a network policy letting one namespace reach another; click a namespace for its own map."), drawMap(ov, "overview"));
   const [{ collections }, { days }, rep, drift] = await Promise.all([api("GET", "/api/inventory/collections"),
     api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease"), api("GET", "/api/inventory/drift")]);
   const c = collections[0];

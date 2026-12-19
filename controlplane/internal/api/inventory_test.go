@@ -307,3 +307,56 @@ func TestInventoryEntityPage(t *testing.T) {
 		t.Fatalf("unknown entity: %d", c)
 	}
 }
+
+// ADR-0024 §3: the overview has a node per namespace and an edge where a
+// policy lets one reach another; a namespace's map has its own things in
+// layers, and the peers outside it.
+func TestSiteMapGraph(t *testing.T) {
+	e := newEnv(t)
+	m := map[string][]string{
+		"namespaces": {`{"metadata":{"name":"shop"}}`, `{"metadata":{"name":"db"}}`}, "statefulsets": {`{"metadata":{"name":"pg","namespace":"db"},
+		  "spec":{"replicas":2,"template":{"metadata":{"labels":{"app":"pg"}},"spec":{"containers":[{"name":"pg","image":"postgres:17","resources":{"requests":{"memory":"512Mi"}}}]}}}}`},
+		"deployments": {`{"metadata":{"name":"web","namespace":"shop"},"spec":{"template":{"metadata":{"labels":{"app":"web"}},
+		  "spec":{"containers":[{"name":"c","image":"img/web:1","resources":{"requests":{"memory":"1Gi"}}}]}}}}`},
+		"daemonsets": {}, "cronjobs": {}, "ingresses": {}, "persistentvolumeclaims": {}, "storageclasses": {}, "pods": {}, "applications": {}, "networkpolicies": {},
+		"services":              {`{"metadata":{"name":"web","namespace":"shop"},"spec":{"selector":{"app":"web"}}}`},
+		"ciliumnetworkpolicies": {`{"metadata":{"name":"web-out","namespace":"shop"},"spec":{"endpointSelector":{"matchLabels":{"app":"web"}},"egress":[{"toEndpoints":[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"db","app":"pg"}}],"toPorts":[{"ports":[{"port":"5432","protocol":"TCP"}]}]},{"toFQDNs":[{"matchName":"api.example"}]}]}}`},
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/inventory/collections", lists(m), e.ownerHdr()}); c != 201 || b["complete"] != true {
+		t.Fatalf("collection: %d %v", c, b)
+	}
+	c, b := e.do(e.owner, req{"GET", "/api/inventory/graph", "", e.ownerHdr()})
+	if c != 200 {
+		t.Fatalf("overview: %d %v", c, b)
+	}
+	nodes := map[string]map[string]any{}
+	for _, n := range b["nodes"].([]any) {
+		nodes[n.(map[string]any)["id"].(string)] = n.(map[string]any)
+	}
+	if nodes["namespace/db"]["memory_mib"] != float64(1024) || nodes["namespace/shop"]["outside"] != float64(1) {
+		t.Fatalf("nodes: %v", nodes)
+	}
+	es := b["edges"].([]any)
+	if len(es) != 1 || es[0].(map[string]any)["from"] != "namespace/shop" || es[0].(map[string]any)["to"] != "namespace/db" ||
+		es[0].(map[string]any)["ports"].([]any)[0] != "5432/TCP" {
+		t.Fatalf("edges: %v", es)
+	}
+	c, b = e.do(e.owner, req{"GET", "/api/inventory/graph?namespace=shop", "", e.ownerHdr()})
+	if c != 200 {
+		t.Fatalf("namespace map: %d %v", c, b)
+	}
+	peers, layers := 0, map[string]float64{}
+	for _, n := range b["nodes"].([]any) {
+		x := n.(map[string]any)
+		layers[x["id"].(string)] = x["layer"].(float64)
+		if x["peer"] == true {
+			peers++
+		}
+	}
+	if layers["service/shop/web"] != 2 || layers["workload/shop/Deployment/web"] != 3 || layers["workload/db/StatefulSet/pg"] != 6 || peers != 2 {
+		t.Fatalf("namespace map nodes: %v (peers %d)", layers, peers)
+	}
+	if c, _ := e.do(e.owner, req{"GET", "/api/inventory/graph?namespace=nope", "", e.ownerHdr()}); c != 404 {
+		t.Fatalf("unknown namespace: %d", c)
+	}
+}

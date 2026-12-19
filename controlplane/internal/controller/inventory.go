@@ -279,3 +279,33 @@ func (c *Controller) Collections(ctx context.Context, limit int) ([]Collection, 
 	}
 	return out, rows.Err()
 }
+
+// CurrentInventoryRelations lists every relation the latest collections
+// still show (stale ones left out), for the site map (ADR-0024 §3).
+func (c *Controller) CurrentInventoryRelations(ctx context.Context) ([]InventoryRelation, error) {
+	read, err := c.listsRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.db.QueryContext(ctx, `SELECT from_id,rel,to_id,status,evidence,lists,last_seen_ns FROM inventory_relations ORDER BY from_id, rel, to_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []InventoryRelation{}
+	for rows.Next() {
+		var x InventoryRelation
+		var last int64
+		var lists string
+		if err := rows.Scan(&x.From, &x.Rel, &x.To, &x.Status, &x.Evidence, &lists, &last); err != nil {
+			return nil, err
+		}
+		if read.stale(lists, last) {
+			continue
+		}
+		_ = json.Unmarshal([]byte(lists), &x.Lists)
+		x.LastSeen = nsTime(last)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}

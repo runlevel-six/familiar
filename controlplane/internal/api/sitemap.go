@@ -1,0 +1,328 @@
+package api
+
+import (
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+	"github.com/runlevel-six/familiar/controlplane/internal/inventory"
+)
+
+// The site map (ADR-0024 §3). GET /api/inventory/graph is the overview: one
+// node per namespace, edges where a network policy lets one reach another.
+// With ?namespace= it is that namespace's map: its Argo CD application,
+// ingresses, services, workloads, volume claims and storage, and the peers
+// outside it. Built from the current inventory; images are left out (they
+// are on each workload's page).
+
+type mapNode struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+	// Overview: what the namespace holds, and its Argo CD project.
+	Workloads int    `json:"workloads,omitempty"`
+	MemoryMiB int    `json:"memory_mib,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Outside   int    `json:"outside,omitempty"` // outside names and entities it may reach
+	// Namespace map: a column, left to right, and whether it is outside the namespace.
+	Layer int  `json:"layer"`
+	Peer  bool `json:"peer,omitempty"`
+}
+
+type mapEdge struct {
+	From     string   `json:"from"`
+	Rel      string   `json:"rel"`
+	To       string   `json:"to"`
+	Inferred bool     `json:"inferred,omitempty"`
+	Count    int      `json:"count,omitempty"`
+	Ports    []string `json:"ports,omitempty"`
+}
+
+// mib reads a memory quantity ("128Mi", "1Gi", "512M", bytes) as MiB.
+func mib(q string) int {
+	units := []struct {
+		s string
+		f float64
+	}{{"Ki", 1.0 / 1024}, {"Mi", 1}, {"Gi", 1024}, {"Ti", 1024 * 1024}, {"k", 1000.0 / 1048576}, {"M", 1e6 / 1048576}, {"G", 1e9 / 1048576}}
+	for _, u := range units {
+		if n, ok := strings.CutSuffix(q, u.s); ok {
+			f, err := strconv.ParseFloat(n, 64)
+			if err != nil {
+				return 0
+			}
+			return int(f * u.f)
+		}
+	}
+	f, err := strconv.ParseFloat(q, 64)
+	if err != nil {
+		return 0
+	}
+	return int(f / 1048576)
+}
+
+// requestedMiB: a workload's memory requests times its replicas (at least one).
+func requestedMiB(attrs map[string]any) int {
+	reps := 1
+	if r, ok := attrs["replicas"].(float64); ok && r > 0 {
+		reps = int(r)
+	}
+	total := 0
+	cs, _ := attrs["containers"].([]any)
+	for _, c := range cs {
+		cm, _ := c.(map[string]any)
+		res, _ := cm["resources"].(map[string]any)
+		req, _ := res["requests"].(map[string]any)
+		if m, ok := req["memory"].(string); ok {
+			total += mib(m)
+		}
+	}
+	return total * reps
+}
+
+// nsOf: the namespace an entity id names ("workload/<ns>/…", "namespace/<ns>").
+func nsOf(id string) string {
+	p := strings.SplitN(id, "/", 3)
+	switch {
+	case len(p) < 2:
+		return ""
+	case p[0] == "namespace":
+		return p[1]
+	case p[0] == "workload" || p[0] == "service" || p[0] == "pvc" || p[0] == "ingress":
+		return p[1]
+	}
+	return ""
+}
+
+var layerOf = map[string]int{"argoapp": 0, "repo": 0, "ingress": 1, "service": 2, "workload": 3, "pvc": 4, "storageclass": 5}
+
+func (s *Service) siteMapRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/inventory/graph", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ents, err := s.Ctl.Inventory(r.Context(), "", "", "", 5000)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		rels, err := s.Ctl.CurrentInventoryRelations(r.Context())
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		byID := map[string]controller.InventoryEntity{}
+		for _, e := range ents {
+			if !e.Stale {
+				byID[e.ID] = e
+			}
+		}
+		if ns := r.URL.Query().Get("namespace"); ns != "" {
+			if _, ok := byID[inventory.NamespaceID(ns)]; !ok {
+				fail(w, 404, "no such namespace in the inventory")
+				return
+			}
+			writeJSON(w, 200, namespaceMap(ns, byID, rels))
+			return
+		}
+		writeJSON(w, 200, overviewMap(byID, rels))
+	}))
+}
+
+func overviewMap(byID map[string]controller.InventoryEntity, rels []controller.InventoryRelation) map[string]any {
+	nodes := map[string]*mapNode{}
+	for id, e := range byID {
+		if e.Kind == "namespace" {
+			nodes[id] = &mapNode{ID: id, Kind: "namespace", Name: e.Name}
+		}
+	}
+	for _, e := range byID {
+		if e.Kind == "workload" {
+			if n := nodes[inventory.NamespaceID(e.Namespace)]; n != nil {
+				n.Workloads++
+				n.MemoryMiB += requestedMiB(e.Attrs)
+			}
+		}
+	}
+	type key struct{ from, to string }
+	edges := map[key]*mapEdge{}
+	outside := map[string]map[string]bool{}
+	for _, x := range rels {
+		switch x.Rel {
+		case "deploys":
+			// An Argo CD application's project groups its namespaces.
+			if n := nodes[x.To]; n != nil && strings.HasPrefix(x.To, "namespace/") {
+				if a, ok := byID[x.From]; ok {
+					if p, _ := a.Attrs["project"].(string); p != "" {
+						n.Project = p
+					}
+				}
+			}
+		case "reaches":
+			from, to := nsOf(x.From), nsOf(x.To)
+			if from == "" {
+				continue
+			}
+			if strings.HasPrefix(x.To, "external/") {
+				if outside[from] == nil {
+					outside[from] = map[string]bool{}
+				}
+				outside[from][x.To] = true
+				continue
+			}
+			if to == "" || to == from {
+				continue
+			}
+			k := key{inventory.NamespaceID(from), inventory.NamespaceID(to)}
+			if nodes[k.from] == nil || nodes[k.to] == nil {
+				continue
+			}
+			ed := edges[k]
+			if ed == nil {
+				ed = &mapEdge{From: k.from, Rel: "reaches", To: k.to}
+				edges[k] = ed
+			}
+			ed.Count++
+			if i := strings.Index(x.Evidence, " port "); i >= 0 {
+				for _, p := range strings.Split(x.Evidence[i+6:], ", ") {
+					if !contains(ed.Ports, p) {
+						ed.Ports = append(ed.Ports, p)
+					}
+				}
+			}
+		}
+	}
+	for ns, set := range outside {
+		if n := nodes[inventory.NamespaceID(ns)]; n != nil {
+			n.Outside = len(set)
+		}
+	}
+	out := map[string]any{"nodes": sortedNodes(nodes), "edges": sortedEdges(edges)}
+	return out
+}
+
+func namespaceMap(ns string, byID map[string]controller.InventoryEntity, rels []controller.InventoryRelation) map[string]any {
+	nodes := map[string]*mapNode{}
+	add := func(id string, peer bool) {
+		if _, ok := nodes[id]; ok {
+			return
+		}
+		e, ok := byID[id]
+		kind, name, enamespace := "", id, ""
+		if ok {
+			kind, name, enamespace = e.Kind, e.Name, e.Namespace
+		} else if p := strings.SplitN(id, "/", 2); len(p) == 2 {
+			kind, name = p[0], p[1]
+		}
+		layer, known := layerOf[kind]
+		if peer || !known {
+			layer, peer = 6, true
+		}
+		nodes[id] = &mapNode{ID: id, Kind: kind, Name: name, Namespace: enamespace, Layer: layer, Peer: peer}
+	}
+	inNS := func(id string) bool { return nsOf(id) == ns && !strings.HasPrefix(id, "namespace/") }
+	for id := range byID {
+		if inNS(id) {
+			add(id, false)
+		}
+	}
+	type key struct{ from, rel, to string }
+	edges := map[key]*mapEdge{}
+	for _, x := range rels {
+		if x.Rel == "in" || x.Rel == "runs" {
+			continue // the namespace is the map; images are on each workload's page
+		}
+		fromIn, toIn := inNS(x.From), inNS(x.To)
+		// Argo CD deploying this namespace (or its workloads), the storage
+		// its claims use, and who may reach whom across the boundary.
+		switch {
+		case fromIn && toIn:
+		case x.Rel == "deploys" && (toIn || x.To == inventory.NamespaceID(ns)):
+			add(x.From, false)
+			if x.To == inventory.NamespaceID(ns) {
+				continue // the app's node stands for it
+			}
+		case x.Rel == "uses" && fromIn:
+			add(x.To, false)
+		case x.Rel == "reaches" && (fromIn || toIn || x.From == inventory.NamespaceID(ns) || x.To == inventory.NamespaceID(ns)):
+			for _, id := range []string{x.From, x.To} {
+				if !inNS(id) {
+					if id == inventory.NamespaceID(ns) {
+						continue
+					}
+					add(id, true)
+				}
+			}
+			if x.From == inventory.NamespaceID(ns) || x.To == inventory.NamespaceID(ns) {
+				continue // namespace-wide rules: shown as the namespace's own, below
+			}
+		case x.Rel == "source" && nodes[x.From] != nil:
+			add(x.To, false)
+		default:
+			continue
+		}
+		if nodes[x.From] == nil || nodes[x.To] == nil {
+			continue
+		}
+		k := key{x.From, x.Rel, x.To}
+		if edges[k] == nil {
+			edges[k] = &mapEdge{From: x.From, Rel: x.Rel, To: x.To, Inferred: x.Status == "inferred"}
+		}
+	}
+	// Rules for the whole namespace (a policy with an empty selector): kept
+	// as edges from or to a node standing for the namespace itself.
+	nsID := inventory.NamespaceID(ns)
+	for _, x := range rels {
+		if x.Rel != "reaches" || (x.From != nsID && x.To != nsID) {
+			continue
+		}
+		if nodes[nsID] == nil {
+			nodes[nsID] = &mapNode{ID: nsID, Kind: "namespace", Name: ns + " (all of it)", Layer: 3}
+		}
+		other := x.To
+		if x.To == nsID {
+			other = x.From
+		}
+		if other == nsID {
+			continue
+		}
+		if !inNS(other) {
+			add(other, true)
+		}
+		k := key{x.From, "reaches", x.To}
+		if edges[k] == nil {
+			edges[k] = &mapEdge{From: x.From, Rel: "reaches", To: x.To}
+		}
+	}
+	return map[string]any{"namespace": ns, "nodes": sortedNodes(nodes), "edges": sortedEdges(edges)}
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedNodes(m map[string]*mapNode) []mapNode {
+	out := make([]mapNode, 0, len(m))
+	for _, n := range m {
+		out = append(out, *n)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func sortedEdges[K comparable](m map[K]*mapEdge) []mapEdge {
+	out := make([]mapEdge, 0, len(m))
+	for _, e := range m {
+		sort.Strings(e.Ports)
+		out = append(out, *e)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.From+" "+a.Rel+" "+a.To < b.From+" "+b.Rel+" "+b.To
+	})
+	return out
+}
