@@ -1655,3 +1655,9 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   lifetime still spends attempts, so a build gets about 6 hours.
   - Deployed 2026-12-19 (familiar-deploy #88, owner): control x-e34acda, `-build-work-time=9h`,
     `-approval-lifetime=720h`; migration 26 applied (the API returns the new fields).
+- **2026-12-19: ADR-0022 step 2, Familiar's faults wait instead of failing the owner's work** (owner's rule:
+  retry only when it could turn out differently). An admission refusal like 2026-12-18's waits for the owner at
+  once with the reason; transient start failures retry 3 times, then wait. A lost run that saved progress
+  continues from it with no count, so builder pods stopping at their 2-hour lifetime no longer use up a build's
+  tries. One that saved nothing is retried once. A build with no check started 30 minutes after it finished waits
+  for the owner. Details in the ADR's implementation record.

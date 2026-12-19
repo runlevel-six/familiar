@@ -31,7 +31,7 @@ func (s State) Terminal() bool { return s == Completed || s == Failed || s == Ca
 var transitions = map[State][]State{
 	Queued:           {Admitted, Deferred, Cancelled, Failed /*amendment: deadline*/},
 	Deferred:         {Queued, Cancelled /*amendment*/, Failed /*amendment: deadline*/},
-	Admitted:         {Running, Queued /*amendment: start failed*/, Cancelled /*amendment*/, Failed /*amendment: deadline*/},
+	Admitted:         {Running, Queued /*amendment: start failed*/, Blocked /*amendment (ADR-0022): couldn't start, needs the owner*/, Cancelled /*amendment*/, Failed /*amendment: deadline*/},
 	Running:          {AwaitingApproval, Suspended, Verifying, Blocked, Failed, Cancelled, Queued /*amendment: lease lost, retry*/},
 	AwaitingApproval: {Queued, Blocked, Cancelled, Failed /*amendment: deadline*/},
 	Suspended:        {Queued, Cancelled, Failed /*amendment: deadline*/},

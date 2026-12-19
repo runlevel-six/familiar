@@ -435,6 +435,10 @@ function renderState(s) {
   const outOfTime = s.state === "suspended" && s.reason.startsWith(WORK_TIME);
   $("parked-time").hidden = !outOfTime;
   $("parked-time-reason").textContent = outOfTime ? "Paused: " + s.reason.slice(WORK_TIME.length) : "";
+  // ADR-0022 §3: waiting because of a fault in Familiar, not in the work.
+  const fault = s.state === "blocked" && s.reason.startsWith(FAULT);
+  $("fault").hidden = !fault;
+  $("fault-reason").textContent = fault ? "Waiting because of a problem in Familiar, not in this work: " + s.reason.slice(FAULT.length) : "";
   $("model-pick").value = s.model || (models[0] || "");
   if (changed && buildInfo) refreshWork().catch(() => {});
   renderHeader(); renderContext();
@@ -1177,7 +1181,7 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 // pause at the old one; the parked bar does the same once it has paused.
 // hm renders minutes for the owner: "9h", "2h 10m", "45m".
 const hm = (min) => { const h = Math.floor(min / 60), m = min % 60; return h && m ? h + "h " + m + "m" : (h ? h + "h" : m + "m"); };
-const WORK_TIME = "work time: ", EXPIRED = "expired: ";
+const WORK_TIME = "work time: ", EXPIRED = "expired: ", FAULT = "familiar: ";
 const isExpired = (s) => s.state === "cancelled" && (s.reason || "").startsWith(EXPIRED);
 
 function openMoreTime(limitMin) {

@@ -158,6 +158,7 @@ ok(canResume({ State: "cancelled", Reason: "expired: no owner action for 30 days
 const h0 = src.indexOf("const hm = "), h1 = src.indexOf("function openMoreTime");
 const { hm } = new Function(src.slice(h0, h1) + "\nreturn { hm };")();
 ok(hm(540) === "9h" && hm(130) === "2h 10m" && hm(45) === "45m", "work time reads as hours and minutes");
+ok(src.includes('s.reason.startsWith(FAULT)') && src.includes('FAULT = "familiar: "'), "work waiting for a fault in Familiar says so (ADR-0022 §3)");
 ok(src.includes('"/worktime"') && src.includes('s.reason.startsWith(WORK_TIME)'), "a build out of work time offers more time");
 ok(canResume({ State: "failed", Responsibility: "conversation" }, false), "a failed conversation can be resumed");
 ok(!canResume({ State: "failed", Responsibility: "conversation" }, true) && !canResume({ State: "failed", Responsibility: "deps" }, false)

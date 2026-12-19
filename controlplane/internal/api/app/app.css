@@ -204,6 +204,7 @@ ul.thread li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
 #parked span { flex: 1; } #parked input { width: 6rem; }
 #parked-time { display: flex; align-items: center; gap: .6rem; padding: .6rem .8rem; border: 1px solid rgba(245, 184, 65, .5); background: var(--amber-bg); border-radius: 10px; margin-bottom: 8px; }
 #parked-time span { flex: 1; }
+#fault { padding: .6rem .8rem; border: 1px solid rgba(245, 184, 65, .5); background: var(--amber-bg); border-radius: 10px; margin-bottom: 8px; }
 #resumable { display: flex; align-items: center; gap: .6rem; padding: .6rem .8rem; border: 1px solid var(--red); background: var(--red-bg); border-radius: 10px; margin-bottom: 8px; }
 #resumable span { flex: 1; }
 #composer { border: 1px solid var(--line2); border-radius: 14px; background: var(--panel); padding: 8px 10px 10px; flex: none; }
