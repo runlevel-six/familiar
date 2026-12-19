@@ -272,6 +272,8 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     ok(/L250 90/.test(byTo["app>wl"]) && /L390 90/.test(byTo["app>wl"]) && res.rows === 2, "a long arrow takes a lane of its own in each column it crosses");
     ok(byTo["out>wl"].startsWith("M570 40") && byTo["out>wl"].endsWith("530 40"), "a backward arrow leaves from the left and arrives on the right");
   }
+  ok(src.includes('if (standalone()) {\n    $("back-btn").hidden = false;') && src.includes("history.back()"),
+    "the installed app gets a Back button; a browser tab keeps its own (owner, 2026-12-19)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

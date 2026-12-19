@@ -32,7 +32,7 @@ const ICONS = {
   dots: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   panel: ["M4 4h16v16H4z", "M15 4v16"],
   rail: ["M4 4h16v16H4z", "M9 4v16", "M14 10l-2 2 2 2"],
-  bell: ["M6 16V11a6 6 0 0 1 12 0v5l2 2H4z", "M10 20a2 2 0 0 0 4 0"],
+  back: ["M15 18l-6-6 6-6"],
   x: ["M6 6l12 12", "M18 6L6 18"],
   play: ["M7 4l13 8-13 8z"],
   cube: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M12 12l8-4.5", "M12 12v9", "M12 12L4 7.5"],
@@ -2398,6 +2398,14 @@ async function start() {
   applyRail(localStorage.getItem("familiar.rail") === "on");
   const toggleRail = () => { const on = !$("shell").classList.contains("rail"); applyRail(on); localStorage.setItem("familiar.rail", on ? "on" : "off"); };
   $("rail-btn").onclick = toggleRail;
+  // Back, in the installed app only: it has no browser bar (owner,
+  // 2026-12-19). Pages are hash routes, so history.back() moves between
+  // them; before any move in this session it goes Home.
+  if (standalone()) {
+    $("back-btn").hidden = false;
+    $("back-btn").onclick = () => { if (sessionStorage.getItem("familiar.nav")) history.back(); else location.hash = "home"; };
+    window.addEventListener("hashchange", () => sessionStorage.setItem("familiar.nav", "1"));
+  }
   $("notify-btn").onclick = () => toggleNotify().catch((e) => { say(e.message); renderNotify(); });
   renderNotify().catch(() => {});
   // ADR-0023 §5: small screens. More opens the navigation as a sheet; the
