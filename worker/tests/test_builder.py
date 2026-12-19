@@ -146,6 +146,17 @@ class Builder(unittest.TestCase):
         for want in ("add X", "it works", "  go test ./...", "untrusted output", "FAIL: TestX", "earlier round", "[the owner]\nmodule downloads work now"):
             self.assertIn(want, text)
 
+    def test_brief_labels_familiars_resume_note(self):
+        """ADR-0022 §4: the control plane's note on where the last run
+        stopped reaches the next run as Familiar's facts, not as verification."""
+        ctx = {"assignment": {"objective": "add X"}, "build": self.build, "history": [
+            {"kind": "evidence", "content": {"resume": True, "text": "- Its record was last saved at 14:58 UTC"}},
+        ]}
+        text = b.brief(ctx, "somewhere")
+        self.assertIn("[Familiar's note on where your last run stopped", text)
+        self.assertIn("last saved at 14:58 UTC", text)
+        self.assertNotIn("independent verification", text)
+
     def test_one_build_turn(self):
         """A stand-in model edits a file, commits in the shell, submits."""
         calls = iter([

@@ -88,13 +88,23 @@ func (c *Controller) leaseLost(ctx context.Context, tx *sql.Tx, fence int64, id 
 	}
 	failures := failed + 1
 	if c.ownerWork(origin, resp, build) {
+		const why = "its sandbox stopped answering (it reached its 2-hour lifetime, or was lost)"
 		switch {
 		case progress:
 			r.Retried++
+			if err := c.resumeNote(ctx, tx, id, fence, why, "a new run continues from the saved work; this stop doesn't count against it"); err != nil {
+				return err
+			}
 			return c.move(ctx, tx, id, Queued, "its run stopped after saving its work; continuing from there", "failures=0")
 		case failures < 2:
 			r.Retried++
+			if err := c.resumeNote(ctx, tx, id, fence, why, "it is tried once more"); err != nil {
+				return err
+			}
 			return c.move(ctx, tx, id, Queued, "lease expired; retry", "failures=?, not_before_ns=?", failures, c.Now().Add(c.backoff(failures)).UnixNano())
+		}
+		if err := c.resumeNote(ctx, tx, id, fence, why, "it waits for the owner, as two runs in a row saved nothing; the owner's reply starts a new run"); err != nil {
+			return err
 		}
 		return c.move(ctx, tx, id, Blocked, FaultReason+"its run stopped twice without saving any progress, so it isn't tried a third time. Reply here to try again.", "failures=0")
 	}
@@ -118,6 +128,10 @@ func (c *Controller) watchVerifiers(ctx context.Context, tx *sql.Tx, now int64) 
 		return 0, err
 	}
 	for _, id := range ids {
+		if err := c.resumeNote(ctx, tx, id, 0, "no check started on its candidate in the 30 minutes after it finished: a fault in Familiar, not in the work",
+			"it waits for the owner; their reply starts a new run from the branch, which can offer the same candidate again"); err != nil {
+			return 0, err
+		}
 		if err := c.move(ctx, tx, id, Blocked, FaultReason+"no check started in the 30 minutes after it finished. Reply here to try again.", ""); err != nil {
 			return 0, err
 		}

@@ -369,6 +369,8 @@ function renderEntry(e) {
     }
     case "evidence": {
       if (c.forge) { addNode(forgeCard(c)); break; }
+      // ADR-0022 §4: Familiar's note on where the last run stopped.
+      if (c.resume) { const n = el("div", "card evidence resume"); n.append(el("strong", "", "Where the last run stopped"), mdRender((c.text || "").replace(/^[^\n]*\n/, ""))); addNode(n); break; }
       const card = el("div", "card evidence"); card.append(el("strong", "", "Research results (released by you; public sources)"), mdRender(c.text || JSON.stringify(c))); addNode(card); break;
     }
     case "summary": {

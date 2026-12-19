@@ -601,6 +601,14 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			if err := tx.QueryRowContext(ctx, `SELECT work_limit_ns FROM assignments WHERE id=?`, id).Scan(&limit); err != nil {
 				return err
 			}
+			fence, err := openFence(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if err := c.resumeNote(ctx, tx, id, fence, "it reached its work time of "+hours(time.Duration(limit)),
+				"it waits for the owner to give it more time (a new run then continues from the saved work) or end it"); err != nil {
+				return err
+			}
 			holders, err := c.closeOpen(ctx, tx, id, "work time")
 			if err != nil {
 				return err
