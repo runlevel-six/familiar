@@ -256,6 +256,22 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     "a deploy card says what deploying it touches, from the inventory (ADR-0024 §4)");
   ok(src.includes('$("page-ctx").onclick') && src.includes('applyCtx(localStorage.getItem("familiar.ctx") === "off"); // pages keep'),
     "pages, not only conversations, can hide the side column, and keep the choice (owner, 2026-12-19)");
+  {
+    const r0 = src.indexOf("function routeEdges("), r1 = src.indexOf("const svg = (tag");
+    const { routeEdges } = new Function(src.slice(r0, r1) + "\nreturn { routeEdges };")();
+    // The owner's example: an app over its repo in one column; a long arrow
+    // across columns whose rows are full; a backward arrow.
+    const at = new Map([["app", { c: 0, r: 0 }], ["repo", { c: 0, r: 1 }], ["ing", { c: 1, r: 0 }], ["svc", { c: 2, r: 0 }], ["wl", { c: 3, r: 0 }], ["out", { c: 4, r: 0 }]]);
+    const g = { W: 100, H: 40, GX: 40, GY: 10, PAD: 10, TOP: 20 };
+    const res = routeEdges([{ from: "app", to: "repo" }, { from: "app", to: "wl" }, { from: "out", to: "wl" }, { from: "ing", to: "svc" }], at, 5, g);
+    const byTo = Object.fromEntries(res.paths.map((p) => [p.e.from + ">" + p.e.to, p.d]));
+    // Within a column: out of the right side and back, never through the box.
+    ok(byTo["app>repo"].startsWith("M110 40 C140 40") && byTo["app>repo"].endsWith("110 90"), "an arrow within a column bows out to the side");
+    // Across columns 1 and 2 (row 0 taken): it uses a new row below, so its
+    // straight runs sit at row 1's middle, clear of the boxes.
+    ok(/L250 90/.test(byTo["app>wl"]) && /L390 90/.test(byTo["app>wl"]) && res.rows === 2, "a long arrow takes a lane of its own in each column it crosses");
+    ok(byTo["out>wl"].startsWith("M570 40") && byTo["out>wl"].endsWith("530 40"), "a backward arrow leaves from the left and arrives on the right");
+  }
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

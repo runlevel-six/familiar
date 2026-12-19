@@ -1742,6 +1742,51 @@ function overviewLayers(nodes, edges) {
   return { layer, hubs, shared: hubs.size ? last : -1, loose: nodes.filter((n) => !linked.has(n.id)) };
 }
 
+// routeEdges draws each arrow without crossing a box (owner, 2026-12-19:
+// arrows ran through boxes). Boxes sit in rows of their columns (at: id ->
+// {c, r}). An arrow between neighbouring columns curves across the gap; one
+// that skips columns passes each column it crosses in a row of its own (the
+// nearest free one, a new one below if need be), so maps grow downwards
+// rather than tangle; one within a column bows out into the gap on its right
+// and back. Backward arrows take lanes the same way, right to left. Returns
+// the paths and how many rows the tallest column now has.
+function routeEdges(edges, at, ncols, g) {
+  const used = Array.from({ length: ncols }, () => new Set());
+  for (const v of at.values()) used[v.c].add(v.r);
+  const colX = (c) => g.PAD + c * (g.W + g.GX), yOf = (r) => g.TOP + r * (g.H + g.GY) + g.H / 2;
+  const take = (c, want) => {
+    for (let d = 0; d < 1000; d++) for (const r of d ? [want + d, want - d] : [want]) if (r >= 0 && !used[c].has(r)) { used[c].add(r); return r; }
+    return used[c].size;
+  };
+  const span = (e) => { const a = at.get(e.from), b = at.get(e.to); return a && b ? Math.abs(a.c - b.c) : 0; };
+  const paths = [];
+  for (const e of [...edges].sort((x, y) => span(x) - span(y) || (x.from + x.to).localeCompare(y.from + y.to))) {
+    const a = at.get(e.from), b = at.get(e.to);
+    if (!a || !b || e.from === e.to) continue;
+    let d;
+    if (a.c === b.c) {
+      const x = colX(a.c) + g.W, bow = Math.min(g.GX * 0.8, 30);
+      d = "M" + x + " " + yOf(a.r) + " C" + (x + bow) + " " + yOf(a.r) + " " + (x + bow) + " " + yOf(b.r) + " " + x + " " + yOf(b.r);
+    } else {
+      const fwd = b.c > a.c, step = fwd ? 1 : -1, pts = [[fwd ? colX(a.c) + g.W : colX(a.c), yOf(a.r)]];
+      for (let c = a.c + step; c !== b.c; c += step) {
+        const y = yOf(take(c, Math.round(a.r + (b.r - a.r) * (c - a.c) / (b.c - a.c))));
+        pts.push(fwd ? [colX(c), y] : [colX(c) + g.W, y], fwd ? [colX(c) + g.W, y] : [colX(c), y]);
+      }
+      pts.push([fwd ? colX(b.c) : colX(b.c) + g.W, yOf(b.r)]);
+      d = "M" + pts[0][0] + " " + pts[0][1];
+      for (let i = 1; i < pts.length; i++) {
+        const [px, py] = pts[i - 1], [qx, qy] = pts[i];
+        if (py === qy && Math.abs(qx - px) === g.W) d += " L" + qx + " " + qy; // straight through its lane
+        else { const mx = (px + qx) / 2; d += " C" + mx + " " + py + " " + mx + " " + qy + " " + qx + " " + qy; }
+      }
+    }
+    paths.push({ e, d });
+  }
+  const rows = Math.max(1, ...used.map((u) => (u.size ? Math.max(...u) + 1 : 0)));
+  return { paths, rows };
+}
+
 const svg = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v); return n; };
 const gib = (mib) => mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : mib + " MiB";
 
@@ -1758,30 +1803,31 @@ function drawMap(data, mode) {
     for (const n of data.nodes) { const c = n.layer === 5 ? 4 : n.layer; if (!cols.has(c)) cols.set(c, []); cols.get(c).push(n); }
   }
   const keys = [...cols.keys()].sort((a, b) => a - b);
-  const colX = new Map(keys.map((k, i) => [k, PAD + i * (W + GX)]));
-  const pos = new Map(); let maxRows = 0;
+  const colOf = new Map(keys.map((k, i) => [k, i]));
+  const at = new Map();
   for (const k of keys) {
     const xs = cols.get(k).sort((a, b) => (a.project || "").localeCompare(b.project || "") || a.name.localeCompare(b.name));
-    xs.forEach((n, i) => pos.set(n.id, { x: colX.get(k), y: TOP + i * (H + GY) }));
-    maxRows = Math.max(maxRows, xs.length);
+    xs.forEach((n, i) => at.set(n.id, { c: colOf.get(k), r: i }));
   }
+  // Arrows to and from the Shared column aren't drawn (owner, 2026-12-19:
+  // their lanes stacked the map tall): nearly every namespace has one, so each
+  // hub box says how many it connects to, and its own page lists them.
+  const hubLinks = new Map();
+  for (const e of data.edges) for (const h of [e.from, e.to]) if (hubs.has(h)) hubLinks.set(h, (hubLinks.get(h) || 0) + 1);
+  const drawn = data.edges.filter((e) => !hubs.has(e.from) && !hubs.has(e.to));
+  const routed = routeEdges(drawn, at, keys.length, { W, H, GX, GY, PAD, TOP });
+  const pos = new Map([...at].map(([id, v]) => [id, { x: PAD + v.c * (W + GX), y: TOP + v.r * (H + GY) }]));
   const width = PAD * 2 + Math.max(1, keys.length) * W + Math.max(0, keys.length - 1) * GX;
-  const height = TOP + maxRows * (H + GY) + PAD;
+  const height = TOP + routed.rows * (H + GY) + PAD;
   // Fits its frame (scaled down, never up); a narrow screen scrolls instead
   // of shrinking the text past reading.
   const s = svg("svg", { viewBox: "0 0 " + width + " " + height, width: "100%", class: "sitemap", role: "img", "aria-label": mode === "overview" ? "Site map" : "Namespace map" });
   s.style.maxWidth = width + "px"; s.style.minWidth = Math.min(width, Math.max(640, Math.round(width * 0.8))) + "px";
   const defs = svg("defs"); const mk = svg("marker", { id: "arrow-" + mode, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
   mk.append(svg("path", { d: "M0 0L10 5L0 10z", class: "arrowhead" })); defs.append(mk); s.append(defs);
-  if (mode === "namespace") for (const k of keys) { const t = svg("text", { x: colX.get(k), y: 14, class: "colhead" }); t.textContent = MAP_COLS[k] || ""; s.append(t); }
-  if (shared >= 0) { const t = svg("text", { x: colX.get(shared), y: 14, class: "colhead" }); t.textContent = "Shared"; s.append(t); }
-  for (const e of data.edges) {
-    const a = pos.get(e.from), b = pos.get(e.to);
-    if (!a || !b) continue;
-    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
-    const back = x2 <= a.x;
-    const d = back ? "M" + (a.x + W / 2) + " " + a.y + " C" + (a.x + W / 2) + " " + (a.y - 40) + " " + (b.x + W / 2) + " " + (b.y - 40) + " " + (b.x + W / 2) + " " + b.y
-      : "M" + x1 + " " + y1 + " C" + (x1 + GX / 2) + " " + y1 + " " + (x2 - GX / 2) + " " + y2 + " " + x2 + " " + y2;
+  if (mode === "namespace") for (const k of keys) { const t = svg("text", { x: PAD + colOf.get(k) * (W + GX), y: 14, class: "colhead" }); t.textContent = MAP_COLS[k] || ""; s.append(t); }
+  if (shared >= 0) { const t = svg("text", { x: PAD + colOf.get(shared) * (W + GX), y: 14, class: "colhead" }); t.textContent = "Shared"; s.append(t); }
+  for (const { e, d } of routed.paths) {
     const p = svg("path", { d, class: "edge rel-" + e.rel + (e.inferred ? " inferred" : "") + (hubs.has(e.from) || hubs.has(e.to) ? " hub" : ""), "marker-end": "url(#arrow-" + mode + ")" });
     const tt = svg("title"); tt.textContent = (REL_OUT[e.rel] || e.rel).toLowerCase() + (e.count > 1 ? " (" + e.count + " rules)" : "") + (e.ports && e.ports.length ? " · " + e.ports.join(", ") : "");
     p.append(tt); s.append(p);
@@ -1791,7 +1837,7 @@ function drawMap(data, mode) {
     const g = svg("g", { class: "node kind-" + n.kind + (n.peer ? " peer" : ""), transform: "translate(" + at.x + " " + at.y + ")", tabindex: "0", role: "link" });
     g.append(svg("rect", { width: W, height: H, rx: 8 }));
     const t1 = svg("text", { x: 10, y: 19, class: "n1" }); t1.textContent = n.name.length > 19 ? n.name.slice(0, 18) + "…" : n.name;
-    const sub = mode === "overview" ? (n.workloads ? n.workloads + " workload" + (n.workloads > 1 ? "s" : "") + (n.memory_mib ? " · " + gib(n.memory_mib) : "") : "no workloads") + (n.outside ? " · ↗" + n.outside : "")
+    const sub = mode === "overview" ? (hubLinks.has(n.id) ? hubLinks.get(n.id) + " connections (not drawn)" : (n.workloads ? n.workloads + " workload" + (n.workloads > 1 ? "s" : "") + (n.memory_mib ? " · " + gib(n.memory_mib) : "") : "no workloads") + (n.outside ? " · ↗" + n.outside : ""))
       : n.kind + (n.peer && n.namespace ? " · " + n.namespace : "");
     const t2 = svg("text", { x: 10, y: 36, class: "n2" }); t2.textContent = sub.length > 29 ? sub.slice(0, 28) + "…" : sub;
     const tt = svg("title"); tt.textContent = n.name + (n.project ? " · project " + n.project : "") + (n.outside ? " · may reach " + n.outside + " outside name" + (n.outside > 1 ? "s" : "") : "");
