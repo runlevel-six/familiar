@@ -178,8 +178,8 @@ const home = new Function("firstSentence", src.slice(hw0, hw1) + "\nreturn { why
     ["b7", { pr_url: "z", merged: false }], ["b8", { pr_url: "w", head_verdict: "failed", merged: false }], ["b9", { pr_url: "w", head_verdict: "passed", merged: true }]]);
   const g = home.homeGroups(as, builds, 10);
   ok(g.needs.map((a) => a.ID).join() === "b1,b2" && g.working.map((a) => a.ID).join() === "b3" && g.turn.map((a) => a.ID).join() === "c1"
-    && g.waiting.map((a) => a.ID).join() === "b4,b6" && g.done.map((a) => a.ID).join() === "b5",
-    "Home groups: needs you, working, waiting (a watched, unmerged PR waits; not pre-watcher or merged by a follow-up), your turn, done since last here");
+    && g.waiting.map((a) => a.ID).join() === "b4,b6" && g.done.map((a) => a.ID).join() === "b5,b7,b8" && g.fresh === 1,
+    "Home groups: needs you, working, waiting (a watched, unmerged PR waits; not pre-watcher or merged by a follow-up), your turn, completed newest first (new since last here counted)");
   ok(home.whyLine(as[1]).why === "Problem in Familiar: it couldn't start: status 422" && home.whyLine(as[2]).act === "give it more time"
     && home.whyLine(as[6]).why === "Waiting for room on the node", "each Home row says why it's there and what it needs");
 }

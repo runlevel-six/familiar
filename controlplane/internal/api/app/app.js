@@ -1090,9 +1090,14 @@ function homeGroups(assignments, builds, since) {
     else if (a.Wait === "your_turn") g.turn.push(a);
     else if (a.Wait === "done") {
       if (b && b.pr_url && a.State === "completed" && b.head_verdict && !b.merged && !merged.has(b.pr_url)) g.waiting.push(a);
-      else if ((a.UpdatedNS || 0) > since) g.done.push(a);
+      else g.done.push(a);
     }
   }
+  // Completed (owner, 2026-12-19): finished work, newest first, collapsed on
+  // Home; what finished since the last visit is counted as new.
+  g.done.sort((x, y) => (y.UpdatedNS || 0) - (x.UpdatedNS || 0));
+  g.fresh = g.done.filter((a) => (a.UpdatedNS || 0) > since).length;
+  g.done = g.done.slice(0, 25);
   return g;
 }
 
@@ -1137,7 +1142,8 @@ async function pageHome(page) {
   if (pinned.length) section("Pinned", pinned);
   if (!g.working.length && !g.waiting.length && !g.turn.length) page.append(el("p", "empty", "Nothing else is open."));
   if (g.done.length) {
-    const d = el("details", "done-since"); d.append(el("summary", "", "Done since you were last here (" + g.done.length + ")"));
+    const d = el("details", "done-since");
+    d.append(el("summary", "", "Completed" + (g.fresh ? " (" + g.fresh + " new since you were last here)" : "")));
     const rows = el("div", "rows"); for (const a of g.done) rows.append(homeRow(a)); d.append(rows); page.append(d);
   }
 }
