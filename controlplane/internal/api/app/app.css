@@ -272,6 +272,10 @@ ul.thread li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem 1rem; cursor: pointer; display: flex; flex-direction: column; gap: .2rem; }
 .tile:hover { border-color: var(--accent-line); }
 .tile.stat { cursor: default; } .tile.stat:hover { border-color: var(--line); }
+.sitesearch { margin: 4px 0 18px; } .sitesearch input { width: 100%; max-width: 640px; }
+.sitesearch .rows { margin-top: 8px; } .sitesearch a.rowcard { text-decoration: none; color: inherit; }
+details.relgroup > summary { cursor: pointer; font-weight: 600; margin: 10px 0 4px; }
+ul.rels { list-style: none; margin: 0 0 6px; padding: 0 0 0 14px; display: flex; flex-direction: column; gap: 3px; }
 .tile .num { font-size: 26px; font-weight: 700; }
 .tile .lbl { color: var(--muted); font-size: 13px; }
 .tile.hot { border-color: rgba(245, 184, 65, .55); } .tile.hot .num { color: var(--amber); }

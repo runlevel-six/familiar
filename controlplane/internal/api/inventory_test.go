@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -273,5 +274,36 @@ func TestInventoryFromCollectorBroker(t *testing.T) {
 	}
 	if !strings.Contains(e.auditW.String(), `"actor":"broker:inventory-collector-v3"`) {
 		t.Fatal("collection not audited as the collector")
+	}
+}
+
+// ADR-0024 §3: one entity's page has its relations both ways, each
+// neighbour's kind and name, and what the owner endorsed about it.
+func TestInventoryEntityPage(t *testing.T) {
+	e := newEnv(t)
+	if c, b := e.do(e.owner, req{"POST", "/api/inventory/collections", clusterLists("web"), e.ownerHdr()}); c != 201 {
+		t.Fatalf("collection: %d %v", c, b)
+	}
+	c, b := e.do(e.owner, req{"GET", "/api/inventory/entity?id=" + url.QueryEscape("service/shop/web"), "", e.ownerHdr()})
+	if c != 200 {
+		t.Fatalf("entity: %d %v", c, b)
+	}
+	if b["entity"].(map[string]any)["name"] != "web" {
+		t.Fatalf("entity: %v", b["entity"])
+	}
+	rels := b["relations"].([]any)
+	names := b["names"].(map[string]any)
+	var selects bool
+	for _, r := range rels {
+		x := r.(map[string]any)
+		if x["rel"] == "selects" && x["to"] == "workload/shop/Deployment/web" {
+			selects = true
+		}
+	}
+	if !selects || names["workload/shop/Deployment/web"].(map[string]any)["kind"] != "workload" || names["namespace/shop"] == nil {
+		t.Fatalf("relations %v names %v", rels, names)
+	}
+	if c, _ := e.do(e.owner, req{"GET", "/api/inventory/entity?id=service/shop/nope", "", e.ownerHdr()}); c != 404 {
+		t.Fatalf("unknown entity: %d", c)
 	}
 }

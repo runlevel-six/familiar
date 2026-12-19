@@ -231,6 +231,14 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
   ok(kb.length === 5 && kb[0] === 4 && kb[3] === 0xff && kb[4] === 0xef, "the push key decodes from base64url (ADR-0023 §6)");
   ok(src.includes('"/api/push/subscribe"') && src.includes('userVisibleOnly: true') && src.includes('add GIDEON to your Home Screen first'),
     "notifications: turned on per device; on an iPhone, only from the Home Screen app");
+  const rg0 = src.indexOf("const REL_OUT"), rg1 = src.indexOf("async function pageEntity(");
+  const { relGroups } = new Function("el", src.slice(rg0, rg1) + "\nreturn { relGroups };")(() => ({}));
+  const gs = relGroups("workload/shop/Deployment/web", [
+    { from: "workload/shop/Deployment/web", rel: "reaches", to: "workload/db/StatefulSet/pg", status: "observed", evidence: "ciliumnetworkpolicy/shop/x port 5432/TCP" },
+    { from: "service/shop/web", rel: "selects", to: "workload/shop/Deployment/web", status: "inferred" },
+    { from: "workload/shop/Deployment/web", rel: "in", to: "namespace/shop", status: "observed" }]);
+  ok(gs.get("May reach")[0].other === "workload/db/StatefulSet/pg" && gs.get("Gets traffic from service")[0].inferred && gs.get("In namespace").length === 1,
+    "an entity's connections read from its own side, both ways (ADR-0024 §3)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

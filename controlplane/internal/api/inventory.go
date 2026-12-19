@@ -52,6 +52,68 @@ func (s *Service) ownerInventory(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"entities": es})
 	}))
+	// One entity for its page (ADR-0024 §3): the entity, its relations both
+	// ways with each neighbour's kind and name, and what the owner has
+	// endorsed about it (its class, and its namespace's).
+	mux.HandleFunc("GET /api/inventory/entity", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		id := r.URL.Query().Get("id")
+		if id == "" || len(id) > 600 {
+			fail(w, 400, "id required")
+			return
+		}
+		es, err := s.Ctl.Inventory(r.Context(), "", "", id, 50)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		var ent *controller.InventoryEntity
+		for i := range es {
+			if es[i].ID == id {
+				ent = &es[i]
+			}
+		}
+		if ent == nil {
+			fail(w, 404, "no such entity in the inventory")
+			return
+		}
+		rs, err := s.Ctl.InventoryRelations(r.Context(), id)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		type side struct {
+			Kind      string `json:"kind"`
+			Name      string `json:"name"`
+			Namespace string `json:"namespace,omitempty"`
+		}
+		names := map[string]side{}
+		for _, x := range rs {
+			for _, other := range []string{x.From, x.To} {
+				if _, ok := names[other]; ok || other == id {
+					continue
+				}
+				ns, _ := s.Ctl.Inventory(r.Context(), "", "", other, 5)
+				for _, n := range ns {
+					if n.ID == other {
+						names[other] = side{n.Kind, n.Name, n.Namespace}
+					}
+				}
+			}
+		}
+		subjects := []string{id}
+		if ent.Namespace != "" {
+			subjects = append(subjects, inventory.NamespaceID(ent.Namespace))
+		}
+		endorsed := []controller.Endorsement{}
+		if all, err := s.Ctl.Endorsements(r.Context(), "accepted", 2000); err == nil {
+			for _, e := range all {
+				if slices.Contains(subjects, e.Subject) {
+					endorsed = append(endorsed, e)
+				}
+			}
+		}
+		writeJSON(w, 200, map[string]any{"entity": ent, "relations": rs, "names": names, "endorsed": endorsed})
+	}))
 	mux.HandleFunc("GET /api/inventory/relations", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		id := r.URL.Query().Get("id")
 		if id == "" || len(id) > 600 {

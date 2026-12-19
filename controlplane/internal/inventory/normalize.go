@@ -62,7 +62,7 @@ type Entity struct {
 }
 
 // Relation links two entities. Rel: in, runs, selects, routes, mounts, uses,
-// deploys, source.
+// deploys, source, reaches (what a network policy allows; ADR-0024).
 type Relation struct {
 	From     string   `json:"from"`
 	Rel      string   `json:"rel"`

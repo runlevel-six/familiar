@@ -203,13 +203,14 @@ function renderProjects() {
 function route() {
   const h = decodeURIComponent(location.hash.slice(1) || "home");
   if (h.startsWith("c=")) { openConvo(h.slice(2)).catch((e) => say(e.message)); return; }
+  if (h.startsWith("e=")) { entityId = h.slice(2); showPage("entity").catch((e) => say(e.message)); return; } // ADR-0024 §3
   showPage(h.split("?")[0]).catch((e) => say(e.message));
 }
 
 // "Waiting for you" is Home's first group now (ADR-0023 §1); old links land there.
 const PAGES = { home: ["Home", pageHome], conversations: ["Conversations", pageConversations], waiting: ["Home", pageHome],
   research: ["Research", pageResearch], builds: ["Builds", pageBuilds], deployments: ["Deployments", pageDeployments],
-  knowledge: ["Knowledge", pageKnowledge], scheduled: ["Scheduled work", pageScheduled], site: ["Site", pageSite] };
+  knowledge: ["Knowledge", pageKnowledge], scheduled: ["Scheduled work", pageScheduled], site: ["Site", pageSite], entity: ["Site", pageEntity] };
 
 let shownPage = "";
 async function showPage(name, quiet) {
@@ -228,7 +229,7 @@ async function showPage(name, quiet) {
   current = null; buildInfo = null; depInfo = null; workKey = "";
   $("convo").hidden = true; $("page").hidden = false;
   $("shell").classList.remove("noctx");
-  setNav(name);
+  setNav(name === "entity" ? "site" : name);
   crumbs("Workspace", PAGES[name][0]);
   const page = $("page"); page.replaceChildren(el("p", "muted", "loading…"));
   renderSiteContext();
@@ -1641,8 +1642,95 @@ async function pageScheduled(page) {
 
 const mib = (b) => (b == null ? "–" : Math.round(b / 1048576) + " Mi");
 
+// ---------- the site map: one entity's page, and search (ADR-0024 §3) ----------
+let entityId = "";
+// How a relation reads from each end.
+const REL_OUT = { in: "In namespace", runs: "Runs image", mounts: "Mounts", selects: "Sends traffic to", routes: "Routes to",
+  deploys: "Deploys", source: "Comes from repository", uses: "Uses storage class", reaches: "May reach" };
+const REL_IN = { in: "Contains", runs: "Run by", mounts: "Mounted by", selects: "Gets traffic from service", routes: "Gets traffic from ingress",
+  deploys: "Deployed by", source: "Source of", uses: "Used by", reaches: "May be reached from" };
+const entityLink = (id, n) => { const a = el("a", "", n ? (n.namespace && n.kind !== "namespace" ? n.namespace + "/" : "") + n.name : id.replace(/^[a-z]+\//, "")); a.href = "#e=" + encodeURIComponent(id); return a; };
+
+// relGroups: an entity's relations, grouped by how each reads from it.
+function relGroups(id, relations) {
+  const groups = new Map();
+  for (const r of relations) {
+    const out = r.from === id, other = out ? r.to : r.from;
+    const word = (out ? REL_OUT : REL_IN)[r.rel] || r.rel;
+    if (!groups.has(word)) groups.set(word, []);
+    groups.get(word).push({ other, inferred: r.status === "inferred", evidence: r.evidence || "", stale: !!r.stale });
+  }
+  for (const xs of groups.values()) xs.sort((a, b) => a.other.localeCompare(b.other));
+  return groups;
+}
+
+async function pageEntity(page) {
+  const id = entityId;
+  const { entity: e, relations, names, endorsed } = await api("GET", "/api/inventory/entity?id=" + encodeURIComponent(id));
+  crumbs("Workspace", "Site", e.name);
+  const head = el("div", "toolbar"); head.append(el("h1", "", e.name));
+  page.replaceChildren(head);
+  const what = [e.kind + (e.kind === "workload" && e.attrs && e.attrs.workload_kind ? " (" + e.attrs.workload_kind + ")" : "")];
+  const lead = el("p", "lead"); lead.append(what.join(""));
+  if (e.namespace) { lead.append(" in namespace "); lead.append(entityLink("namespace/" + e.namespace, { name: e.namespace, kind: "namespace" })); }
+  lead.append(" · " + (e.stale ? "not seen in the latest collection" : "seen " + when(e.last_seen)) + (e.status === "inferred" ? " · inferred" : ""));
+  page.append(lead);
+  const cls = endorsed.filter((x) => x.key === "class");
+  if (cls.length) page.append(el("p", "small", "Class: " + cls.map((x) => x.value + (x.subject === id ? "" : " (its namespace's)")).join(", ") + ". You confirmed this."));
+  // Attributes, as the inventory read them (no Secrets or ConfigMaps are ever read).
+  const attrs = Object.entries(e.attrs || {}).filter(([k]) => !k.startsWith("label:"));
+  if (attrs.length) {
+    page.append(el("h2", "", "What it is"));
+    page.append(kvList(attrs.map(([k, v]) => [k.replace(/_/g, " "), typeof v === "object" ? el("code", "small", JSON.stringify(v)) : String(v)])));
+  }
+  const groups = relGroups(id, relations);
+  page.append(el("h2", "", "Connections" + (relations.length ? " (" + relations.length + ")" : "")));
+  if (!groups.size) page.append(el("p", "empty", "Nothing in the inventory connects to it."));
+  for (const [word, xs] of groups) {
+    const d = el("details", "relgroup"); d.open = xs.length <= 12;
+    d.append(el("summary", "", word + " (" + xs.length + ")"));
+    const ul = el("ul", "rels");
+    for (const x of xs) {
+      const li = el("li"); const n = names[x.other];
+      li.append(el("span", "muted small", (n ? n.kind : x.other.split("/")[0]) + " "), entityLink(x.other, n));
+      if (x.inferred) li.append(" ", pill("inferred", "info"));
+      if (x.stale) li.append(" ", pill("not seen lately", "wait"));
+      if (x.evidence) li.title = x.evidence;
+      const port = (x.evidence.match(/ port (.+)$/) || [])[1];
+      if (port) li.append(el("span", "muted small", " · " + port));
+      ul.append(li);
+    }
+    d.append(ul); page.append(d);
+  }
+  page.append(el("p", "muted small", "From the latest inventory collection (every 6 hours). \"May reach\" is what a network policy allows, not traffic seen."));
+}
+
+// Search the inventory by name (ADR-0024 §3), on the Site page.
+function siteSearch() {
+  const box = el("div", "sitesearch"); const input = el("input"); input.type = "search"; input.placeholder = "Find something in the site: a namespace, workload, image, host…";
+  input.setAttribute("aria-label", "Search the site inventory");
+  const out = el("div", "rows"); let timer = null, seq = 0;
+  input.oninput = () => {
+    clearTimeout(timer);
+    const q = input.value.trim(); const my = ++seq;
+    if (q.length < 2) { out.replaceChildren(); return; }
+    timer = setTimeout(async () => {
+      const { entities } = await api("GET", "/api/inventory?q=" + encodeURIComponent(q) + "&limit=40").catch(() => ({ entities: [] }));
+      if (my !== seq) return;
+      out.replaceChildren(...entities.map((x) => {
+        const r = el("a", "rowcard"); r.href = "#e=" + encodeURIComponent(x.id);
+        const rt = el("div", "rt"); rt.append(el("strong", "", x.name), el("span", "", x.kind + (x.namespace ? " · " + x.namespace : "") + (x.stale ? " · not seen lately" : "")));
+        r.append(rt); return r;
+      }));
+      if (!entities.length) out.append(el("p", "empty", "Nothing matches."));
+    }, 250);
+  };
+  box.append(input, out);
+  return box;
+}
+
 async function pageSite(page) {
-  page.replaceChildren(el("h1", "", "Site"), el("p", "lead", "What Familiar observed about the site, and the right-sizing it proposes. Observation and proposals only: nothing here changes the cluster."));
+  page.replaceChildren(el("h1", "", "Site"), el("p", "lead", "What Familiar observed about the site, and the right-sizing it proposes. Observation and proposals only: nothing here changes the cluster."), siteSearch());
   const [{ collections }, { days }, rep, drift] = await Promise.all([api("GET", "/api/inventory/collections"),
     api("GET", "/api/resources/collections"), api("GET", "/api/resources/rightsizing?action=increase,decrease"), api("GET", "/api/inventory/drift")]);
   const c = collections[0];
