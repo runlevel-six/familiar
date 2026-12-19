@@ -215,6 +215,12 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     && ch[2].builds.map((b) => b.assignment).join() === "b3,b4" && ch[4].stage.word === "deployed · healthy" && ch.every((c) => c.stage.done),
     "one card per change: follow-ups and retries join it, merged-through-a-follow-up counts, a finished change folds");
   ok(!threadChanges([{ assignment: "x", objective: "o", state: "running" }], new Map())[0].stage.done, "work in progress stays open");
+  const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
+  const made = [];
+  const elx = (tag, cls, text) => { const n = { tag, cls, text, kids: [], append(...k) { this.kids.push(...k); } }; made.push(n); return n; };
+  const { decisionCard } = new Function("el", src.slice(d0, d1) + "\nreturn { decisionCard };")(elx);
+  const dc = decisionCard({ proposal: "tp-1", outcome: "approved", title: "Release v0.16.0", result: "v0.16.0@438e507fc202" });
+  ok(dc.kids[0].text === "You approved: Release v0.16.0" && dc.kids[1].text === "v0.16.0@438e507fc202", "a decision on a proposed step reads as one, not as JSON");
 }
 ok(src.includes('if (c.resume)') && src.includes('"Where the last run stopped"'), "a resume note shows as Familiar's note (ADR-0022 §4)");
 ok(src.includes('s.reason.startsWith(FAULT)') && src.includes('FAULT = "familiar: "'), "work waiting for a fault in Familiar says so (ADR-0022 §3)");

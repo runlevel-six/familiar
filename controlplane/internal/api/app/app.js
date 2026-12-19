@@ -418,6 +418,15 @@ function forgeCard(c) {
   return card;
 }
 
+// decisionCard: the owner's decision on a next step GIDEON proposed.
+const DECIDED = { approved: "You approved", done: "You marked done", rejected: "You rejected" };
+function decisionCard(c) {
+  const card = el("div", "card forge" + (c.outcome === "rejected" ? " bad" : ""));
+  card.append(el("strong", "", (DECIDED[c.outcome] || "You decided") + ": " + String(c.title || "a proposed step")));
+  if (c.result) card.append(el("div", "muted small", String(c.result)));
+  return card;
+}
+
 function renderEntry(e) {
   const c = e.content || {};
   const t = e.created ? when(e.created) : "";
@@ -453,6 +462,8 @@ function renderEntry(e) {
         }
         addNode(forgeCard(c)); break;
       }
+      // The owner's decision on a step GIDEON proposed.
+      if (c.proposal) { addNode(decisionCard(c)); break; }
       // ADR-0022 §4: Familiar's note on where the last run stopped.
       if (c.resume) { const n = el("div", "card evidence resume"); n.append(el("strong", "", "Where the last run stopped"), mdRender((c.text || "").replace(/^[^\n]*\n/, ""))); addNode(n); break; }
       const card = el("div", "card evidence"); card.append(el("strong", "", "Research results (released by you; public sources)"), mdRender(c.text || JSON.stringify(c))); addNode(card); break;
@@ -1638,7 +1649,7 @@ function threadChanges(builds, forge) {
     if (kinds.has("deploy_unhealthy")) stage = { word: "deployed · not healthy", tone: "bad" };
     else if (kinds.has("deployed")) stage = { word: "deployed · healthy", tone: "ok", done: true };
     else if (kinds.has("release_failed")) stage = { word: "release failed", tone: "bad" };
-    else if (kinds.has("released")) stage = { word: "released", tone: "ok" };
+    else if (kinds.has("released")) stage = { word: "released", tone: "ok", done: true }; // its deploy is a change of its own
     else if (mb) stage = prStage(mb);
     else stage = threadStage(last);
     // Merged with its checks passing after the merge, and nothing after it in
