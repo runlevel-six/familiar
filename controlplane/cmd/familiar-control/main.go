@@ -31,6 +31,7 @@ import (
 	"github.com/runlevel-six/familiar/controlplane/internal/identity"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy/pred"
+	"github.com/runlevel-six/familiar/controlplane/internal/push"
 )
 
 // Migrations of the control plane database; the list only ever grows. (The
@@ -94,6 +95,8 @@ func main() {
 	workerMode := flag.String("worker-mode", "normal", "worker mode: normal; synthetic or synthetic-measure (stand-in model, for tests)")
 	workerTokenTTL := flag.Duration("worker-token-ttl", 2*time.Hour, "execution token lifetime (also the pod's active deadline)")
 	// M3 (ADR-0014): build assignments.
+	pushKey := flag.String("push-key-file", "/etc/familiar/keys/push-vapid", "phone notifications' signing key, P-256 PEM (ADR-0023 §6; missing: notifications off)")
+	pushSubject := flag.String("push-subject", "", "how a push service can reach the sender: an https URL or mailto: (default: -origin)")
 	approvalLife := flag.Duration("approval-lifetime", 30*24*time.Hour, "how long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2; 0: off)")
 	buildWork := flag.Duration("build-work-time", 9*time.Hour, "a build's work time, counted only while it holds compute (ADR-0022 §2; 0: no limit)")
 	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
@@ -283,6 +286,33 @@ func main() {
 			log.Warn("resource facts at start", "err", err)
 		}
 		cancel()
+	}
+	// Phone notifications (ADR-0023 §6): content-free notices to the owner's
+	// devices, when something new needs them or their work ended.
+	if raw, err := os.ReadFile(*pushKey); err != nil {
+		log.Info("phone notifications off", "reason", "no push key at "+*pushKey)
+	} else if k, err := push.LoadKey(raw); err != nil {
+		log.Error("phone notifications off", "err", err)
+	} else {
+		sub := *pushSubject
+		if sub == "" {
+			sub = *origin
+		}
+		svc.Push = push.New(k, sub)
+		svc.Push.Client.Transport = &http.Transport{Proxy: nil}
+		log.Info("phone notifications on")
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(30 * time.Second):
+				}
+				if err := svc.PushTick(ctx); err != nil && ctx.Err() == nil {
+					log.Warn("phone notifications", "err", err)
+				}
+			}
+		}()
 	}
 	go func() {
 		lastState := ""

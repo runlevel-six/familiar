@@ -68,8 +68,16 @@ func TestBuildStartsFromBuilderTemplate(t *testing.T) {
 	if len(e.kube.pods) != 0 || !strings.Contains(e.log.String(), "no builder template configured") {
 		t.Fatalf("pods %d\n%s", len(e.kube.pods), e.log.String())
 	}
+	// A missing template is a refusal, not a passing fault (ADR-0022 §3):
+	// the owner's build waits for them, and their reply tries again.
+	if a, _ := e.ctl.Get(ctx, "b-1"); a.State != "blocked" || !strings.HasPrefix(a.Reason, controller.FaultReason) {
+		t.Fatalf("after the refusal: %s %q", a.State, a.Reason)
+	}
 	e.withBuilds(t)
-	e.clk = e.clk.Add(time.Hour) // past the start backoff
+	if _, err := e.ctl.OwnerMessage(ctx, "b-1", "jase", []byte(`{"text":"the builder is set up; try again"}`), controller.DefaultHistoryLimits); err != nil {
+		t.Fatal(err)
+	}
+	e.clk = e.clk.Add(time.Hour)
 	if _, err := e.ctl.Tick(ctx, func(string, bool) (bool, time.Duration, string) { return true, 0, "" }); err != nil {
 		t.Fatal(err)
 	}

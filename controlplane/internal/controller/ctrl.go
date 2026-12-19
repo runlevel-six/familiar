@@ -220,11 +220,18 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 // work time runs (ADR-0022 §2).
 func working(s State) bool { return s == Admitted || s == Running }
 
-// ownerWork: the owner's builds and conversations, whose deadline is the
-// approval's lifetime (ADR-0022 §2). Scheduled and triggered work keeps its
+// ownerWork: the owner's builds and conversations. Familiar's faults make
+// them wait for the owner (ADR-0022 §3), and their deadline is the approval's
+// lifetime (§2). Scheduled and triggered work fails, and keeps its
 // wall-clock deadline.
 func (c *Controller) ownerWork(origin, responsibility string, build bool) bool {
-	return c.cfg.ApprovalLifetime > 0 && strings.HasPrefix(origin, "owner:") && (build || responsibility == "conversation")
+	return strings.HasPrefix(origin, "owner:") && (build || responsibility == "conversation")
+}
+
+// lifetimeWork: the owner's work whose deadline is the approval's lifetime
+// (only when the lifetime is set).
+func (c *Controller) lifetimeWork(origin, responsibility string, build bool) bool {
+	return c.cfg.ApprovalLifetime > 0 && c.ownerWork(origin, responsibility, build)
 }
 
 // touch extends an owner's build or conversation's deadline to at least the
@@ -377,7 +384,7 @@ func (c *Controller) submit(ctx context.Context, tx *sql.Tx, s Spec) error {
 		return fmt.Errorf("%w: model id", ErrPolicy)
 	}
 	deadline, workLimit := s.Deadline, time.Duration(0)
-	if c.ownerWork(s.Origin, s.Responsibility, s.Build != nil) {
+	if c.lifetimeWork(s.Origin, s.Responsibility, s.Build != nil) {
 		// ADR-0022 §2: the deadline is the approval's lifetime; a build's
 		// running is bounded by its work time instead.
 		deadline = max(deadline, c.cfg.ApprovalLifetime)
@@ -582,7 +589,7 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 				return err
 			}
 			to, why := Failed, "deadline passed"
-			if c.ownerWork(origin, resp, build) {
+			if c.lifetimeWork(origin, resp, build) {
 				to, why = Cancelled, fmt.Sprintf("%sno owner action for %s", ExpiredReason, hours(c.cfg.ApprovalLifetime))
 			}
 			if err := c.move(ctx, tx, id, to, why, ""); err != nil {

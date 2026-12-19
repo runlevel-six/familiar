@@ -47,8 +47,10 @@ spec:
             app.kubernetes.io/name: prometheus
       toPorts: [{ports: [{port: "8081", protocol: TCP}]}]
 ---
-# Out: the API server (admission reads), Prometheus (memory used), DNS for
-# both. Nothing else: no internet, no other services.
+# Out: the API server (admission reads), Prometheus (memory used), the browser
+# vendors' push services (phone notifications, ADR-0023 §6: content-free
+# notices only), and DNS for these. Nothing else: no other internet, no other
+# services.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: {name: familiar-control-egress, namespace: familiar-v3}
@@ -69,8 +71,21 @@ spec:
               - matchName: kubernetes.default.svc
               - matchName: kubernetes.default.svc.cluster.local
               - matchName: kps-prometheus.monitoring.svc.cluster.local
+              # Push services (the same list as internal/push.Hosts).
+              - matchName: web.push.apple.com
+              - matchName: fcm.googleapis.com
+              - matchName: updates.push.services.mozilla.com
+              - matchPattern: "*.notify.windows.com"
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring
             app.kubernetes.io/name: prometheus
       toPorts: [{ports: [{port: "9090", protocol: TCP}]}]
+    # Phone notifications (ADR-0023 §6, owner: Web Push). The control plane
+    # refuses any endpoint off this list too.
+    - toFQDNs:
+        - matchName: web.push.apple.com
+        - matchName: fcm.googleapis.com
+        - matchName: updates.push.services.mozilla.com
+        - matchPattern: "*.notify.windows.com"
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]

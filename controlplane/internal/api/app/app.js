@@ -32,6 +32,7 @@ const ICONS = {
   dots: ["M5 12h.01", "M12 12h.01", "M19 12h.01"],
   panel: ["M4 4h16v16H4z", "M15 4v16"],
   rail: ["M4 4h16v16H4z", "M9 4v16", "M14 10l-2 2 2 2"],
+  bell: ["M6 16V11a6 6 0 0 1 12 0v5l2 2H4z", "M10 20a2 2 0 0 0 4 0"],
   x: ["M6 6l12 12", "M18 6L6 18"],
   play: ["M7 4l13 8-13 8z"],
   cube: ["M12 3l8 4.5v9L12 21l-8-4.5v-9z", "M12 12l8-4.5", "M12 12v9", "M12 12L4 7.5"],
@@ -1355,6 +1356,57 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 
 // Raising the spend limit while the work runs (or waits), so it needn't
 // pause at the old one; the parked bar does the same once it has paused.
+// ---------- phone notifications (ADR-0023 §6) ----------
+// Per device: the owner turns notices on here. A notice carries no content;
+// the service worker asks the front door what to show (counts only).
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const what = /iPhone/.test(ua) ? "iPhone" : (/iPad/.test(ua) ? "iPad" : (/Android/.test(ua) ? "Android" : (/Mac/.test(ua) ? "Mac" : (/Windows/.test(ua) ? "Windows" : "a device"))));
+  return what + (standalone() ? " (app)" : " (browser)");
+}
+function keyBytes(b64) {
+  const s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+async function pushSub() {
+  const reg = await navigator.serviceWorker.getRegistration("/app/");
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function renderNotify() {
+  const b = $("notify-btn"), l = $("notify-label");
+  if (!pushSupported()) {
+    // iPhones offer notices only to a web app added to the Home Screen.
+    if (isIOS() && !standalone()) { b.hidden = false; b.disabled = true; l.textContent = "Notifications: add GIDEON to your Home Screen first"; }
+    else b.hidden = true;
+    return;
+  }
+  b.hidden = false; b.disabled = false;
+  const on = Notification.permission === "granted" && !!(await pushSub().catch(() => null));
+  b.classList.toggle("on", on);
+  l.textContent = on ? "Notifications on (this device)" : (Notification.permission === "denied" ? "Notifications blocked in this browser" : "Turn on notifications");
+  b.title = on ? "Turn notifications off on this device" : "Get a notice when something needs you or your work finishes";
+}
+async function toggleNotify() {
+  const sub = await pushSub().catch(() => null);
+  if (sub) {
+    await api("POST", "/api/push/unsubscribe", { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe();
+    say("notifications off on this device");
+  } else {
+    if ((await Notification.requestPermission()) !== "granted") { say("notifications weren't allowed"); return renderNotify(); }
+    const { key } = await api("GET", "/api/push/key");
+    const reg = await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
+    await navigator.serviceWorker.ready;
+    const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    await api("POST", "/api/push/subscribe", { endpoint: s.endpoint, label: deviceLabel() });
+    say("notifications on: you'll hear when something needs you or your work finishes");
+  }
+  renderNotify();
+}
+
 // applyRail collapses the navigation to icons or expands it (ADR-0023 §4),
 // remembered per device. Each link keeps its name as a tooltip.
 function applyRail(on) {
@@ -2048,6 +2100,8 @@ async function start() {
   applyRail(localStorage.getItem("familiar.rail") === "on");
   const toggleRail = () => { const on = !$("shell").classList.contains("rail"); applyRail(on); localStorage.setItem("familiar.rail", on ? "on" : "off"); };
   $("rail-btn").onclick = toggleRail;
+  $("notify-btn").onclick = () => toggleNotify().catch((e) => { say(e.message); renderNotify(); });
+  renderNotify().catch(() => {});
   // ADR-0023 §5: small screens. More opens the navigation as a sheet; the
   // header's side-column button opens the side column as one. Either closes
   // when a link in it is followed.

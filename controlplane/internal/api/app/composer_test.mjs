@@ -225,6 +225,12 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     "the navigation collapses to a rail, remembered per device, with [ as its key (ADR-0023 §4)");
   ok(src.includes('$("bb-more").onclick') && src.includes('if (small()) {') && src.includes('$("bb-count").hidden = !n'),
     "small screens: a bottom bar with the Needs you count; the navigation and side column open as sheets (ADR-0023 §5)");
+  const k0 = src.indexOf("function keyBytes("), k1 = src.indexOf("async function pushSub(");
+  const { keyBytes } = new Function("atob", src.slice(k0, k1) + "\nreturn { keyBytes };")((x) => Buffer.from(x, "base64").toString("binary"));
+  const kb = keyBytes("BAAB_-8");
+  ok(kb.length === 5 && kb[0] === 4 && kb[3] === 0xff && kb[4] === 0xef, "the push key decodes from base64url (ADR-0023 §6)");
+  ok(src.includes('"/api/push/subscribe"') && src.includes('userVisibleOnly: true') && src.includes('add GIDEON to your Home Screen first'),
+    "notifications: turned on per device; on an iPhone, only from the Home Screen app");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

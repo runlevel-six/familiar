@@ -32,6 +32,7 @@ import (
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
 	"github.com/runlevel-six/familiar/controlplane/internal/identity"
 	"github.com/runlevel-six/familiar/controlplane/internal/policy"
+	"github.com/runlevel-six/familiar/controlplane/internal/push"
 )
 
 type Service struct {
@@ -52,6 +53,8 @@ type Service struct {
 	// HistoryLimits bound history; zero means controller.DefaultHistoryLimits.
 	HistoryLimits controller.HistoryLimits
 
+	// Push sends phone notices (ADR-0023 §6); nil when no push key is set up.
+	Push *push.Sender
 	// Terminate stops the named workers at once (the provisioner); nil when
 	// no workers run here. Revocation never depends on it: tokens die with
 	// the fence.
@@ -190,6 +193,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	mux.HandleFunc("POST /api/assignments", s.owner(s.createAssignment))
 	s.buildRoutes(mux)
 	s.threadRoutes(mux)
+	s.pushRoutes(mux)
 	s.buildOwnerRoutes(mux)
 	s.deploymentRoutes(mux)
 	s.skillRoutes(mux)

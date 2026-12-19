@@ -67,6 +67,10 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .navlist a.on .ic { color: var(--accent); }
 .navlist .count { margin-left: auto; background: var(--amber-bg); color: var(--amber); border-radius: 7px; padding: 0 .45rem; font-size: 12px; font-weight: 700; }
 .navsep { border: 0; border-top: 1px solid var(--line); margin: 4px 0; width: 100%; }
+#notify-btn { margin-top: auto; justify-content: flex-start; gap: .5rem; background: transparent; border-color: var(--line); }
+#notify-btn.on { color: var(--accent); }
+#shell.rail #notify-btn { font-size: 0; justify-content: center; gap: 0; }
+#notify-btn:not([hidden]) + #status-card { margin-top: 0; }
 #status-card { margin-top: auto; display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 #status-card .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none; }
 #status-card.off .dot { background: var(--red); }

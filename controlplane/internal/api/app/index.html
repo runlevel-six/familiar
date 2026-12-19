@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GIDEON</title>
 <link rel="stylesheet" href="/app/app.css">
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/app/apple-touch-icon.png">
+<meta name="theme-color" content="#0e161d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GIDEON">
 <script src="/app/md.js" defer></script>
 <script src="/app/app.js" defer></script>
 </head>
@@ -32,6 +37,7 @@
       <li><a href="#scheduled" data-route="scheduled"><span data-icon="clock"></span>Scheduled work</a></li>
       <li><a href="#site" data-route="site"><span data-icon="server"></span>Site</a></li>
     </ul>
+    <button type="button" id="notify-btn" class="quiet small" hidden><span data-icon="bell"></span><span id="notify-label">Notifications</span></button>
     <div id="status-card"><span class="dot"></span><div><strong id="status-title">GIDEON</strong><span id="status-sub">connecting…</span></div></div>
   </nav>
 

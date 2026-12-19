@@ -11,11 +11,12 @@ import (
 // identity proxy), replaced by Sanctum in M1.4. Same-origin scripts only;
 // no inline script; model and web text is rendered as text.
 //
-//go:embed ui/index.html ui/app.js ui/app.css app/index.html app/app.js app/app.css app/md.js
+//go:embed ui/index.html ui/app.js ui/app.css app/index.html app/app.js app/app.css app/md.js app/sw.js app/manifest.webmanifest app/icon-192.png app/icon-512.png app/apple-touch-icon.png
 var uiFiles embed.FS
 
 var uiTypes = map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8",
-	"md.js": "text/javascript; charset=utf-8"}
+	"md.js": "text/javascript; charset=utf-8", "sw.js": "text/javascript; charset=utf-8", "manifest.webmanifest": "application/manifest+json",
+	"icon-192.png": "image/png", "icon-512.png": "image/png", "apple-touch-icon.png": "image/png"}
 
 func (s *Service) ownerUI(mux *http.ServeMux) {
 	serveFrom := func(dir, name string) http.HandlerFunc {
@@ -27,7 +28,9 @@ func (s *Service) ownerUI(mux *http.ServeMux) {
 			}
 			h := w.Header()
 			h.Set("Content-Type", uiTypes[name])
-			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+			// manifest-src and worker-src: the installed app and its service
+			// worker (ADR-0023 §6), from this origin only.
+			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 			h.Set("X-Content-Type-Options", "nosniff")
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("Cache-Control", "no-store")
@@ -36,7 +39,7 @@ func (s *Service) ownerUI(mux *http.ServeMux) {
 	}
 	serve := func(name string) http.HandlerFunc { return serveFrom("ui", name) }
 	// The front door (M1.4, ADR-0007): conversation-first, over this API.
-	for _, f := range []string{"app.js", "app.css", "md.js"} {
+	for _, f := range []string{"app.js", "app.css", "md.js", "sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"} {
 		mux.HandleFunc("GET /app/"+f, serveFrom("app", f))
 	}
 	mux.HandleFunc("GET /app/{$}", serveFrom("app", "index.html"))
