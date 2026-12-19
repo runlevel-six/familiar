@@ -1653,3 +1653,5 @@ Six public Go repositories went through policy site-12 (familiar-deploy #53), on
   owner's last action (`-approval-lifetime`), and then expire rather than fail. "Give it more time…" raises a
   build's work time and resumes it. Details in the ADR's implementation record. Until step 2, the 2-hour pod
   lifetime still spends attempts, so a build gets about 6 hours.
+  - Deployed 2026-12-19 (familiar-deploy #88, owner): control x-e34acda, `-build-work-time=9h`,
+    `-approval-lifetime=720h`; migration 26 applied (the API returns the new fields).
