@@ -425,10 +425,16 @@ function renderState(s) {
   // A conversation that ended with an error can be resumed (2026-12-18).
   const resumable = canResume(current, buildIds.has(current.ID));
   $("resumable").hidden = !resumable;
-  $("resumable-reason").textContent = resumable ? "This conversation stopped with an error (" + (s.reason || "unknown") + "). Its history, builds and proposals are kept; resume it to carry on here." : "";
+  $("resumable-reason").textContent = !resumable ? "" : (isExpired(s)
+    ? "This conversation closed after " + s.reason.slice(EXPIRED.length).replace(/^no owner action for /, "") + " without your input. Its history, builds and proposals are kept; resume it to carry on here."
+    : "This conversation stopped with an error (" + (s.reason || "unknown") + "). Its history, builds and proposals are kept; resume it to carry on here.");
   const parked = s.state === "suspended" && s.reason.startsWith("budget: ");
   $("parked").hidden = !parked;
   $("parked-reason").textContent = parked ? "Paused: " + s.reason.slice(8) + "." : "";
+  // ADR-0022 §2: a build that has used its work time waits for more.
+  const outOfTime = s.state === "suspended" && s.reason.startsWith(WORK_TIME);
+  $("parked-time").hidden = !outOfTime;
+  $("parked-time-reason").textContent = outOfTime ? "Paused: " + s.reason.slice(WORK_TIME.length) : "";
   $("model-pick").value = s.model || (models[0] || "");
   if (changed && buildInfo) refreshWork().catch(() => {});
   renderHeader(); renderContext();
@@ -932,6 +938,24 @@ function renderContext() {
   if (held > 0.0005) bc.append(el("p", "muted small", money(held) + " more is held for a call in progress; when it ends, only its real cost is charged."));
   out.push(bc);
 
+  // work time and the approval's lifetime (ADR-0022 §2)
+  const wl = state.work_limit_min || 0, wu = state.work_used_min || 0;
+  if (wl > 0) {
+    const wf = Math.min(1, wu / wl);
+    const wc = ccard("clock", "Work time", Math.round(wf * 100) + "% used");
+    const wbar = el("div", "bar" + (wf > .9 ? " bad" : (wf > .7 ? " warn" : ""))); const wfill = el("i"); wfill.style.width = Math.round(wf * 100) + "%"; wbar.append(wfill);
+    const wr = el("div", "row"); wr.append(el("span", "", hm(wu) + " of " + hm(wl)), el("span", "muted small", "counted only while it runs"));
+    wc.append(wbar, wr);
+    if (!ENDED.has(state.state || current.State)) {
+      const tb = el("button", "quiet small", "Give it more time…"); tb.type = "button"; tb.onclick = () => openMoreTime(wl);
+      wc.append(tb);
+    }
+    out.push(wc);
+  }
+  if (state.expires_ns && !ENDED.has(state.state || current.State) && (current.Responsibility === "conversation" || buildInfo)) {
+    out.push(el("p", "muted small", "Stays open until " + when(nsDate(state.expires_ns)) + " without your input; anything you do here extends it."))
+  }
+
   // recent decisions (filled asynchronously)
   const dec = ccard("pin", "Recent decisions"); dec.append(el("p", "muted small", "…")); out.push(dec);
   api("GET", "/api/knowledge?project=" + encodeURIComponent(current.Project)).then(({ knowledge }) => {
@@ -1151,6 +1175,22 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 
 // Raising the spend limit while the work runs (or waits), so it needn't
 // pause at the old one; the parked bar does the same once it has paused.
+// hm renders minutes for the owner: "9h", "2h 10m", "45m".
+const hm = (min) => { const h = Math.floor(min / 60), m = min % 60; return h && m ? h + "h " + m + "m" : (h ? h + "h" : m + "m"); };
+const WORK_TIME = "work time: ", EXPIRED = "expired: ";
+const isExpired = (s) => s.state === "cancelled" && (s.reason || "").startsWith(EXPIRED);
+
+function openMoreTime(limitMin) {
+  if (!current) return;
+  const now = Math.ceil(limitMin / 60);
+  $("time-dialog").dataset.id = current.ID;
+  $("time-note").textContent = "Now " + hm(limitMin) + " (at most 72 hours). Only the time it spends running counts; its spend limit still applies.";
+  $("time-hours").min = String(now + 1);
+  $("time-hours").value = String(Math.min(72, now + 3));
+  $("time-dialog").showModal();
+  $("time-hours").select();
+}
+
 function openRaise(budget) {
   if (!current) return;
   $("raise-dialog").dataset.id = current.ID;
@@ -1194,7 +1234,9 @@ async function askChanges(of, changes, usd) {
 
 // A conversation that failed (not a build, not scheduled work) can be resumed:
 // it waits for the owner again, with everything it had (2026-12-18).
-const canResume = (a, isBuild) => !!a && a.State === "failed" && a.Responsibility === "conversation" && !isBuild;
+// Failed, or expired after the approval's lifetime (ADR-0022 §2).
+const canResume = (a, isBuild) => !!a && (a.State === "failed" || (a.State === "cancelled" && (a.Reason || "").startsWith("expired: ")))
+  && a.Responsibility === "conversation" && !isBuild;
 
 // A failed or cancelled build can be retried: a new build with the same
 // repository, objective, criteria, checks, spend limit and model, from the
@@ -1753,6 +1795,17 @@ async function start() {
       say((out.resumed ? "limit raised to " : "limit is now ") + money(usd) + (out.resumed ? "; continuing" : ""));
     } catch (e) { $("raise-note").textContent = "Not raised: " + e.message; }
   };
+  $("time-form").onsubmit = async (ev) => {
+    if (!ev.submitter || ev.submitter.value !== "raise") return;
+    ev.preventDefault();
+    const hours = parseFloat($("time-hours").value), id = $("time-dialog").dataset.id;
+    try {
+      const out = await api("POST", "/api/assignments/" + encodeURIComponent(id) + "/worktime", { hours });
+      $("time-dialog").close();
+      say("work time is now " + hours + "h" + (out.resumed ? "; continuing" : ""));
+    } catch (e) { $("time-note").textContent = "Not changed: " + e.message; }
+  };
+  $("more-time-btn").onclick = () => openMoreTime(state.work_limit_min || 0);
   $("changes-form").onsubmit = async (ev) => {
     if (!ev.submitter || ev.submitter.value !== "ask") return;
     ev.preventDefault();

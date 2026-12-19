@@ -135,6 +135,9 @@ func (c *Controller) RaiseBudget(ctx context.Context, id string, usd, maxUSD flo
 		if _, err := tx.ExecContext(ctx, `UPDATE assignments SET budget_usd=? WHERE id=?`, usd, id); err != nil {
 			return err
 		}
+		if err := c.touch(ctx, tx, id); err != nil {
+			return err
+		}
 		if State(state) == Suspended && strings.HasPrefix(reason, BudgetSuspension) &&
 			spent+children < usd && deadline > c.Now().UnixNano() && open == 0 {
 			resumed = true

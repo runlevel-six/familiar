@@ -192,4 +192,14 @@ var Migrations = []string{
 	ThreadProposalsSchema,    // 23: next steps GIDEON proposes; release watches (ADR-0021 §4–§6)
 	DeployWatchSchema,        // 24: the Watch tier's rollouts (ADR-0021 §7)
 	BuildRetrySchema,         // 25: a build that retries a failed one, in its thread
+	WorkTimeSchema,           // 26: work time apart from the approval's lifetime (ADR-0022 §2)
 }
+
+// WorkTimeSchema: a build's work time counts only while it holds compute
+// (admitted or running), apart from deadline_ns, which is now the approval's
+// lifetime (ADR-0022 §2). work_limit_ns 0 means no work-time limit.
+var WorkTimeSchema = `
+ALTER TABLE assignments ADD COLUMN work_limit_ns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assignments ADD COLUMN work_used_ns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assignments ADD COLUMN active_since_ns INTEGER NOT NULL DEFAULT 0;
+`

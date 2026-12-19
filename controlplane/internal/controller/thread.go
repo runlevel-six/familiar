@@ -201,6 +201,9 @@ func (c *Controller) DecideThreadProposal(ctx context.Context, id, status, resul
 			status, result, by, c.Now().UnixNano(), id); err != nil {
 			return err
 		}
+		if err := c.touch(ctx, tx, conv); err != nil {
+			return err
+		}
 		content, _ := json.Marshal(map[string]string{"proposal": id, "kind": kind, "title": title, "outcome": status, "result": result,
 			"note": "The owner's decision on a step you proposed."})
 		_, err := c.appendTx(ctx, tx, conv, "owner:"+strings.TrimPrefix(by, "owner:"), []HistoryEntry{{Kind: "evidence", Content: content}}, lim)
@@ -336,7 +339,8 @@ func (c *Controller) ObserveRelease(ctx context.Context, r ReleaseWatch, verdict
 	return kind, err
 }
 
-// resumeDeadline: a resumed conversation's deadline is at least this far off.
+// resumeDeadline: a resumed conversation's deadline is at least this far off,
+// or the approval's lifetime if that is set (ADR-0022 §2).
 const resumeDeadline = 7 * 24 * time.Hour
 
 // ResumeConversation puts a failed conversation back to waiting for the owner
@@ -351,7 +355,8 @@ func (c *Controller) ResumeConversation(ctx context.Context, id, by string) erro
 		var resp string
 		var parent sql.NullString
 		var deadline int64
-		err := tx.QueryRowContext(ctx, `SELECT state, responsibility, parent_id, deadline_ns FROM assignments WHERE id=?`, id).Scan(&st, &resp, &parent, &deadline)
+		var reason string
+		err := tx.QueryRowContext(ctx, `SELECT state, responsibility, parent_id, deadline_ns, reason FROM assignments WHERE id=?`, id).Scan(&st, &resp, &parent, &deadline, &reason)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
@@ -360,18 +365,24 @@ func (c *Controller) ResumeConversation(ctx context.Context, id, by string) erro
 		if resp != "conversation" || parent.Valid {
 			return fmt.Errorf("%w: only a conversation can be resumed", ErrPolicy)
 		}
-		if st != Failed {
-			return fmt.Errorf("%w: the conversation is %s, not failed", ErrTransition, st)
+		// A failed conversation, or one that expired (ADR-0022 §2: the
+		// approval's lifetime lapsed; resuming is the owner's fresh approval).
+		if st != Failed && !(st == Cancelled && strings.HasPrefix(reason, ExpiredReason)) {
+			return fmt.Errorf("%w: the conversation is %s, not failed or expired", ErrTransition, st)
 		}
 		now := c.Now()
-		if min := now.Add(resumeDeadline).UnixNano(); deadline < min {
+		life := resumeDeadline
+		if c.cfg.ApprovalLifetime > 0 {
+			life = c.cfg.ApprovalLifetime
+		}
+		if min := now.Add(life).UnixNano(); deadline < min {
 			deadline = min
 		}
 		// Not through move: terminal states have no exits in the transition
 		// table (an invariant its test keeps), and this is the one deliberate
 		// exception, taken only here, recorded as an event like any move.
 		res, err := tx.ExecContext(ctx, `UPDATE assignments SET state=?, version=version+1, reason=?, updated_ns=?, failures=0, deadline_ns=?
-			WHERE id=? AND state=?`, Blocked, "resumed by "+by, now.UnixNano(), deadline, id, Failed)
+			WHERE id=? AND state=?`, Blocked, "resumed by "+by, now.UnixNano(), deadline, id, st)
 		if err != nil {
 			return err
 		}
@@ -379,7 +390,7 @@ func (c *Controller) ResumeConversation(ctx context.Context, id, by string) erro
 			return ErrConflict
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`,
-			id, Failed, Blocked, "resumed by "+by, now.UnixNano())
+			id, st, Blocked, "resumed by "+by, now.UnixNano())
 		return err
 	})
 }

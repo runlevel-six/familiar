@@ -81,3 +81,24 @@ func TestRaiseDoesNotResumeOtherSuspensions(t *testing.T) {
 		t.Fatalf("resumed a safety suspension: %s", a.State)
 	}
 }
+
+// Give it more time (ADR-0022 §2): the owner only, within (0, 72] hours, and
+// only for work that has a work-time limit (a conversation has none).
+func TestWorkTimeEndpoint(t *testing.T) {
+	e, tok := spendEnv(t, "1")
+	more := func(body string, hdr map[string]string) int {
+		c, _ := e.do(e.owner, req{"POST", "/api/assignments/talk-1/worktime", body, hdr})
+		return c
+	}
+	for _, bad := range []string{`{"hours":0}`, `{"hours":-1}`, `{"hours":73}`} {
+		if c := more(bad, e.ownerHdr()); c != 400 {
+			t.Errorf("%s: %d", bad, c)
+		}
+	}
+	if c := more(`{"hours":12}`, e.ownerHdr()); c != 409 {
+		t.Fatalf("a conversation got a work time: %d", c)
+	}
+	if c := more(`{"hours":12}`, map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"}); c == 200 || c == 409 {
+		t.Fatalf("an execution token reached the work-time endpoint: %d", c)
+	}
+}

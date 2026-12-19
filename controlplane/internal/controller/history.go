@@ -100,6 +100,9 @@ func (c *Controller) OwnerMessage(ctx context.Context, id, owner string, content
 			return err
 		}
 		seq = seqs[0]
+		if err := c.touch(ctx, tx, id); err != nil {
+			return err
+		}
 		if State(state) == Blocked {
 			return c.move(ctx, tx, id, Queued, "owner replied", "")
 		}

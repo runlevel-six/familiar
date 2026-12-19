@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -257,6 +258,36 @@ func (s *Service) OwnerHandler() http.Handler {
 				Outcome: fmt.Sprintf("$%.2f, resumed=%t", in.BudgetUSD, resumed)})
 			s.changed(id)
 			writeJSON(w, 200, map[string]any{"budget_usd": in.BudgetUSD, "resumed": resumed})
+		}
+	}))
+	// Give it more time (ADR-0022 §2): raise a build's work time; one
+	// suspended at its work time resumes.
+	mux.HandleFunc("POST /api/assignments/{id}/worktime", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
+		var in struct {
+			Hours float64 `json:"hours"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if math.IsNaN(in.Hours) || in.Hours <= 0 || in.Hours > maxWorkTime.Hours() {
+			fail(w, 400, fmt.Sprintf("hours must be in (0, %g]", maxWorkTime.Hours()))
+			return
+		}
+		id := r.PathValue("id")
+		d := time.Duration(in.Hours * float64(time.Hour))
+		resumed, err := s.Ctl.RaiseWorkTime(r.Context(), id, d, maxWorkTime)
+		switch {
+		case errors.Is(err, controller.ErrNotFound):
+			fail(w, 404, "no such assignment")
+		case errors.Is(err, controller.ErrTransition), errors.Is(err, controller.ErrConflict), errors.Is(err, controller.ErrPolicy):
+			fail(w, 409, err.Error())
+		case err != nil:
+			fail(w, 500, "internal error")
+		default:
+			s.Audit.Emit(audit.Event{Kind: "assignment.work_time_raised", Actor: "owner:" + user, Assignment: id,
+				Outcome: fmt.Sprintf("%gh, resumed=%t", in.Hours, resumed)})
+			s.changed(id)
+			writeJSON(w, 200, map[string]any{"hours": in.Hours, "resumed": resumed})
 		}
 	}))
 	mux.HandleFunc("GET /api/assignments/{id}/events", s.owner(s.ownerEvents))
@@ -661,3 +692,7 @@ func (s *Service) currentEpoch(r *http.Request, c identity.Claims) bool {
 
 // maxBudgetUSD caps one assignment's budget, at creation and when raised.
 const maxBudgetUSD = 100
+
+// maxWorkTime bounds a build's work time the owner may give it at once
+// (ADR-0022 §2); its spend limit still bounds what it costs.
+const maxWorkTime = 72 * time.Hour
