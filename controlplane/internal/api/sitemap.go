@@ -416,3 +416,132 @@ func (s *Service) familiarOf(r *http.Request, e controller.InventoryEntity, rels
 	}
 	return link
 }
+
+// impact: what deploying an Argo CD application touches (ADR-0024 §4,
+// owner: on the cards from the start), from the inventory: the namespaces it
+// deploys and what runs there, who outside may reach in (what depends on
+// it), and what it may reach outside. Computed from records, never from the
+// model's description.
+type impact struct {
+	App        string         `json:"app"`
+	Namespaces []string       `json:"namespaces"`
+	Counts     map[string]int `json:"counts"`
+	Workloads  []string       `json:"workloads"`
+	Volumes    []string       `json:"volumes"`
+	Dependents []string       `json:"dependents"` // outside the app's namespaces, may reach in
+	Reaches    []string       `json:"reaches"`    // what it may reach outside its namespaces
+	Collected  string         `json:"collected"`
+}
+
+// appForRepo: the Argo CD application a repository's deploy affects: its own
+// watch_app (a deploy repository), or its deploy repository's.
+func (s *Service) appForRepo(id string) string {
+	r, ok := s.Policy.Repo(id)
+	if !ok {
+		return ""
+	}
+	if r.WatchApp != "" {
+		return r.WatchApp
+	}
+	if d, ok := s.Policy.Repo(r.DeployRepo); ok {
+		return d.WatchApp
+	}
+	return ""
+}
+
+func (s *Service) impactOf(r *http.Request, app string) (*impact, error) {
+	ents, err := s.Ctl.Inventory(r.Context(), "argoapp", "", "", 500)
+	if err != nil {
+		return nil, err
+	}
+	appID := ""
+	for _, e := range ents {
+		if e.Name == app && !e.Stale {
+			appID = e.ID
+		}
+	}
+	if appID == "" {
+		return nil, nil
+	}
+	rels, err := s.Ctl.CurrentInventoryRelations(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	nss := map[string]bool{}
+	for _, x := range rels {
+		if x.From == appID && x.Rel == "deploys" {
+			if ns := nsOf(x.To); ns != "" {
+				nss[ns] = true
+			}
+		}
+	}
+	im := &impact{App: app, Counts: map[string]int{}, Workloads: []string{}, Volumes: []string{}, Dependents: []string{}, Reaches: []string{}}
+	for ns := range nss {
+		im.Namespaces = append(im.Namespaces, ns)
+		inNS, err := s.Ctl.Inventory(r.Context(), "", ns, "", 2000)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range inNS {
+			if e.Stale || e.Kind == "namespace" {
+				continue
+			}
+			im.Counts[e.Kind]++
+			switch e.Kind {
+			case "workload":
+				im.Workloads = append(im.Workloads, ns+"/"+e.Name)
+			case "pvc":
+				im.Volumes = append(im.Volumes, ns+"/"+e.Name)
+			}
+		}
+	}
+	dep, out := map[string]bool{}, map[string]bool{}
+	for _, x := range rels {
+		if x.Rel != "reaches" {
+			continue
+		}
+		from, to := nsOf(x.From), nsOf(x.To)
+		switch {
+		case nss[to] && !nss[from]:
+			dep[strings.TrimPrefix(strings.TrimPrefix(x.From, "workload/"), "namespace/")] = true
+		case nss[from] && !nss[to]:
+			out[strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(x.To, "workload/"), "namespace/"), "external/")] = true
+		}
+	}
+	for k := range dep {
+		im.Dependents = append(im.Dependents, k)
+	}
+	for k := range out {
+		im.Reaches = append(im.Reaches, k)
+	}
+	for _, xs := range [][]string{im.Namespaces, im.Workloads, im.Volumes, im.Dependents, im.Reaches} {
+		sort.Strings(xs)
+	}
+	if cs, err := s.Ctl.Collections(r.Context(), 1); err == nil && len(cs) > 0 {
+		im.Collected = cs[0].Started
+	}
+	return im, nil
+}
+
+func (s *Service) impactRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/inventory/impact", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		app := r.URL.Query().Get("app")
+		if repo := r.URL.Query().Get("repo"); repo != "" {
+			app = s.appForRepo(repo)
+		}
+		if app == "" {
+			writeJSON(w, 200, map[string]any{"impact": nil, "why": "no Argo CD application is linked to it in the policy"})
+			return
+		}
+		im, err := s.impactOf(r, app)
+		if err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
+		if im == nil {
+			writeJSON(w, 200, map[string]any{"impact": nil, "why": "the inventory has no Argo CD application " + app})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"impact": im})
+	}))
+}

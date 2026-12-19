@@ -122,4 +122,16 @@ func TestDeployWatch(t *testing.T) {
 		len(fam["rollouts"].([]any)) != 1 || len(fam["builds"].([]any)) != 1 {
 		t.Fatalf("familiar link: %d %v", c, b["familiar"])
 	}
+	// What deploying it touches, for the cards: by the deploy repository or
+	// the app's own repository; a repository with no app has none.
+	for _, repo := range []string{"app-a-deploy", "app-a"} {
+		c, b = e.do(e.owner, req{"GET", "/api/inventory/impact?repo=" + repo, "", e.ownerHdr()})
+		im, _ := b["impact"].(map[string]any)
+		if c != 200 || im == nil || im["app"] != "app-a" || len(im["namespaces"].([]any)) != 1 || im["namespaces"].([]any)[0] != "app-a" {
+			t.Fatalf("impact %s: %d %v", repo, c, b)
+		}
+	}
+	if c, b = e.do(e.owner, req{"GET", "/api/inventory/impact?repo=nope", "", e.ownerHdr()}); c != 200 || b["impact"] != nil {
+		t.Fatalf("impact of an unknown repo: %d %v", c, b)
+	}
 }

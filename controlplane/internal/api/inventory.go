@@ -241,6 +241,59 @@ func (s *Service) workerInventoryRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"id": id, "relations": out})
 	}))
+	// Everything within one or two relations of an entity (ADR-0024 §4), for
+	// GIDEON to say what a change touches. Familiar's own namespaces stay
+	// hidden, as in every worker read; at most 200 relations.
+	mux.HandleFunc("GET /w/inventory/neighbors", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
+		if !s.inventoryRead(w, r, wc) {
+			return
+		}
+		id := r.URL.Query().Get("id")
+		if id == "" || len(id) > 600 || hiddenID(id) {
+			fail(w, 404, "no such entity")
+			return
+		}
+		depth := 1
+		if r.URL.Query().Get("depth") == "2" {
+			depth = 2
+		}
+		seen, frontier := map[string]int{id: 0}, []string{id}
+		type hop struct {
+			controller.InventoryRelation
+			Depth int `json:"depth"`
+		}
+		var out []hop
+		keys := map[string]bool{}
+		for d := 1; d <= depth && len(out) < 200; d++ {
+			var next []string
+			for _, n := range frontier {
+				rs, err := s.Ctl.InventoryRelations(r.Context(), n)
+				if err != nil {
+					fail(w, 500, "internal error")
+					return
+				}
+				for _, x := range rs {
+					if x.Stale || hiddenID(x.From) || hiddenID(x.To) || hiddenEvidence(x.Evidence) {
+						continue
+					}
+					k := x.From + " " + x.Rel + " " + x.To
+					if keys[k] || len(out) >= 200 {
+						continue
+					}
+					keys[k] = true
+					out = append(out, hop{x, d})
+					for _, o := range []string{x.From, x.To} {
+						if _, ok := seen[o]; !ok && !strings.HasPrefix(o, "namespace/") && !strings.HasPrefix(o, "image/") {
+							seen[o] = d
+							next = append(next, o) // a namespace or image fans out to everything: not walked through
+						}
+					}
+				}
+			}
+			frontier = next
+		}
+		writeJSON(w, 200, map[string]any{"id": id, "depth": depth, "relations": out, "truncated": len(out) >= 200})
+	}))
 }
 
 // ---------- endorsement (M2.3) ----------

@@ -195,6 +195,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.threadRoutes(mux)
 	s.pushRoutes(mux)
 	s.siteMapRoutes(mux)
+	s.impactRoutes(mux)
 	s.buildOwnerRoutes(mux)
 	s.deploymentRoutes(mux)
 	s.skillRoutes(mux)

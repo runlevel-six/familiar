@@ -90,6 +90,12 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def inventory_neighbors(self, entity_id, depth=1):
+        try:
+            return self._call("GET", "/w/inventory/neighbors?" + urllib.parse.urlencode({"id": entity_id, "depth": 2 if depth == 2 else 1}))
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def resource_usage(self, workload="", days=14):
         params = {"days": str(days)}
         if workload:

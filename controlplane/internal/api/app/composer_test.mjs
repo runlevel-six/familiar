@@ -249,6 +249,11 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
     "the overview's columns follow who may reach whom; a cycle stops; unconnected namespaces sit apart (ADR-0024 §3)");
   ok(src.includes("if (familiar) page.append(familiarSection(familiar))") && src.includes('"Familiar project: " + f.project'),
     "an entity's page shows the Familiar project that runs it, and Familiar's recent work there (ADR-0024 §2)");
+  const it0 = src.indexOf("function impactText("), it1 = src.indexOf("function touches(");
+  const { impactText } = new Function(src.slice(it0, it1) + "\nreturn { impactText };")();
+  const lines = impactText({ app: "shop", namespaces: ["shop"], counts: { workload: 2, pvc: 1, service: 1 }, workloads: ["shop/web", "shop/backup"], volumes: ["shop/data"], dependents: [], reaches: ["kube-system", "traefik"] });
+  ok(lines[0] === "Namespace shop: 2 workloads, 1 volume, 1 service (web, backup)." && /no other namespace depends on it/.test(lines[1]) && lines[2] === "It may reach: kube-system, traefik.",
+    "a deploy card says what deploying it touches, from the inventory (ADR-0024 §4)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

@@ -115,8 +115,16 @@ def inventory_tools(cp):
     def inventory_relations(entity_id: str) -> str:
         """The relations of one inventory entity (by id): in (namespace), runs (image), selects (service to
         workload, inferred from labels), routes (ingress to service), mounts (PVC), uses (storage class),
-        deploys and source (Argo CD)."""
+        deploys and source (Argo CD), reaches (what a network policy allows, with ports in the evidence: not traffic
+        seen; "external/<name>" is an outside name, entity or CIDR)."""
         return _cap(cp.inventory_relations(entity_id))
+
+    def inventory_neighbors(entity_id: str, depth: int = 1) -> str:
+        """Everything within depth (1 or 2) relations of an inventory entity, each with the depth it was found at:
+        use it to say what a change touches (what runs in a namespace, what depends on a workload, what it may
+        reach). Namespaces and images aren't walked through (they connect to everything). At most 200 relations;
+        "truncated" says when more exist."""
+        return _cap(cp.inventory_neighbors(entity_id, depth))
 
     def resource_usage(workload: str = "", days: int = 14) -> str:
         """Measured resource use per workload container over the last `days` (1-365), from Familiar's own history:
@@ -162,7 +170,7 @@ def inventory_tools(cp):
         missing or stale, and namespaces with no criticality or management fact yet (what to propose next)."""
         return _cap(cp.drift())
 
-    return [inventory, inventory_relations, resource_usage, rightsizing_report, rightsizing_patches, propose_classification,
+    return [inventory, inventory_relations, inventory_neighbors, resource_usage, rightsizing_report, rightsizing_patches, propose_classification,
             inventory_drift]
 
 

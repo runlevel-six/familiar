@@ -2007,6 +2007,30 @@ function prStage(b) {
   return { word: b.head_verdict === "passed" ? "pull request · checks passed" : "pull request open", tone: b.head_verdict === "passed" ? "ok" : "wait" };
 }
 
+// touches: what deploying an app touches (ADR-0024 §4, owner: on the cards
+// from the start), worked out by the control plane from the inventory, not
+// from GIDEON's description. Filled in when it arrives.
+function impactText(im) {
+  const n = (k, one, many) => { const c = im.counts[k] || 0; return c ? c + " " + (c > 1 ? many : one) : ""; };
+  const parts = [n("workload", "workload", "workloads"), n("pvc", "volume", "volumes"), n("service", "service", "services"), n("ingress", "ingress", "ingresses")].filter(Boolean);
+  const lines = ["Namespace" + (im.namespaces.length > 1 ? "s " : " ") + im.namespaces.join(", ") + ": " + (parts.join(", ") || "nothing else listed") +
+    (im.workloads.length ? " (" + im.workloads.map((w) => w.split("/").pop()).slice(0, 6).join(", ") + (im.workloads.length > 6 ? ", …" : "") + ")" : "") + "."];
+  lines.push(im.dependents.length ? "Outside it, these may reach in, so they may depend on it: " + im.dependents.slice(0, 8).join(", ") + (im.dependents.length > 8 ? ", …" : "") + "."
+    : "Nothing outside it is allowed to reach in: no other namespace depends on it.");
+  if (im.reaches.length) lines.push("It may reach: " + im.reaches.slice(0, 8).join(", ") + (im.reaches.length > 8 ? ", …" : "") + ".");
+  return lines;
+}
+function touches(query) {
+  const box = el("div", "touches"); box.append(el("strong", "small", "What deploying this touches"), el("p", "muted small", "…"));
+  api("GET", "/api/inventory/impact?" + query).then(({ impact, why }) => {
+    if (!impact) { box.replaceChildren(el("strong", "small", "What deploying this touches"), el("p", "muted small", "Not known: " + (why || "no inventory for it") + ".")); return; }
+    const ul = el("ul", "small"); for (const l of impactText(impact)) ul.append(el("li", "", l));
+    const a = el("a", "small", "Open " + impact.app + "'s map →"); a.href = "#e=" + encodeURIComponent("namespace/" + (impact.namespaces[0] || ""));
+    box.replaceChildren(el("strong", "small", "What deploying this touches"), ul, el("span", "muted small", "From the inventory collected " + when(impact.collected) + ". "), a);
+  }).catch(() => box.remove());
+  return box;
+}
+
 function reviewCard(kind, title, meta) {
   const c = el("section", "rcard"); const h = el("div", "rhead");
   h.append(el("span", "rkind", kind)); if (title) h.append(el("strong", "", title)); if (meta) h.append(el("span", "muted small", meta));
@@ -2043,7 +2067,7 @@ async function renderReview(body, only, quiet) {
       const li = el("li"); li.append("Merges ", pr, " into " + d.base_branch + " (now at " + d.base_head.slice(0, 7) + "), only at the checked commit " + d.head.slice(0, 7) + ".");
       facts.append(li, el("li", "", "Updates the app " + d.app + " to the merged commit (nothing is deleted)."),
         el("li", "", "Counts as done only after " + Math.round(d.observe_ns / 6e10) + " minutes healthy at that commit."));
-      c.append(facts);
+      c.append(facts, touches("app=" + encodeURIComponent(d.app)));
       const dinfo = diffInfo(d.diff_info);
       const det = el("details"); det.open = d.diff.length < 4000;
       det.append(el("summary", "", changeSummary(d, dinfo)), el("pre", "diff", reveal(d.diff) || "(no diff available)"));
@@ -2071,6 +2095,7 @@ async function renderReview(body, only, quiet) {
       const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
       c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
         el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
+      if (repo && repo.watch_app) c.append(touches("repo=" + encodeURIComponent(p.repo)));
       const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
       const acts = actions(["Approve and build", async () => {
         const out = await api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: true, objective: obj.value, criteria: crit.value,

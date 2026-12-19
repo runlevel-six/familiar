@@ -236,6 +236,16 @@ func TestInventoryWorkerReads(t *testing.T) {
 	if c, _ := e.wget(w, "/w/inventory/relations?id=workload/familiar-v3/Deployment/familiar-control"); c != 404 {
 		t.Fatal("a hidden entity's relations:", c)
 	}
+	// ADR-0024 §4: neighbours, one or two relations out; images aren't walked
+	// through (the shared image would lead into familiar's namespace), and
+	// familiar's own stay hidden.
+	c, b = e.wget(w, "/w/inventory/neighbors?id=workload/shop/Deployment/web&depth=2")
+	if c != 200 || !strings.Contains(mustJSON(b), "namespace/shop") || strings.Contains(mustJSON(b), "familiar-") {
+		t.Fatalf("neighbors: %d %v", c, b)
+	}
+	if c, _ := e.wget(w, "/w/inventory/neighbors?id=workload/familiar-v3/Deployment/familiar-control"); c != 404 {
+		t.Fatal("a hidden entity's neighbours:", c)
+	}
 	e.do(e.owner, req{"POST", "/api/assignments/inv-private/cancel", "{}", e.ownerHdr()})
 
 	// Shareable work never reads it, whatever the policy says.
