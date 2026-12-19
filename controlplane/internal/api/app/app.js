@@ -2413,6 +2413,7 @@ async function start() {
   // when a link in it is followed.
   const small = () => matchMedia("(max-width: 960px)").matches;
   $("bb-more").onclick = () => { $("shell").classList.remove("ctxsheet"); $("shell").classList.toggle("navsheet"); };
+  $("nav-close").onclick = () => $("shell").classList.remove("navsheet");
   $("nav").addEventListener("click", (ev) => { if (ev.target.closest("a, #new-btn")) $("shell").classList.remove("navsheet"); });
   $("ctx").addEventListener("click", (ev) => { if (ev.target.closest("a")) $("shell").classList.remove("ctxsheet"); });
   window.addEventListener("hashchange", () => $("shell").classList.remove("navsheet", "ctxsheet"));

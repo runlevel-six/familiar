@@ -373,6 +373,7 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
 }
 /* ADR-0023 §4: the navigation collapses to a rail of icons, its counts kept. */
 .brand #rail-btn { margin-left: auto; }
+#nav-close { display: none; margin-left: auto; }
 #shell.rail { grid-template-columns: 64px minmax(0, 1fr) 352px; }
 #shell.rail.noctx { grid-template-columns: 64px minmax(0, 1fr); }
 #shell.rail #nav { padding: 16px 8px; align-items: stretch; }
@@ -398,8 +399,10 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
   #bottombar a.on { color: var(--accent); }
   #bottombar .count { position: absolute; top: 5px; left: calc(50% + 6px); background: var(--amber); color: #1a1405; border-radius: 8px; padding: 0 .35rem; font-size: 10.5px; font-weight: 700; }
   /* the navigation, and the side column, as sheets */
-  #shell.navsheet #nav { display: flex; position: fixed; left: 0; right: 0; bottom: 60px; max-height: 80dvh; z-index: 29;
-    border-top: 1px solid var(--line2); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .45); }
+  /* More: the whole screen above the bottom bar, not a partial sheet (owner, 2026-12-19) */
+  #shell.navsheet #nav { display: flex; position: fixed; left: 0; right: 0; top: 0; bottom: calc(60px + env(safe-area-inset-bottom)); z-index: 29;
+    padding-top: calc(env(safe-area-inset-top) + 14px); border-radius: 0; }
+  #shell.navsheet #nav-close { display: inline-flex; }
   #shell.ctxsheet #ctx, #shell.ctxsheet.noctx #ctx { display: block; position: fixed; left: 0; right: 0; bottom: 60px; max-height: 75dvh; overflow-y: auto; z-index: 29;
     background: var(--panel); border-top: 1px solid var(--line2); border-radius: 14px 14px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .45); padding: 6px 12px 12px; }
   #shell.rail #nav .navlist a { font-size: 14px; } /* the rail is a desktop choice */
