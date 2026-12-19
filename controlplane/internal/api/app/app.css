@@ -134,6 +134,15 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 .card.forge ul { margin: .35rem 0 .2rem 1.1rem; padding: 0; }
 ul.thread { list-style: none; margin: .3rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
 ul.thread li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.change { border: 1px solid var(--line2); border-radius: 10px; padding: .45rem .6rem; margin: .4rem 0; }
+.change .chead { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.change.done { border-color: transparent; padding: .2rem .6rem; }
+.change.done > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.change ul.thread { margin-top: .35rem; }
+.actgroup { margin-left: 48px; font-size: 12.5px; color: var(--muted); }
+.actgroup > summary { cursor: pointer; }
+.actgroup .acts .activity { margin-left: 12px; }
+.card.recap { border-left: 3px solid var(--accent, #2dd4bf); }
 
 /* work panel */
 #work { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); margin: 4px 0 10px; display: flex; flex-direction: column; max-height: 54vh; flex: none; }

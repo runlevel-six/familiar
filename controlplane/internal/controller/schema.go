@@ -193,7 +193,16 @@ var Migrations = []string{
 	DeployWatchSchema,        // 24: the Watch tier's rollouts (ADR-0021 §7)
 	BuildRetrySchema,         // 25: a build that retries a failed one, in its thread
 	WorkTimeSchema,           // 26: work time apart from the approval's lifetime (ADR-0022 §2)
+	SeenSchema,               // 27: when the owner last looked at each conversation (ADR-0023 §2)
 }
+
+// SeenSchema: when the owner last had each conversation open, so the recap
+// ("since you were last here") is the same on every device (ADR-0023 §2).
+var SeenSchema = `
+CREATE TABLE IF NOT EXISTS seen(
+  assignment_id TEXT PRIMARY KEY REFERENCES assignments(id),
+  seen_ns INTEGER NOT NULL);
+`
 
 // WorkTimeSchema: a build's work time counts only while it holds compute
 // (admitted or running), apart from deadline_ns, which is now the approval's

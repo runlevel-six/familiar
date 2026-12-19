@@ -175,6 +175,18 @@ func (s *Service) threadRoutes(mux *http.ServeMux) {
 		s.changed(id)
 		writeJSON(w, 200, map[string]string{"state": "blocked"})
 	}))
+	// The owner has this conversation open now (ADR-0023 §2): the next
+	// "since you were last here" starts from here, on every device.
+	mux.HandleFunc("POST /api/assignments/{id}/seen", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
+		switch err := s.Ctl.MarkSeen(r.Context(), r.PathValue("id")); {
+		case errors.Is(err, controller.ErrNotFound):
+			fail(w, 404, "no such assignment")
+		case err != nil:
+			fail(w, 500, "internal error")
+		default:
+			w.WriteHeader(204)
+		}
+	}))
 	mux.HandleFunc("GET /api/assignments/{id}/thread", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		bs, err := s.Ctl.ThreadBuilds(r.Context(), r.PathValue("id"))
 		if err != nil {

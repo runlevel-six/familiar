@@ -225,6 +225,11 @@ type ThreadBuild struct {
 	Merged      bool   `json:"merged"`
 	BaseVerdict string `json:"base_verdict,omitempty"`
 	CreatedNS   int64  `json:"created_ns"`
+	// ADR-0023 §2–§3: a retried build's original, its last change, and what
+	// it needs (the Wait class).
+	RetryOf   string `json:"retry_of,omitempty"`
+	UpdatedNS int64  `json:"updated_ns"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // ThreadBuilds lists the builds a conversation started, and their
@@ -234,7 +239,8 @@ func (c *Controller) ThreadBuilds(ctx context.Context, conv string) ([]ThreadBui
 			SELECT build FROM build_proposals WHERE conversation=? AND status='approved' AND build<>''
 			UNION SELECT b.assignment_id FROM builds b JOIN t ON b.follows=t.id OR b.retry_of=t.id)
 		SELECT b.assignment_id, b.repo, a.state, a.objective, b.follows, b.pr_url, b.candidate,
-		       COALESCE(w.head_verdict,''), COALESCE(w.merged,0), COALESCE(w.base_verdict,''), b.created_ns
+		       COALESCE(w.head_verdict,''), COALESCE(w.merged,0), COALESCE(w.base_verdict,''), b.created_ns,
+		       b.retry_of, a.updated_ns, a.reason
 		FROM t JOIN builds b ON b.assignment_id=t.id JOIN assignments a ON a.id=b.assignment_id
 		LEFT JOIN forge_watch w ON w.assignment_id=b.assignment_id
 		ORDER BY b.created_ns LIMIT 100`, conv)
@@ -247,7 +253,7 @@ func (c *Controller) ThreadBuilds(ctx context.Context, conv string) ([]ThreadBui
 		var b ThreadBuild
 		var merged int
 		if err := rows.Scan(&b.Assignment, &b.Repo, &b.State, &b.Objective, &b.Follows, &b.PRURL, &b.Candidate,
-			&b.HeadVerdict, &merged, &b.BaseVerdict, &b.CreatedNS); err != nil {
+			&b.HeadVerdict, &merged, &b.BaseVerdict, &b.CreatedNS, &b.RetryOf, &b.UpdatedNS, &b.Reason); err != nil {
 			return nil, err
 		}
 		b.Merged = merged == 1

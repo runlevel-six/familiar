@@ -21,10 +21,10 @@ const ctx = {
   location: { hash: "" }, history: { replaceState() {} }, localStorage: { getItem: () => null },
   api: async (m, path) => ({ assignment: { ID: decodeURIComponent(path.split("/").pop()), Objective: "x" }, events: [] }),
   kindOf: () => ({ word: "Conversation" }), setNav() {}, crumbs() {}, firstLine: (s) => s, refreshWork: async () => {},
-  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {}, applyCtx() {},
+  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {}, applyCtx() {}, markSeen() {},
 };
 const run = new Function(...Object.keys(ctx),
-  "let stream = null, streamRetry = 0, current = null, state = {}, proposedHere = 0, workKey = '', docs = [], draftEl = null, buildInfo = null, depInfo = null, workTab = '';\n" +
+  "let stream = null, streamRetry = 0, current = null, state = {}, proposedHere = 0, workKey = '', docs = [], draftEl = null, buildInfo = null, depInfo = null, workTab = '', recapSince = 0, recapEl = null, recapReplies = 0, forgeSeen = null;\n" +
   "let buildIds = new Map();\n" +
   "const loadBuildIds = async () => { server.loads++; buildIds = new Map(server.builds.map((b) => [b, {}])); };\n" + fn +
   "\nreturn { openConvo };");
@@ -185,6 +185,37 @@ const home = new Function("firstSentence", src.slice(hw0, hw1) + "\nreturn { why
 }
 ok(!src.includes('"#waiting"') && src.includes('waiting: ["Home", pageHome]'), "Waiting for you is Home's first group; old links land on Home");
 ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden = !(off && ctxNeedsYou)'), "the side column's toggle is in the header, with a dot when hidden work needs you");
+// ADR-0023 §2–§3: tool steps fold, the recap's lines, one card per change.
+{
+  const s0 = src.indexOf("function stepsWord("), s1 = src.indexOf("// ---------- since you were last here");
+  const { stepsWord } = new Function(src.slice(s0, s1) + "\nreturn { stepsWord };")();
+  ok(stepsWord(["read_file", "read_file", "run_command", "run_command"]) === "2 steps: read_file, run_command", "tool steps fold into one counted row");
+  const f0 = src.indexOf("const FORGE_EVENTS"), f1 = src.indexOf("function forgeCard(");
+  const r0 = src.indexOf("// recapLine:"), r1 = src.indexOf("function noteForRecap(");
+  const { recapLine } = new Function(src.slice(f0, f1) + src.slice(r0, r1) + "\nreturn { recapLine };")();
+  ok(recapLine({ kind: "evidence", content: { forge: "released", tag: "v0.16.0" } }) === "Release published · v0.16.0"
+    && recapLine({ kind: "evidence", content: { proposal: "tp-1" } }) === null && recapLine({ kind: "tool_call", content: {} }) === null
+    && /stopped part-way/.test(recapLine({ kind: "evidence", content: { resume: true } })), "the recap lists what changed, from the records");
+  const c0 = src.indexOf("function threadChanges("), c1 = src.indexOf("function reviewCard(");
+  const STATE_WORDS = { running: "thinking", failed: "failed" };
+  const { threadChanges } = new Function("firstSentence", "STATE_WORDS", src.slice(c0, c1) + "\nreturn { threadChanges };")((x) => x, STATE_WORDS);
+  // The blind test's thread: a PR merged through its follow-up; a failed
+  // build and its retry; the release, deployed.
+  const bs = [
+    { assignment: "b1", objective: "Done checkbox", state: "completed", pr_url: "https://x/1", merged: true, base_verdict: "passed" },
+    { assignment: "b2", objective: "Board icon image", state: "completed", pr_url: "https://x/2", head_verdict: "failed", merged: false },
+    { assignment: "b3", objective: "Go bump", state: "failed" },
+    { assignment: "b4", objective: "Go bump", state: "completed", retry_of: "b3", pr_url: "https://x/3", merged: true, base_verdict: "passed" },
+    { assignment: "b5", objective: "Changes", state: "completed", follows: "b2", pr_url: "https://x/2", merged: true, base_verdict: "passed" },
+    { assignment: "b6", objective: "Release", state: "completed", pr_url: "https://x/4", merged: true, base_verdict: "passed" },
+    { assignment: "b7", objective: "Deploy", state: "completed", pr_url: "https://g/2", merged: true },
+  ];
+  const ch = threadChanges(bs, new Map([["b7", new Set(["merged", "deployed"])]]));
+  ok(ch.length === 5 && ch[1].builds.map((b) => b.assignment).join() === "b2,b5" && ch[1].merged.has("https://x/2")
+    && ch[2].builds.map((b) => b.assignment).join() === "b3,b4" && ch[4].stage.word === "deployed · healthy" && ch.every((c) => c.stage.done),
+    "one card per change: follow-ups and retries join it, merged-through-a-follow-up counts, a finished change folds");
+  ok(!threadChanges([{ assignment: "x", objective: "o", state: "running" }], new Map())[0].stage.done, "work in progress stays open");
+}
 ok(src.includes('if (c.resume)') && src.includes('"Where the last run stopped"'), "a resume note shows as Familiar's note (ADR-0022 §4)");
 ok(src.includes('s.reason.startsWith(FAULT)') && src.includes('FAULT = "familiar: "'), "work waiting for a fault in Familiar says so (ADR-0022 §3)");
 ok(src.includes('"/worktime"') && src.includes('s.reason.startsWith(WORK_TIME)'), "a build out of work time offers more time");

@@ -102,3 +102,21 @@ func TestWorkTimeEndpoint(t *testing.T) {
 		t.Fatalf("an execution token reached the work-time endpoint: %d", c)
 	}
 }
+
+// ADR-0023 §2: the owner having a conversation open is recorded on the
+// server, so "since you were last here" is the same on every device.
+func TestSeen(t *testing.T) {
+	e, _ := spendEnv(t, "1")
+	if a, _ := e.svc.Ctl.Get(context.Background(), "talk-1"); a.SeenNS != 0 {
+		t.Fatalf("seen before any visit: %d", a.SeenNS)
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/assignments/talk-1/seen", `{}`, e.ownerHdr()}); c != 204 {
+		t.Fatalf("seen: %d", c)
+	}
+	if a, _ := e.svc.Ctl.Get(context.Background(), "talk-1"); a.SeenNS == 0 {
+		t.Fatal("not recorded")
+	}
+	if c, _ := e.do(e.owner, req{"POST", "/api/assignments/nope/seen", `{}`, e.ownerHdr()}); c != 404 {
+		t.Fatalf("unknown: %d", c)
+	}
+}

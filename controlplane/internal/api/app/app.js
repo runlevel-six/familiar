@@ -219,6 +219,7 @@ async function showPage(name, quiet) {
     renderSiteContext(); return;
   }
   if (name !== "home") homeSince = null; // the next visit to Home starts a new "since"
+  if (current) markSeen(current.ID);
   shownPage = name;
   if (stream) { stream.close(); stream = null; }
   if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; }
@@ -289,7 +290,78 @@ const currentPage = () => { const h = location.hash.slice(1) || "home"; return h
 // ---------- conversation ----------
 
 function scrollDown() { if (atBottom) $("log").scrollTop = $("log").scrollHeight; }
-function addNode(n) { $("log").append(n); scrollDown(); }
+// addNode adds to the conversation. Tool steps in a row fold into one
+// counted row, opened on click (ADR-0023 §3).
+function addNode(n) {
+  const log = $("log");
+  if (n.classList && n.classList.contains("activity")) {
+    let g = log.lastElementChild;
+    if (!g || !g.classList.contains("actgroup")) {
+      g = el("details", "actgroup"); g.append(el("summary", "", ""), el("div", "acts")); log.append(g);
+    }
+    g.querySelector(".acts").append(n);
+    const names = [...g.querySelectorAll(".acts > .activity summary")].map((s) => s.textContent.replace(/^result of /, "").split(/[ :(]/)[0]).filter(Boolean);
+    g.firstChild.textContent = stepsWord(names);
+  } else log.append(n);
+  scrollDown();
+}
+
+// stepsWord: "3 steps: read_file, run_command" (calls and results counted once).
+function stepsWord(names) {
+  const uniq = [...new Set(names)];
+  const n = Math.ceil(names.length / 2);
+  return Math.max(n, 1) + " step" + (n > 1 ? "s" : "") + (uniq.length ? ": " + uniq.slice(0, 4).join(", ") + (uniq.length > 4 ? ", …" : "") : "");
+}
+
+// ---------- since you were last here (ADR-0023 §2) ----------
+// The owner's last visit is kept by the control plane (POST …/seen), so the
+// recap is the same on every device. It is assembled from the records as the
+// history streams in, not written by the model.
+let recapSince = 0, recapEl = null, recapReplies = 0;
+// forgeSeen: the forge events of each build in this conversation, for the
+// change cards (released and deployed exist only as events).
+let forgeSeen = new Map(), ctxRedraw = null;
+const markSeen = (id) => api("POST", "/api/assignments/" + encodeURIComponent(id) + "/seen", {}).catch(() => {});
+
+// recapLine: what one new entry adds to the recap (null: nothing).
+function recapLine(e) {
+  const c = e.content || {};
+  if (e.kind !== "evidence") return null;
+  if (c.forge) return (FORGE_EVENTS[c.forge] || c.forge) + (c.tag ? " · " + c.tag : "") + (c.app ? " · " + c.app : "");
+  if (c.resume) return "A run stopped part-way (see \u201cWhere the last run stopped\u201d)";
+  if (c.verification) return "Independent check " + (c.verification.status === "passed" ? "passed" : "failed");
+  if (c.alert) return "An alert arrived";
+  return null;
+}
+
+function noteForRecap(e) {
+  if (!recapSince || !e.created || !current) return;
+  if (Date.parse(e.created) * 1e6 <= recapSince) return;
+  if (e.kind === "user") return; // the owner's own words
+  const line = recapLine(e);
+  if (e.kind !== "assistant" && !line) return;
+  if (!recapEl) {
+    recapEl = el("div", "card recap");
+    recapEl.append(el("strong", "", "Since you were last here"), el("span", "muted small", " · " + when(nsDate(recapSince))), el("ul", "small"), el("p", "small replies"));
+    addNode(recapEl);
+    recapWaiting(recapEl, current.ID);
+  }
+  if (e.kind === "assistant") recapReplies++;
+  else recapEl.querySelector("ul").append(el("li", "", line));
+  recapEl.querySelector(".replies").textContent = recapReplies ? "GIDEON replied " + recapReplies + (recapReplies > 1 ? " times" : " time") + ", below." : "";
+}
+
+// recapWaiting adds what waits on the owner in this conversation's thread.
+function recapWaiting(card, id) {
+  Promise.all([api("GET", "/api/thread-proposals?status=pending"), api("GET", "/api/build-proposals?status=pending"),
+    api("GET", "/api/assignments/" + encodeURIComponent(id) + "/thread")]).then(([{ proposals: steps }, { proposals: builds }, { builds: thread }]) => {
+    const w = [...steps.filter((p) => p.conversation === id).map((p) => p.title),
+      ...builds.filter((p) => p.conversation === id).map((p) => "Build proposal for " + p.repo),
+      ...thread.filter((b) => b.state === "suspended" || b.state === "blocked").map((b) => "Build stopped for you: " + firstSentence(b.objective).slice(0, 60))];
+    if (!w.length || recapEl !== card) return;
+    const p = el("p", "small"); p.append(el("strong", "", "Waiting on you: "), w.join("; ")); card.append(p);
+  }).catch(() => {});
+}
 
 function msgRow(who, time, body, extra) {
   const row = el("div", "msg " + extra);
@@ -373,7 +445,14 @@ function renderEntry(e) {
       const l = el("div", "activity"); l.append(d); addNode(l); break;
     }
     case "evidence": {
-      if (c.forge) { addNode(forgeCard(c)); break; }
+      if (c.forge) {
+        if (c.build) {
+          if (!forgeSeen.has(c.build)) forgeSeen.set(c.build, new Set());
+          forgeSeen.get(c.build).add(c.forge);
+          clearTimeout(ctxRedraw); ctxRedraw = setTimeout(() => { if (current) renderContext(); }, 400); // the change cards
+        }
+        addNode(forgeCard(c)); break;
+      }
       // ADR-0022 §4: Familiar's note on where the last run stopped.
       if (c.resume) { const n = el("div", "card evidence resume"); n.append(el("strong", "", "Where the last run stopped"), mdRender((c.text || "").replace(/^[^\n]*\n/, ""))); addNode(n); break; }
       const card = el("div", "card evidence"); card.append(el("strong", "", "Research results (released by you; public sources)"), mdRender(c.text || JSON.stringify(c))); addNode(card); break;
@@ -454,8 +533,11 @@ function renderState(s) {
 
 async function openConvo(id) {
   if (stream) { stream.close(); stream = null; }
+  if (current && current.ID !== id) markSeen(current.ID); // leaving it: seen until now
   streamRetry = 0;
   const [{ assignment, events }] = await Promise.all([api("GET", "/api/assignments/" + encodeURIComponent(id)), buildIds.has(id) ? null : loadBuildIds()]);
+  recapSince = assignment.SeenNS || 0; recapEl = null; recapReplies = 0; forgeSeen = new Map();
+  markSeen(id);
   current = assignment; current.events = events || []; state = {}; proposedHere = 0; workKey = ""; docs = []; draftEl = null; buildInfo = null; depInfo = null; workTab = "";
   if (location.hash !== "#c=" + encodeURIComponent(id)) history.replaceState(null, "", "#c=" + encodeURIComponent(id));
   $("page").hidden = true; $("convo").hidden = false; $("more-menu").hidden = true;
@@ -492,6 +574,7 @@ function connectStream(id, after) {
     const e = JSON.parse(ev.data);
     if (e.seq && e.seq <= streamSeq) return;
     if (e.seq) streamSeq = e.seq;
+    noteForRecap(e);
     renderEntry(e);
   });
   s.addEventListener("state", (ev) => renderState(JSON.parse(ev.data)));
@@ -890,15 +973,27 @@ function renderContext() {
       const mine = proposals.filter((p) => p.conversation === current.ID);
       if (!builds.length && !mine.length) return;
       const h = el("h3"); h.append(icon("branch", "s"), "This conversation's work"); tw.append(h);
-      const ul = el("ul", "thread");
-      for (const b of builds) {
-        const st = threadStage(b), li = el("li"), a = el("a", "", firstSentence(b.objective).slice(0, 90));
-        a.href = "#c=" + encodeURIComponent(b.assignment);
-        li.append(a, " ", pill(st.word, st.tone));
-        if (b.pr_url && /^https:\/\//.test(b.pr_url)) { const pr = el("a", "small", " PR"); pr.href = b.pr_url; pr.target = "_blank"; pr.rel = "noopener"; li.append(pr); }
-        ul.append(li);
+      // One card per change (ADR-0023 §3): its builds, follow-ups and
+      // retries, at its furthest stage; a finished change folds to a line.
+      for (const ch of threadChanges(builds, forgeSeen)) {
+        const box = el(ch.stage.done ? "details" : "div", "change" + (ch.stage.done ? " done" : ""));
+        const head = el(ch.stage.done ? "summary" : "div", "chead");
+        const a = el("a", "", ch.title); a.href = "#c=" + encodeURIComponent(ch.builds[ch.builds.length - 1].assignment);
+        head.append(a, " ", pill(ch.stage.word, ch.stage.tone));
+        const pr = ch.builds.map((b) => b.pr_url).filter((u) => u && /^https:\/\//.test(u)).pop();
+        if (pr) { const l = el("a", "small", " PR"); l.href = pr; l.target = "_blank"; l.rel = "noopener"; head.append(l); }
+        box.append(head);
+        if (ch.builds.length > 1 || ch.stage.done) {
+          const ul = el("ul", "thread small");
+          for (const b of ch.builds) {
+            const st = ch.merged.has(b.pr_url) && !b.merged ? { word: "merged through a follow-up", tone: "ok" } : threadStage(b);
+            const li = el("li"); const ba = el("a", "", (b.retry_of ? "retry: " : (b.follows ? "follow-up: " : "build: ")) + firstSentence(b.objective).slice(0, 60));
+            ba.href = "#c=" + encodeURIComponent(b.assignment); li.append(ba, " ", pill(st.word, st.tone)); ul.append(li);
+          }
+          box.append(ul);
+        }
+        tw.append(box);
       }
-      tw.append(ul);
       if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#home"; tw.append(el("p"), go); }
       tw.hidden = false;
     }).catch(() => {});
@@ -1523,6 +1618,36 @@ function stepCard(p) {
       ["Dismiss", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]));
   }
   return c;
+}
+
+// threadChanges groups a thread's builds into changes (ADR-0023 §3): a build
+// with its follow-ups and retries, oldest first. A change's stage is the
+// furthest it got: deployed, released, merged (by any of its builds), or its
+// newest build's stage.
+function threadChanges(builds, forge) {
+  const byId = new Map(builds.map((b) => [b.assignment, b]));
+  const root = (b) => { let r = b; for (let i = 0; i < 50; i++) { const p = byId.get(r.follows || r.retry_of); if (!p) break; r = p; } return r; };
+  const groups = new Map();
+  for (const b of builds) { const r = root(b).assignment; if (!groups.has(r)) groups.set(r, []); groups.get(r).push(b); }
+  const out = [];
+  for (const [r, bs] of groups) {
+    const kinds = new Set(bs.flatMap((b) => [...(forge.get(b.assignment) || [])]));
+    const merged = new Set(bs.filter((b) => b.merged && b.pr_url).map((b) => b.pr_url));
+    const mb = bs.filter((b) => b.merged).pop(), last = bs[bs.length - 1];
+    let stage;
+    if (kinds.has("deploy_unhealthy")) stage = { word: "deployed · not healthy", tone: "bad" };
+    else if (kinds.has("deployed")) stage = { word: "deployed · healthy", tone: "ok", done: true };
+    else if (kinds.has("release_failed")) stage = { word: "release failed", tone: "bad" };
+    else if (kinds.has("released")) stage = { word: "released", tone: "ok" };
+    else if (mb) stage = prStage(mb);
+    else stage = threadStage(last);
+    // Merged with its checks passing after the merge, and nothing after it in
+    // the thread: done, unless a release was expected and never seen.
+    const later = builds.some((b) => b.follows === mb?.assignment || b.retry_of === mb?.assignment);
+    if (!stage.done && mb && mb.base_verdict === "passed" && !later && !kinds.has("release_not_seen")) stage = { ...stage, done: true };
+    out.push({ title: firstSentence(byId.get(r).objective).slice(0, 90), builds: bs, stage, merged });
+  }
+  return out;
 }
 
 // threadStage says where a build of a conversation's thread is (ADR-0021 §1).

@@ -14,7 +14,7 @@ const made = [], said = [], rendered = [], timers = [];
 class ES { static CLOSED = 2; constructor(url) { this.url = url; this.readyState = 0; this.h = {}; made.push(this); }
   addEventListener(k, f) { this.h[k] = f; } close() { this.readyState = 2; }
   emit(k, data, id) { this.h[k]({ data: JSON.stringify(data), lastEventId: id }); } }
-const ctx = { EventSource: ES, say: (t) => said.push(t), renderEntry: (e) => rendered.push(e.seq), renderState() {}, renderDraft() {},
+const ctx = { EventSource: ES, say: (t) => said.push(t), renderEntry: (e) => rendered.push(e.seq), renderState() {}, renderDraft() {}, noteForRecap() {},
   setTimeout: (f, ms) => { timers.push([f, ms]); return timers.length; }, clearTimeout() {} };
 const run = new Function(...Object.keys(ctx), "let stream = null, current = { ID: 'c1' };\n" + fn +
   "\nreturn { connectStream, get stream() { return stream; }, setCurrent(c) { current = c; } };");
