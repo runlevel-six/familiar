@@ -112,7 +112,8 @@ func (s *Service) ownerInventory(mux *http.ServeMux) {
 				}
 			}
 		}
-		writeJSON(w, 200, map[string]any{"entity": ent, "relations": rs, "names": names, "endorsed": endorsed})
+		writeJSON(w, 200, map[string]any{"entity": ent, "relations": rs, "names": names, "endorsed": endorsed,
+			"familiar": s.familiarOf(r, *ent, rs)})
 	}))
 	mux.HandleFunc("GET /api/inventory/relations", s.owner(func(w http.ResponseWriter, r *http.Request, _ string) {
 		id := r.URL.Query().Get("id")

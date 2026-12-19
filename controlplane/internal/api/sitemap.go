@@ -326,3 +326,93 @@ func sortedEdges[K comparable](m map[K]*mapEdge) []mapEdge {
 	})
 	return out
 }
+
+// familiarLink: Familiar's own side of an inventory entity (ADR-0024 §2–§3):
+// the project whose policy entry names the Argo CD application that deploys
+// it, that project's repositories, and Familiar's recent work on them.
+type familiarLink struct {
+	App      string                      `json:"app"`
+	Project  string                      `json:"project"`
+	Repos    []familiarRepo              `json:"repos"`
+	Builds   []controller.BuildSummary   `json:"builds"`
+	Rollouts []controller.WatchedRollout `json:"rollouts"`
+}
+
+type familiarRepo struct {
+	ID       string `json:"id"`
+	Upstream string `json:"upstream"`
+	Role     string `json:"role"` // app, deploy
+}
+
+// appOf: the Argo CD application behind an entity: itself, the one that
+// deploys it, or the one that deploys its namespace.
+func (s *Service) appOf(r *http.Request, e controller.InventoryEntity, rels []controller.InventoryRelation) string {
+	if e.Kind == "argoapp" {
+		return e.Name
+	}
+	find := func(rs []controller.InventoryRelation, to string) string {
+		for _, x := range rs {
+			if x.Rel == "deploys" && x.To == to && strings.HasPrefix(x.From, "argoapp/") && !x.Stale {
+				if p := strings.SplitN(x.From, "/", 3); len(p) == 3 {
+					return p[2]
+				}
+			}
+		}
+		return ""
+	}
+	if a := find(rels, e.ID); a != "" {
+		return a
+	}
+	if e.Namespace != "" {
+		nsID := inventory.NamespaceID(e.Namespace)
+		if nr, err := s.Ctl.InventoryRelations(r.Context(), nsID); err == nil {
+			return find(nr, nsID)
+		}
+	}
+	return ""
+}
+
+func (s *Service) familiarOf(r *http.Request, e controller.InventoryEntity, rels []controller.InventoryRelation) *familiarLink {
+	app := s.appOf(r, e, rels)
+	if app == "" || s.Policy == nil {
+		return nil
+	}
+	var deploy *familiarRepo
+	link := &familiarLink{App: app, Builds: []controller.BuildSummary{}, Rollouts: []controller.WatchedRollout{}}
+	repos := s.Policy.Repos()
+	for _, rp := range repos {
+		if rp.WatchApp == app {
+			deploy = &familiarRepo{ID: rp.ID, Upstream: rp.Upstream, Role: "deploy"}
+			link.Project = rp.Project
+		}
+	}
+	if deploy == nil {
+		return nil
+	}
+	for _, rp := range repos {
+		if rp.DeployRepo == deploy.ID {
+			link.Repos = append(link.Repos, familiarRepo{ID: rp.ID, Upstream: rp.Upstream, Role: "app"})
+			link.Project = rp.Project // the app's own project, not the deploy repo's
+		}
+	}
+	link.Repos = append(link.Repos, *deploy)
+	ids := map[string]bool{}
+	for _, x := range link.Repos {
+		ids[x.ID] = true
+	}
+	if bs, err := s.Ctl.ListBuilds(r.Context(), 300); err == nil {
+		for _, b := range bs {
+			if ids[b.Repo] && len(link.Builds) < 8 {
+				link.Builds = append(link.Builds, b)
+			}
+		}
+	}
+	if ws, err := s.Ctl.WatchedRollouts(r.Context(), 50); err == nil {
+		for _, w := range ws {
+			if w.App == app && len(link.Rollouts) < 5 {
+				link.Rollouts = append(link.Rollouts, w)
+			}
+		}
+	}
+	return link
+}

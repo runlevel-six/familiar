@@ -1666,7 +1666,7 @@ function relGroups(id, relations) {
 
 async function pageEntity(page) {
   const id = entityId;
-  const { entity: e, relations, names, endorsed } = await api("GET", "/api/inventory/entity?id=" + encodeURIComponent(id));
+  const { entity: e, relations, names, endorsed, familiar } = await api("GET", "/api/inventory/entity?id=" + encodeURIComponent(id));
   crumbs("Workspace", "Site", e.name);
   const head = el("div", "toolbar"); head.append(el("h1", "", e.name));
   page.replaceChildren(head);
@@ -1683,6 +1683,7 @@ async function pageEntity(page) {
     page.append(el("h2", "", "What it is"));
     page.append(kvList(attrs.map(([k, v]) => [k.replace(/_/g, " "), typeof v === "object" ? el("code", "small", JSON.stringify(v)) : String(v)])));
   }
+  if (familiar) page.append(familiarSection(familiar));
   if (e.kind === "namespace") {
     // A namespace's own map (ADR-0024 §3): drill-down from the overview.
     const m = await api("GET", "/api/inventory/graph?namespace=" + encodeURIComponent(e.name)).catch(() => null);
@@ -1801,6 +1802,38 @@ function drawMap(data, mode) {
     const p = el("p", "muted small", "No network policy connects these: ");
     loose.sort((a, b) => a.name.localeCompare(b.name)).forEach((n, i) => { if (i) p.append(", "); p.append(entityLink(n.id, { name: n.name, kind: "namespace" })); });
     box.append(p);
+  }
+  return box;
+}
+
+// familiarSection: Familiar's side of what runs here (ADR-0024 §2–§3): the
+// project, its repositories, and Familiar's recent builds and deploys.
+function familiarSection(f) {
+  const box = el("section", "box familiar");
+  const h = el("p"); h.append(el("strong", "", "Familiar project: " + f.project), el("span", "muted small", " · Argo CD app " + f.app));
+  box.append(h);
+  const repos = el("p", "small"); repos.append("Repositories: ");
+  f.repos.forEach((r, i) => { if (i) repos.append(", "); repos.append(el("span", "mono", r.upstream.replace(/^[a-z]+:/, "")), el("span", "muted", r.role === "deploy" ? " (deploys it)" : "")); });
+  box.append(repos);
+  if (f.builds.length) {
+    box.append(el("p", "small muted", "Recent builds"));
+    const ul = el("ul", "rels");
+    for (const b of f.builds) {
+      const li = el("li"); const a = el("a", "", firstSentence(b.objective).slice(0, 80)); a.href = "#c=" + encodeURIComponent(b.assignment);
+      const st = b.pr_url && b.state === "completed" ? prStage(b) : { word: BUILD_WORDS[b.state] || b.state, tone: b.state === "failed" ? "bad" : "info" };
+      li.append(a, " ", pill(st.word, st.tone), el("span", "muted small", " · " + when(nsDate(b.created_ns)))); ul.append(li);
+    }
+    box.append(ul);
+  }
+  if (f.rollouts.length) {
+    box.append(el("p", "small muted", "Deploys you merged"));
+    const ul = el("ul", "rels");
+    for (const w of f.rollouts) {
+      const ro = ROLLOUT_WORDS[w.outcome] || ROLLOUT_WORDS[""];
+      const li = el("li"); const a = el("a", "", firstSentence(w.objective).slice(0, 80)); a.href = "#c=" + encodeURIComponent(w.conversation || w.build);
+      li.append(a, " ", pill(ro.word, ro.tone || "info"), el("span", "muted small", " · " + when(nsDate(w.created_ns)))); ul.append(li);
+    }
+    box.append(ul);
   }
   return box;
 }

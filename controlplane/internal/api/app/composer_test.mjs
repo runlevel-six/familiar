@@ -247,6 +247,8 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
   ok(hv.hubs.has("hub") && hv.layer.get("hub") === hv.shared && hv.shared > hv.layer.get("x1"), "a hub namespace takes the Shared column, out of the layering");
   ok(ov.layer.get("a") === 0 && ov.layer.get("b") >= 1 && ov.layer.get("c") >= 2 && ov.loose.map((n) => n.id).join() === "lonely",
     "the overview's columns follow who may reach whom; a cycle stops; unconnected namespaces sit apart (ADR-0024 §3)");
+  ok(src.includes("if (familiar) page.append(familiarSection(familiar))") && src.includes('"Familiar project: " + f.project'),
+    "an entity's page shows the Familiar project that runs it, and Familiar's recent work there (ADR-0024 §2)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

@@ -104,4 +104,22 @@ func TestDeployWatch(t *testing.T) {
 	if f := events(); f[len(f)-1] != "deploy_unhealthy" || state() != "queued" {
 		t.Fatalf("unhealthy: %v, conversation %s", f, state())
 	}
+
+	// ADR-0024: the namespace the app deploys links to its Familiar project,
+	// that project's repositories, and Familiar's work on them.
+	inv := map[string][]string{
+		"namespaces": {`{"metadata":{"name":"app-a"}}`}, "deployments": {}, "statefulsets": {}, "daemonsets": {}, "cronjobs": {}, "services": {},
+		"ingresses": {}, "persistentvolumeclaims": {}, "storageclasses": {}, "pods": {}, "networkpolicies": {}, "ciliumnetworkpolicies": {},
+		"applications": {`{"metadata":{"name":"app-a","namespace":"argocd"},"spec":{"project":"default","source":{"repoURL":"https://git.example/apps/app-a-deploy"},
+		  "destination":{"namespace":"app-a"}},"status":{"sync":{"status":"Synced"},"health":{"status":"Healthy"}}}`},
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/inventory/collections", lists(inv), e.ownerHdr()}); c != 201 {
+		t.Fatalf("collection: %d %v", c, b)
+	}
+	c, b := e.do(e.owner, req{"GET", "/api/inventory/entity?id=namespace/app-a", "", e.ownerHdr()})
+	fam, _ := b["familiar"].(map[string]any)
+	if c != 200 || fam == nil || fam["project"] != "app-a" || fam["app"] != "app-a" || len(fam["repos"].([]any)) != 2 ||
+		len(fam["rollouts"].([]any)) != 1 || len(fam["builds"].([]any)) != 1 {
+		t.Fatalf("familiar link: %d %v", c, b["familiar"])
+	}
 }
