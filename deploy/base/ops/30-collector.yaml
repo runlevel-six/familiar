@@ -24,7 +24,10 @@ rules:
     resources: [cronjobs]
     verbs: [list]
   - apiGroups: [networking.k8s.io]
-    resources: [ingresses]
+    resources: [ingresses, networkpolicies] # network policies: who may reach whom (ADR-0024 §2, owner 2026-12-19)
+    verbs: [list]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
     verbs: [list]
   - apiGroups: [storage.k8s.io]
     resources: [storageclasses]

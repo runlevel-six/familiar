@@ -24,7 +24,7 @@ func lists(m map[string][]string) string {
 func clusterLists(workloads ...string) string {
 	m := map[string][]string{
 		"namespaces": {`{"metadata":{"name":"shop"}}`}, "statefulsets": {}, "daemonsets": {}, "cronjobs": {}, "ingresses": {},
-		"persistentvolumeclaims": {}, "storageclasses": {}, "pods": {}, "applications": {},
+		"persistentvolumeclaims": {}, "storageclasses": {}, "pods": {}, "applications": {}, "networkpolicies": {}, "ciliumnetworkpolicies": {},
 		"services": {`{"metadata":{"name":"web","namespace":"shop"},"spec":{"selector":{"app":"web"}}}`},
 	}
 	for _, w := range workloads {

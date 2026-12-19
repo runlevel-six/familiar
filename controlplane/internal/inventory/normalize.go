@@ -40,7 +40,7 @@ const (
 
 // Kinds lists every kind a complete collection reads.
 var Kinds = []string{KindNamespace, KindDeployment, KindStatefulSet, KindDaemonSet, KindCronJob, KindService, KindIngress,
-	KindPVC, KindStorageClass, KindPod, KindArgoApp}
+	KindPVC, KindStorageClass, KindPod, KindArgoApp, KindNetworkPolicy, KindCiliumNetworkPolicy}
 
 const (
 	Observed = "observed"
@@ -50,7 +50,7 @@ const (
 // Entity is one thing in the inventory. ID is stable across collections.
 type Entity struct {
 	ID        string         `json:"id"`
-	Kind      string         `json:"kind"` // namespace, workload, image, service, ingress, pvc, storageclass, argoapp, repo
+	Kind      string         `json:"kind"` // namespace, workload, image, service, ingress, pvc, storageclass, argoapp, repo, external
 	Namespace string         `json:"namespace,omitempty"`
 	Name      string         `json:"name"`
 	Attrs     map[string]any `json:"attrs,omitempty"`
@@ -568,6 +568,23 @@ func Normalize(lists map[string]json.RawMessage) (Result, error) {
 				b.rel(Relation{From: id, Rel: "deploys", To: wid, Status: Observed, Evidence: ev})
 			}
 		}
+	}
+
+	// Who may reach whom (ADR-0024 §2), from the network policies.
+	nsLabels := map[string]map[string]string{}
+	for _, n := range nss {
+		l := map[string]string{"kubernetes.io/metadata.name": n.Metadata.Name}
+		for k, v := range n.Metadata.Labels {
+			l[k] = v
+		}
+		nsLabels[n.Metadata.Name] = l
+	}
+	pw := make([]polWL, len(workloads))
+	for i, w := range workloads {
+		pw[i] = polWL{w.id, w.ns, w.labels}
+	}
+	if err := b.policies(lists, nsLabels, pw); err != nil {
+		return Result{}, err
 	}
 
 	var r Result

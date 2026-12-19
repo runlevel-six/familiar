@@ -41,6 +41,9 @@ var kinds = []struct{ name, path string }{
 	{"storageclasses", "/apis/storage.k8s.io/v1/storageclasses"},
 	{"pods", "/api/v1/pods"},
 	{"applications", "/apis/argoproj.io/v1alpha1/applications"},
+	// Who may reach whom (ADR-0024 §2, owner 2026-12-19).
+	{"networkpolicies", "/apis/networking.k8s.io/v1/networkpolicies"},
+	{"ciliumnetworkpolicies", "/apis/cilium.io/v2/ciliumnetworkpolicies"},
 }
 
 // drop: fields never sent (the control plane keeps only its projection
