@@ -254,6 +254,8 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
   const lines = impactText({ app: "shop", namespaces: ["shop"], counts: { workload: 2, pvc: 1, service: 1 }, workloads: ["shop/web", "shop/backup"], volumes: ["shop/data"], dependents: [], reaches: ["kube-system", "traefik"] });
   ok(lines[0] === "Namespace shop: 2 workloads, 1 volume, 1 service (web, backup)." && /no other namespace depends on it/.test(lines[1]) && lines[2] === "It may reach: kube-system, traefik.",
     "a deploy card says what deploying it touches, from the inventory (ADR-0024 §4)");
+  ok(src.includes('$("page-ctx").onclick') && src.includes('applyCtx(localStorage.getItem("familiar.ctx") === "off"); // pages keep'),
+    "pages, not only conversations, can hide the side column, and keep the choice (owner, 2026-12-19)");
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];

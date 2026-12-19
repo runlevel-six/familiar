@@ -228,7 +228,7 @@ async function showPage(name, quiet) {
   if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; }
   current = null; buildInfo = null; depInfo = null; workKey = "";
   $("convo").hidden = true; $("page").hidden = false;
-  $("shell").classList.remove("noctx");
+  applyCtx(localStorage.getItem("familiar.ctx") === "off"); // pages keep the owner's choice too (2026-12-19)
   setNav(name === "entity" ? "site" : name);
   crumbs("Workspace", PAGES[name][0]);
   const page = $("page"); page.replaceChildren(el("p", "muted", "loading…"));
@@ -1422,7 +1422,7 @@ function applyRail(on) {
 let ctxNeedsYou = false;
 function applyCtx(off) {
   $("shell").classList.toggle("noctx", off);
-  $("ctx-toggle").setAttribute("aria-pressed", String(!off));
+  $("ctx-toggle").setAttribute("aria-pressed", String(!off)); $("page-ctx").setAttribute("aria-pressed", String(!off));
   $("ctx-dot").hidden = !(off && ctxNeedsYou);
 }
 
@@ -1717,7 +1717,7 @@ async function pageEntity(page) {
 // reach another sits to its left); ones no policy connects sit apart. In a
 // namespace's map the columns are fixed: Argo CD, ingress, service, workload,
 // volume, storage, then everything outside the namespace.
-const MAP_COLS = ["Argo CD", "Ingress", "Service", "Workload", "Volume", "Storage", "Outside"];
+const MAP_COLS = ["Argo CD", "Ingress", "Service", "Workload", "Storage", "Storage", "Outside"];
 
 // overviewLayers: each connected namespace's column, by the longest chain of
 // "may reach" ending at it (cycles stop after a bound); unconnected apart.
@@ -1746,13 +1746,16 @@ const svg = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); fo
 const gib = (mib) => mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : mib + " MiB";
 
 function drawMap(data, mode) {
-  const W = mode === "namespace" ? 150 : 168, H = 38, GX = mode === "namespace" ? 40 : 64, GY = 12, PAD = 16, TOP = 26;
+  // Readable at the frame's width (owner, 2026-12-19: the first maps were
+  // small): larger text, and a namespace's volumes and storage classes share
+  // one column, so there are fewer to fit.
+  const W = 176, H = 46, GX = mode === "namespace" ? 34 : 46, GY = 12, PAD = 16, TOP = 28;
   let cols = new Map(), loose = [], hubs = new Set(), shared = -1;
   if (mode === "overview") {
     const l = overviewLayers(data.nodes, data.edges); loose = l.loose; hubs = l.hubs; shared = l.shared;
     for (const n of data.nodes) if (l.layer.has(n.id)) { const c = l.layer.get(n.id); if (!cols.has(c)) cols.set(c, []); cols.get(c).push(n); }
   } else {
-    for (const n of data.nodes) { if (!cols.has(n.layer)) cols.set(n.layer, []); cols.get(n.layer).push(n); }
+    for (const n of data.nodes) { const c = n.layer === 5 ? 4 : n.layer; if (!cols.has(c)) cols.set(c, []); cols.get(c).push(n); }
   }
   const keys = [...cols.keys()].sort((a, b) => a - b);
   const colX = new Map(keys.map((k, i) => [k, PAD + i * (W + GX)]));
@@ -1767,7 +1770,7 @@ function drawMap(data, mode) {
   // Fits its frame (scaled down, never up); a narrow screen scrolls instead
   // of shrinking the text past reading.
   const s = svg("svg", { viewBox: "0 0 " + width + " " + height, width: "100%", class: "sitemap", role: "img", "aria-label": mode === "overview" ? "Site map" : "Namespace map" });
-  s.style.maxWidth = width + "px"; s.style.minWidth = Math.min(width, Math.max(640, Math.round(width * 0.7))) + "px";
+  s.style.maxWidth = width + "px"; s.style.minWidth = Math.min(width, Math.max(640, Math.round(width * 0.8))) + "px";
   const defs = svg("defs"); const mk = svg("marker", { id: "arrow-" + mode, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" });
   mk.append(svg("path", { d: "M0 0L10 5L0 10z", class: "arrowhead" })); defs.append(mk); s.append(defs);
   if (mode === "namespace") for (const k of keys) { const t = svg("text", { x: colX.get(k), y: 14, class: "colhead" }); t.textContent = MAP_COLS[k] || ""; s.append(t); }
@@ -1787,10 +1790,10 @@ function drawMap(data, mode) {
     const at = pos.get(n.id); if (!at) continue;
     const g = svg("g", { class: "node kind-" + n.kind + (n.peer ? " peer" : ""), transform: "translate(" + at.x + " " + at.y + ")", tabindex: "0", role: "link" });
     g.append(svg("rect", { width: W, height: H, rx: 8 }));
-    const t1 = svg("text", { x: 10, y: 16, class: "n1" }); t1.textContent = n.name.length > 22 ? n.name.slice(0, 21) + "…" : n.name;
+    const t1 = svg("text", { x: 10, y: 19, class: "n1" }); t1.textContent = n.name.length > 19 ? n.name.slice(0, 18) + "…" : n.name;
     const sub = mode === "overview" ? (n.workloads ? n.workloads + " workload" + (n.workloads > 1 ? "s" : "") + (n.memory_mib ? " · " + gib(n.memory_mib) : "") : "no workloads") + (n.outside ? " · ↗" + n.outside : "")
       : n.kind + (n.peer && n.namespace ? " · " + n.namespace : "");
-    const t2 = svg("text", { x: 10, y: 30, class: "n2" }); t2.textContent = sub;
+    const t2 = svg("text", { x: 10, y: 36, class: "n2" }); t2.textContent = sub.length > 29 ? sub.slice(0, 28) + "…" : sub;
     const tt = svg("title"); tt.textContent = n.name + (n.project ? " · project " + n.project : "") + (n.outside ? " · may reach " + n.outside + " outside name" + (n.outside > 1 ? "s" : "") : "");
     g.append(tt, t1, t2);
     const go = () => { location.hash = "e=" + encodeURIComponent(n.id); };
@@ -2364,6 +2367,10 @@ async function start() {
     toggleRail();
   });
   // ADR-0023 §4: the side column's toggle is in the header, remembered per device.
+  $("page-ctx").onclick = () => {
+    if (small()) { $("shell").classList.remove("navsheet"); $("shell").classList.toggle("ctxsheet"); return; }
+    const off = !$("shell").classList.contains("noctx"); applyCtx(off); localStorage.setItem("familiar.ctx", off ? "off" : "on");
+  };
   $("ctx-toggle").onclick = () => {
     if (small()) { $("shell").classList.remove("navsheet"); $("shell").classList.toggle("ctxsheet"); return; } // a sheet, not the desktop column
     const off = !$("shell").classList.contains("noctx"); applyCtx(off); localStorage.setItem("familiar.ctx", off ? "off" : "on");
