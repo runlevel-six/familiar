@@ -218,8 +218,9 @@ Then a second blind test from a fresh request, with the owner walking away at le
   - Sandbox start failures cost no model money. For the owner's work, a refusal waits for the owner at once, and
     a transient fault retries with backoff up to 3 times, then waits. Both wait as blocked, with a reason
     beginning "familiar: ". A reply tries again with a fresh count.
-  - A lost run (its lease expired) that recorded a checkpoint during the run continues from it, and the count
-    starts again. That covers the builder pod stopping at its 2-hour lifetime, which closes step 1's known
+  - A lost run (its lease expired) that saved progress during the run continues from it, and the count starts
+    again. Progress is the run's own record reaching the history, which the builder's 5-minute save sends along
+    with its branch push, or a checkpoint. That covers the builder pod stopping at its 2-hour lifetime, which closes step 1's known
     limit. A run that saved nothing is tried once more, since it repeats model work, then waits.
   - Watchdog: a build in verifying with no verifier started for 30 minutes waits for the owner. The other half
     of §3's watchdog (queued with nothing in admission) isn't built: admission already reports its deferrals.

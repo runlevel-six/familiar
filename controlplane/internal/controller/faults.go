@@ -73,15 +73,17 @@ func (c *Controller) startFailure(ctx context.Context, tx *sql.Tx, id, reason st
 
 // leaseLost handles a running execution that stopped answering (its pod
 // gone or stopped at its lifetime). For the owner's work: if the run saved
-// progress (a checkpoint recorded during it), it continues from there and
+// progress (its record reached the history, as the builder's 5-minute saves
+// send it with the workspace push, or a checkpoint), it continues from there and
 // the count starts again; a run that saved nothing is tried once more, since
 // that repeats its model work, and then the work waits for the owner.
 func (c *Controller) leaseLost(ctx context.Context, tx *sql.Tx, fence int64, id string, failed, maxTries int, r *TickReport) error {
 	var origin, resp string
 	var build, progress bool
 	if err := tx.QueryRowContext(ctx, `SELECT a.origin, a.responsibility, EXISTS(SELECT 1 FROM builds WHERE assignment_id=a.id),
-		EXISTS(SELECT 1 FROM artifacts ar, executions e WHERE ar.assignment_id=a.id AND ar.digest=a.checkpoint AND e.fence=? AND ar.created_ns>=e.started_ns)
-		FROM assignments a WHERE a.id=?`, fence, id).Scan(&origin, &resp, &build, &progress); err != nil {
+		EXISTS(SELECT 1 FROM history h WHERE h.assignment_id=a.id AND h.source=?)
+		OR EXISTS(SELECT 1 FROM artifacts ar, executions e WHERE ar.assignment_id=a.id AND ar.digest=a.checkpoint AND e.fence=? AND ar.created_ns>=e.started_ns)
+		FROM assignments a WHERE a.id=?`, fmt.Sprintf("execution:%d", fence), fence, id).Scan(&origin, &resp, &build, &progress); err != nil {
 		return err
 	}
 	failures := failed + 1

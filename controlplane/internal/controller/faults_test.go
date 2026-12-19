@@ -95,7 +95,8 @@ func TestLostRunWithProgressContinues(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		clk.add(time.Hour)
 		f := startOne(t, c, "b1", "sandbox")
-		if err := c.Checkpoint(bg, f, stored(t, c, f, "progress "+string(rune('a'+i)))); err != nil {
+		// The builder's 5-minute save: its record so far (and the branch).
+		if _, err := c.AppendWorkerHistory(bg, f, []HistoryEntry{{Kind: "tool_call", Content: []byte(`{"tool":"bash","args":"go test ./..."}`)}}, DefaultHistoryLimits); err != nil {
 			t.Fatal(err)
 		}
 		clk.add(2 * time.Minute) // its lease runs out
