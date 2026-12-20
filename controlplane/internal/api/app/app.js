@@ -1445,7 +1445,9 @@ function openMoreTime(limitMin) {
 function openRaise(budget) {
   if (!current) return;
   $("raise-dialog").dataset.id = current.ID;
-  $("raise-note").textContent = "Now " + money(budget) + " (at most $100). Only what the work really costs is charged; the rest of the limit stays unspent.";
+  // The field is pre-filled with a suggestion, not the current limit (owner,
+  // 2026-12-20: "10" read as what the limit already was).
+  $("raise-note").textContent = "The limit is now " + money(budget) + ". Filled in below is a suggestion; type any amount up to $100. Only what the work really costs is charged.";
   $("raise-usd").min = String(Math.round((budget + 0.01) * 100) / 100);
   $("raise-usd").value = String(Math.min(100, Math.max(Math.ceil(budget * 2), Math.ceil(budget + 1))));
   $("raise-dialog").showModal();
