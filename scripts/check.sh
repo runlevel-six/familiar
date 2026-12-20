@@ -51,7 +51,7 @@ else
 	echo "node not found: the front-door test can't run"; fail=1
 fi
 step "python unit tests"
-for f in deploy/v2/familiar/argus/argus_test.py deploy/v2/familiar/log-keeper/log_keeper_test.py \
+for f in deploy/v2/familiar/argus/argus_test.py deploy/base/log-keeper/log_keeper_test.py \
 	deploy/v2/familiar/hermes/memory_auditor_test.py deploy/v2/familiar/hermes/memory_pending_test.py; do
 	(cd "$(dirname "$f")" && python3 -I "$(basename "$f")") || fail=1
 done

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# log-keeper for v3 (2026-12-20). The ConfigMap's name carries a content hash,
+# so changing log-keeper.py rolls the pod. No global namespace: the Roles live
+# in the namespaces it reads. The test file isn't shipped.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - log-keeper.yaml
+configMapGenerator:
+  - name: log-keeper
+    namespace: familiar-v3-ops
+    files: [log-keeper.py]
