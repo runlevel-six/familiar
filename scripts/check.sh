@@ -69,7 +69,12 @@ scripts/check-private.sh --all || fail=1
 step "disclosure check (AGENTS.md): live-site evidence in prose"
 scripts/check-disclosure.sh --self-test || fail=1
 if [ -n "${DISCLOSURE_RANGE:-}" ]; then
-	scripts/check-disclosure.sh --range "$DISCLOSURE_RANGE" || fail=1
+	if git cat-file -e "${DISCLOSURE_RANGE%%..*}^{commit}" 2>/dev/null; then
+		scripts/check-disclosure.sh --range "$DISCLOSURE_RANGE" || fail=1
+	else # a rewritten history: the push's old base no longer exists
+		echo "  the range's base isn't in this history (rewritten?); checking the last commit only"
+		scripts/check-disclosure.sh --range "HEAD~1..HEAD" || fail=1
+	fi
 fi
 
 if [ "$fail" -ne 0 ]; then

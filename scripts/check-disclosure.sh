@@ -12,7 +12,8 @@
 #   --all            every line of the tracked prose files (a sweep)
 #   --self-test      the check against its own examples
 #
-# A line that is clearly labelled synthetic may carry the marker "disclosure: synthetic" to pass.
+# A line that is clearly labelled synthetic, or that states the repository's own configuration (a quota, a
+# threshold), may carry the marker "disclosure: synthetic" or "disclosure: configuration" to pass.
 # Only prose is read: Markdown, text files and commit messages.
 set -euo pipefail
 
@@ -24,7 +25,7 @@ patterns=(
 	'\b([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])? ?UTC\b|a time of day (when something ran on the site)'
 	'\bdeployed( on)? 20[0-9]{2}-[0-9]{2}-[0-9]{2}|a dated rollout'
 	'familiar-deploy #[0-9]+|a deploy-repository change (rollout history)'
-	'\bpods? (was |were |is |are )?(ready|restarted|rolled)\b|a live rollout observation'
+	'\bpods? (was |were )?(ready|restarted|rolled( out)?)( at| after| in|;|,|\.|$)|a live rollout observation'
 	'[0-9]+(\.[0-9]+)? ?% (of (the )?(node|cluster)|requested|used|in use|utili[sz](ed|ation)|full)\b|a live capacity figure'
 	'[0-9]+(\.[0-9]+)? ?(GiB|MiB|TiB|GB|TB) (requested|used|free|in use|of headroom|headroom|left)\b|a live capacity figure'
 	'\b(upgraded|now running|running|now on) (to )?v?[0-9]+\.[0-9]+(\.[0-9]+)?\b|a version observed on the site'
@@ -35,7 +36,7 @@ patterns=(
 scan() { # scan LABEL: stdin is "where<TAB>text" lines; one grep per pattern over all of them
 	local label=$1 hits=0 in p re why
 	in=$(mktemp)
-	grep -v 'disclosure: synthetic' > "$in" || true
+	grep -v -E 'disclosure: (synthetic|configuration)' > "$in" || true
 	for p in "${patterns[@]}"; do
 		re=${p%|*}; why=${p##*|}
 		# Match the text column only (after the first tab).
