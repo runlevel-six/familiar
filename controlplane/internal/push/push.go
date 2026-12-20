@@ -39,10 +39,11 @@ var Hosts = []string{"web.push.apple.com", "fcm.googleapis.com", "updates.push.s
 var ErrGone = errors.New("push subscription gone")
 
 // ValidEndpoint reports whether an endpoint is an https URL on one of Hosts
-// (or a subdomain of one).
+// (or a subdomain of one), on the default port (red-team 2026-12-20: the
+// network policy allows only 443 there; this says so too).
 func ValidEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.User != nil || len(endpoint) > 2048 {
+	if err != nil || u.Scheme != "https" || u.User != nil || len(endpoint) > 2048 || (u.Port() != "" && u.Port() != "443") {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
@@ -87,7 +88,10 @@ func LoadKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
 
 // New makes a sender for key, identifying itself as subject.
 func New(key *ecdsa.PrivateKey, subject string) *Sender {
-	return &Sender{key: key, Subject: subject, Client: &http.Client{Timeout: 15 * time.Second}, Now: time.Now}
+	// No redirects: a push service answers a notice itself, and a redirect
+	// would take a request (with the VAPID token) off the checked endpoint.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Sender{key: key, Subject: subject, Client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}, Now: time.Now}
 }
 
 // PublicKey is the application server key a browser subscribes with: the

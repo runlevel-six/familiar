@@ -126,7 +126,8 @@ if (t0 < 0 || t1 < t0) { console.log("FAIL stepCard not found"); process.exit(1)
 const sent = [];
 const mk3 = (tag, cls, text) => ({ tag, className: cls, textContent: text, kids: [], value: "", append(...k) { this.kids.push(...k); }, prepend(...k) { this.kids.unshift(...k); } });
 const btns = [];
-const T = new Function("el", "reviewCard", "actions", "api", "say", "when", "nsDate", "STATE_WORDS", src.slice(t0, t1) + "\nreturn { stepCard, threadStage };")(
+const hidden = src.slice(src.indexOf("const HIDDEN_CHARS"), src.indexOf("const hiddenCount")) + src.slice(src.indexOf("const hiddenCount"), src.indexOf("\n", src.indexOf("const hiddenCount")) + 1);
+const T = new Function("el", "reviewCard", "actions", "api", "say", "when", "nsDate", "STATE_WORDS", hidden + src.slice(t0, t1) + "\nreturn { stepCard, threadStage };")(
   mk3, (k, title) => { const c = mk3("section", "rcard"); c.kind = k; c.title = title; return c; },
   (...pairs) => { btns.push(...pairs); return mk3("div", "ractions"); },
   async (m, path, body) => { sent.push([m, path, body]); return { build: "build-z" }; }, () => {}, () => "now", (x) => x, { running: "thinking" });
@@ -252,7 +253,7 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
   const it0 = src.indexOf("function impactText("), it1 = src.indexOf("function touches(");
   const { impactText } = new Function(src.slice(it0, it1) + "\nreturn { impactText };")();
   const lines = impactText({ app: "shop", namespaces: ["shop"], counts: { workload: 2, pvc: 1, service: 1 }, workloads: ["shop/web", "shop/backup"], volumes: ["shop/data"], dependents: [], reaches: ["kube-system", "traefik"] });
-  ok(lines[0] === "Namespace shop: 2 workloads, 1 volume, 1 service (web, backup)." && /no other namespace depends on it/.test(lines[1]) && lines[2] === "It may reach: kube-system, traefik.",
+  ok(lines[0] === "Namespace shop: 2 workloads, 1 volume, 1 service (web, backup)." && /No network policy lets anything outside it reach in\. That isn't proof/.test(lines[1]) && lines[2] === "It may reach: kube-system, traefik.",
     "a deploy card says what deploying it touches, from the inventory (ADR-0024 §4)");
   ok(src.includes('$("page-ctx").onclick') && src.includes('applyCtx(localStorage.getItem("familiar.ctx") === "off"); // pages keep'),
     "pages, not only conversations, can hide the side column, and keep the choice (owner, 2026-12-19)");
@@ -293,3 +294,12 @@ ok(src.includes('"/worktime"') && src.includes('s.reason.startsWith(WORK_TIME)')
 ok(canResume({ State: "failed", Responsibility: "conversation" }, false), "a failed conversation can be resumed");
 ok(!canResume({ State: "failed", Responsibility: "conversation" }, true) && !canResume({ State: "failed", Responsibility: "deps" }, false)
   && !canResume({ State: "blocked", Responsibility: "conversation" }, false), "not a build, not scheduled work, not a live conversation");
+ok(src.includes('c.append(el("pre", "mono", reveal(p.body)))') && src.includes('reviewCard(changes ? "Changes" : (p.kind === "tag" ? "Release tag" : "Your action"), reveal(p.title)')
+  && src.includes('el("strong", "", "Why: "), reveal(r.why)'), "GIDEON's next steps and access reasons show hidden characters as markers (red-team 2026-12-20)");
+{
+  const bidi = T.stepCard({ id: "tp-9", kind: "owner_action", title: "Pin\u202E lint", body: "run x\u200B", why: "y", created_ns: 1 });
+  ok(bidi.title === "Pin⟦U+202E⟧ lint" && bidi.kids.some((k) => k.className === "cutnote" && /2 invisible/.test(k.textContent))
+    && bidi.kids.some((k) => k.textContent === "run x⟦U+200B⟧"), "a next step's hidden characters are marked and counted");
+}
+ok(src.includes('rank[p.conversation_class] > rank[repo.context_class]') && src.includes('": approving releases the text below into it"'),
+  "a build proposed in a higher-class conversation says approving releases its text (red-team 2026-12-20)");

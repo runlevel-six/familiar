@@ -845,6 +845,12 @@ func (s *Service) buildOwnerRoutes(mux *http.ServeMux) {
 			return
 		}
 		s.Audit.Emit(audit.Event{Kind: "build.proposal_approved", Actor: "owner:" + user, Resource: "build-proposal:" + id, Assignment: req.ID})
+		if policy.ClassRank(p.ConversationClass) > policy.ClassRank(repo.ContextClass) {
+			// The owner's approval releases the text it shows into the build's
+			// lower class (the card says so); recorded as a release.
+			s.Audit.Emit(audit.Event{Kind: "release.decided", Actor: "owner:" + user, Resource: "build-proposal:" + id, Assignment: req.ID,
+				Outcome: "released from " + p.ConversationClass + " to " + repo.ContextClass})
+		}
 		s.changed(req.ID)
 		writeJSON(w, 201, map[string]string{"status": "approved", "build": req.ID})
 	}))

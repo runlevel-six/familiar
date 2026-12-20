@@ -2005,8 +2005,11 @@ async function pageSite(page) {
 // A next step GIDEON proposed in a conversation (ADR-0021 §4–§5).
 function stepCard(p) {
   const changes = p.kind === "changes";
-  const c = reviewCard(changes ? "Changes" : (p.kind === "tag" ? "Release tag" : "Your action"), p.title, "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
-  if (p.why) c.append(el("p", "rwhy", p.why));
+  const c = reviewCard(changes ? "Changes" : (p.kind === "tag" ? "Release tag" : "Your action"), reveal(p.title), "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
+  if (p.why) c.append(el("p", "rwhy", reveal(p.why)));
+  // GIDEON's text, shown as it is (red-team 2026-12-20, as for diffs: F-3).
+  const hidden = hiddenCount(p.title) + hiddenCount(p.why) + hiddenCount(p.body);
+  if (hidden) c.append(el("div", "cutnote", "This contains " + hidden + " invisible or text-reordering characters, marked ⟦U+…⟧. Check what they do before you act on it."));
   if (p.kind === "tag") {
     const facts = el("ul", "dfacts"), li = el("li"), a = el("a", "", p.build); a.href = "#c=" + encodeURIComponent(p.build);
     li.append("Creates the tag " + p.body + " on commit " + String(p.commit || "").slice(0, 12) + ", the merge of build ", a, "'s pull request.");
@@ -2028,7 +2031,7 @@ function stepCard(p) {
     }, "amber"], ["Reject", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]);
     acts.prepend(lab); c.append(acts);
   } else {
-    c.append(el("pre", "mono", p.body));
+    c.append(el("pre", "mono", reveal(p.body)));
     c.append(actions(["I've done it", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "done" }), "primary"],
       ["Dismiss", () => api("POST", "/api/thread-proposals/" + p.id + "/decide", { decision: "reject" })]));
   }
@@ -2100,7 +2103,7 @@ function impactText(im) {
   const lines = ["Namespace" + (im.namespaces.length > 1 ? "s " : " ") + im.namespaces.join(", ") + ": " + (parts.join(", ") || "nothing else listed") +
     (im.workloads.length ? " (" + im.workloads.map((w) => w.split("/").pop()).slice(0, 6).join(", ") + (im.workloads.length > 6 ? ", …" : "") + ")" : "") + "."];
   lines.push(im.dependents.length ? "Outside it, these may reach in, so they may depend on it: " + im.dependents.slice(0, 8).join(", ") + (im.dependents.length > 8 ? ", …" : "") + "."
-    : "Nothing outside it is allowed to reach in: no other namespace depends on it.");
+    : "No network policy lets anything outside it reach in. That isn't proof nothing does: without a policy limiting who reaches in, anything in the cluster can.");
   if (im.reaches.length) lines.push("It may reach: " + im.reaches.slice(0, 8).join(", ") + (im.reaches.length > 8 ? ", …" : "") + ".");
   return lines;
 }
@@ -2132,7 +2135,8 @@ function accessCard(r, side) {
   const pending = r.status === "pending";
   const c = side ? el("div", "change") : reviewCard("Access", "May GIDEON see " + pname(r.project) + "?", "asked " + when(nsDate(r.created_ns)));
   if (side) { const hd = el("div", "chead"); hd.append(el("strong", "", pname(r.project) + " "), pill(pending ? "waiting for you" : "can see", pending ? "wait" : "ok")); c.append(hd); }
-  if (pending && r.why) { const p = el("p", "small"); p.append(el("strong", "", "Why: "), r.why); c.append(p); }
+  if (pending && r.why) { const p = el("p", "small"); p.append(el("strong", "", "Why: "), reveal(r.why)); c.append(p); }
+  if (pending && hiddenCount(r.why)) c.append(el("div", "cutnote", "GIDEON's reason contains " + hiddenCount(r.why) + " invisible or text-reordering characters, marked ⟦U+…⟧."));
   if (pending && r.detail) c.append(el("p", "small pre", r.detail));
   if (!side) { const a = el("a", "small", "Open the conversation →"); a.href = "#c=" + encodeURIComponent(r.conversation); c.append(a); }
   const go = (path, body) => api("POST", "/api/access-requests/" + encodeURIComponent(r.id) + path, body);
@@ -2194,6 +2198,13 @@ async function renderReview(body, only, quiet) {
       const crit = el("textarea"); crit.rows = 4; crit.value = p.criteria;
       const cmds = el("textarea", "mono"); cmds.rows = Math.max(2, p.verify.length); cmds.value = p.verify.join("\n");
       const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
+      // Proposed in a higher class than the build's (red-team 2026-12-20, C2):
+      // approving releases the text, and the card says so before the text.
+      const rank = { public: 0, "internal-shareable": 1, "internal-private": 2 };
+      if (repo && rank[p.conversation_class] > rank[repo.context_class]) {
+        c.append(el("div", "cutnote", "Proposed in a " + CLASS_SHORT[p.conversation_class] + " conversation. This build is " + CLASS_SHORT[repo.context_class]
+          + ": approving releases the text below into it" + (pub ? " and its public pull request" : "") + ". Check it holds no site details."));
+      }
       c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
         el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
       if (repo && repo.watch_app) {

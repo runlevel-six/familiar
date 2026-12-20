@@ -503,7 +503,7 @@ func (s *Service) impactOf(r *http.Request, app string) (*impact, error) {
 		from, to := nsOf(x.From), nsOf(x.To)
 		switch {
 		case nss[to] && !nss[from]:
-			dep[strings.TrimPrefix(strings.TrimPrefix(x.From, "workload/"), "namespace/")] = true
+			dep[strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(x.From, "workload/"), "namespace/"), "external/")] = true
 		case nss[from] && !nss[to]:
 			out[strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(x.To, "workload/"), "namespace/"), "external/")] = true
 		}

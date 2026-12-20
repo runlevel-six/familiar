@@ -127,3 +127,23 @@ func TestLoadKeyRefusesOtherCurves(t *testing.T) {
 		t.Fatal("a P-384 key was accepted")
 	}
 }
+
+// Red-team 2026-12-20: a push service's redirect is not followed (the
+// request, with its VAPID token, stays on the checked endpoint).
+func TestNoRedirects(t *testing.T) {
+	_, pemBytes := testKey(t)
+	k, _ := LoadKey(pemBytes)
+	followed := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	s := New(k, "mailto:owner@example.org")
+	s.Client.Transport = rewrite{srv.URL, srv.Client().Transport}
+	if err := s.Send(context.Background(), "https://web.push.apple.com/x", "normal", ""); err == nil || followed {
+		t.Fatalf("redirect: err %v, followed %v", err, followed)
+	}
+}

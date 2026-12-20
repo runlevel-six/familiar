@@ -113,6 +113,16 @@ for (const id of ids) {
   }
 }
 
+// Every thing in the site inventory, and each namespace's map (ADR-0024;
+// red-team 2026-12-20): names, images and policy peers come from the cluster.
+const ents = await evaluate(`fetch("/api/inventory?limit=2000").then((r) => r.json()).then((j) => j.entities.map((x) => x.id))`);
+for (const id of ents) {
+  await go("e=" + encodeURIComponent(id));
+  await evaluate(`for (const d of document.querySelectorAll("details")) d.open = true; 1`);
+  await check("e=" + id);
+}
+console.log(`entity pages: ${ents.length}`);
+
 const uniq = [...new Set(offOrigin)];
 for (const u of uniq) findings.push("request left the origin: " + u);
 console.log(`views checked: ${views}; conversations: ${ids.length}`);

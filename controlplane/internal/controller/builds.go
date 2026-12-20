@@ -358,15 +358,19 @@ CREATE INDEX IF NOT EXISTS bp_status ON build_proposals(status, created_ns);
 `
 
 type BuildProposal struct {
-	ID           string   `json:"id"`
-	Conversation string   `json:"conversation"`
-	Repo         string   `json:"repo"`
-	Objective    string   `json:"objective"`
-	Criteria     string   `json:"criteria"`
-	Verify       []string `json:"verify"`
-	Status       string   `json:"status"`
-	Build        string   `json:"build"`
-	Created      int64    `json:"created_ns"`
+	ID           string `json:"id"`
+	Conversation string `json:"conversation"`
+	// ConversationClass: the proposing conversation's class now; above the
+	// repository's, approving releases the text into a lower class
+	// (red-team 2026-12-20, C2).
+	ConversationClass string   `json:"conversation_class"`
+	Repo              string   `json:"repo"`
+	Objective         string   `json:"objective"`
+	Criteria          string   `json:"criteria"`
+	Verify            []string `json:"verify"`
+	Status            string   `json:"status"`
+	Build             string   `json:"build"`
+	Created           int64    `json:"created_ns"`
 }
 
 // ProposeBuild records a live execution's proposal (bounded like a build spec).
@@ -398,8 +402,9 @@ func (c *Controller) ProposeBuild(ctx context.Context, fence int64, id, repo, ob
 }
 
 func (c *Controller) BuildProposals(ctx context.Context, status string) ([]BuildProposal, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT id,conversation,repo,objective,criteria,verify,status,build,created_ns FROM build_proposals
-		WHERE (?='' OR status=?) ORDER BY created_ns DESC LIMIT 100`, status, status)
+	rows, err := c.db.QueryContext(ctx, `SELECT p.id,p.conversation,COALESCE(a.context_class,''),p.repo,p.objective,p.criteria,p.verify,p.status,p.build,p.created_ns
+		FROM build_proposals p LEFT JOIN assignments a ON a.id=p.conversation
+		WHERE (?='' OR p.status=?) ORDER BY p.created_ns DESC LIMIT 100`, status, status)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +413,7 @@ func (c *Controller) BuildProposals(ctx context.Context, status string) ([]Build
 	for rows.Next() {
 		var p BuildProposal
 		var v string
-		if err := rows.Scan(&p.ID, &p.Conversation, &p.Repo, &p.Objective, &p.Criteria, &v, &p.Status, &p.Build, &p.Created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Conversation, &p.ConversationClass, &p.Repo, &p.Objective, &p.Criteria, &v, &p.Status, &p.Build, &p.Created); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(v), &p.Verify)

@@ -51,9 +51,29 @@ type cnpRule struct {
 		MatchName    string `json:"matchName"`
 		MatchPattern string `json:"matchPattern"`
 	} `json:"toFQDNs"`
-	ToCIDR  []string `json:"toCIDR"`
-	ToPorts portList `json:"toPorts"`
+	ToCIDR      []string  `json:"toCIDR"`
+	FromCIDR    []string  `json:"fromCIDR"`
+	ToCIDRSet   []cidrSet `json:"toCIDRSet"`
+	FromCIDRSet []cidrSet `json:"fromCIDRSet"`
+	// Not read into relations; noted as unknown so nothing is understated
+	// (red-team 2026-12-20).
+	ToServices json.RawMessage `json:"toServices"`
+	ToGroups   json.RawMessage `json:"toGroups"`
+	ToPorts    portList        `json:"toPorts"`
 }
+
+type cidrSet struct {
+	CIDR string `json:"cidr"`
+}
+
+// Anywhere and AnyNamespace name peers a policy allows without limit: a rule
+// with no peers, or a namespace selector that selects every namespace. They
+// are relations like any other, so a deploy card never reads an allow-all
+// policy as "nothing reaches in" (red-team 2026-12-20).
+const (
+	Anywhere     = "anywhere"
+	AnyNamespace = "any namespace"
+)
 
 type npPeer struct {
 	PodSelector       *selector `json:"podSelector"`
@@ -108,6 +128,9 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 				target = v
 				continue
 			}
+			if strings.HasPrefix(k, "io.cilium.k8s.namespace.labels.") {
+				return place{unknown: "a selector on namespace labels"}
+			}
 			labels[k] = v
 		}
 		if target == "kube-system" && labels["k8s-app"] == "kube-dns" {
@@ -136,6 +159,9 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 		if len(p.NamespaceSelector.MatchExpressions) > 0 {
 			return place{unknown: "match expressions"}
 		}
+		if len(p.NamespaceSelector.MatchLabels) == 0 {
+			return place{ids: []string{ExternalID(AnyNamespace)}} // {}: every namespace, one node
+		}
 		var out []string
 		for n, l := range nsLabels {
 			if labelsMatch(p.NamespaceSelector.MatchLabels, l) {
@@ -147,9 +173,6 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 		}
 		if len(out) == 0 {
 			return place{unknown: "no namespace has the labels it selects"}
-		}
-		if len(p.NamespaceSelector.MatchLabels) == 0 {
-			return place{ids: []string{ExternalID("any namespace")}} // every namespace: one node, not dozens of edges
 		}
 		sort.Strings(out)
 		return place{ids: out}
@@ -184,7 +207,8 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 	for _, p := range cnps {
 		m := p.Metadata
 		if p.Spec == nil {
-			continue // a policy of several specs: not read yet
+			b.unknown = append(b.unknown, fmt.Sprintf("ciliumnetworkpolicy %s/%s: several specs, not read", m.Namespace, m.Name))
+			continue
 		}
 		ev := evidence("ciliumnetworkpolicy", m.Namespace, m.Name)
 		subj := ciliumPlace(m.Namespace, p.Spec.EndpointSelector)
@@ -216,6 +240,12 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 			for _, c := range r.ToCIDR {
 				edge(subj.ids, []string{external(c, "cidr")}, ev)
 			}
+			for _, c := range r.ToCIDRSet {
+				edge(subj.ids, []string{external(c.CIDR, "cidr")}, ev)
+			}
+			if len(r.ToServices) > 0 || len(r.ToGroups) > 0 {
+				b.unknown = append(b.unknown, fmt.Sprintf("ciliumnetworkpolicy %s/%s: services or groups it may reach, not read", m.Namespace, m.Name))
+			}
 		}
 		for _, r := range p.Spec.Ingress {
 			ev := ev + ports(r.ToPorts)
@@ -228,6 +258,12 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 			}
 			for _, e := range r.FromEntities {
 				edge([]string{external(e, "entity")}, subj.ids, ev)
+			}
+			for _, c := range r.FromCIDR {
+				edge([]string{external(c, "cidr")}, subj.ids, ev)
+			}
+			for _, c := range r.FromCIDRSet {
+				edge([]string{external(c.CIDR, "cidr")}, subj.ids, ev)
 			}
 		}
 	}
@@ -252,7 +288,16 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 			continue
 		}
 		subj := workloadsIn(m.Namespace, p.Spec.PodSelector.MatchLabels)
+		kindOf := func(id string) string {
+			if n := strings.TrimPrefix(id, "external/"); n == AnyNamespace || n == Anywhere {
+				return "any"
+			}
+			return "cidr"
+		}
 		for _, r := range p.Spec.Egress {
+			if len(r.To) == 0 { // no peers: anywhere
+				edge(subj, []string{external(Anywhere, "any")}, ev+npPorts(r))
+			}
 			for _, peer := range r.To {
 				to := npPlace(m.Namespace, peer)
 				if to.unknown != "" {
@@ -260,13 +305,16 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 				}
 				for _, id := range to.ids {
 					if strings.HasPrefix(id, "external/") {
-						external(strings.TrimPrefix(id, "external/"), "cidr")
+						external(strings.TrimPrefix(id, "external/"), kindOf(id))
 					}
 				}
 				edge(subj, to.ids, ev+npPorts(r))
 			}
 		}
 		for _, r := range p.Spec.Ingress {
+			if len(r.From) == 0 { // no peers: from anywhere
+				edge([]string{external(Anywhere, "any")}, subj, ev+npPorts(r))
+			}
 			for _, peer := range r.From {
 				from := npPlace(m.Namespace, peer)
 				if from.unknown != "" {
@@ -274,7 +322,7 @@ func (b *builder) policies(lists map[string]json.RawMessage, nsLabels map[string
 				}
 				for _, id := range from.ids {
 					if strings.HasPrefix(id, "external/") {
-						external(strings.TrimPrefix(id, "external/"), "cidr")
+						external(strings.TrimPrefix(id, "external/"), kindOf(id))
 					}
 				}
 				edge(from.ids, subj, ev+npPorts(r))

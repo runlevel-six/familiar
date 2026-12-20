@@ -353,7 +353,8 @@ const resumeDeadline = 7 * 24 * time.Hour
 // (owner, 2026-12-18: faults in Familiar had ended conversations mid-thread).
 // Only a conversation (responsibility "conversation", no parent); the failure
 // count restarts, and the deadline moves out if it is near. What failing
-// ended (pending approvals and research requests) stays ended; its history,
+// ended (pending approvals, research requests, access to other projects)
+// stays ended; its history,
 // builds and proposals are as they were. The owner's next message runs it.
 func (c *Controller) ResumeConversation(ctx context.Context, id, by string) error {
 	return c.tx(ctx, func(tx *sql.Tx) error {
@@ -397,7 +398,14 @@ func (c *Controller) ResumeConversation(ctx context.Context, id, by string) erro
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO events(assignment_id,from_state,to_state,reason,at_ns) VALUES(?,?,?,?,?)`,
 			id, st, Blocked, "resumed by "+by, now.UnixNano())
+		if err != nil {
+			return err
+		}
+		// Access to other projects lasted "until it ends" (ADR-0025), and it
+		// ended: a resumed conversation asks again (red-team 2026-12-20, C1).
+		// Requests still pending when it ended are moot for good.
+		_, err = tx.ExecContext(ctx, `UPDATE access_requests SET status='removed', decided_by=?, decided_ns=?
+			WHERE conversation=? AND status IN ('pending','approved')`, "ended: "+string(st), now.UnixNano(), id)
 		return err
 	})
 }
-

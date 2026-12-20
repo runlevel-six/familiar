@@ -8,6 +8,7 @@ package e2e
 // image from another origin. scripts/ui-payloads.mjs looks for those marks.
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func seedPayloads(t *testing.T, s *stack, owner func(string, string, string) map
 	demoDiffs["p-build"] = hostileDiff(true)
 	demoDiffs["p-deploy"] = hostileDiff(false)
 
-	owner("POST", "/api/assignments", `{"id":"p-chat","project":"home-lab","context_class":"internal-private","deadline_hours":24,"budget_usd":1,
+	owner("POST", "/api/assignments", `{"id":"p-chat","responsibility":"conversation","project":"home-lab","context_class":"internal-private","deadline_hours":24,"budget_usd":1,
 	 "objective":"`+q("Objective "+pwHTML+" "+pwBidi)+`"}`)
 	tok, _ := s.cluster.tokens(t, "p-chat")
 	worker(tok, "/w/history", map[string]any{"entries": []any{
@@ -67,7 +68,17 @@ func seedPayloads(t *testing.T, s *stack, owner func(string, string, string) map
 		"capabilities": []string{"model.invoke"}, "tests": pwHTML})
 	worker(tok, "/w/build-proposals", map[string]any{"repo": "weather-station", "objective": "Objective " + pwHTML,
 		"criteria": "1. " + pwMD + "\n2. " + pwBidi, "verify": []string{"go test ./... # " + pwHTML}})
+	// ADR-0021 and ADR-0025 cards (red-team 2026-12-20): a next step and a
+	// request to see another project, with hostile text in every field.
+	worker(tok, "/w/thread-proposals", map[string]string{"kind": "owner_action", "title": ("Step " + pwHTML)[:120],
+		"body": pwMD + "\n" + pwBidi, "why": pwHTML})
+	worker(tok, "/w/access-requests", map[string]string{"project": "weather-station", "why": "Why " + pwHTML + " " + pwBidi + " " + pwMD})
 	worker(tok, "/w/finish", map[string]string{"code": "needs_owner"})
+
+	// ADR-0024 (red-team 2026-12-20): what the cluster reports is hostile too.
+	// Names are DNS-shaped (the API server checks them), but images, Argo
+	// fields and outside names reach the inventory as written.
+	owner("POST", "/api/inventory/collections", hostileSite())
 
 	build("p-build", `{"id":"p-build","project":"weather-station","context_class":"public","deadline_hours":6,"budget_usd":1,
 	 "objective":"`+q("Build "+pwHTML)+`","build":{"repo":"weather-station","criteria":"`+q("1. "+pwMD)+`","verify":["go test ./..."]}}`,
@@ -107,4 +118,27 @@ func describeDemoDiff(diff string, max int) (string, map[string]any) {
 		text, cut = text[:strings.LastIndexByte(text[:max], '\n')+1], true
 	}
 	return text, map[string]any{"bytes": len(diff), "truncated": cut, "files": files, "files_complete": true}
+}
+
+// hostileSite: a namespace whose objects carry payloads where Kubernetes
+// doesn't constrain the text: images, an Argo application's source and
+// status, outside names a policy allows, and a CIDR.
+func hostileSite() string {
+	q := func(x string) string { b, _ := json.Marshal(x); return string(b) }
+	lists := map[string][]string{
+		"namespaces": {`{"metadata":{"name":"p-ns"}}`},
+		"deployments": {`{"metadata":{"name":"p-web","namespace":"p-ns","labels":{"argocd.argoproj.io/instance":"p-app"}},"spec":{"template":{"metadata":{"labels":{"app":"p-web"}},
+		  "spec":{"containers":[{"name":"c","image":` + q("registry.example/"+pwHTML+":1") + `}]}}}}`},
+		"applications": {`{"metadata":{"name":"p-app","namespace":"argocd"},"spec":{"project":` + q("proj "+pwHTML) + `,
+		  "source":{"repoURL":` + q("https://git.example/"+pwHTML) + `,"path":` + q(pwMD) + `,"targetRevision":` + q(pwBidi) + `},"destination":{"namespace":"p-ns"}},
+		  "status":{"sync":{"status":` + q(pwHTML) + `},"health":{"status":` + q(pwBidi) + `}}}`},
+		"ciliumnetworkpolicies": {`{"metadata":{"name":"p-out","namespace":"p-ns"},"spec":{"endpointSelector":{"matchLabels":{"app":"p-web"}},
+		  "egress":[{"toFQDNs":[{"matchName":` + q("x.example\"><img id=pwned src=x>") + `},{"matchPattern":` + q("*."+pwHTML) + `}]},{"toCIDR":[` + q("10.0.0.0/8"+pwHTML) + `]}]}}`},
+	}
+	out := map[string]json.RawMessage{}
+	for k, objs := range lists {
+		out[k] = json.RawMessage(`{"items":[` + strings.Join(objs, ",") + `]}`)
+	}
+	b, _ := json.Marshal(map[string]any{"source": "kubectl@demo", "lists": out})
+	return string(b)
 }
