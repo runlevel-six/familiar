@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -685,6 +686,41 @@ var DefaultVerify = map[string][]string{
 const PythonVenv = "/work/venv"
 
 // defaultVerify: the repository's own commands, else its toolchain's.
+var placeholderRe = []*regexp.Regexp{
+	regexp.MustCompile(`<[A-Za-z][\w .-]*\s[\w .-]*>`), // <traefik namespace>
+	regexp.MustCompile(`(?i)\b(TBD|REPLACE[_ ]ME|CHANGE[_ ]ME|FILL[_ ]ME[_ ]IN)\b`),
+	regexp.MustCompile(`(?i)\b(still|replace|fill in|until)\b[^.\n]{0,40}\bplaceholders?\b|\bplaceholders?\b[^.\n]{0,40}\b(replace|fill in|until)\b`),
+}
+
+// placeholderIn returns the first placeholder in a build's text, if any.
+func placeholderIn(s string) string {
+	for _, re := range placeholderRe {
+		if m := re.FindString(s); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+// oneAppVersionCheck: for a deploy repository, a check that every container
+// using the app's image runs the same version (2026-12-20: a deploy moved
+// the app container to v0.10.0 and left its backup sidecar, the same binary,
+// on v0.9.2 against a migrated database). Its image is ghcr.io/<owner>/<name>
+// of the app's GitHub repository; "" when there is none.
+func (s *Service) oneAppVersionCheck(deploy policy.Repo) string {
+	if deploy.WatchApp == "" {
+		return ""
+	}
+	for _, r := range s.Policy.Repos() {
+		if r.DeployRepo != deploy.ID || !strings.HasPrefix(r.Upstream, "github:") {
+			continue
+		}
+		img := regexp.QuoteMeta("ghcr.io/" + strings.ToLower(strings.TrimPrefix(r.Upstream, "github:")))
+		return `v=$(kustomize build . | grep -oE "` + img + `[:@][^[:space:]\"']+" | sort -u); [ "$(printf '%s\n' "$v" | grep -c .)" -le 1 ] || { echo "the app's image is pinned to more than one version: every container using it should move together:"; echo "$v"; exit 1; }`
+	}
+	return ""
+}
+
 func defaultVerify(r policy.Repo) []string {
 	if len(r.Verify) > 0 {
 		return r.Verify
@@ -841,8 +877,17 @@ func (s *Service) workerBuildProposalRoutes(mux *http.ServeMux) {
 			fail(w, 400, "unknown repo; the owner's policy lists: "+strings.Join(names, ", "))
 			return
 		}
+		// No placeholders (2026-12-20: a deploy build carried AUTHELIA_ISSUER_URL
+		// and its builder had to stop and ask): GIDEON asks the owner first.
+		if m := placeholderIn(in.Objective + "\n" + in.Criteria); m != "" {
+			fail(w, 400, "this build carries a placeholder ("+m+"). A build must not: ask the owner for the value first, then propose the build with it")
+			return
+		}
 		if len(in.Verify) == 0 {
 			in.Verify = defaultVerify(repo)
+		}
+		if c := s.oneAppVersionCheck(repo); c != "" && !slices.Contains(in.Verify, c) {
+			in.Verify = append(in.Verify, c)
 		}
 		id := proposalSeq()
 		err := s.Ctl.ProposeBuild(r.Context(), wc.claims.Fence, id, repo.ID, in.Objective, controller.BuildSpec{Criteria: in.Criteria, Verify: in.Verify})

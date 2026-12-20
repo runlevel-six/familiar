@@ -618,3 +618,21 @@ func TestGiteaRepoNotReadableHere(t *testing.T) {
 		t.Fatalf("readable %t, %q", ok, why)
 	}
 }
+
+// A build may not carry a placeholder (2026-12-20); ordinary text that
+// mentions placeholders, or HTML, is fine.
+func TestPlaceholderIn(t *testing.T) {
+	for text, want := range map[string]bool{
+		"port: <websecure container port>":                                      true,
+		"If the objective still has the placeholder AUTHELIA_ISSUER_URL, stop.": true,
+		"Issuer: TBD": true,
+		"Replace the placeholder with the real host.":                    true,
+		"Show placeholder text in the emoji field: 'Or type any emoji'.": false,
+		"Render <div class=card> for each board.":                        false,
+		"Set WISHBONE_OIDC_ISSUER to https://auth.example.org.":          false,
+	} {
+		if (placeholderIn(text) != "") != want {
+			t.Errorf("%q: placeholder %t", text, !want)
+		}
+	}
+}

@@ -29,6 +29,9 @@ func threadedBuildOn(t *testing.T, e *env, repo string) (string, map[string]stri
 	wh := map[string]string{"Authorization": "Bearer " + toks.Worker, "Content-Type": "application/json"}
 	_, b := e.do(e.worker, req{"POST", "/w/build-proposals", `{"repo":"` + repo + `","objective":"Return 404 for unknown stations.","criteria":"GET /station/x is 404","verify":["make check"]}`, wh})
 	pid, _ := b["id"].(string)
+	if pid == "" {
+		t.Fatalf("proposal refused: %v", b)
+	}
 	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"needs_owner"}`, wh})
 	if c, b := e.do(e.owner, req{"POST", "/api/build-proposals/" + pid + "/decide", `{"approve":true,"budget_usd":2}`, e.ownerHdr()}); c != 201 {
 		t.Fatalf("approve: %d %v", c, b)

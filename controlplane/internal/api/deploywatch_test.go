@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 	"os"
 	"strings"
 	"testing"
@@ -134,4 +135,21 @@ func TestDeployWatch(t *testing.T) {
 	if c, b = e.do(e.owner, req{"GET", "/api/inventory/impact?repo=nope", "", e.ownerHdr()}); c != 200 || b["impact"] != nil {
 		t.Fatalf("impact of an unknown repo: %d %v", c, b)
 	}
+	// A deploy repository's builds always check that every container using
+	// the app's image runs one version (2026-12-20).
+	if chk := e.svc.oneAppVersionCheck(mustRepo(t, e, "app-a-deploy")); !strings.Contains(chk, `ghcr\.io/example/app-a[:@]`) {
+		t.Fatalf("check: %q", chk)
+	}
+	if chk := e.svc.oneAppVersionCheck(mustRepo(t, e, "app-a")); chk != "" {
+		t.Fatalf("an app repository got the deploy check: %q", chk)
+	}
+}
+
+func mustRepo(t *testing.T, e *env, id string) policy.Repo {
+	t.Helper()
+	r, ok := e.svc.Policy.Repo(id)
+	if !ok {
+		t.Fatalf("no repo %s", id)
+	}
+	return r
 }

@@ -248,7 +248,11 @@ def build_proposal_tools(cp, repos=()):
         The builder works alone in a sandbox and its pull request is public for a public repository, so write a
         self-contained objective with no private details. objective: what to change and why, starting with one
         sentence that could title a pull request. criteria: numbered, checkable success criteria. verify: shell
-        commands an independent verifier runs on the result (leave empty for the repository's defaults)."""
+        commands an independent verifier runs on the result (leave empty for the repository's defaults).
+        Never leave a placeholder for a value you don't have (a URL, a port, a name): ask the owner first and
+        propose the build with the real value; a build with one is refused. For a deploy repository: move every
+        container that runs the app's image to the new version together (a check enforces it), and if the release
+        includes a database migration, say so in the objective and tell the owner to take a backup before merging."""
         body = {"repo": repo, "objective": objective, "criteria": criteria}
         if verify:
             body["verify"] = verify

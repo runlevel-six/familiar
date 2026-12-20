@@ -2147,7 +2147,11 @@ async function renderReview(body, only, quiet) {
       const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
       c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
         el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
-      if (repo && repo.watch_app) c.append(touches("repo=" + encodeURIComponent(p.repo)));
+      if (repo && repo.watch_app) {
+        c.append(touches("repo=" + encodeURIComponent(p.repo)));
+        // A deploy that runs a migration can't be undone without a backup (2026-12-20: none was raised).
+        c.append(el("p", "small muted", "If this release changes the database (a migration), take a backup before you merge the deploy: going back afterwards means restoring it."));
+      }
       const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
       const acts = actions(["Approve and build", async () => {
         const out = await api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: true, objective: obj.value, criteria: crit.value,
