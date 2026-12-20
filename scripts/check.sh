@@ -66,6 +66,11 @@ fi
 rm -rf "$wv"
 step "private-data check (denylist if present, else local/ untracked only)"
 scripts/check-private.sh --all || fail=1
+step "disclosure check (AGENTS.md): live-site evidence in prose"
+scripts/check-disclosure.sh --self-test || fail=1
+if [ -n "${DISCLOSURE_RANGE:-}" ]; then
+	scripts/check-disclosure.sh --range "$DISCLOSURE_RANGE" || fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
 	printf '\ncheck: FAILED\n' >&2
