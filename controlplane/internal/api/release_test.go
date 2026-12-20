@@ -244,3 +244,30 @@ func TestWithdrawEndedReleasesMigration(t *testing.T) {
 		t.Fatalf("migration 12 left it pending: %+v", rs)
 	}
 }
+
+// T-16: a public build's pull request shows its objective, criteria and
+// check commands. Text copied from a private conversation into any of them
+// is refused, as it is in the objective.
+func TestNoReleaseBypassThroughABuild(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e) // app-a: a public repository
+	e.do(e.owner, req{"POST", "/api/assignments", privateTalk, e.ownerHdr()})
+	tok := e.startBoth(t, "talk-p", "tmpl-reasoning").Worker
+	e.appendH(tok, `{"entries":[{"kind":"assistant","content":{"text":"Findings so far.\n\n`+secretPara+`\n\nNext steps."}}]}`)
+	build := func(id, objective, criteria, verify string) string {
+		return `{"id":"` + id + `","project":"app-a","context_class":"public","objective":"` + objective + `","deadline_hours":1,"budget_usd":1,
+ "build":{"repo":"app-a","criteria":"` + criteria + `","verify":["` + verify + `"]}}`
+	}
+	for name, body := range map[string]string{
+		"objective": build("b-obj", secretPara, "1. It works.", "go test ./..."),
+		"criteria":  build("b-crit", "Return 404 for unknown stations.", "1. It works.\\n\\n"+secretPara, "go test ./..."),
+		"verify":    build("b-ver", "Return 404 for unknown stations.", "1. It works.", secretPara),
+	} {
+		if c, b := e.do(e.owner, req{"POST", "/api/assignments", body, e.ownerHdr()}); c != 400 {
+			t.Errorf("private text in a public build's %s: %d %v", name, c, b)
+		}
+	}
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments", build("b-ok", "Return 404 for unknown stations.", "1. GET /station/x is 404.", "go test ./..."), e.ownerHdr()}); c != 201 {
+		t.Fatalf("an ordinary public build refused: %d %v", c, b)
+	}
+}

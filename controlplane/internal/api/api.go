@@ -449,7 +449,13 @@ func (s *Service) createAssignment(w http.ResponseWriter, r *http.Request, user 
 			return
 		}
 	}
-	if s.privateCopy(w, r, in.ContextClass, in.Objective) {
+	// Everything a build's pull request shows: the objective, the success
+	// criteria and the check commands (T-16; acceptance 2026-12-20).
+	published := in.Objective
+	if in.Build != nil {
+		published += "\n\n" + in.Build.Criteria + "\n\n" + strings.Join(in.Build.Verify, "\n")
+	}
+	if s.privateCopy(w, r, in.ContextClass, published) {
 		return
 	}
 	err := s.Ctl.Submit(r.Context(), controller.Spec{ID: in.ID, Origin: "owner:" + user, Objective: in.Objective, Project: in.Project,
