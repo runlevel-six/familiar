@@ -196,6 +196,7 @@ var Migrations = []string{
 	SeenSchema,               // 27: when the owner last looked at each conversation (ADR-0023 §2)
 	DeployOutcomeSchema,      // 28: how a watched rollout ended, for the Deployments page
 	PushSchema,               // 29: phone notifications: subscriptions and what was sent (ADR-0023 §6)
+	AccessSchema,             // 30: a conversation asking to see another project (ADR-0025)
 }
 
 // DeployOutcomeSchema: how each watched rollout (ADR-0021 §7) ended, so the

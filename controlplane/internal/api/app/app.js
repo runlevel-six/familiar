@@ -257,6 +257,7 @@ async function loadWaiting() {
   add(deployments.length, "deployment to approve", "deployments to approve", "waiting");
   add(proposals.length, "build to approve", "builds to approve", "waiting");
   add(steps.length, "next step to decide", "next steps to decide", "waiting");
+  try { const { requests } = await api("GET", "/api/access-requests?status=pending"); add(requests.length, "request to see another project", "requests to see another project", "waiting"); } catch { /* the others still count */ }
   add(skills.length, "skill to review", "skills to review", "waiting");
   add(releases.length, "research brief to release", "research briefs to release", "waiting");
   add((approvals || []).length, "approval", "approvals", "waiting");
@@ -358,8 +359,9 @@ function noteForRecap(e) {
 // recapWaiting adds what waits on the owner in this conversation's thread.
 function recapWaiting(card, id) {
   Promise.all([api("GET", "/api/thread-proposals?status=pending"), api("GET", "/api/build-proposals?status=pending"),
-    api("GET", "/api/assignments/" + encodeURIComponent(id) + "/thread")]).then(([{ proposals: steps }, { proposals: builds }, { builds: thread }]) => {
+    api("GET", "/api/assignments/" + encodeURIComponent(id) + "/thread"), api("GET", "/api/access-requests?status=pending&conversation=" + encodeURIComponent(id))]).then(([{ proposals: steps }, { proposals: builds }, { builds: thread }, { requests }]) => {
     const w = [...steps.filter((p) => p.conversation === id).map((p) => p.title),
+      ...requests.map((r) => "May GIDEON see " + pname(r.project) + " here?"),
       ...builds.filter((p) => p.conversation === id).map((p) => "Build proposal for " + p.repo),
       ...thread.filter((b) => b.state === "suspended" || b.state === "blocked").map((b) => "Build stopped for you: " + firstSentence(b.objective).slice(0, 60))];
     if (!w.length || recapEl !== card) return;
@@ -424,7 +426,7 @@ function forgeCard(c) {
 }
 
 // decisionCard: the owner's decision on a next step GIDEON proposed.
-const DECIDED = { approved: "You approved", done: "You marked done", rejected: "You rejected" };
+const DECIDED = { approved: "You approved", done: "You marked done", rejected: "You rejected", removed: "You removed" };
 function decisionCard(c) {
   const card = el("div", "card forge" + (c.outcome === "rejected" ? " bad" : ""));
   card.append(el("strong", "", (DECIDED[c.outcome] || "You decided") + ": " + String(c.title || "a proposed step")));
@@ -1013,6 +1015,19 @@ function renderContext() {
       }
       if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#home"; tw.append(el("p"), go); }
       tw.hidden = false;
+    }).catch(() => {});
+  }
+
+  // other projects this conversation asked to see (ADR-0025): decide here,
+  // or remove an approval
+  if (current.Responsibility === "conversation") {
+    const ac = el("section", "ccard"); ac.hidden = true; out.push(ac);
+    api("GET", "/api/access-requests?conversation=" + encodeURIComponent(current.ID)).then(({ requests }) => {
+      const live = requests.filter((r) => r.status === "pending" || r.status === "approved");
+      if (!live.length) return;
+      const h = el("h3"); h.append(icon("folder", "s"), "Other projects"); ac.append(h);
+      for (const r of live) ac.append(accessCard(r, true));
+      ac.hidden = false;
     }).catch(() => {});
   }
 
@@ -2093,6 +2108,22 @@ function actions(...pairs) {
   for (const [label, fn, cls] of pairs) { const b = el("button", cls || "", label); b.type = "button"; b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { say(e.message); } await refreshAll(); route(); }; row.append(b); }
   return row;
 }
+// accessCard: a request to see another project (ADR-0025), pending (decide)
+// or approved (remove). side: the conversation's own column, which doesn't
+// link back to it.
+function accessCard(r, side) {
+  const pending = r.status === "pending";
+  const c = side ? el("div", "change") : reviewCard("Access", "May GIDEON see " + pname(r.project) + "?", "asked " + when(nsDate(r.created_ns)));
+  if (side) { const hd = el("div", "chead"); hd.append(el("strong", "", pname(r.project) + " "), pill(pending ? "waiting for you" : "can see", pending ? "wait" : "ok")); c.append(hd); }
+  if (pending && r.why) { const p = el("p", "small"); p.append(el("strong", "", "Why: "), r.why); c.append(p); }
+  if (pending && r.detail) c.append(el("p", "small pre", r.detail));
+  if (!side) { const a = el("a", "small", "Open the conversation →"); a.href = "#c=" + encodeURIComponent(r.conversation); c.append(a); }
+  const go = (path, body) => api("POST", "/api/access-requests/" + encodeURIComponent(r.id) + path, body);
+  c.append(pending
+    ? actions(["Approve", () => go("/decide", { approve: true }), "primary"], ["Decline", () => go("/decide", { approve: false })])
+    : actions(["Remove access", () => go("/remove", {}), "danger"]));
+  return c;
+}
 function explain(...ps) { const ex = el("div", "rexplain"); for (const p of ps) ex.append(el("p", "", p)); return ex; }
 
 // renderReview draws the sections that wait for the owner (all, or those in
@@ -2104,8 +2135,9 @@ async function renderReview(body, only, quiet) {
     api("GET", "/api/inventory/endorsements?status=proposed"), api("GET", "/api/inventory/endorsements?status=accepted"),
     api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed"),
     api("GET", "/api/thread-proposals?status=pending")]);
+  const { requests: access } = await api("GET", "/api/access-requests?status=pending").catch(() => ({ requests: [] }));
   body.replaceChildren();
-  const n = [want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("steps") && steps.length, want("releases") && releases.length,
+  const n = [want("access") && access.length, want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("steps") && steps.length, want("releases") && releases.length,
     want("approvals") && (approvals || []).length, want("knowledge") && knowledge.length, want("endorsements") && endorsements.length].filter(Boolean).length;
   if (!n) { if (!quiet) body.append(el("p", "empty", "Nothing is waiting for you.")); return; }
 
@@ -2160,6 +2192,12 @@ async function renderReview(body, only, quiet) {
       }, "amber"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
       acts.prepend(lab); c.append(acts); body.append(c);
     }
+  }
+
+  if (want("access") && access.length) {
+    body.append(el("h2", "", "Requests to see another project"), explain("GIDEON asks to read another of your projects in one conversation, usually because you referred to work done there.",
+      "Approving lets that conversation alone read what the card lists until it ends; you can remove it sooner from the conversation's side column. It can't change anything in that project."));
+    for (const r of access) body.append(accessCard(r));
   }
 
   if (want("steps") && steps.length) {

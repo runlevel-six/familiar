@@ -239,8 +239,18 @@ def build_proposal_tools(cp, repos=()):
         PROFILE.md, how the app releases and deploys, which its builder reads in its own workspace.
         `readable` says whether your repository tools can read it in this conversation; when it is false,
         `read_note` says why. Being able to propose a build on a repository doesn't mean you can read it: say
-        which ones you can't read, and don't guess at their contents."""
+        which ones you can't read, and don't guess at their contents. A repository with `project` belongs to
+        another project the owner let you see in this conversation (request_project_access)."""
         return _json.dumps(list(repos) or [], indent=1)
+
+    def request_project_access(project: str, why: str) -> str:
+        """Ask the owner to let this conversation see another of their projects: its repositories (read under the
+        usual rules) and its confirmed notes, in this conversation only, until it ends. Use it when the owner refers
+        to work in another project ("like we did for X") or you need it to answer well; don't guess at what that
+        project contains. The owner approves or declines on a card that says exactly what you could read; you're
+        told the outcome. Tell the owner you've asked and why, in a sentence. project: the project's name. why: one
+        or two sentences, for the owner."""
+        return _cap(cp.request_access(project, why))
 
     def propose_build(repo: str, objective: str, criteria: str, verify: list[str] | None = None) -> str:
         """Propose a bounded code change for Familiar's builder to make in one of the owner's repositories, when the
@@ -288,7 +298,8 @@ def build_proposal_tools(cp, repos=()):
         migration was added). Creating it starts the repository's release (its image); Familiar reports when that
         finishes."""
         return _cap(cp.propose_thread_step({"kind": "tag", "build": build, "title": "Release " + tag, "body": tag, "why": why}))
-    return [propose_build, read_ci_log, propose_changes, propose_owner_action, propose_release_tag, repositories]
+    return [propose_build, read_ci_log, propose_changes, propose_owner_action, propose_release_tag, repositories,
+            request_project_access]
 
 
 def skill_tools(cp, skills=()):

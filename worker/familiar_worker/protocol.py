@@ -183,6 +183,13 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
+    def request_access(self, project, why):
+        """Ask the owner to let this conversation see another project (ADR-0025); errors come back as data."""
+        try:
+            return self._call("POST", "/w/access-requests", {"project": project, "why": why})
+        except ProtocolError as e:
+            return {"error": str(e)}
+
     def ci_log(self, build, check_run):
         """The log of a check that failed on a pull request of this conversation's builds (ADR-0021 §3);
         errors come back as data."""

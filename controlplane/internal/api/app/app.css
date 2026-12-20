@@ -423,3 +423,6 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
 .cutnote .ic { color: var(--amber); }
 .cutnote > div { flex: 1; min-width: 20ch; }
 ul.files li.unshown .fname { color: var(--amber); font-style: italic; }
+
+/* an access request's list of what it would read (ADR-0025) */
+p.pre { white-space: pre-line; }

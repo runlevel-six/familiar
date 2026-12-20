@@ -194,6 +194,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.buildRoutes(mux)
 	s.threadRoutes(mux)
 	s.pushRoutes(mux)
+	s.accessOwnerRoutes(mux)
 	s.siteMapRoutes(mux)
 	s.impactRoutes(mux)
 	s.buildOwnerRoutes(mux)
@@ -552,6 +553,7 @@ func (s *Service) WorkerHandler() http.Handler {
 	mux.HandleFunc("POST /w/ci-log", s.worker(s.workerCILog))
 	mux.HandleFunc("POST /w/thread-proposals", s.worker(s.workerThreadProposal))
 	s.workerBuildProposalRoutes(mux)
+	s.accessWorkerRoutes(mux)
 	s.workerSkillRoutes(mux)
 	mux.HandleFunc("GET /w/artifacts/{digest}", s.worker(s.getArtifactWorker))
 	mux.HandleFunc("POST /w/finish", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {

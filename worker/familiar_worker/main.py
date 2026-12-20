@@ -127,6 +127,7 @@ def notes_block(knowledge, per_record=2000, references=(), general=False):
         if len(body) > per_record:
             body = body[:per_record] + " …[use recall for the rest]"
         meta = ", ".join(x for x in (k.get("kind"), k.get("status"), "by " + k.get("by", "?"), "site-wide" if k.get("site") else "",
+                                     ("from project " + k["project"]) if k.get("project") else "",
                                      ("observed " + k["observed"]) if k.get("observed") else "", "updated " + k.get("updated", "")) if x)
         line = f"- {k.get('id')} [{meta}] {k.get('title')}: {body}"
         if k.get("rationale"):

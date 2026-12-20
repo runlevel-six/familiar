@@ -32,6 +32,9 @@ type workerKnowledge struct {
 	Supersedes string `json:"supersedes,omitempty"`
 	Observed   string `json:"observed,omitempty"`
 	Updated    string `json:"updated"`
+	// Project: another project's confirmed note, which the owner let this
+	// conversation see (ADR-0025).
+	Project string `json:"project,omitempty"`
 }
 
 func toWorker(ks []controller.Knowledge) []workerKnowledge {
@@ -133,7 +136,11 @@ func (s *Service) workerKnowledgeRoutes(mux *http.ServeMux) {
 			workerKnowledgeFail(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"records": toWorker(ks)})
+		out := toWorker(ks)
+		out = append(out, s.grantedNotes(r, a, func(p string) ([]controller.Knowledge, error) {
+			return s.Ctl.SearchKnowledge(r.Context(), p, a.ContextClass, r.URL.Query().Get("q"), 10)
+		})...)
+		writeJSON(w, 200, map[string]any{"records": out})
 	}))
 }
 
@@ -148,7 +155,36 @@ func (s *Service) knowledgeFor(r *http.Request, a controller.Assignment) ([]work
 	if refs == nil {
 		refs = []string{}
 	}
-	return toWorker(ks), refs, err
+	out := append(toWorker(ks), s.grantedNotes(r, a, func(p string) ([]controller.Knowledge, error) {
+		return s.Ctl.KnowledgeContext(r.Context(), p, a.ContextClass)
+	})...)
+	return out, refs, err
+}
+
+// grantedNotes: the confirmed notes of other projects the owner let this
+// conversation see (ADR-0025), labelled with their project. Only accepted
+// project notes: proposed ones stay with their project, and site-wide ones
+// are already in every context. The class rules hold: get reads at the
+// conversation's class.
+func (s *Service) grantedNotes(r *http.Request, a controller.Assignment, get func(project string) ([]controller.Knowledge, error)) []workerKnowledge {
+	out := []workerKnowledge{}
+	granted, err := s.Ctl.GrantedProjects(r.Context(), a.ID)
+	if err != nil {
+		return out
+	}
+	for _, p := range granted {
+		ks, err := get(p)
+		if err != nil {
+			continue
+		}
+		for _, k := range toWorker(ks) {
+			if k.Status == "accepted" && !k.Site {
+				k.Project = p
+				out = append(out, k)
+			}
+		}
+	}
+	return out
 }
 
 // ---------- owner ----------

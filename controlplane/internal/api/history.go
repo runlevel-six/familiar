@@ -3,6 +3,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,6 +101,15 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 		return
 	}
 	out.Repos = s.projectRepos(a.Project)
+	// Other projects the owner let this conversation see (ADR-0025).
+	if granted, err := s.Ctl.GrantedProjects(r.Context(), a.ID); err == nil {
+		for _, p := range granted {
+			for _, pr := range s.projectRepos(p) {
+				pr.Project = p
+				out.Repos = append(out.Repos, pr)
+			}
+		}
+	}
 	for i := range out.Repos {
 		out.Repos[i].Readable, out.Repos[i].ReadNote = s.readableHere(a, wc, out.Repos[i])
 	}
@@ -225,6 +235,9 @@ type projectRepo struct {
 	Class         string `json:"class"`
 	DeployRepo    string `json:"deploy_repo,omitempty"`
 	DeploysFor    string `json:"deploys,omitempty"` // a deploy repository: the app it deploys
+	// Project: set when the repository is another project's, readable here
+	// under the owner's approval (ADR-0025).
+	Project string `json:"project,omitempty"`
 	// Readable: whether this conversation's repository tools can read it
 	// (2026-12-20: GIDEON told the owner both that it could and couldn't read
 	// a deploy repository). Only GitHub repositories the policy allows are
@@ -241,7 +254,7 @@ func (s *Service) readableHere(a controller.Assignment, wc workerCtx, r projectR
 		return false, "not on GitHub: conversations can't read it; a build on it can (its builder works in its own copy)"
 	}
 	d := s.Policy.Evaluate(&policy.Request{
-		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(wc.claims.Fence, 10), ProjectID: a.Project, Authenticated: true},
+		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(wc.claims.Fence, 10), ProjectID: cmp.Or(r.Project, a.Project), Authenticated: true},
 		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
 		TemplateID: wc.claims.Template, Action: RepoReadAction, Resource: map[string]any{"id": "repo:" + r.ID},
 		ContextClass: effectiveClass(a.ContextClass, ""),

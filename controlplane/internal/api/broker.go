@@ -273,8 +273,17 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 			s.Audit.Emit(audit.Event{Kind: "assignment.class_raised", Actor: actor, Assignment: a.ID, Execution: c.Fence, Outcome: before + "->" + a.ContextClass})
 		}
 	}
+	// A read of another project's repository, which the owner let this
+	// conversation see (ADR-0025), is decided as that project's: its grants,
+	// and the same class rules.
+	project := a.Project
+	if p := s.grantedRepoProject(r, a, in.Action, in.Resource); p != "" {
+		project = p
+		s.Audit.Emit(audit.Event{Kind: "access.used", Actor: actor, Assignment: a.ID, Execution: c.Fence, Action: in.Action,
+			Resource: fmt.Sprint(in.Resource["id"]), Reason: "the owner let this conversation see project " + p})
+	}
 	req := &policy.Request{
-		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: a.Project, Authenticated: true},
+		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: project, Authenticated: true},
 		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
 		TemplateID: c.Template, Action: in.Action, Resource: in.Resource,
 		DestinationID: in.DestinationID, ContextClass: effectiveClass(a.ContextClass, in.ContextClass),
@@ -490,4 +499,21 @@ func (s *Service) suspendForBudget(r *http.Request, a controller.Assignment, act
 	if s.Terminate != nil {
 		s.Terminate(kill)
 	}
+}
+
+// grantedRepoProject: for a repository read of another project's repository
+// that the owner let this conversation see (ADR-0025), that project; else "".
+func (s *Service) grantedRepoProject(r *http.Request, a controller.Assignment, action string, resource map[string]any) string {
+	if action != RepoReadAction {
+		return ""
+	}
+	id, _ := resource["id"].(string)
+	repo, ok := s.Policy.Repo(strings.TrimPrefix(id, "repo:"))
+	if !ok || !strings.HasPrefix(id, "repo:") || repo.Project == a.Project {
+		return ""
+	}
+	if ok, err := s.Ctl.Granted(r.Context(), a.ID, repo.Project); err != nil || !ok {
+		return ""
+	}
+	return repo.Project
 }

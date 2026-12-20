@@ -75,6 +75,7 @@ func (c *Controller) PushItems(ctx context.Context) ([]PushItem, error) {
 	UNION ALL SELECT 'approval:'||id, 1 FROM approvals WHERE status='pending'
 	UNION ALL SELECT 'deployment:'||id, 1 FROM deployments WHERE status='proposed'
 	UNION ALL SELECT 'release:'||id, 1 FROM releases WHERE status='pending'
+	UNION ALL SELECT 'access:'||id, 1 FROM access_requests WHERE status='pending'
 	UNION ALL SELECT 'stopped:'||id||':'||state||':'||updated_ns, 1 FROM assignments
 		WHERE origin LIKE 'owner:%' AND (state IN ('suspended','awaiting_approval')
 		OR (state='blocked' AND (reason LIKE 'familiar: %' OR EXISTS(SELECT 1 FROM builds WHERE builds.assignment_id=assignments.id))))

@@ -369,10 +369,10 @@ class Tools(unittest.TestCase):
     def test_tools_follow_the_class(self):
         from familiar_worker.tools import build
         names = lambda ts: sorted(t.__name__ for t in ts)
-        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_changes", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "save_document", "search", "use_skill"])
-        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_changes", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("internal-shareable", "b", None, "http://s", "http://f")), ["fetch", "propose_build", "propose_changes", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_project_access", "save_document", "search", "use_skill"])
+        self.assertEqual(names(build("public", "b", None, "http://s", "")), ["propose_build", "propose_changes", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_project_access", "save_document", "search", "use_skill"])
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
-            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_neighbors", "inventory_relations", "propose_build", "propose_changes", "propose_classification", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
+            self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_neighbors", "inventory_relations", "propose_build", "propose_changes", "propose_classification", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_project_access", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
@@ -410,7 +410,7 @@ class Tools(unittest.TestCase):
 
         def respond(messages, info):
             names = [t.name for t in info.function_tools]
-            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "inventory_neighbors", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "read_ci_log", "propose_changes", "propose_owner_action", "propose_release_tag", "repositories", "propose_skill", "use_skill"], names
+            assert names == ["request_research", "remember", "recall", "save_document", "inventory", "inventory_relations", "inventory_neighbors", "resource_usage", "rightsizing_report", "rightsizing_patches", "propose_classification", "inventory_drift", "propose_build", "read_ci_log", "propose_changes", "propose_owner_action", "propose_release_tag", "repositories", "request_project_access", "propose_skill", "use_skill"], names
             if not any(getattr(p, "tool_name", None) for m in messages for p in m.parts):
                 return ModelResponse(parts=[ToolCallPart(tool_name="request_research", args={"brief": "compare cache eviction policies"}, tool_call_id="c1")])
             return ModelResponse(parts=[w.TextPart(content="I asked the owner to release a brief.")])
@@ -513,6 +513,26 @@ class ForgeEvidence(unittest.TestCase):
         tools["propose_release_tag"]("build-1", "v1.2.0", "release PR merged")
         self.assertEqual(cp.sent[0], {"kind": "tag", "build": "build-1", "title": "Release v1.2.0", "body": "v1.2.0", "why": "release PR merged"})
         self.assertIn('"deploy_repo": "app-a-deploy"', tools["repositories"]())
+
+    def test_request_project_access(self):
+        # ADR-0025: GIDEON asks; the owner decides on a card.
+        from familiar_worker.tools import build_proposal_tools
+        from familiar_worker.main import notes_block
+
+        class CP:
+            sent = []
+
+            def request_access(self, project, why):
+                self.sent.append((project, why))
+                return {"id": "ar-1", "status": "pending: the owner decides"}
+        cp = CP()
+        tools = {t.__name__: t for t in build_proposal_tools(cp)}
+        self.assertIn("ar-1", tools["request_project_access"]("app-a", "the owner referred to its sign-in"))
+        self.assertEqual(cp.sent, [("app-a", "the owner referred to its sign-in")])
+        # A granted project's note says where it's from.
+        block = notes_block([{"id": "k1", "kind": "decision", "status": "accepted", "by": "owner", "title": "OIDC",
+                              "body": "x", "project": "app-a"}])
+        self.assertIn("from project app-a", block)
 
     def test_read_ci_log_asks_the_control_plane(self):
         from familiar_worker.tools import build_proposal_tools

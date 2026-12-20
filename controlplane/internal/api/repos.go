@@ -85,8 +85,16 @@ func (s *Service) brokerRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, repo := range github {
+		// Another project's repository only under the owner's approval for
+		// this conversation, decided as that project's (ADR-0025).
+		project := a.Project
+		if repo.Project != a.Project {
+			if p := s.grantedRepoProject(r, a, RepoReadAction, map[string]any{"id": "repo:" + repo.ID}); p != "" {
+				project = p
+			}
+		}
 		d := s.Policy.Evaluate(&policy.Request{
-			Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: a.Project, Authenticated: true},
+			Principal:  policy.Principal{ExecutionID: strconv.FormatInt(c.Fence, 10), ProjectID: project, Authenticated: true},
 			Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
 			TemplateID: c.Template, Action: RepoReadAction, Resource: map[string]any{"id": "repo:" + repo.ID},
 			ContextClass: effectiveClass(a.ContextClass, ""),
