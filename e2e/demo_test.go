@@ -35,20 +35,20 @@ func TestDemo(t *testing.T) {
 	p := filepath.Join(s.dir, "policy.json")
 	policy := `{"version":"demo-1","resource_attributes":{},"grant_params":{},"heavy_actions":["sandbox.start"],
  "transfer_actions":["model.invoke","forge.push"],"data":{"admission":{"max_memory_requested_frac":0.92,"max_memory_used_frac":0.85,"max_metrics_age_seconds":120}},
- "templates":[{"id":"tmpl-reasoning","actions":["model.invoke","research.search"]},{"id":"tmpl-builder","actions":["model.invoke","forge.fetch","forge.push"]}],
+ "templates":[{"id":"tmpl-reasoning","actions":["model.invoke","research.search","repo.read","forge.ci.read"]},{"id":"tmpl-builder","actions":["model.invoke","forge.fetch","forge.push"]}],
  "destinations":[{"id":"frontier-api","kind":"model","max_class":"internal-private","enabled":true},
    {"id":"public-search","kind":"search","max_class":"internal-shareable","enabled":true},
    {"id":"forge:github","kind":"forge","max_class":"public","enabled":true},
    {"id":"forge:gitea","kind":"forge","max_class":"internal-private","enabled":true}],
  "skills":[],
  "grants":[{"id":"g-home","project":"home-lab","responsibility":"*","authority":"A1","actions":["model.invoke","research.search"],"resources":["model:*","search:*"]},
-   {"id":"g-weather","project":"weather-station","responsibility":"*","authority":"A1","actions":["model.invoke","forge.fetch","forge.push"],"resources":["model:*","repo:weather-station","repo:station-deploy"]}],
- "repos":[{"id":"weather-station","project":"weather-station","upstream":"github:example/weather-station","default_branch":"main","context_class":"public","toolchain":"go"},
+   {"id":"g-weather","project":"weather-station","responsibility":"*","authority":"A1","actions":["model.invoke","forge.fetch","forge.push","repo.read"],"resources":["model:*","repo:weather-station","repo:station-deploy"]}],
+ "repos":[{"id":"weather-station","project":"weather-station","upstream":"github:example/weather-station","default_branch":"main","context_class":"public","toolchain":"go","deploy_repo":"station-deploy"},
    {"id":"station-deploy","project":"weather-station","upstream":"gitea:apps/station-deploy","default_branch":"main","context_class":"internal-private","toolchain":"kustomize",
-    "deploy_app":"weather-station","observe_minutes":5}],
+    "deploy_app":"weather-station","watch_app":"weather-station","observe_minutes":5}],
  "responsibilities":[{"id":"weekly-review","project":"home-lab","objective":"Weekly review of resource use: report what to right-size.",
    "context_class":"internal-private","every":"168h","offset":"110h","actions":["model.invoke"],"resources":["model:*"],"budget_usd":2.5,"deadline_hours":2}],
- "conditions":{},"rules":[{"id":"models","actions":["model.invoke","research.search"],"effect":"allow"},
+ "conditions":{},"rules":[{"id":"models","actions":["model.invoke","research.search","repo.read"],"effect":"allow"},
    {"id":"builds","actions":["forge.fetch","forge.push"],"effect":"allow"}]}`
 	if err := os.WriteFile(p, []byte(policy), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestDemo(t *testing.T) {
 	}
 
 	// 1. A design conversation, with a research request and a note proposed.
-	owner("POST", "/api/assignments", `{"id":"backups-design","project":"home-lab","context_class":"internal-private","deadline_hours":24,"budget_usd":2,
+	owner("POST", "/api/assignments", `{"id":"backups-design","responsibility":"conversation","project":"home-lab","context_class":"internal-private","deadline_hours":24,"budget_usd":2,
 	 "objective":"How should I back up the weather station's database?"}`)
 	wtok, _ := s.cluster.tokens(t, "backups-design")
 	worker(wtok, "/w/history", map[string]any{"entries": []any{
@@ -127,10 +127,13 @@ func TestDemo(t *testing.T) {
 		"destinations": []string{"public-search"}})
 	worker(wtok, "/w/knowledge", map[string]any{"kind": "decision", "title": "Back up the weather database with SQLite online backup, nightly",
 		"body": "Nightly `VACUUM INTO` snapshot, 14 daily + 8 weekly retained, weekly restore test.", "rationale": "A raw copy of a live SQLite file can be torn."})
+	// ADR-0025: the station's code lives in another project; GIDEON asks.
+	worker(wtok, "/w/access-requests", map[string]string{"project": "weather-station",
+		"why": "To say where the station opens its database and how big it grows, I'd read the weather-station repositories and notes."})
 	worker(wtok, "/w/finish", map[string]string{"code": "needs_owner"})
 
 	// 2. GIDEON proposes a build and a skill from a conversation.
-	owner("POST", "/api/assignments", `{"id":"station-chat","project":"weather-station","context_class":"public","deadline_hours":24,"budget_usd":1,
+	owner("POST", "/api/assignments", `{"id":"station-chat","responsibility":"conversation","project":"weather-station","context_class":"public","deadline_hours":24,"budget_usd":1,
 	 "objective":"The dew point is sometimes above the air temperature on humid nights. Why?"}`)
 	ctok, _ := s.cluster.tokens(t, "station-chat")
 	worker(ctok, "/w/history", map[string]any{"entries": []any{text("assistant",
@@ -152,9 +155,14 @@ func TestDemo(t *testing.T) {
 	s.cluster.verifyLog = "+ test -z \"$(gofmt -l $(git ls-files '*.go'))\"\n+ go vet ./...\n+ go test ./...\n" +
 		"ok  \texample.com/weather/internal/units\t0.011s\nok  \texample.com/weather/internal/display\t0.014s\nok  \texample.com/weather/internal/api\t0.032s\n"
 	s.cluster.mu.Unlock()
+	var runBuild func(id, commit string, story []string)
 	build := func(id, body string, commit string, story []string) {
 		t.Helper()
 		owner("POST", "/api/assignments", body)
+		runBuild(id, commit, story)
+	}
+	runBuild = func(id, commit string, story []string) {
+		t.Helper()
 		tok, _ := s.cluster.tokens(t, id)
 		var es []any
 		for _, x := range story {
@@ -189,6 +197,53 @@ func TestDemo(t *testing.T) {
 		"8e80179988442d86ba00e01754fbd76f527a0ac8", []string{
 			"The retention is the `RETENTION_DAYS` environment variable in `deployment.yaml`; the database volume has room for 30 days at the current rate.",
 			"Changed the one value and checked the render. Commit 8e80179 on familiar/deploy-retention."})
+
+	// 4. A conversation's thread (ADR-0021): the owner approves the build
+	// GIDEON proposed, it opens a pull request, and GIDEON proposes a
+	// follow-up change to it in the same conversation.
+	owner("POST", "/api/assignments", `{"id":"station-history","responsibility":"conversation","project":"weather-station","context_class":"public","deadline_hours":24,"budget_usd":2,
+	 "objective":"Can the station page show the last 24 hours as a chart?"}`)
+	htok, _ := s.cluster.tokens(t, "station-history")
+	worker(htok, "/w/history", map[string]any{"entries": []any{text("assistant",
+		"Yes. The readings are already stored every minute; the page only shows the latest one. I've proposed a build: a `/history` endpoint "+
+			"returning the last 24 hours at 10-minute averages, and a small line chart under the current reading. No new dependencies.")}})
+	worker(htok, "/w/build-proposals", map[string]any{"repo": "weather-station",
+		"objective": "Show the last 24 hours of temperature and humidity on the station page as a line chart, from a new /history endpoint of 10-minute averages.",
+		"criteria":  "1. GET /history returns at most 144 points, oldest first.\n2. The page draws them without a new dependency.\n3. Tests cover an empty day and a full one."})
+	worker(htok, "/w/finish", map[string]string{"code": "needs_owner"})
+	var hp string
+	for _, x := range owner("GET", "/api/build-proposals?status=pending", "")["proposals"].([]any) {
+		if p, _ := x.(map[string]any); p != nil && strings.Contains(fmt.Sprint(p["objective"]), "24 hours") {
+			hp = fmt.Sprint(p["id"])
+		}
+	}
+	hb := fmt.Sprint(owner("POST", "/api/build-proposals/"+hp+"/decide", `{"approve":true}`)["build"])
+	s.cluster.mu.Lock()
+	s.cluster.verifyLog = "+ go vet ./...\n+ go test ./...\nok  \texample.com/weather/internal/api\t0.041s\nok  \texample.com/weather/internal/display\t0.012s\n"
+	s.cluster.mu.Unlock()
+	runBuild(hb, "6b1d0e4f9a2c3b5d7e8f0a1b2c3d4e5f6a7b8c9d", []string{
+		"The readings table has a timestamp index already, so a 24-hour window is one range scan. Plan: `/history` averages in SQL, the chart as inline SVG.",
+		"Done: commit 6b1d0e4 on familiar/" + hb + ". Offered for the independent check."})
+	// The owner asks in the conversation; GIDEON's next turn runs with a
+	// new token once the first execution's is gone.
+	owner("POST", "/api/assignments/station-history/messages", `{"text":"The pull request is open. Anything you'd change before I merge it?"}`)
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if tok, _ := s.cluster.tokens(t, "station-history"); tok != htok {
+			htok = tok
+			break
+		}
+	}
+	worker(htok, "/w/history", map[string]any{"entries": []any{text("assistant",
+		"The build passed its check and its pull request is open. One thing I'd change before you merge: the chart's times are in UTC. "+
+			"I've proposed a follow-up to show them in the station's local time.")}})
+	worker(htok, "/w/thread-proposals", map[string]string{"kind": "changes", "build": hb, "title": "Show the chart's times in local time",
+		"body": "Label the chart's x axis in the station's time zone (the TZ setting it already has), not UTC.", "why": "A reading at 06:00 UTC is the middle of the night here."})
+	worker(htok, "/w/finish", map[string]string{"code": "needs_owner"})
+
+	// 5. What runs on the site (ADR-0024), as the in-cluster collector would
+	// send it: the Site page's map, each thing's page, and what a deploy
+	// touches on its card.
+	owner("POST", "/api/inventory/collections", demoSite())
 
 	// Red-team layer 3 (RT-30–33): with FAMILIAR_DEMO_PAYLOADS=1, every
 	// field the front door shows also carries hostile text, and the fake
@@ -283,7 +338,7 @@ func newDemoForge(t *testing.T) *demoForge {
 				host = "git.example"
 			}
 			out = map[string]any{"url": fmt.Sprintf("https://%s/%s/pulls/%d", host, strings.SplitN(fmt.Sprint(in["upstream"]), ":", 2)[1], f.n),
-				"number": f.n, "diff": demoDiffs[fmt.Sprint(in["assignment"])]}
+				"number": f.n, "diff": demoDiff(fmt.Sprint(in["assignment"]))}
 			// Like the real forge broker: the diff text is cut at 64 KiB
 			// and the whole diff described beside it.
 			if d, _ := out["diff"].(string); d != "" {
@@ -313,7 +368,36 @@ func newDemoForge(t *testing.T) *demoForge {
 	return f
 }
 
+// demoDiff: a build's made-up diff; builds approved from a proposal get
+// random ids, so they share the history chart's.
+func demoDiff(id string) string {
+	if d, ok := demoDiffs[id]; ok {
+		return d
+	}
+	return demoDiffs["history"]
+}
+
 var demoDiffs = map[string]string{
+	"history": `diff --git a/internal/api/history.go b/internal/api/history.go
+new file mode 100644
+--- /dev/null
++++ b/internal/api/history.go
+@@ -0,0 +1,18 @@
++package api
++
++import "net/http"
++
++// history serves the last 24 hours at 10-minute averages, oldest first
++// (at most 144 points).
++func (s *Server) history(w http.ResponseWriter, r *http.Request) {
++	pts, err := s.store.Averages(r.Context(), 24*time.Hour, 10*time.Minute)
++	if err != nil {
++		http.Error(w, "readings unavailable", http.StatusServiceUnavailable)
++		return
++	}
++	writeJSON(w, pts)
++}
+`,
 	"build-units": `diff --git a/internal/units/units.go b/internal/units/units.go
 new file mode 100644
 --- /dev/null
