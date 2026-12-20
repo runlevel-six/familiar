@@ -1730,3 +1730,15 @@ Public Go repositories are configured in the site policy one project each.
   ops' namespaces (not the workers'), 400 days on its own claim, API server out and Prometheus in only.
   - Deployed (owner, through Argo CD). Verified on a live deployment (`LogKeeperStale` clear after the first
     scrape); the evidence is in the private ledger.
+- **2026-12-20: public disclosure review (owner).** An independent review found the public records described the
+  installation Familiar was tested on. The policy is now in AGENTS.md: the public record keeps the software, the
+  private ledger keeps the site's evidence. `scripts/check-disclosure.sh` (hooks and CI) flags the shape of
+  operational evidence; the ledger and docs were cleaned and the public history rewritten
+  ([history-rewrite-2026-12-20.md](history-rewrite-2026-12-20.md)).
+- **2026-12-20: T-22 restore drill.** `controlplane/cmd/restore-check` opens a restored copy of the database with
+  the control plane's own opener and start-up recovery, against a copy of the witness. Run on a live deployment:
+  integrity ok, all migrations, the restore detected and fenced. The evidence is in the private ledger.
+- **2026-12-20: T-16, private text in a public build's pull request.** A build started by hand was checked for
+  copied private text in its objective only, though its pull request also shows the criteria and check commands.
+  Fixed on branch `fix/t16-private-text-in-criteria` with `TestNoReleaseBypassThroughABuild`; deployed after the
+  window.
