@@ -1969,7 +1969,9 @@ async function pageSite(page) {
   if (unc) {
     const u = el("div", "box"); u.id = "unclassified";
     u.append(el("strong", "", unc + " namespace" + (unc > 1 ? "s aren't" : " isn't") + " classified yet"),
-      el("p", "muted small", "A namespace's class (private, shareable or public) decides what GIDEON may bring into which conversations. Ask GIDEON to propose classes for them; you confirm each one under Needs you on Home."),
+      // Unclassified = no criticality or management fact (controller.Drift), not a
+      // data class: the old text sent GIDEON looking for a field it can't set (2026-12-20).
+      el("p", "muted small", "These have no criticality (how much it matters if they break) or management setting (whether GIDEON may propose changes there) yet. Both shape GIDEON's right-sizing and maintenance proposals. Ask GIDEON to propose them; you confirm each one under Needs you on Home. Familiar's own namespaces are listed here but hidden from GIDEON: set those yourself."),
       el("p", "small mono", drift.unclassified_namespaces.join(", ")));
     page.append(u);
   }
