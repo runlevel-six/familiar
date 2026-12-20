@@ -148,7 +148,7 @@
   <form id="raise-form" method="dialog">
     <h2>Raise the spend limit</h2>
     <p id="raise-note" class="muted small"></p>
-    <label>New spend limit (USD) <input id="raise-usd" type="number" min="0.01" max="100" step="0.5" required></label>
+    <label>New spend limit (USD) <input id="raise-usd" type="number" min="0.01" max="100" step="any" inputmode="decimal" required></label>
     <div class="drow"><button type="submit" value="raise" class="primary">Raise limit</button><button type="submit" value="cancel" formnovalidate class="quiet">Cancel</button></div>
   </form>
 </dialog>

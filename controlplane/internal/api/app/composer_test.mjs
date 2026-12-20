@@ -274,6 +274,10 @@ ok(src.includes('$("ctx-toggle").onclick') && src.includes('$("ctx-dot").hidden 
   }
   ok(src.includes('if (standalone()) {\n    $("back-btn").hidden = false;') && src.includes("history.back()"),
     "the installed app gets a Back button; a browser tab keeps its own (owner, 2026-12-19)");
+  {
+    const html = fs.readFileSync(process.argv[2].replace(/app\.js$/, "index.html"), "utf8");
+    ok(/id="raise-usd"[^>]*step="any"/.test(html), "the spend limit takes any amount above the current one, such as 10 (owner, 2026-12-20: step 0.5 from a minimum of 5.01 refused 10)");
+  }
   ok(src.includes('"tile" + (go ? "" : " stat")'), "the Site page's counts aren't links, except unclassified namespaces");
   const d0 = src.indexOf("const DECIDED"), d1 = src.indexOf("function renderEntry(e)");
   const made = [];
