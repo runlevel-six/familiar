@@ -1402,9 +1402,15 @@ async function renderNotify() {
   }
   b.hidden = false; b.disabled = false;
   const on = Notification.permission === "granted" && !!(await pushSub().catch(() => null));
+  // A browser that offers notifications but has no push service behind them
+  // (2026-12-19: Orion on a Mac) fails when it subscribes; it stays retryable.
+  const failed = !on && localStorage.getItem("familiar.pushfail") === "1";
   b.classList.toggle("on", on);
-  l.textContent = on ? "Notifications on (this device)" : (Notification.permission === "denied" ? "Notifications blocked in this browser" : "Turn on notifications");
-  b.title = on ? "Turn notifications off on this device" : "Get a notice when something needs you or your work finishes";
+  l.textContent = on ? "Notifications on (this device)" : (Notification.permission === "denied" ? "Notifications blocked in this browser"
+    : (failed ? "Notifications don't work in this browser" : "Turn on notifications"));
+  b.title = on ? "Turn notifications off on this device"
+    : (failed ? "This browser couldn't sign up for notifications. Safari, Chrome, Firefox or the phone app can. Click to try again."
+      : "Get a notice when something needs you or your work finishes");
 }
 async function toggleNotify() {
   const sub = await pushSub().catch(() => null);
@@ -1417,7 +1423,16 @@ async function toggleNotify() {
     const { key } = await api("GET", "/api/push/key");
     const reg = await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
     await navigator.serviceWorker.ready;
-    const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    let s;
+    try {
+      s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+    } catch {
+      // The browser's own words ("No Connection to Push Daemon") mean nothing to the owner.
+      localStorage.setItem("familiar.pushfail", "1");
+      say("This browser can't receive notifications: it has no notification service behind it. Use Safari, Chrome or Firefox, or the app on your phone.");
+      return renderNotify();
+    }
+    localStorage.removeItem("familiar.pushfail");
     await api("POST", "/api/push/subscribe", { endpoint: s.endpoint, label: deviceLabel() });
     say("notifications on: you'll hear when something needs you or your work finishes");
   }
