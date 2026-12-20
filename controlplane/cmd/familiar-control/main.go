@@ -97,6 +97,7 @@ func main() {
 	// M3 (ADR-0014): build assignments.
 	pushKey := flag.String("push-key-file", "/etc/familiar/keys/push-vapid", "phone notifications' signing key, P-256 PEM (ADR-0023 §6; missing: notifications off)")
 	pushSubject := flag.String("push-subject", "", "how a push service can reach the sender: an https URL or mailto: (default: -origin)")
+	replyPause := flag.Duration("reply-pause", 3*time.Second, "how long after the owner's message a conversation's turn starts, so quick messages are read together")
 	approvalLife := flag.Duration("approval-lifetime", 30*24*time.Hour, "how long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2; 0: off)")
 	buildWork := flag.Duration("build-work-time", 9*time.Hour, "a build's work time, counted only while it holds compute (ADR-0022 §2; 0: no limit)")
 	builderImage := flag.String("builder-image", "", "builder image (toolchain, git, worker) pinned by digest (empty: builds can't start)")
@@ -126,7 +127,7 @@ func main() {
 	}
 	defer d.Close()
 
-	ctl := controller.New(d, controller.Config{ApprovalLifetime: *approvalLife, BuildWorkTime: *buildWork})
+	ctl := controller.New(d, controller.Config{ApprovalLifetime: *approvalLife, BuildWorkTime: *buildWork, ReplyPause: *replyPause})
 	if rel, err := filepath.Rel(filepath.Dir(*dbPath), *witnessFile); err == nil && !strings.HasPrefix(rel, "..") {
 		log.Error("the witness must not be in the database's directory (a restore would bring it back too)")
 		os.Exit(2)

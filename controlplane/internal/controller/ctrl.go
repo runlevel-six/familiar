@@ -42,6 +42,9 @@ type Config struct {
 	// it holds compute. Reaching it suspends the build until the owner gives
 	// it more time or ends it. 0: no limit.
 	BuildWorkTime time.Duration
+	// ReplyPause: how long after the owner's message a conversation's turn
+	// starts, so several quick messages are read together (2026-12-20).
+	ReplyPause time.Duration
 	// Effects is the trusted per-kind effect policy; unknown kinds are refused.
 	Effects map[string]EffectPolicy
 }
@@ -813,6 +816,23 @@ func (c *Controller) Finish(ctx context.Context, fence int64, to State, reason s
 		id, err := c.liveFence(ctx, tx, fence)
 		if err != nil {
 			return err
+		}
+		// The owner wrote while this turn ran (2026-12-20: three quick answers;
+		// the turn read only the first, and the other two sat unanswered until
+		// the owner wrote again). The turn didn't see them, so another starts.
+		if to == Blocked {
+			var unseen bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM history h, executions e, assignments a
+				WHERE e.fence=? AND h.assignment_id=e.assignment_id AND a.id=e.assignment_id AND a.responsibility='conversation'
+				AND h.kind='user' AND h.created_ns>e.started_ns)`, fence).Scan(&unseen); err != nil {
+				return err
+			}
+			if unseen {
+				if err := c.endExecution(ctx, tx, fence, string(to)); err != nil {
+					return err
+				}
+				return c.move(ctx, tx, id, Queued, "the owner wrote during the turn", "")
+			}
 		}
 		if err := c.endExecution(ctx, tx, fence, string(to)); err != nil {
 			return err

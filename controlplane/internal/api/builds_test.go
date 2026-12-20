@@ -325,6 +325,17 @@ func TestBuildRuntimeAndNoPR(t *testing.T) {
 	if c != 200 || ctxResp["build"].(map[string]any)["runtime"] != "goose" {
 		t.Fatalf("worker context: %d %v", c, ctxResp["build"])
 	}
+	// Each repository says whether this conversation's tools can read it
+	// (2026-12-20): a GitHub one by the policy's decision, never a Gitea one.
+	for _, r := range ctxResp["repos"].([]any) {
+		rp := r.(map[string]any)
+		if _, ok := rp["readable"].(bool); !ok {
+			t.Fatalf("repo without a readable verdict: %v", rp)
+		}
+		if strings.HasPrefix(rp["upstream"].(string), "gitea:") && (rp["readable"] != false || !strings.Contains(rp["read_note"].(string), "not on GitHub")) {
+			t.Fatalf("a Gitea repository read as readable: %v", rp)
+		}
+	}
 	commit := strings.Repeat("f", 40)
 	_, _ = e.do(e.worker, req{"POST", "/w/candidate", `{"commit":"` + commit + `"}`, wh})
 	_, _ = e.do(e.worker, req{"POST", "/w/finish", `{"code":"done"}`, wh})
@@ -595,5 +606,15 @@ func TestProposalSignOff(t *testing.T) {
 	}
 	if p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a"}); strings.Contains(p.Body, "Signed-off-by") {
 		t.Fatal("a sign-off nobody configured")
+	}
+}
+
+// A Gitea repository (a deploy repository) is never read in a conversation:
+// GIDEON is told so, with the reason (2026-12-20).
+func TestGiteaRepoNotReadableHere(t *testing.T) {
+	e := newEnv(t)
+	ok, why := e.svc.readableHere(controller.Assignment{}, workerCtx{}, projectRepo{ID: "app-a-deploy", Upstream: "gitea:apps/app-a-deploy"})
+	if ok || !strings.Contains(why, "not on GitHub") {
+		t.Fatalf("readable %t, %q", ok, why)
 	}
 }

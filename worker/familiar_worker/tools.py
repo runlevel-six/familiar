@@ -236,7 +236,10 @@ def build_proposal_tools(cp, repos=()):
     def repositories() -> str:
         """The project's repositories you may propose builds on: each with its default branch and data class, and
         for an app its deploy repository (`deploy_repo`). A deploy repository (`deploys`) is private: it holds
-        PROFILE.md, how the app releases and deploys, which its builder reads in its own workspace."""
+        PROFILE.md, how the app releases and deploys, which its builder reads in its own workspace.
+        `readable` says whether your repository tools can read it in this conversation; when it is false,
+        `read_note` says why. Being able to propose a build on a repository doesn't mean you can read it: say
+        which ones you can't read, and don't guess at their contents."""
         return _json.dumps(list(repos) or [], indent=1)
 
     def propose_build(repo: str, objective: str, criteria: str, verify: list[str] | None = None) -> str:

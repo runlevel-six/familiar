@@ -269,7 +269,23 @@ func (c *Controller) BuildPROpened(ctx context.Context, id, candidate, url strin
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrConflict
 	}
-	return c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; pull request "+url)
+	if err := c.Verified(ctx, id, true, "candidate "+candidate[:12]+" passed; pull request "+url); err != nil {
+		return err
+	}
+	// The conversation hears that the pull request is open (2026-12-20); the
+	// watcher reports its checks and merge after this.
+	return c.tx(ctx, func(tx *sql.Tx) error {
+		conv, err := c.threadOf(ctx, tx, id)
+		if err != nil || conv == id {
+			return err
+		}
+		content, _ := json.Marshal(map[string]string{"forge": "pr_opened", "build": id, "pr": url, "commit": candidate, "note": forgeNote})
+		_, err = c.appendTx(ctx, tx, conv, "forge:"+id, []HistoryEntry{{Kind: "evidence", Content: content}}, DefaultHistoryLimits)
+		if errors.Is(err, ErrQuota) || errors.Is(err, ErrPolicy) {
+			return nil
+		}
+		return err
+	})
 }
 
 // BuildDiffSchema is migration 19: the diff of a build's pull request as the
@@ -418,11 +434,24 @@ func (c *Controller) DecideBuildProposal(ctx context.Context, id string, approve
 			return ErrConflict
 		}
 		// The owner acted in the conversation that proposed it (ADR-0022 §2).
-		var conv string
-		if err := tx.QueryRowContext(ctx, `SELECT conversation FROM build_proposals WHERE id=?`, id).Scan(&conv); err != nil {
+		var conv, objective string
+		if err := tx.QueryRowContext(ctx, `SELECT conversation, objective FROM build_proposals WHERE id=?`, id).Scan(&conv, &objective); err != nil {
 			return err
 		}
-		return c.touch(ctx, tx, conv)
+		if err := c.touch(ctx, tx, conv); err != nil {
+			return err
+		}
+		// GIDEON hears the decision on its next turn, as for its other
+		// proposals (2026-12-20: it told the owner a build was still waiting
+		// for approval while that build had already opened its pull request).
+		title, _, _ := strings.Cut(objective, "\n")
+		content, _ := json.Marshal(map[string]string{"proposal": id, "kind": "build", "title": title, "outcome": st, "result": build,
+			"note": "The owner's decision on a build you proposed."})
+		_, err = c.appendTx(ctx, tx, conv, by, []HistoryEntry{{Kind: "evidence", Content: content}}, DefaultHistoryLimits)
+		if errors.Is(err, ErrQuota) || errors.Is(err, ErrPolicy) {
+			return nil
+		}
+		return err
 	})
 }
 

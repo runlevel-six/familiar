@@ -391,6 +391,7 @@ function bundleLink(id, digest) {
 // What Familiar saw on a pull request one of this conversation's builds
 // opened (ADR-0021 §2). Check names come from the repository's CI: text only.
 const FORGE_EVENTS = {
+  pr_opened: "Pull request opened",
   checks_failed: "Pull request checks failed",
   checks_passed: "Pull request checks passed",
   merged: "Pull request merged",

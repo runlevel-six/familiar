@@ -120,7 +120,7 @@ func TestWatchReportsIntoTheThread(t *testing.T) {
 		var out []string
 		for _, h := range entriesOf(t, e, "deps-1") {
 			var c map[string]any
-			if h.Kind == "evidence" && json.Unmarshal(h.Content, &c) == nil && c["forge"] != nil {
+			if h.Kind == "evidence" && json.Unmarshal(h.Content, &c) == nil && c["forge"] != nil && c["forge"] != "pr_opened" { // the watcher's own events
 				out = append(out, c["forge"].(string))
 			}
 		}

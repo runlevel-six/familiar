@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/runlevel-six/familiar/controlplane/internal/audit"
 	"github.com/runlevel-six/familiar/controlplane/internal/controller"
+	"github.com/runlevel-six/familiar/controlplane/internal/policy"
 )
 
 // The worker protocol (M1.2-S2, ADR-0009 decision 4): a worker reads its
@@ -98,6 +100,9 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 		return
 	}
 	out.Repos = s.projectRepos(a.Project)
+	for i := range out.Repos {
+		out.Repos[i].Readable, out.Repos[i].ReadNote = s.readableHere(a, wc, out.Repos[i])
+	}
 	if out.Knowledge, out.References, err = s.knowledgeFor(r, a); err != nil {
 		fail(w, 500, "internal error")
 		return
@@ -220,6 +225,31 @@ type projectRepo struct {
 	Class         string `json:"class"`
 	DeployRepo    string `json:"deploy_repo,omitempty"`
 	DeploysFor    string `json:"deploys,omitempty"` // a deploy repository: the app it deploys
+	// Readable: whether this conversation's repository tools can read it
+	// (2026-12-20: GIDEON told the owner both that it could and couldn't read
+	// a deploy repository). Only GitHub repositories the policy allows are
+	// read in conversations; a Gitea one only by its builders.
+	Readable bool   `json:"readable"`
+	ReadNote string `json:"read_note"`
+}
+
+// readableHere says whether a conversation's repository tools can read a
+// repository, and why not: the repository-read broker serves GitHub only,
+// and the policy decides each read (ADR-0020).
+func (s *Service) readableHere(a controller.Assignment, wc workerCtx, r projectRepo) (bool, string) {
+	if !strings.HasPrefix(r.Upstream, "github:") {
+		return false, "not on GitHub: conversations can't read it; a build on it can (its builder works in its own copy)"
+	}
+	d := s.Policy.Evaluate(&policy.Request{
+		Principal:  policy.Principal{ExecutionID: strconv.FormatInt(wc.claims.Fence, 10), ProjectID: a.Project, Authenticated: true},
+		Assignment: policy.Assignment{ID: a.ID, ResponsibilityID: a.Responsibility, Actions: a.Scope.Actions, Resources: a.Scope.Resources, Namespaces: a.Scope.Namespaces},
+		TemplateID: wc.claims.Template, Action: RepoReadAction, Resource: map[string]any{"id": "repo:" + r.ID},
+		ContextClass: effectiveClass(a.ContextClass, ""),
+	})
+	if d.Outcome != policy.Allow {
+		return false, "the policy doesn't allow reading it in this conversation (" + d.Reason + ")"
+	}
+	return true, ""
 }
 
 // projectRepos lists a project's repositories and the deploy repositories

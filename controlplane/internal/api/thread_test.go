@@ -119,7 +119,7 @@ func TestThreadProposals(t *testing.T) {
 			outcomes = append(outcomes, m["kind"]+":"+m["outcome"])
 		}
 	}
-	if strings.Join(outcomes, ",") != "changes:approved,owner_action:done" {
+	if strings.Join(outcomes, ",") != "build:approved,changes:approved,owner_action:done" { // the build the thread started with too (2026-12-20)
 		t.Fatalf("outcomes told to the conversation: %v", outcomes)
 	}
 	if a, _ := e.svc.Ctl.Get(ctx, "deps-1"); a.State != "blocked" {
@@ -266,5 +266,30 @@ func TestBuildShowsPRStatus(t *testing.T) {
 	}
 	if c != 200 || !found {
 		t.Fatalf("builds list: %d %v", c, l)
+	}
+}
+
+// GIDEON hears that the owner approved its build and that the build's pull
+// request opened (2026-12-20: it told the owner the build was still waiting
+// for approval while its pull request was already open).
+func TestConversationHearsApprovalAndPROpened(t *testing.T) {
+	e := brokerEnv(t)
+	buildPolicy(t, e)
+	threadedBuildOn(t, e, "app-a")
+	hist, err := e.svc.Ctl.History(context.Background(), "deps-1", 0, 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approved, opened bool
+	for _, h := range hist {
+		if h.Kind != "evidence" {
+			continue
+		}
+		s := string(h.Content)
+		approved = approved || (strings.Contains(s, `"kind":"build"`) && strings.Contains(s, `"outcome":"approved"`))
+		opened = opened || strings.Contains(s, `"forge":"pr_opened"`)
+	}
+	if !approved || !opened {
+		t.Fatalf("approval heard %t, PR opened heard %t", approved, opened)
 	}
 }

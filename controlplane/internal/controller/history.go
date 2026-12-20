@@ -104,7 +104,9 @@ func (c *Controller) OwnerMessage(ctx context.Context, id, owner string, content
 			return err
 		}
 		if State(state) == Blocked {
-			return c.move(ctx, tx, id, Queued, "owner replied", "")
+			// A short pause before the turn starts, so a burst of messages
+			// lands in one turn (2026-12-20).
+			return c.move(ctx, tx, id, Queued, "owner replied", "not_before_ns=?", c.Now().Add(c.cfg.ReplyPause).UnixNano())
 		}
 		return nil
 	})
