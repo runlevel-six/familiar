@@ -45,6 +45,7 @@ These docs follow [Diátaxis](https://diataxis.fr/): four kinds of page for four
 - Exit records: [M0](records/m0-exit.md), [M1](records/m1-exit.md).
 - [Red-team plan](records/redteam-plan.md), [first results](records/redteam-2026-12-14.md) and [second](records/redteam-2026-12-20.md): v3's guardrails tested with the model assumed hostile.
 - [Acceptance record](records/acceptance-2026-12-20.md): the design's acceptance cases T-01 to T-38, case by case, before 1.0.
+- History rewrites: [2026-12-13](records/history-rewrite-2026-12-13.md), [2026-12-20](records/history-rewrite-2026-12-20.md): old commit hashes resolve there.
 - [Migration plan](records/migration-plan.md): how this design replaced the first two.
 - [Dropping "v3" from the name](records/rename.md): the rename's record and remaining plan.
 
