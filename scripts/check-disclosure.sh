@@ -9,6 +9,7 @@
 #   (default)        the lines added by the staged diff
 #   --msg FILE       a commit message file (used by the commit-msg hook)
 #   --range A..B     the lines added in a commit range, plus those commits' messages (CI)
+#   --all            every line of the tracked prose files (a sweep)
 #   --self-test      the check against its own examples
 #
 # A line that is clearly labelled synthetic may carry the marker "disclosure: synthetic" to pass.
@@ -31,22 +32,23 @@ patterns=(
 	'\b[0-9]+ (entities|relations|pods|nodes|namespaces) (observed|seen|collected|on the (site|cluster))\b|a live inventory count'
 )
 
-scan() { # scan LABEL: stdin is "where<TAB>text" lines
-	local label=$1 hits=0 where text p re why
-	while IFS=$'\t' read -r where text; do
-		[[ $text == *"disclosure: synthetic"* ]] && continue
-		for p in "${patterns[@]}"; do
-			re=${p%|*}; why=${p##*|}
-			if printf '%s\n' "$text" | grep -qiE -- "$re"; then
-				printf 'check-disclosure: %s %s: %s\n    %s\n' "$label" "$where" "$why" "${text:0:160}" >&2
-				hits=1
-			fi
-		done
+scan() { # scan LABEL: stdin is "where<TAB>text" lines; one grep per pattern over all of them
+	local label=$1 hits=0 in p re why
+	in=$(mktemp)
+	grep -v 'disclosure: synthetic' > "$in" || true
+	for p in "${patterns[@]}"; do
+		re=${p%|*}; why=${p##*|}
+		# Match the text column only (after the first tab).
+		while IFS=$'\t' read -r where text; do
+			printf 'check-disclosure: %s %s: %s\n    %s\n' "$label" "$where" "$why" "${text:0:160}" >&2
+			hits=1
+		done < <(grep -iE -- $'^[^\t]*\t.*('"$re"')' "$in" || true)
 	done
+	rm -f "$in"
 	return "$hits"
 }
 
-prose='\.(md|txt)$'
+prose='[.](md|txt)$'
 
 added_lines() { # added_lines DIFF-ARGS...: "file:line<TAB>text" for added lines of prose files
 	git diff --unified=0 --no-color "$@" | awk -v prose="$prose" '
@@ -85,6 +87,10 @@ case "${1:-}" in
 			git log -1 --format=%B "$c" | awk -v c="${c:0:7}" '{ printf "%s:%d\t%s\n", c, NR, $0 }' | scan "message of" || fail=1
 		done < <(git rev-list "$range")
 		exit "$fail" ;;
+	--all)
+		git ls-files | grep -E "$prose" | grep -v '^local/' | while read -r f; do
+			awk -v f="$f" '{ printf "%s:%d\t%s\n", f, NR, $0 }' "$f"
+		done | scan tracked ;;
 	"")
 		added_lines --cached | scan staged ;;
 	*) echo "usage: check-disclosure.sh [--msg FILE | --range A..B | --self-test]" >&2; exit 2 ;;
