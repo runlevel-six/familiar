@@ -1740,5 +1740,5 @@ Public Go repositories are configured in the site policy one project each.
   integrity ok, all migrations, the restore detected and fenced. The evidence is in the private ledger.
 - **2026-12-20: T-16, private text in a public build's pull request.** A build started by hand was checked for
   copied private text in its objective only, though its pull request also shows the criteria and check commands.
-  Fixed on branch `fix/t16-private-text-in-criteria` with `TestNoReleaseBypassThroughABuild`; deployed after the
-  window.
+  Fixed in 8be7717 with `TestNoReleaseBypassThroughABuild`; verified on a live deployment (control x-8be7717),
+  the evidence is in the private ledger.
