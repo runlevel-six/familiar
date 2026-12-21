@@ -27,6 +27,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: secret scan (betterleaks, whole history)
+        run: |
+          # Pinned version; go install checks the module against sum.golang.org.
+          # Exceptions: .betterleaksignore fingerprints and inline allow comments, both visible in review.
+          go install github.com/betterleaks/betterleaks@v1.10.0
+          "$(go env GOPATH)/bin/betterleaks" git --redact --no-banner .
       - run: scripts/check.sh -race
         env:
           # The commits this push or pull request adds (empty for a new branch or a rewritten one).

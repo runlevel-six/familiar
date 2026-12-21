@@ -10,5 +10,5 @@ root="$(git rev-parse --show-toplevel)"
 if command -v betterleaks >/dev/null 2>&1; then
 	betterleaks git --staged --redact --no-banner "$root"
 else
-	echo "pre-commit: betterleaks not installed; no secret scan for this commit (CI has none yet)." >&2
+	echo "pre-commit: betterleaks not installed; no secret scan for this commit until CI runs one." >&2
 fi

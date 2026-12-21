@@ -50,6 +50,7 @@ release after it.
 - Two red-team passes ([2026-12-14](docs/records/redteam-2026-12-14.md),
   [2026-12-20](docs/records/redteam-2026-12-20.md)) with the model assumed hostile; every finding of medium
   severity or above is fixed. Acceptance cases: [record](docs/records/acceptance-2026-12-20.md).
+- CI scans the whole history for secrets (betterleaks, pinned) and for site-revealing wording on every push.
 
 ### Known limitations
 
