@@ -68,6 +68,8 @@ step "private-data check (denylist if present, else local/ untracked only)"
 scripts/check-private.sh --all || fail=1
 step "disclosure check (AGENTS.md): live-site evidence in prose"
 scripts/check-disclosure.sh --self-test || fail=1
+# Every tracked prose file, every run; the range check below adds the pushed commits' messages.
+scripts/check-disclosure.sh --all || fail=1
 if [ -n "${DISCLOSURE_RANGE:-}" ]; then
 	if git cat-file -e "${DISCLOSURE_RANGE%%..*}^{commit}" 2>/dev/null; then
 		scripts/check-disclosure.sh --range "$DISCLOSURE_RANGE" || fail=1

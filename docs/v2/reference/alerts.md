@@ -47,7 +47,7 @@ audit lines.
 | `LogKeeperStale` | warning | No pod list for 5 minutes, or not scraped, for 10 minutes |
 | `LogKeeperNotFollowing` | warning | Fewer than 9 containers (six tool servers, model-gate, forge-broker and the dispatcher) followed for 15 minutes |
 | `LogKeeperErrors` | warning | A poll, stream or write failed in the last 30 minutes |
-| `LogKeeperArchiveFilling` | warning | The archive volume has been over 80% full for an hour |
+| `LogKeeperArchiveFilling` | warning | The archive volume has been over 80% full for an hour <!-- disclosure: configuration --> |
 
 ## feed-reader and ARGUS
 

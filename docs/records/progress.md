@@ -329,18 +329,14 @@ Public Go repositories are configured in the site policy one project each.
 - Owner: hostname approved (behind the authentication proxy, owner group only); private deploy repo; build the image; deploy with the admin kubeconfig.
 - Code: unauthenticated `GET /healthz` on the owner listener for the status board (`1c24689`).
 - Image: built locally with Podman from a clean `git archive` of `1c24689` (amd64+arm64; vet and tests ran in the build), pinned by digest. Newly created container packages are private by default: **pull fails until the owner makes the package public** (no API for it).
-- Deploy repo (private): kustomization pinned to the public base at `1c24689`, PVs, sealed Secrets (keys generated and sealed in a pipe, never on disk), deny-all policy, site patches (owner, host, authentication middleware, dashboard tile + health-check network rule, never-prune annotations), README (Secrets, Data, restore, rollback). The draft overlay in `local/` was removed.
-- Identity provider: a rule for the control plane's host (two factors, admins group) went through the owner's review; until it is merged and synced, the identity provider's default deny refuses the host.
-- Host directories created for data and witness (non-root owner, 0700). The host backup entry is **deferred until the database exists** (a listed missing database is reported as a backup failure).
-- Applied with `deploy.sh` (admin kubeconfig). Checks on the live deployment: VAP type checking clean and a dry-run foreign pod mounting the data PVC is refused; CNPs Valid; SealedSecrets unsealed; PVCs bound; pod `ErrImagePull` (private package), as expected. Evidence in the private ledger.
-- Next: owner makes the package public and merges the identity-provider rule; then verify ready, metrics/RSS in cluster, the tile, owner access through the proxy and 403 for others; add the backup entry.
+- A site supplies a private overlay over the public base: storage, sealed Secrets (generated and sealed in a pipe, never on disk), the owner, host and authentication middleware. Secrets and the database directory are never written by hand.
+- Back up the database only once it exists: a backup tool that lists a missing database reports a failure.
+- First deployment on a live site; the evidence is in the private ledger.
 
 ## Session 2026-12-12 (cont.) / control plane running
-- Owner made the image package public and merged + synced the identity-provider rule. Pod running on the deny-all policy (`policy.activated`).
-- Found on the live deployment: admission facts stale — the egress DNS rule allowed only Prometheus's name, so Cilium refused the API server's (`server misbehaving`). Fixed in the base (`5fd7911`) and redeployed. Admission then reported the node's state correctly and deferred heavy work as the thresholds require.
-- Verified on the live deployment: unauthenticated request → identity-provider redirect; a spoofed `Remote-User` from outside is not honoured; `/healthz` not routed externally (404); status-board tile up via its in-cluster probe; control plane working set well within the OD-10 64 Mi request (RSS gauge in `/metrics`).
-- Backup: the database was added to the host's SQLite backup; a backup copy passes `integrity_check`; the witness directory is deliberately excluded. Details in the private ledger.
-- Owner to do: merge the deploy repo change; confirm owner access in a browser (`GET /api/assignments` → `{"assignments":[]}`).
+- Lesson (DNS policy): a CiliumNetworkPolicy egress rule with a `toFQDNs` match must allow DNS lookups of every name the pod resolves, not only the first one written. The base allowed only Prometheus's name, so the API server's lookup was refused (`server misbehaving`) and admission facts went stale. Fixed in the base (`5fd7911`); admission then deferred heavy work as the thresholds require.
+- The owner listener authenticates by the proxy's `Remote-User`; a spoofed header from outside is not honoured, and `/healthz` is not routed externally.
+- Verified on a live deployment; the evidence is in the private ledger.
 - Next concrete action: M1.2 planning (provisioner + worker namespace, kill lists, assignment spend, model-gate v3 role, admission without cluster-wide pod list).
 
 ## Session 2026-12-12 (cont.) / owner check; M1.2 plan
@@ -403,10 +399,10 @@ Public Go repositories are configured in the site policy one project each.
 ## Session 2026-12-13 / OD-16 capacity plan draft (for owner review; nothing applied)
 - Read-only investigation (background agent, read-only kubeconfig; reviewed and spot-checked here). Draft in the private repo: exact diffs, gains, risks, validation, rollback, evidence, sources.
 - Load-bearing fact verified independently in Ceph's source (`src/common/config.cc`, `parse_env`): the OSD memory target = min(pod request, 0.8 × pod limit) at the environment config level (above `ceph config set` and ceph.conf), OSDs only. Rook's docs ("the same value") are imprecise.
-- Proposed (owner decision): right-size the storage system's and CSI drivers' requests (limits and memory targets unchanged), staged, to make room for workers under the ceiling. Risks, windows and gating in private records.
+- Proposed for the owner's decision: a staged plan to make room for workers under the admission ceiling. The plan, its risks and gating are in private records.
 
 ## Session 2026-12-13 / owner decisions on OD-16 (staged) and S4 clarifications
-- OD-16: staged changes C1–C5 approved with 11 conditions (live values checked first; server-side dry run; gated rolling restarts; immediate validation; observation period; no application cuts or v2 scale-down; 92% ceiling and one heavy execution kept; admission from real scheduler overhead and physical use; stop and surface on any discrepancy). M1.2 testing may resume after C1–C4 pass immediate validation. Site details stay private (local/).
+- OD-16: the staged plan approved with conditions that apply to any capacity change Familiar prepares: live values checked first; server-side dry run; gated rolling restarts; immediate validation; an observation period; the admission ceiling and the heavy-execution limit unchanged; admission from real scheduler overhead and physical use; stop and surface on any discrepancy. Site details stay private.
 - S4 accepted with clarifications, now implemented: (1) a cancelled, revoked, cut or failed stream keeps its reservation (or the priced usage if larger) — streamed content is recorded, never charged instead (supersedes the E-01 partial-charging follow-up); (2) liveness checks during a stream fail closed (failure, error or timeout cuts the stream; `detail` says why); revocation delay ≤ `live_check_seconds` + control plane timeout (~18 s by default). Reservation bounds documented in ADR-0003 (conservative estimate, not strict; overruns charged at real cost and counted). Tests: model-gate (cancel keeps reservation for every case; revoked; liveness endpoint failing → cut) and e2e pass.
 - Worker overhead (condition 10): admission uses the guest limit (512 Mi) plus the `kata` RuntimeClass's `podFixed` overhead read from the cluster (`-heavy-request-mib`); the earlier figure used an assumed overhead and is superseded. Physical: in-guest RSS 73 MiB; the host-side working set approaches the guest size (cAdvisor).
 
@@ -421,37 +417,35 @@ Public Go repositories are configured in the site policy one project each.
 ## Session 2026-12-13 / M1.2-S5d worker research tools
 - Changes: worker `tools.py` (tools by the conversation's class as the control plane reports it: shareable/public → `search`/`fetch` through the research brokers with the broker token; anything more private → `request_research(brief)` only, which posts `/w/releases`; refusals come back as text); turns record tool calls/results in the control plane's history and map tool results and `evidence` into later turns as labelled untrusted context (same-side neighbours merged so the conversation alternates); released research finishes `done` (delivery), conversations `needs_owner`; control plane: `origin` in the worker context, provisioner/flags `-worker-search-url`, `-worker-fetch-url`.
 - Verification: worker tests 15/15 (tools follow the class incl. unknown classes → private; search uses the broker token and passes refusals through; a turn with a tool records tool_call/tool_result/assistant and released research finishes done; a private conversation sees only request_research and its brief reaches /w/releases; evidence/tool results labelled untrusted and alternation kept). Harness all passed.
-- Not deployed: web-search/web-read v3 listeners, their broker keys in the control plane's brokers file, network policy from workers to the brokers' v3 port, and the v3 model gateway (needs the owner's credential). M1.2 cluster testing waits for OD-16 C1–C4 (owner: may resume after its immediate validation).
+- Not deployed: web-search/web-read v3 listeners, their broker keys in the control plane's brokers file, network policy from workers to the brokers' v3 port, and the v3 model gateway (needs the owner's credential). M1.2 cluster testing waits for OD-16.
 
-## Session 2026-12-13 / OD-16 C1–C4 applied (site details in local/)
-- Owner: proceed without waiting on a pending storage check. C1–C4 applied as one revision after re-checking the other preconditions, with daemons restarted one at a time and gated on clean placement.
-- Immediate validation passed (details in private records); worker capacity under the 92% ceiling is now available. M1.2 cluster testing may resume (owner); the 92% ceiling and one heavy execution stay.
-- Next for OD-16: the remaining stage (C5) and the observation period, per the conditions.
+## Session 2026-12-13 / OD-16 applied
+- The approved stages were applied under their conditions and passed immediate validation; the details are in private records. M1.2 cluster testing resumed.
 
-## Session 2026-12-13 / v3 model gateway deployed (OD-15)
+## Session 2026-12-13 / v3 model gateway (OD-15)
 - Owner: v3 provider key stored by the owner; provider-side spend limit set; suggested numbers accepted (gateway role hourly/daily caps as in the model-gate base, $2 per conversation by default, $0.50 per released research, Opus 5.5 only).
 - `deploy/base/model-gate` (f44bbdf): namespace `familiar-v3-gate`, model-gate token mode, one role `v3-reasoning`, ingress from v3 workers only, egress to the provider API and the control plane's broker port only, admission policy pinning it; workers and the control plane now point at it (v2's gateway is no longer allowed to the v3 broker API).
 - Control plane: **ADR-0004 decision 4 gap fixed** — migrations took no copy first; now an existing database is copied (`<db>.pre-migration-v<N>`, 0600, beside it) before each migration step, or not migrated (`907ad8a`, test).
-- Deployed (owner-approved): key sealed straight from the keychain (never displayed), gateway broker key generated and sealed, the brokers Secret re-sealed with its hash; control plane and worker `v3-m1.2-907ad8a` (migrations 4–6 ran forward after pre-migration copies); worker mode `normal` (policy still deny-all, so nothing runs). A field-manager conflict from an earlier test-time `kubectl set image` was taken back with `--force-conflicts`.
+- Deployed (owner-approved): the provider key sealed straight from the keychain (never displayed), the gateway broker key generated and sealed, the brokers Secret re-sealed with its hash; migrations 4–6 ran forward after pre-migration copies; worker mode `normal` (policy still deny-all, so nothing runs). The evidence is in the private ledger.
 - Checks on the live deployment (port-forward, no upstream call, no spend): no token → 401; forged token → the gateway asks the control plane (audited `broker:model-gate-v3`) → 403 with a generic message; `fallbacks: "default"` → 403. The first real provider call (and so the gateway's egress to the provider) waits for an owner policy that allows one (S6).
 
 ## Session 2026-12-13 / M1.2-S6 owner path and site policy; first real turn
 - Code: owner test console (`/api/ui/`, until Sanctum in M1.4; `/api/projects`), `cmd/policy-check` (validates a policy and a scenarios file with the control plane's engine).
 - First site policy (owner-reviewed and merged): one project; the frontier model at `frontier-api` up to internal-private; research at `public-search`/`public-web` up to internal-shareable; destination kinds enforced; its scenarios pass. **Process error (mine):** a command chain kept going after the console image build failed and ran `deploy.sh` with the deploy repo still on the policy branch; the policy activated seconds after the owner's merge (no unapproved content ran). The same chain created a local branch and a stray file in the familiar repo (removed; its push to GitHub had failed, so nothing was published). Mutating chains now stop at the first error (`set -euo pipefail`).
 - A control plane test failed once in the multi-arch image build (both architectures' test stages run at once) and passed on two rebuilds: flaky under load; to be found (S7).
-- Control plane `v3-m1.2-c0b3211` (console) deployed.
+- The console deployed to a live site.
 - **First real turn** (internal-private): owner message → admission → Kata worker → gateway → Anthropic → "I can hear you." → history → blocked. The gateway reserved the worst-case cost and charged the actual usage, which equalled the assignment's spend. Before it, a conversation with a $0.10 budget was refused correctly (one call reserves more than that for 8,000 output tokens: "assignment budget exhausted"; nothing sent) — UX note: an over-budget call ends a conversation as failed; better: wait for the owner, and an owner API to raise a budget (S7/M1.4). Both test conversations ended.
 - Not yet: research brokers' v3 listeners (released research runs without search tools until then).
 
 ## Session 2026-12-13 / independent review of c0b3211
 - Dispositions in `docs/v3/reviews/2026-12-13-independent-review.md`. Fixed: IR-01 (revocation and research cancellation in one transaction; broker decisions require the release in force), IR-02 (approval under a changed policy expires the release), IR-05 (operation ids single-use). Already satisfied, tests added: IR-03, IR-04 (e2e: cancelled stream charged the full reservation; control plane down cuts a running stream). Deferred: IR-06 (M1.3), IR-08 (v2-retirement gate, migration plan). IR-07: site details removed from current public files; history rewrite is the owner's decision. `scripts/check.sh` all passed; new guards mutation-checked.
-- IR-07 history (owner approved 2026-12-13): the public `v3` branch was rewritten to remove site details from earlier ledger and plan versions (26 targeted replacements; tree, authors and dates unchanged; checked: 21 patterns, 0 left), then re-signed. Old→new hashes for the 28 changed commits: `docs/v3/history-rewrite-2026-12-13.md`. GitHub may serve the old commits by hash until it cleans them up; a purge needs GitHub Support. The deploy pin moves to a new hash at the next deploy.
-- Deployed (owner: "deploy the review fixes"): control plane `v3-m1.2-566e23d` (review fixes IR-01/02/05; base re-pinned to `566e23d` after the history rewrite; rendered diff: the image digest only). Site policy re-activated; a real turn answered and ended.
+- IR-07 history (owner approved 2026-12-13): the public `v3` branch was rewritten to remove site details from earlier ledger and plan versions (26 targeted replacements; tree, authors and dates unchanged; checked: 21 patterns, 0 left), then re-signed. The record is `history-rewrite-2026-12-13.md`; the old→new hash mapping is kept privately. GitHub may serve the old commits by hash until it cleans them up; a purge needs GitHub Support. The deploy pin moves to a new hash at the next deploy.
+- The review fixes (IR-01/02/05) deployed to a live site; the rendered diff was the image digest only, and a real turn answered and ended. The evidence is in the private ledger.
 - "Flaky control plane test" (S6 build): not a test. The next multi-arch build kept its log: every package passed, then the Go compiler was killed (`signal: killed`) compiling the SQLite (wasm) package, with both architectures compiling at once in a 2 GiB build VM. Images are now built one architecture at a time (both stages pass). Stress runs found no flaky test (90 race runs, 45 contended single-CPU runs per package).
 - Budget UX (from the first real turn): a model call that doesn't fit the remaining budget now suspends the conversation for the owner, its worker fenced, with a plain reason; `POST /api/assignments/{id}/budget` raises a budget (raise only, ≤ $100, audited) and queues a budget-suspended conversation again. The console shows spend vs budget and offers "Raise budget and continue". Tests: `budget_test.go` (guards mutation-checked: parking, raise-only, only budget suspensions resume).
 - Research brokers' v3 mode: `V3_ONLY=true` serves only the v3 listener (no v2 key, owner API, approvals or MCP surface; tests start the real binaries with every v2 secret missing; mutation-checked). Base `deploy/base/research`: separate instances in `familiar-v3-research` (default-deny; in from v3 workers on 8090, Prometheus for web-read metrics; out to the control plane's broker API, a SearXNG instance for search, public HTTPS for fetch with private ranges cut out). Control plane and worker policies admit them. Images `familiar-tools:v3-m1.2-3716740`, `familiar-control:v3-m1.2-3716740` (includes the budget UX). Deployment waits for owner approval (new namespace and pods, a search-service policy change, broker keys).
 - Research brokers deploy (owner-approved): the first rollout crash-looped both brokers (`permission denied` on their 0440 secrets: I had left `fsGroup` out of the base; v2's has it). Fixed in `504d622`, overlay re-pinned, redeployed. Lesson: watch the pods during a rollout instead of blocking on `rollout status` (the owner had to background the wait).
-- Research brokers live (`familiar-tools:v3-m1.2-3716740`, V3_ONLY, denylist and site domains loaded); control plane `v3-m1.2-3716740` (budget UX). Real research test (internal-shareable): search → the official page → fetch → answer citing the URL; control plane decided each call (`broker:web-search-v3` research.search allow, `broker:web-read-v3` research.fetch allow, three model calls allow); class stayed internal-shareable; ended.
+- Research brokers live (V3_ONLY, denylist and site domains loaded), with the control plane's budget UX. Real research test (internal-shareable): search → the official page → fetch → answer citing the URL; control plane decided each call (`broker:web-search-v3` research.search allow, `broker:web-read-v3` research.fetch allow, three model calls allow); class stayed internal-shareable; ended.
 - **S7 (verification):** record `docs/v3/m1.2-verification.md`. Harness: cross-binary research and restore scenarios (real control plane + gateway + web-search; T-03, T-05, T-11, T-22); cluster check extended to the research namespace (56/56). On the live deployment (a real research turn, which is ordinary use, not a deploy): network probe inside the live worker 16/16 (T-03/A3); cancel with a model stream in flight → pod and token Secret gone within 0.1 s, stream cut, full reservation charged, one execution fenced (T-11). Follow-up: the gateway labels a cancelled stream `upstream_unreachable`.
 - **M1.2 status: S1–S7 complete; awaiting owner acceptance.** Design §13 M1.2 item (runtime behind an adapter, restricted sandbox, permitted research broker, destination-specific model role, private/public separation, no model-controlled egress or credentials): evidence in `m1.2-verification.md`. Not yet exercised on the cluster: a private conversation's research through an owner release (OD-14; covered in the harness) — proposed as the owner's acceptance walk-through in the console. Open before M1 acceptance: restore drill on real state, gateway image with the disconnect label, IR-06 knowledge (M1.3).
 
@@ -731,7 +725,7 @@ Public Go repositories are configured in the site policy one project each.
   history rewrite. Fed back that proposals were hard to find and read, with no times and no context.
 - **History:** the afternoon briefing moved to the private record. The public `v3` history was rewritten
   and re-signed from `adea277` on, removing site figures from one commit message and the briefing's text
-  (map in `history-rewrite-2026-12-13.md`).
+  (see `history-rewrite-2026-12-13.md`).
 - **Proposals (6d8cf4b), deployed:**
   - grouped by subject;
   - each shows key → value, when it was proposed, and a one-line summary;
@@ -927,8 +921,9 @@ Public Go repositories are configured in the site policy one project each.
   exactly the candidate commit, which is signed (verified by GitHub). The pull request went from the forks org,
   in two rounds. Getting there took four fixes, each found by a real run:
   - the new builder image's GHCR package was private (the owner made it public);
-  - a default-priority scan job preempted the builder. Owner: builders got an explicit request under a higher
-    limit, and the site's scan jobs moved to a lower priority class;
+  - another workload could preempt the builder under scheduling contention. Builders now carry an explicit
+    memory request and a set priority class (`-worker-priority-class`); a site's batch jobs that share the node
+    belong at a lower priority than that class;
   - module zips redirect to storage.googleapis.com. Owner: an in-cluster `go-proxy`, so sandboxes reach no
     internet host (2300aa2);
   - submit couldn't adopt the commits GitHub re-signed (45146f1, with a regression test).
@@ -1032,7 +1027,7 @@ Public Go repositories are configured in the site policy one project each.
   - images built from 82cbb95; base unchanged;
   - deployments stay off until `-deploy-url`;
   - adds migrations 17–18, which the older binary refuses: back up the database before syncing.
-- **M5 deployed (2026-12-14).**
+- **M5 deployed.**
   - The database was backed up first (integrity ok, schema 16).
   - Migrations 17–18 applied; the skill, deployment and promotion-evidence endpoints answer; the front door loads.
   - Smoke conversation: the worker named its new `propose_skill` tool.
@@ -1239,7 +1234,7 @@ Public Go repositories are configured in the site policy one project each.
     the private repositories (only the owner can bypass).
   - Checked on the private repositories: default Actions token read-only, no Actions secrets, image and release
     jobs don't run on pull requests.
-- **Deployed (owner): tools from c254596, the private push App sealed, forge-push only.**
+- **Deployed (owner): tools from c254596, forge-push only, with its own sealed App key.**
   - Private build re-run: the branch and the pull request are in the private repository, the commit is signed,
     and the repository's CI ran on the pull request. This covers ADR-0018's live evidence.
   - TypeScript build: pull request opened from the forks org after the fork was added to the push App's
@@ -1257,7 +1252,7 @@ Public Go repositories are configured in the site policy one project each.
   brokerkit tools may name their resource and class per call; repo-read's v3 mode. Tests for each; not deployed.
 - The Python build's second run (builder from 6b279b4) passed the clean-room verifier (8 of 8 test files). Its
   pull request was refused: the PR App's installation doesn't include that repository (owner to add).
-- **2026-12-15: builder from 6b279b4 deployed (owner).** The Python build ran again: verifier passed (8 of 8 test
+- **2026-12-15: the builder fix on a live deployment.** The Python build ran again: verifier passed (8 of 8 test
   files), pull request opened once the owner added the repository to the PR App. The PR App now covers every
   in-scope repository, and so does the read-only App.
 - **X-4 deploy prepared** (images and base from b29ad5f, with a policy change). repo-read in the forge namespace,
@@ -1275,12 +1270,12 @@ Public Go repositories are configured in the site policy one project each.
 - **Owner, 2026-12-15: ADR-0020 accepted.** Worker guard implemented: a read broker's tool whose name the
   conversation already has (or an earlier broker listed) is skipped and logged, not a failed turn. A test runs a
   shareable turn against a broker listing `search`; it fails on the old worker.
-- **2026-12-15: worker from 94f66f8 deployed (owner).** The tool-name guard is live.
+- **2026-12-15: the worker fix on a live deployment.** The tool-name guard is live.
 - **A stale front-door tab started a conversation without `repo.read`.** The page decided a conversation's scope,
   and a tab opened before the X-4 deploy kept the old one, with no sign. The control plane now sets a
   conversation's scope from its class whatever the page sends (`ConversationScope`; test with a stale page's
   scope; the override removed makes it fail). The page no longer sends one.
-- **2026-12-15: control plane from a1dade5 deployed (owner):** conversation scopes are set by the control plane
+- **2026-12-15: the control-plane fix on a live deployment:** conversation scopes are set by the control plane
   from the class. A conversation started from a reloaded front door read its repository (owner).
 - **The three toolchain test builds' pull requests were merged by the owner** (2026-12-15): the first Node,
   private and Python changes Familiar shipped.
@@ -1294,7 +1289,7 @@ Public Go repositories are configured in the site policy one project each.
   - Test: `TestGeneralConversationsAndSiteNotes`, plus a worker test.
   - Deploy proposed: control plane and worker from e49b8a0, CI green; a policy change grants `_site` what
     `architecture` has, with three new scenarios, all passing.
-- **2026-12-16: x-e49b8a0 and a policy revision deployed (`deploy.sh` run on the owner's word).**
+- **2026-12-16: deployed to a live site with a policy revision.**
   - The deploy diff had only the two image digests and the policy ConfigMap.
   - Verified on a live deployment; the evidence is in the private ledger.
   - Note: familiar-v3 isn't an Argo CD application, so merging a deploy PR doesn't deploy it.
@@ -1305,7 +1300,7 @@ Public Go repositories are configured in the site policy one project each.
   - the worker leaves out a broker the scope rules out, so shareable conversations keep `repo.read` but lose ops.
   - An older control plane or broker keeps the old behaviour.
   - Tests: brokerkit listing, `TestGeneralConversationsAndSiteNotes` (context actions), and two worker tests.
-  - Deployed (owner): tools x-56413ed on the brokers and the inventory CronJob, plus control plane and worker.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-16: confirming a revised draft no longer fails.** GIDEON revised its own unconfirmed notes twice in one
   conversation. Confirming the newest draft returned 409, because supersession only retired accepted records.
   - Now confirming a note retires the drafts it replaces, back to the accepted note the chain started from. Each
@@ -1313,7 +1308,7 @@ Public Go repositories are configured in the site policy one project each.
   - A revision of a rejected draft can still be confirmed.
   - A competing revision of a note that was already replaced is still refused.
   - Test: `TestKnowledgeDraftChain`. It fails on the old code.
-  - Deployed (owner): control plane x-a52969d.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-16: the front door reconnects its live events.** The owner sent a message across a deploy's restart, and
   neither it nor the reply appeared until a reload. A browser closes an EventSource for good when a reconnect gets
   an error response, which is what the ingress gives while the control plane restarts.
@@ -1321,11 +1316,11 @@ Public Go repositories are configured in the site policy one project each.
     (`?after=`), and shows no entry twice.
   - A timer left from another conversation does nothing. Sending a message on a dead stream reopens it at once.
   - Test: `controlplane/internal/api/app/stream_test.mjs` (node, now in `check.sh`); it fails on the old page.
-  - Deployed (owner): control plane x-31c2489; verified on a live deployment.
+  - Verified on a live deployment; the evidence is in the private ledger.
 - **2026-12-16: a build's own page offers no Start build.** On a running build's page the composer's Start build
   button read as a control for that build, but it starts another. A build's page now hides the Discuss/Build tabs;
   a build started since the page loaded is recognised too. Test: `composer_test.mjs` (node, in `check.sh`).
-  - Deployed (owner): control plane x-ecfd62c.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-16: the builder's step limit, and retrying a build** (ADR-0014 amendment). An app build used all 60
   model calls of its run before offering a candidate, and failed with nothing kept.
   - The limit is now 150 calls per run.
@@ -1333,7 +1328,7 @@ Public Go repositories are configured in the site policy one project each.
     owner. The owner's reply continues from that branch.
   - A failed or cancelled build's page offers Retry build: a new build with the same spec, from the base branch.
   - Tests: two builder tests (they fail on the old builder), and six retry checks in `composer_test.mjs`.
-  - Deployed (owner): control plane and builder x-8de5b7d; verified on a live deployment.
+  - Verified on a live deployment; the evidence is in the private ledger.
 - **2026-12-16: the spend cap stops a build without failing it.** The retried build met the model gate's hourly cap
   seconds before it reset, and failed with nothing kept.
   - The builder handles a rate-limit refusal like the step limit: it saves the work, waits for the owner, and
@@ -1341,7 +1336,7 @@ Public Go repositories are configured in the site policy one project each.
   - The gate's spend-cap refusals carry `Retry-After` and the reset time.
   - The owner raised the gate's hourly cap; the daily cap is unchanged.
   - Tests: `TestWindowReset` and a `Retry-After` check in the gate; two builder tests.
-  - Deployed (owner): model gate and builder x-7044420; the gate logs the new caps.
+  - Deployed to a live site; the gate logs the new caps.
 - **2026-12-16: spend shown is what was really spent.** An assignment's `spent_usd` counts a call in progress at
   its reserved maximum until the call settles. A build's figure jumped up and back between reloads.
   - Reads now also give `held_usd`, the open reservations: in the assignment, the live state event, the builds
@@ -1358,7 +1353,7 @@ Public Go repositories are configured in the site policy one project each.
   - Front door: "Raise limit…" on the Budget card of any work that hasn't ended. It opens a dialog, because the
     card is redrawn on every live update.
   - Tests: two builder tests (one fails on the old builder), and two checks in `composer_test.mjs`.
-  - Deployed (owner): control plane and builder x-e25d683.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-17: a site storage change, not a software change** (owner's decision after a trial). The details are
   in the private ledger.
 - **2026-12-17: builds check push access before they start, and keep unpushable work as a git bundle**
@@ -1371,7 +1366,7 @@ Public Go repositories are configured in the site policy one project each.
     it.
   - Front door: a download link, with the `git fetch` line, on a report that carries a bundle.
   - Tests: four builder tests, and two checks in `composer_test.mjs`.
-  - Deployed (owner): control plane and builder x-99fb94f.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-17: ask for changes on a completed build's pull request** (ADR-0014 amendment). The app build
   completed (verified, pull request opened), but the PR's lint check failed: the repository's CI used golangci-lint
   `latest`, which had moved to a release that flags code already on master. A completed build couldn't be sent back.
@@ -1382,7 +1377,7 @@ Public Go repositories are configured in the site policy one project each.
   - Tests: `TestRequestChanges`, and three checks in `composer_test.mjs`.
   - For the app itself, at the owner's request: a pull request pins golangci-lint (owner merges). The build's
     commits had no DCO sign-off, so its DCO check would fail once lint passed; that one is the owner's.
-  - Deployed (owner): control plane x-ec3360d; migration 21 applied.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-17: the DCO rule for AI-written commits** (ADR-0014 amendment; owner: for all their repositories).
   The app's pull request failed its DCO check on GIDEON's two commits; the owner bypassed it once.
   - Forge broker: recreated builder commits drop `Signed-off-by` and get `Assisted-by: Familiar (GIDEON)`
@@ -1391,33 +1386,27 @@ Public Go repositories are configured in the site policy one project each.
   - The app repository gained a DCO check script and CONTRIBUTING (owner merges). Squash merges now use the PR
     title and description (repository setting, changed at the owner's request).
   - Found: GitHub's web sign-off setting was already on, and a squash merge still got no sign-off.
-  - Deployed (owner): control plane and familiar-tools x-4551c4b, and a policy revision with the app's `signoff`.
+  - Deployed to a live site with a policy revision that sets the app's `signoff`.
   - Found on the next squash merge: GitHub appends `---------` and `Co-authored-by:` after the description, so
     the sign-off is no longer git's trailer block, and master's check failed. The check now counts a whole
     `Signed-off-by: Name <email>` line anywhere in the message (owner merges).
 - **2026-12-17: an app release carried by hand** (by owner and implementer; GIDEON's change). ADR-0021 (proposed)
   is the plan for GIDEON to carry this path itself.
   - The release tag is annotated and *unsigned*, made by the implementer at the owner's request: an AI doesn't
-    sign in the owner's name. The release CI published the image and the GitHub release.
-  - The app's deploy repository gained its migration command as an Argo CD PreSync hook. Nothing there ran
-    migrations, and the pods' schema wait would have waited forever. The hook leaves out the initial-password
-    variable, which would reset the user's password on every sync.
+    sign in the owner's name.
+  - Migration guidance for an app deployed with Argo CD: run the app's migration command as a PreSync hook when
+    its processes wait for or refuse an old schema; leave out any initial-password variable, which would reset the
+    user's password on every sync. A new hook alone doesn't make Argo CD see a difference, so it first runs at the
+    next sync.
   - Verified on a live deployment; the evidence is in the private ledger.
-- **2026-12-17: single sign-on for that app; a patch release.** The app gained an OIDC client at the site's
-  identity provider (PKCE S256, openid only) and its client settings, sealed. The plaintext existed only in a
-  scratch file, shredded.
-  - Found live: both SSO buttons did nothing. They are forms that redirect to the provider, and the CSP's
-    `form-action 'self'` made browsers refuse the redirect. The app's fix allows the issuer's origin when SSO is
-    configured, with a test that fails on the old release, and shipped as a patch release. The tag is unsigned,
-    made at the owner's request.
+- **2026-12-17: a sign-on fix in an app; a patch release.** Lesson: an SSO button that is a form redirecting to the
+  identity provider does nothing under a CSP of `form-action 'self'`, since browsers refuse the redirect. The fix
+  allows the issuer's origin when SSO is configured, with a test that fails on the old release. Client secrets are
+  sealed straight from a pipe or a scratch file that is shredded.
   - Verified on a live deployment; the evidence is in the private ledger.
-- **2026-12-17: the apps survey (ADR-0021 §6–§7).** The thread holds across the site's apps, but release practice,
-  schema handling and stakes vary by app. Profiles go in each deploy repo, with Watch as every app's deploy tier.
-  - Another Postgres app had the same gap: no migrate hook, while every process refuses an old schema. Its
-    deploy repo got its own repository's reference Job as a PreSync hook (owner merged). A hook alone doesn't make
-    Argo CD see a difference, so it runs at the next sync; the owner syncs once to see it pass while there is
-    nothing to apply.
-  - Another app's CI ran golangci-lint `latest`: pinned (owner merged).
+- **2026-12-17: the apps survey (ADR-0021 §6–§7).** Release practice, schema handling and stakes vary by app, so
+  each deploy repo carries a profile, with Watch as every app's deploy tier. The survey's findings are in the
+  private ledger.
 - **2026-12-17: ADR-0021 step 1, watching and CI logs.** The watcher looks at Familiar's open pull requests every 2
   minutes and reports changes into the build's conversation; a failure, or a merge's finished checks, wakes it.
   GIDEON can read a failed check's log (`forge.ci.read`, policy-gated). Broker `/v3/watch` and `/v3/ci-log`,
@@ -1425,8 +1414,7 @@ Public Go repositories are configured in the site policy one project each.
   - Tests: `TestWatchAndCILog` (broker, including the token not following the log redirect, a bug the test caught
     first); `TestWatchReportsIntoTheThread` and `TestPRNumberAndVerdict` (control plane); two worker tests; three
     checks in `composer_test.mjs`.
-  - Deployed (owner): control plane, tools and worker x-0b499b2, with a policy revision. Verified on a live
-    deployment; the evidence is in the private ledger.
+  - Verified on a live deployment; the evidence is in the private ledger.
 - **2026-12-17: ADR-0021 step 2, threads and next-step proposals.** GIDEON proposes changes to its own builds'
   pull requests, and owner actions (exact changes only the owner may make); the owner approves, marks done or
   rejects, and the decision reaches the conversation. The conversation page shows its builds' stages. Migration
@@ -1447,8 +1435,8 @@ Public Go repositories are configured in the site policy one project each.
   role's get-only `/v3/app-status`. Tests: `TestAppStatusIsReadOnly` (broker), `TestDeployWatch` (control plane).
   Not live until the owner mints the get-only Argo token; `watch_app` stays unset until then.
 
-  - Steps 2-4 deployed (owner): control plane, tools and worker x-96c288d, with a policy revision (deploy_repo
-    links); migrations 23-24 applied. Release tags and the Watch tier wait for their credentials (owner actions).
+  - Steps 2-4 deployed to a live site with a policy revision (deploy_repo links). Release tags and the Watch tier
+    wait for their credentials (owner actions).
 - **2026-12-17: ADR-0021's credentials (owner actions), done.**
   - A release App (Contents read & write), key sealed by the owner, wired into forge-deploy with egress to
     api.github.com (the base policy allowed only Argo CD). `/v3/tag` is served.
@@ -1465,7 +1453,7 @@ Public Go repositories are configured in the site policy one project each.
   conversation turn has 40 calls (`FAMILIAR_TURN_REQUESTS`). At the limit, or when a model call is refused (the
   gate's cap, the provider's rate limit), it records its tool calls and results, says why it stopped, and waits for
   the owner's reply to continue. Scheduled work and research still fail as before. Tests: two worker tests.
-  - Deployed (owner): worker x-4b8bcdf.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-17: CI logs couldn't be read: the propose role's egress.** In the blind test, GIDEON's `read_ci_log`
   failed twice with a 502. GitHub redirects an Actions job log to its blob storage
   (`productionresultssa<N>.blob.core.windows.net`), and the forge-propose network policy allowed only
@@ -1494,20 +1482,20 @@ Public Go repositories are configured in the site policy one project each.
   - Front door: a failed conversation shows the reason and "Resume conversation".
   - Tests: `TestResumeConversation`, three worker tests (one updated: a second output cut-off now waits), two
     checks in `composer_test.mjs`.
-  - Deployed (owner): control plane and worker x-dfbba5b, tools x-0e2b2b7.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-18: the build image gains `make`.** In the blind test, a build whose checks run through the repository's
   Makefile (`make test`, `make vuln`, `make licenses-go`) failed in the builder and then the verifier: the image
   (one for every toolchain, ADR-0019) had no `make`. The builder reported it and stopped, which was right. Also seen:
   the build sandbox can't look up a container image digest (no registry access), and govulncheck ran out of memory
   in the builder; both are on the review list.
-  - Deployed (owner): builder x-0749d60 (make).
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-18: an unchanged candidate is verified again.** After `make` was added, the blind test's bump build
   resubmitted the same commit, which needed no change. Its earlier verdict (failed: no `make`) still counted, so no
   verifier started, and the build waited in verifying. A verdict now counts only if it was recorded since the
   build last entered verifying, for listing verifiers and for proposing. That also releases the waiting build once
   deployed. Tests: `TestResubmittedCandidateIsVerifiedAgain`, `TestAnOldPassDoesNotStandForANewRound` (both fail on
   the old code).
-  - Deployed (owner): control x-5b8c853 (re-verify a resubmitted candidate).
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-18: a retried build stays in its conversation's thread.** The blind test's bump build failed overnight
   ("deadline passed": the re-verify fix came after it), and Retry build started an unlinked build, so its pull
   request would not have reached GIDEON. Retry is now `POST /api/assignments/{id}/retry`: the server copies the
@@ -1519,27 +1507,27 @@ Public Go repositories are configured in the site policy one project each.
   standard-library advisories, whatever its own `go.mod` asked for. The blind test's toolchain bump could never
   pass its check, a point GIDEON raised itself. Familiar's own control and tools images stay on 1.27.4 for now. The
   ⋯ menu's "End this conversation" on a build's page now reads "Cancel this build" (the owner had to ask).
-  - Deployed (owner): control and builder x-d120b56 (retry in the thread, migration 25; Go 1.27.5 build image).
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-18: builds and checks can run `go test -race` and `govulncheck` (owner-approved).** The blind test's
   retried bump build found both missing: there was no C compiler for cgo, and no route to `vuln.go.dev`. Its checks
   (`make test`, `make vuln`) would have failed in the verifier for the same reasons. The build image gains `gcc` and
   `libc6-dev`. The builder and verifier network rules allow `vuln.go.dev:443`, the one internet host (ADR-0019
   amendment). The owner was told not to send the digest until this is live, so the build keeps its correction
   rounds.
-  - Deployed (owner): builder x-c935178 (gcc), workers base c935178 (vuln.go.dev), then a builder and verifier
-    memory limit of 2560Mi (govulncheck on a cold cache).
+  - Deployed to a live site: the builder with gcc, the workers base with vuln.go.dev, then a builder and verifier
+    memory limit raised for govulncheck on a cold cache.
 - **2026-12-18: the builder memory cap was raised to match the limit.** The deploy set `-builder-memory=2560Mi`, but
   the worker-pod admission policy capped builders and verifiers at 2Gi. Every build pod was refused, and the blind
   test's build failed to start three times ("sandbox start failed"). I had not checked the policy before proposing
   the number. The policy's cap is now 2560Mi (owner-approved limit), with a comment that `-builder-memory` must stay
   within it. Lesson: a resource change goes through every guard that names the resource.
-  - Deployed (owner): workers base 92d7219 (admission cap 2560Mi).
+  - Deployed to a live site: the workers base with the admission cap raised to match.
 - **2026-12-18: a build's page and the Builds list say where its pull request is.** After the owner merged the blind
   test's bump PR, its build page still read "pull request open". Only the thread panel used the watcher's view. The
   build view and the Builds list now carry `head_verdict`, `merged` and `base_verdict` from `forge_watch`, and show
   the thread panel's words ("pull request · checks failed", "merged · checks passed"…). Test:
   `TestBuildShowsPRStatus`.
-  - Deployed (owner): control x-65c7a7b, and a `signoff` for the blind test's repo. Its earlier PRs had been
+  - Deployed to a live site with a `signoff` for the blind test's repo. Its earlier PRs had been
     merge-committed, so bot commits reached main with no sign-off; the owner made that repo squash-only (message =
     PR description) and left the history as it is.
 - **2026-12-19: the first blind test of change threads ended deployed and healthy**, and two ADRs came out of it.
@@ -1553,24 +1541,24 @@ Public Go repositories are configured in the site policy one project each.
   owner's last action (`-approval-lifetime`), and then expire rather than fail. "Give it more time…" raises a
   build's work time and resumes it. Details in the ADR's implementation record. Until step 2, the 2-hour pod
   lifetime still spends attempts, so a build gets about 6 hours.
-  - Deployed (owner): control x-e34acda, `-build-work-time=9h`, `-approval-lifetime=720h`; migration 26 applied.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: ADR-0022 step 2, Familiar's faults wait instead of failing the owner's work** (owner's rule:
   retry only when it could turn out differently). An admission refusal like 2026-12-18's waits for the owner at
   once with the reason; transient start failures retry 3 times, then wait. A lost run that saved progress
   continues from it with no count, so builder pods stopping at their 2-hour lifetime no longer use up a build's
   tries. One that saved nothing is retried once. A build with no check started 30 minutes after it finished waits
   for the owner. Details in the ADR's implementation record.
-  - Deployed (owner): control x-ccf7482.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: ADR-0022 step 3, the resume note.** When the owner's work stops part-way (a lost run, its work
   time, the verifier watchdog), Familiar records where it stopped: when, why, when it last saved, that anything
   after that didn't finish, the branch, and what's next. The next run (builder or GIDEON) reads it as Familiar's
   facts; the front door shows it as "Where the last run stopped". Control, worker and builder images.
-  - Deployed (owner): control, worker and builder x-0470103.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: ADR-0023 §1, Home is "where things stand"** (with ADR-0022 step 4). Home groups open work as Needs
   you, Working, Waiting and Your turn, then Done since you were last here, each row saying why and what it needs;
   "New conversation" starts from Home; "Waiting for you" folded into Home; the side column's toggle is in the
   conversation header, with a dot when hidden work needs the owner.
-  - Deployed (owner): control x-a86a158, then x-cc26b45. A screenshot (and the owner) showed finished builds under
+  - Deployed to a live site. A screenshot (and the owner) showed finished builds under
     Waiting: pull requests from before the watcher, and one merged through its follow-up. Now Waiting holds only
     watched, unmerged pull requests; a collapsed Completed section (the owner's suggestion); empty groups left out.
     Screenshots checked: Home and the conversation header's side-column toggle.
@@ -1579,7 +1567,7 @@ Public Go repositories are configured in the site policy one project each.
   start: what changed in its thread, how often GIDEON replied, what waits on the owner. The side panel shows one
   card per change (builds, follow-ups and retries together, at their furthest stage; finished ones fold to a line;
   a PR merged through a follow-up reads so). A turn's tool steps fold into one counted row.
-  - Deployed (owner): control x-0109c0a, migration 27. The screenshot showed tool steps folded and one card per
+  - Deployed to a live site. The screenshot showed tool steps folded and one card per
     change; two fixes followed: a released change counts as finished, and the owner's decisions on proposed steps
     render as such, not as raw JSON (an older bug: they fell through to the research-results card).
 - **2026-12-19: three owner questions, three fixes.**
@@ -1594,28 +1582,26 @@ Public Go repositories are configured in the site policy one project each.
   entity pages and search, a namespace map and an overview drawn by a layered layout (no new dependency), the
   link from Familiar's projects to what they run, cross-namespace edges from network policies (a new read
   privilege, the owner's decision), and blast radius on deploy cards.
-  - Deployed (owner): control x-d87ce91, migration 28; verified on a live deployment.
+  - Verified on a live deployment; the evidence is in the private ledger.
 - **2026-12-19: ADR-0024 accepted** (owner): read network policies; the overview map first, then drill down;
   blast radius on cards from the start. The order of work now starts with the cross-namespace edges.
 - **2026-12-19: ADR-0023 §4–§5, the navigation rail and small screens.** The navigation collapses to icons (a
   button or `[`). On a phone a bottom bar (Needs you with its count, Conversations, Builds, More) replaces it, and
   the navigation and side column open as sheets. Approval cards fill the width. §6, phone notifications, is
   next: it needs a manifest, a service worker, a push key and egress to the push services.
-  - Deployed (owner): control x-968ad7b; checked at phone size before the PR.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: ADR-0023 §6, phone notifications** (owner: Web Push, the key a sealed secret). Content-free
   notices to the owner's devices when something new needs them or their work ended, signed with a VAPID key
   in `familiar-control-keys`; the device fetches counts after sign-in. Migration 29; the control plane's egress
   gains the four push services. The front door is now an installable app (manifest, icons, service worker),
   with a per-device switch.
-  - Deployed (owner): control x-a1ec4f6, base 9e6795b, migration 29. Verified on a live deployment (the push key
-    endpoint, the service worker, manifest and icons, and the page's manifest-src and worker-src policy); the
-    evidence is in the private ledger.
+  - Verified on a live deployment (the push key endpoint, the service worker, manifest and icons, and the page's
+    manifest-src and worker-src policy); the evidence is in the private ledger.
 - **2026-12-19: ADR-0024 step 1, who may reach whom.** The inventory collection reads network policies
   (NetworkPolicy and CiliumNetworkPolicy; the collector's new read access, owner-approved) and records `reaches`
   relations: across namespaces, within them, and to outside names. Rules it can't place are listed, not guessed.
-  - Deployed (owner): control and tools x-8ebd85f, ops base 8ebd85f (the collector's read access). A collection
-    run by hand came back complete with the new `reaches` edges; the one-off job was removed. The evidence is in
-    the private ledger.
+  - Deployed to a live site with the collector's read access; a collection run by hand came back complete with
+    the new `reaches` edges. The evidence is in the private ledger.
 - **2026-12-19: ADR-0024 step 2, a page for each thing and search.** Any inventory entity has a page (`#e=<id>`):
   what it is, its class, and its connections both ways in plain words, each linking on. The Site page gains a
   search box.
@@ -1623,27 +1609,27 @@ Public Go repositories are configured in the site policy one project each.
   namespace (workloads, memory requested, outside names), arrows where a policy lets one reach another; a
   namespace's page leads with its own map in columns (Argo CD → ingress → service → workload → volume → storage →
   outside). Drawn as SVG by a small layered layout, no new dependency.
-  - Deployed (owner): control x-024744f. Screenshots showed the overview running off its frame and hub namespaces
-    tangling it; fixed in a23857e (fit to frame, a Shared column for hubs), checked before its PR and deployed.
+  - Deployed to a live site. Screenshots showed the overview running off its frame and hub namespaces tangling
+    it; fixed in a23857e (fit to frame, a Shared column for hubs), checked before its PR.
 - **2026-12-19: ADR-0024 step 4, what runs here and who changed it.** A namespace, app or workload page now shows
   the Familiar project that runs it, that project's repositories, and Familiar's recent builds and deploys there.
-  - Deployed (owner): control x-662f4e7. Verified on a live deployment: an app namespace's page links to its
-    project, app and deploy repositories, its builds and its watched rollout.
+  - Verified on a live deployment: an app namespace's page links to its project, app and deploy repositories, its
+    builds and its watched rollout. The evidence is in the private ledger.
 - **2026-12-19: ADR-0024 step 5, the last: GIDEON's `inventory_neighbors`, and what a deploy touches on its card.**
   Deployment cards and build proposals for deploy repositories show the namespaces, workloads and volumes it
   deploys, what outside may depend on it, and what it may reach, worked out from the inventory.
-  - Deployed (owner): control and worker x-e1f01cb. ADR-0024 complete.
+  - Deployed to a live site. ADR-0024 complete.
 - **2026-12-19: owner feedback on the site map** (a screenshot): the maps were small, and pages couldn't hide the
   side column. Larger map text and boxes, one Storage column, an 80% floor; a side-column toggle on every page.
-  - Deployed (owner): control x-0324609.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: site map arrows no longer cross boxes** (owner, from a screenshot): long arrows take lanes through
   the columns they cross, arrows within a column bow out to the side, and the overview's hub arrows are counted on
   the hub's box instead of drawn.
-  - Deployed (owner): control x-b165be5.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: a Back button in the installed app** (owner): it has no browser bar.
-  - Deployed (owner): control x-2d2935e.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-19: on a phone, More fills the screen** (owner, from a screenshot), with a close button.
-  - Deployed (owner): control x-2e60a95.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-20: "Raise limit" refused a round number** (owner, during the second blind test): the field stepped by
   0.5 from a minimum of the current limit plus a cent, so a round amount was invalid. It takes any amount now.
 - **2026-12-20: the second blind test's first three fixes** (owner: "I am good with your plan").
@@ -1661,7 +1647,7 @@ Public Go repositories are configured in the site policy one project each.
     is read together. In the test, answers 2 and 3 sat unanswered until the owner wrote again. Tests:
     `TestOwnerMessageDuringTheTurnStartsAnother`, `TestReplyPause`.
   - A new conversation starts with a $7 spend limit (owner), up from $2.
-  - Deployed (owner): control x-c2e885b, then control and worker x-1a79c8f.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-20: the second blind test's next three fixes.**
   - **No placeholders in builds.** `POST /w/build-proposals` refuses a build whose text carries one (`<some name>`,
     TBD, "still has the placeholder…"), telling GIDEON to ask the owner first. In the test, a deploy build carried
@@ -1673,7 +1659,7 @@ Public Go repositories are configured in the site policy one project each.
     on different versions) and passes after the fix. Test: `TestDeployWatch`.
   - **A backup before a migration.** GIDEON's `propose_build` now says to raise it for a release with a migration,
     and a deploy build's card reminds the owner.
-  - Deployed (owner): control and worker x-0f3db6d.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-20: ADR-0025, asking to see another project (owner: per conversation, notes and repositories, GIDEON
   asks when it notices).**
   - Migration 30: `access_requests`. GIDEON's `request_project_access(project, why)` (`POST /w/access-requests`)
@@ -1686,18 +1672,17 @@ Public Go repositories are configured in the site policy one project each.
     project's (audited `access.used`), and its accepted, non-site notes join the context and recall, labelled
     "from project …". Ended conversations lose it; a request still pending then is no longer listed or decidable.
   - Tests: `TestAccessRequest` (before, pending, approved, removed, ended), worker `test_request_project_access`.
-  - Deployed (owner): control and worker x-8b0412c; migration 30 applied, `GET /api/access-requests` answers.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-20: plain words when a browser can't take notifications.** A browser that offers notifications but has
   no push service behind them (in the second test, one Mac browser: "No Connection to Push Daemon") now says "This
   browser can't receive notifications…" and names browsers that can, and its button reads "Notifications don't work
   in this browser" (still clickable to retry) until a sign-up succeeds.
-  - Deployed (owner): control x-757f3ed.
+  - Deployed to a live site; the evidence is in the private ledger.
 - **2026-12-20: the Site page's "unclassified" text said the wrong thing.** It said a namespace lacked a data class
   (private, shareable or public); the count is namespaces with no criticality or management fact
   (`controller.Drift`). Asked to "propose a class", GIDEON rightly said it has no such field. The page's count
   includes Familiar's own namespaces, which GIDEON's drift view hides; the text now says both.
-  - Deployed (owner) by the first Argo sync below: control x-25e7903. It had been merged but never applied, so the
-    first sync carried it.
+  - Deployed by the first Argo CD sync below: it had been merged but never applied, so the first sync carried it.
 - **2026-12-20: Familiar moves into Argo CD (owner, before the 1.0 window).** Reverses the GitOps plan's §4 "familiar
   stays out" (T4) with Familiar's own fences: an AppProject `familiar` (applied by hand): one source repo (the
   deploy repository; push and merge by the owner only, and the builder's account has no access to it), a whitelist
@@ -1719,8 +1704,7 @@ Public Go repositories are configured in the site policy one project each.
   hidden characters on next-step and access cards (F2), access that came back on resume (C1), a cross-class build
   proposal that didn't say approving releases its text (C2); push endpoints limited to port 443 without redirects.
   Low ones open, listed in [redteam-2026-12-20.md](redteam-2026-12-20.md).
-  - Deployed (owner; the first deploy through Argo CD): control x-72e411e. Verified on a live deployment; the
-    evidence is in the private ledger.
+  - Deployed through Argo CD for the first time. Verified on a live deployment; the evidence is in the private ledger.
 - **2026-12-20: acceptance record (T-01 to T-38).** [acceptance-2026-12-20.md](acceptance-2026-12-20.md): 12 verified,
   14 fixture, 11 partial, 1 deferred. T-17 has no ResourceQuota behind admission (v2 had them; m2-verification
   corrected). **Owner: accepted for 1.0 as a known gap**; the quota comes after 1.0.
@@ -1740,5 +1724,5 @@ Public Go repositories are configured in the site policy one project each.
   integrity ok, all migrations, the restore detected and fenced. The evidence is in the private ledger.
 - **2026-12-20: T-16, private text in a public build's pull request.** A build started by hand was checked for
   copied private text in its objective only, though its pull request also shows the criteria and check commands.
-  Fixed in 8be7717 with `TestNoReleaseBypassThroughABuild`; verified on a live deployment (control x-8be7717),
+  Fixed in 8be7717 with `TestNoReleaseBypassThroughABuild`; verified on a live deployment;
   the evidence is in the private ledger.

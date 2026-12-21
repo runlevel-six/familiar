@@ -130,7 +130,7 @@ evaluation is wanted.
 - **Go dependencies:** an approved-mirror route. Builder pods may reach only the Go module proxy and checksum
   database over HTTPS (FQDN-restricted), with `-mod=readonly` and checksum verification.
 - **Builder envelope:** measure first, on a pilot build with the owner present, then propose. Builds may run
-  above the 96% requested-memory guard when measured actual use is low enough; the used-memory guard still
+  above the policy's requested-memory guard when measured actual use is low enough; the used-memory guard still
   applies.
 
 ## Implementation (2026-12-13)

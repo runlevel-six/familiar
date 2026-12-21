@@ -314,7 +314,7 @@ Constraints:
 
 **Parts:**
 
-1. **`vuln-intel`, a CronJob outside familiar** (in the scanner's namespace, next to Trivy; never in `familiar-*`). It is a Go command in `tools/cmd/vuln-intel` (same image, not an MCP server). It runs daily at 14:30 UTC, after EPSS publishes (~13:30 UTC). It:
+1. **`vuln-intel`, a CronJob outside familiar** (in the scanner's namespace, next to Trivy; never in `familiar-*`). It is a Go command in `tools/cmd/vuln-intel` (same image, not an MCP server). It runs daily at 14:30 UTC, after EPSS publishes (~13:30 UTC). It: <!-- disclosure: configuration -->
    - fetches the KEV JSON (`www.cisa.gov`, ~1.9 MB, ~1,800 entries) and the EPSS daily CSV (`epss.empiricalsecurity.com`, ~2.9 MB gz, ~414k rows; it redirects to a dated file on the same host, and `epss.cyentia.com` now only redirects there);
    - keeps **only structured fields**: KEV `cveID`, `dateAdded`, `knownRansomwareCampaignUse` (as a bool); EPSS `cve`, `epss`, `percentile`, and the model version and score date from the header. KEV's `vulnerabilityName`, `shortDescription`, `requiredAction` and `notes` are prose and are never parsed into the output. Each field is held to a pattern (`^CVE-\d{4}-\d{4,7}$`, dates, floats in [0,1]);
    - keeps all KEV entries (~60 KB), but EPSS only for CVE IDs found in current VulnerabilityReports (get/list on those only), so the result stays far under the 1 MiB ConfigMap limit;

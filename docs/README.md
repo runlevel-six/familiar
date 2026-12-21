@@ -46,7 +46,7 @@ These docs follow [Diátaxis](https://diataxis.fr/): four kinds of page for four
 - [Red-team plan](records/redteam-plan.md), [first results](records/redteam-2026-12-14.md) and [second](records/redteam-2026-12-20.md): v3's guardrails tested with the model assumed hostile.
 - [T-29 record](records/t29-dependency-bump.md): a vulnerability bump, from found to a verified pull request.
 - [Acceptance record](records/acceptance-2026-12-20.md): the design's acceptance cases T-01 to T-38, case by case, before 1.0.
-- History rewrites: [2026-12-13](records/history-rewrite-2026-12-13.md), [2026-12-20](records/history-rewrite-2026-12-20.md): old commit hashes resolve there.
+- History rewrites: [2026-12-13](records/history-rewrite-2026-12-13.md), [2026-12-20](records/history-rewrite-2026-12-20.md): what changed and why (the old-to-new hash mapping is kept privately).
 - [Migration plan](records/migration-plan.md): how this design replaced the first two.
 - [Dropping "v3" from the name](records/rename.md): the rename's record. The cluster namespaces (`familiar-v3*`) keep
   their names in 1.0.

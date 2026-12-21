@@ -55,7 +55,7 @@ table of per-model rates, including both of those details; see
 | Alert check | every 15 min | none, unless an alert is newly firing | A script asks metrics-query for firing alerts and wakes the agent only for a new non-info alert |
 | Health sweep | every 4 hours | Haiku 5.5 | Routine checks; Haiku found the same real issue Sonnet did in testing, at about a twentieth of the cost |
 | Alert triage | when woken | Sonnet 5.5 | Diagnosis benefits from the stronger model |
-| Vulnerability report | daily at 15:00 UTC, only if there are P1 or P2 findings | Haiku 5.5 | A script asks vuln-read for priority findings and wakes the agent only when there are some; the model only words a list that is already ranked (design §6.1) |
+| Vulnerability report | daily at 15:00 UTC, only if there are P1 or P2 findings | Haiku 5.5 | A script asks vuln-read for priority findings and wakes the agent only when there are some; the model only words a list that is already ranked (design §6.1) <!-- disclosure: configuration --> |
 | Conversation | when asked | Sonnet 5.5 | The default model |
 
 Opus isn't in the watch officer's model allowlist at all. Each cron job is pinned
