@@ -32,6 +32,22 @@ It's a rehearsal for an assistant that will one day handle a small business's re
 familiar's first two designs (a crew of separate agents on Hermes, Claude Code and Matrix) taught what this one is
 built on. They were decommissioned on 2026-12-13; their design and retrospectives are in [docs/v2](docs/v2/).
 
+## Quick start: try it on your laptop
+
+The demo runs the real control plane and front door against a made-up site, with fakes in place of the cluster and
+the model. It needs Go (the version in `controlplane/go.mod`) and a browser, and takes about ten minutes.
+
+```sh
+git clone https://github.com/runlevel-six/familiar && cd familiar/e2e
+FAMILIAR_DEMO=1 FAMILIAR_DEMO_HOLD=30m go test -run TestDemo -timeout 40m -v .
+```
+
+Open the address it prints (`http://127.0.0.1:8899/app/`). You're the owner: read a conversation, decide what
+GIDEON is waiting on, review a build and approve a deployment. The [tutorial](docs/tutorials/try-the-demo.md) walks
+through it. Nothing reaches a cluster or a model provider.
+
+Running familiar on a real cluster is a bigger job: see [Deploying it yourself](#deploying-it-yourself).
+
 ## What it's like to use
 
 One front door: a web page behind the site's single sign-on, which also installs as an app on a phone. Navigation
@@ -191,24 +207,31 @@ and `worker/Dockerfile.builder-go-goose` was only for the ADR-0014 engine compar
 design's M5 exit. M5.2 (integrations Familiar proposes) is deferred to the first feature release after 1.0. The
 milestone-by-milestone history is in the ledger, [docs/records/progress.md](docs/records/progress.md).
 
-## Requirements and support
+## Deploying it yourself
 
-familiar is built for one owner on a single-node Kubernetes cluster. The reference deployment is not a turnkey
-install: `deploy/base/` is generic, and a site writes its own overlay with its images, policy and secrets. What the
-bases expect:
-- **Kubernetes** with ValidatingAdmissionPolicy, and **Kata Containers** as a `kata` RuntimeClass for the workers.
-- **Cilium**: every namespace is default deny with CiliumNetworkPolicies, including FQDN egress rules.
-- **An SSO reverse proxy** in front of the owner's ingress that sets `Remote-User` for the owner alone. The base
-  uses a Traefik ingress with an Authelia middleware.
-- **Argo CD**: the deploy broker syncs through it, and the inventory reads its Applications. Any way to
-  apply a kustomize overlay works for familiar itself.
-- **Prometheus** (prometheus-operator CRDs: ServiceMonitor, PrometheusRule) with kube-state-metrics, node-exporter
-  and the kubelet's metrics; Ceph's metrics for the Ceph health broker.
-- **The Trivy Operator** for the vulnerability broker, and **SearXNG** for web search.
-- **Storage**: two `local-nvme` PersistentVolumes for the control plane (its database and its restore witness)
-  and `ceph-block` volumes for the model gateway and log-keeper.
-- **Secrets** supplied by the overlay (sealed-secrets or any other way): an Anthropic API key, GitHub Apps for
-  repository reads, pushes and pull requests, a Gitea token, an Argo CD token, and one key per broker.
+familiar is built for one owner on a single-node Kubernetes cluster. It isn't a turnkey install: `deploy/base/` is
+generic, and a site writes its own private overlay with its images, policy and secrets. The
+[deployment guide](docs/how-to/deploy-familiar.md) walks through it. Check that your cluster has, or can have:
+
+- [ ] **Kubernetes** with ValidatingAdmissionPolicy, which pins every worker, builder and verifier pod's shape.
+- [ ] **Kata Containers** as a `kata` RuntimeClass: every worker runs in its own VM ([values](deploy/kata/values.yaml)).
+- [ ] **Cilium**, with FQDN egress rules: every namespace is default deny, and the policies are CiliumNetworkPolicies.
+- [ ] **A single sign-on reverse proxy** in front of the owner's ingress that sets `Remote-User` for the owner alone
+  (the base uses a Traefik ingress with an Authelia middleware).
+- [ ] **Prometheus** (prometheus-operator CRDs) with kube-state-metrics, node-exporter and the kubelet's metrics:
+  admission decides from them whether heavy work may start.
+- [ ] **Storage**: two local PersistentVolumes for the control plane (its database and its restore witness, on
+  separate directories) and a block storage class for the model gateway and log-keeper.
+- [ ] **A way to supply Secrets** from the overlay, such as sealed-secrets.
+- [ ] **An Anthropic API key**, for the model gateway.
+
+For the features that use them:
+
+- [ ] **GitHub Apps** (read, push, pull requests) and a fork organization, for builds on repositories.
+- [ ] **Argo CD** and a Git server for deploy repositories, for deployments (any way to apply a kustomize overlay
+  works for familiar itself).
+- [ ] **SearXNG**, for web search; **the Trivy Operator**, for the vulnerability broker; **Ceph's metrics**, for the
+  Ceph health broker.
 
 Support is best effort from one maintainer. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -228,7 +251,7 @@ database before upgrading. 1.0.0 is the first release, so there are no upgrade s
 
 The [documentation](docs/README.md) follows [Diátaxis](https://diataxis.fr/):
 - **[Tutorial](docs/tutorials/try-the-demo.md)**: try familiar on your laptop with made-up data.
-- **How-to guides**: [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md),
+- **How-to guides**: [deploy familiar](docs/how-to/deploy-familiar.md), [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md),
   [write an app's profile](docs/how-to/write-an-app-profile.md), and
   [make an app deployable](docs/how-to/make-an-app-deployable.md).
 - **Explanation**: the [architecture](docs/explanation/architecture.md), the [design](docs/design.md), the
