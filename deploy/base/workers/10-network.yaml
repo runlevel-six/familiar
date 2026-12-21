@@ -88,7 +88,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
             app.kubernetes.io/name: go-proxy
-      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+      toPorts: [{ports: [{port: "8090", protocol: TCP}, {port: "8091", protocol: TCP}]}]
 ---
 # Verifiers (M3): the forge broker (fetch only, by their token) and the
 # in-cluster go-proxy. Not the control plane, not the model. The one internet
@@ -122,4 +122,4 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: familiar-v3-forge
             app.kubernetes.io/name: go-proxy
-      toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+      toPorts: [{ports: [{port: "8090", protocol: TCP}, {port: "8091", protocol: TCP}]}]

@@ -37,7 +37,8 @@
 | `-builder-memory`, `-builder-memory-request`, `-builder-cpu`, `-builder-workspace` | `1536Mi`, (the limit), `500m`, `4Gi` | Builder and verifier limits; the request may be lower than the limit |
 | `-builder-policy-template` | `tmpl-builder` | The builder's execution template in the owner's policy |
 | `-build-request-mib` | 1344 | What a starting build adds to node requests before metrics show it (admission) |
-| `-forge-url`, `-go-proxy-url` | | The forge broker's push role and the in-cluster Go module proxy, as builders and verifiers reach them |
+| `-forge-url`, `-go-proxy-url` | | The forge broker's push role and the in-cluster Go module proxy's strict listener (the module mirror never fetches from an origin for it), as builders and verifiers reach them |
+| `-go-proxy-open-url` | (none) | The module proxy's open listener, which lets the mirror fetch new modules: given only to builds whose class is exactly `public`, and their verifiers, with the pod label `familiar/module-fetch: open` that the network policy admits. Empty: every build is strict |
 | `-verifier-deadline` | 30m | A verifier pod's whole life |
 | `-propose-url`, `-propose-key-file` | (empty), `/secrets/forge-propose/key` | The forge broker's propose role (pull requests, merges) and the control plane's key for it; no URL: verified builds wait |
 | `-deploy-url` | (empty) | The forge broker's deploy role (Argo CD); empty: no deployment runs (M4.3) |

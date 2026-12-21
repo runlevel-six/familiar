@@ -145,12 +145,15 @@ spec:
           image: ghcr.io/runlevel-six/familiar-tools:unbuilt # site overlay pins the digest
           command: ["/go-proxy"]
           env:
+            # Strict (every build): the module mirror never fetches from an
+            # origin for it. Open: builds of public data only (network policy).
             - {name: LISTEN, value: ":8090"}
+            - {name: LISTEN_OPEN, value: ":8091"}
             - {name: CACHE_DIR, value: /cache}
             - {name: CACHE_MAX_MIB, value: "1536"}
             # npm and PyPI (X-1, X-2): off until the site overlay lists them.
             - {name: ECOSYSTEMS, value: go}
-          ports: [{name: http, containerPort: 8090}]
+          ports: [{name: http, containerPort: 8090}, {name: open, containerPort: 8091}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 15}
@@ -163,7 +166,7 @@ kind: Service
 metadata: {name: go-proxy, namespace: familiar-v3-forge, labels: {app.kubernetes.io/name: go-proxy}}
 spec:
   selector: {app.kubernetes.io/name: go-proxy}
-  ports: [{name: http, port: 8090, targetPort: http}]
+  ports: [{name: http, port: 8090, targetPort: http}, {name: open, port: 8091, targetPort: open}]
 ---
 # The deploy role (M4.3, ADR-0016): an Argo CD API token whose project role
 # can only get, sync and roll back the listed applications (DEPLOY_APPS,

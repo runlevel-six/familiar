@@ -214,3 +214,82 @@ func TestPackageEcosystems(t *testing.T) {
 		t.Errorf("npm audit POST: %d", w.Code)
 	}
 }
+
+// A strict listener (every build of non-public data): the mirror is never
+// asked to fetch from an origin, and the checksum database is asked to look
+// up only a version the mirror already has. Otherwise a module path chosen by
+// a build would reach the host it names (the private-data leak this closes).
+func TestStrictListener(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string // upstream requests: path and whether no-fetch was asked
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.Path+" nofetch="+r.Header.Get("Disable-Module-Fetch"))
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/example.com/m/@v/v1.0.0.info":
+			_, _ = w.Write([]byte(`{"Version":"v1.0.0"}`))
+		case "/lookup/example.com/m@v1.0.0":
+			_, _ = w.Write([]byte("sum"))
+		case "/latest", "/tile/8/0/001":
+			_, _ = w.Write([]byte("tree"))
+		default:
+			http.Error(w, "not found: temporarily unavailable", http.StatusNotFound)
+		}
+	}))
+	defer up.Close()
+	p := &proxy{modURL: up.URL, sumURL: up.URL, http: &http.Client{Timeout: time.Minute}, strict: true,
+		cacheDir: t.TempDir(), cacheMax: 1 << 20, maxBody: 1 << 20, log: slog.New(slog.NewTextHandler(io.Discard, nil)), metrics: newMetrics()}
+	get := func(path string) (int, string) {
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Code, w.Body.String()
+	}
+	reset := func() []string { mu.Lock(); defer mu.Unlock(); s := seen; seen = nil; return s }
+
+	if c, b := get("/example.com/m/@v/v1.0.0.info"); c != 200 || !strings.Contains(b, "v1.0.0") {
+		t.Fatalf("a module the mirror has: %d %q", c, b)
+	}
+	if c, _ := get("/attacker.example/c2VjcmV0/@v/list"); c != 404 {
+		t.Fatalf("a module the mirror lacks: %d", c)
+	}
+	for _, s := range reset() {
+		if !strings.HasSuffix(s, " nofetch=true") {
+			t.Fatalf("the mirror was asked without Disable-Module-Fetch: %s", s)
+		}
+	}
+	if c, b := get("/sumdb/sum.golang.org/lookup/example.com/m@v1.0.0"); c != 200 || b != "sum" {
+		t.Fatalf("lookup of a version the mirror has: %d %q", c, b)
+	}
+	reset()
+	for _, path := range []string{
+		"/sumdb/sum.golang.org/lookup/attacker.example/c2VjcmV0@v1.0.0",
+		"/sumdb/sum.golang.org/lookup/attacker.example/x@v1.0.0?x=y",
+		"/sumdb/sum.golang.org/attacker.example/c2VjcmV0",
+		"/sumdb/sum.golang.org/tile/8/0/c2VjcmV0",
+	} {
+		if c, _ := get(path); c != 404 {
+			t.Fatalf("%s: passed on (%d)", path, c)
+		}
+	}
+	for _, s := range reset() {
+		if strings.HasPrefix(s, "/lookup/") || !strings.HasSuffix(s, " nofetch=true") {
+			t.Fatalf("the checksum database was asked for a version the mirror lacks: %s", s)
+		}
+	}
+	for _, path := range []string{"/sumdb/sum.golang.org/latest", "/sumdb/sum.golang.org/tile/8/0/001"} {
+		if c, _ := get(path); c != 200 {
+			t.Fatalf("%s: %d", path, c)
+		}
+	}
+
+	// The open listener (public builds) is unchanged: the mirror may fetch.
+	reset()
+	open := *p
+	open.strict = false
+	w := httptest.NewRecorder()
+	open.ServeHTTP(w, httptest.NewRequest("GET", "/sumdb/sum.golang.org/lookup/example.com/n@v1.0.0", nil))
+	if got := reset(); len(got) != 1 || got[0] != "/lookup/example.com/n@v1.0.0 nofetch=" {
+		t.Fatalf("open listener: %v", got)
+	}
+}

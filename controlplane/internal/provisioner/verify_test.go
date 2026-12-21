@@ -34,8 +34,13 @@ func (e *env) withBuilds(t *testing.T) {
 
 func (e *env) submitBuild(t *testing.T, id string, verify ...string) {
 	t.Helper()
+	e.submitBuildClass(t, id, "public", verify...)
+}
+
+func (e *env) submitBuildClass(t *testing.T, id, class string, verify ...string) {
+	t.Helper()
 	if err := e.ctl.Submit(context.Background(), controller.Spec{ID: id, Origin: "owner:o", Project: "app-a", MaxAttempts: 3,
-		Deadline: 24 * time.Hour, BudgetUSD: 1, ContextClass: "public",
+		Deadline: 24 * time.Hour, BudgetUSD: 1, ContextClass: class,
 		Build: &controller.BuildSpec{Repo: "app-a", BaseBranch: "main", Criteria: "tests pass", Verify: verify}}); err != nil {
 		t.Fatal(err)
 	}
@@ -297,5 +302,62 @@ func TestVerifierEvictedRestarts(t *testing.T) {
 	}
 	if b.VerifyPod == "" || b.VerifyPod == first {
 		t.Fatalf("verifier not restarted: %q (first %q)", b.VerifyPod, first)
+	}
+}
+
+// Only a build of public data, and its verifier, may let the module mirror
+// fetch from an origin (the proxy's open listener, reached by the label).
+// Any other class gets the strict listener: a module path a build chooses
+// would otherwise reach the host it names, carrying private code out.
+func TestModuleFetchFollowsTheClass(t *testing.T) {
+	const strict, open = "http://go-proxy.familiar-v3-forge.svc:8090", "http://go-proxy.familiar-v3-forge.svc:8091"
+	for _, tc := range []struct {
+		class string
+		want  string
+	}{{"public", open}, {"internal-shareable", strict}, {"internal-private", strict}, {"restricted", strict}} {
+		t.Run(tc.class, func(t *testing.T) {
+			e := newEnv(t)
+			ctx := context.Background()
+			e.withBuilds(t)
+			e.p.Builder.GoProxyOpen, e.p.Verifier.GoProxyOpen = open, open
+			e.submitBuildClass(t, "b-1", tc.class, "go test ./...")
+			if err := e.p.Pass(ctx); err != nil || len(e.kube.pods) != 1 {
+				t.Fatalf("builder: %v %d", err, len(e.kube.pods))
+			}
+			check := func(what string, pod map[string]any, cs []map[string]any) {
+				t.Helper()
+				label, has := pod["metadata"].(map[string]any)["labels"].(map[string]string)[LabelModuleFetch]
+				if (tc.want == open) != (has && label == "open") {
+					t.Errorf("%s: module-fetch label %q (present %v)", what, label, has)
+				}
+				for _, c := range cs {
+					if env := envOf(c); env["GOPROXY"] != tc.want || env["NPM_CONFIG_REGISTRY"] != tc.want+"/npm/" {
+						t.Errorf("%s %s: GOPROXY %q, npm %q", what, c["name"], env["GOPROXY"], env["NPM_CONFIG_REGISTRY"])
+					}
+				}
+			}
+			var worker string
+			for n, pod := range e.kube.pods {
+				worker = n
+				check("builder", pod, containers(pod, "containers"))
+			}
+			pods, _ := e.kube.ListPods(ctx, Selector)
+			var fence int64
+			_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
+			if _, err := e.ctl.SubmitCandidate(ctx, fence, "0123456789abcdef0123456789abcdef01234567"); err != nil {
+				t.Fatal(err)
+			}
+			_ = e.ctl.Finish(ctx, fence, controller.Verifying, "worker: done")
+			_ = e.p.Pass(ctx)
+			if err := e.p.VerifyPass(ctx); err != nil || len(e.kube.pods) != 1 {
+				t.Fatalf("verifier: %v %d", err, len(e.kube.pods))
+			}
+			for n, pod := range e.kube.pods {
+				if n == worker {
+					t.Fatal("builder still running")
+				}
+				check("verifier", pod, append(containers(pod, "initContainers"), containers(pod, "containers")...))
+			}
+		})
 	}
 }

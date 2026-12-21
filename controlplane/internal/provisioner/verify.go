@@ -96,7 +96,8 @@ type VerifierTemplate struct {
 	ForgeURL       string        // the forge broker's push role (fetch only, for a verifier)
 	Deadline       time.Duration // the whole pod; also the verifier token's life
 	WorkspaceSize  string
-	GoProxy        string // the in-cluster module proxy
+	GoProxy        string // the in-cluster module proxy: its strict listener
+	GoProxyOpen    string // its open listener, for builds of public data only (Template.GoProxyOpen)
 }
 
 func (v VerifierTemplate) Validate() error {
@@ -282,7 +283,13 @@ func (p *Provisioner) startVerifier(ctx context.Context, b controller.Build) err
 		"app.kubernetes.io/name": "familiar-verifier", "app.kubernetes.io/part-of": "familiar",
 		LabelRole: "verifier", LabelAssignment: b.Assignment, "familiar/candidate": b.Candidate,
 	}
-	pod, err := p.Verifier.pod(name, b, labels)
+	// The candidate's tests run here: the same module rule as its builder.
+	v := *p.Verifier
+	var open bool
+	if v.GoProxy, open = moduleFetch(v.GoProxy, v.GoProxyOpen, a.ContextClass); open {
+		labels[LabelModuleFetch] = "open"
+	}
+	pod, err := v.pod(name, b, labels)
 	if err != nil {
 		return p.Ctl.VerifyDone(ctx, b.Assignment, b.Candidate, false, "the candidate could not be verified: "+err.Error(), "control-plane")
 	}

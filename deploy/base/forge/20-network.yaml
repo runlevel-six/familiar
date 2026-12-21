@@ -119,7 +119,9 @@ spec:
             app.kubernetes.io/name: forge-propose
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
 ---
-# go-proxy: in from builders and verifiers (and Prometheus); out to the module
+# go-proxy: in from builders and verifiers (and Prometheus) on the strict
+# listener, and from those of builds of public data (the control plane's
+# familiar/module-fetch label) on the open one; out to the module
 # proxy, its storage (redirect target) and the checksum database only; and,
 # for npm and PyPI (X-1, X-2; ADR-0019), their registries. The proxy serves
 # npm and PyPI only when its ECOSYSTEMS list them.
@@ -138,6 +140,17 @@ spec:
             k8s:io.kubernetes.pod.namespace: familiar-v3-workers
             familiar/v3-role: verifier
       toPorts: [{ports: [{port: "8090", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: worker
+            familiar/profile: builder
+            familiar/module-fetch: open
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: familiar-v3-workers
+            familiar/v3-role: verifier
+            familiar/module-fetch: open
+      toPorts: [{ports: [{port: "8091", protocol: TCP}]}]
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: monitoring

@@ -15,6 +15,16 @@
 //   - No credentials: public data, reachable only from builder and verifier
 //     pods (network policy).
 //
+// Two listeners, one cache. The strict one (LISTEN) is for every build: it
+// asks the module mirror for modules it already has and never lets the mirror
+// fetch one from its origin (the Disable-Module-Fetch header), and it passes
+// a checksum-database lookup on only for a module version the mirror already
+// has. A module path is data a build chooses: were the mirror to fetch it, the
+// host it names would receive it, and a build of private code could send that
+// code out piece by piece. The open listener (LISTEN_OPEN, optional) lets the
+// mirror fetch, for builds of public data only (network policy, by a label the
+// control plane sets).
+//
 // npm and PyPI (X-1, X-2; ADR-0019), each only when listed in ECOSYSTEMS:
 //
 //   - /npm/<package> (metadata, passed through) and /npm/<package>/-/<file>.tgz
@@ -65,8 +75,13 @@ type proxy struct {
 	maxBody                       int64
 	log                           *slog.Logger
 	metrics                       *promtext.Registry
-	mu                            sync.Mutex
+	// strict: the mirror never fetches from an origin on this listener's
+	// behalf (see the package comment).
+	strict bool
 }
+
+// cacheMu guards eviction and renames in the one cache both listeners share.
+var cacheMu sync.Mutex
 
 var (
 	// A version's immutable files: <module>/@v/<version>.{info,mod,zip}.
@@ -80,7 +95,17 @@ var (
 	// PyPI: one project's simple index page, or one file.
 	pypiIndexRe = regexp.MustCompile(`^/pypi/simple/[A-Za-z0-9._-]+/$`)
 	pypiFileRe  = regexp.MustCompile(`^/pypi/files/packages/[A-Za-z0-9._/+!-]+$`)
+
+	// The checksum database's requests a strict listener passes on: the
+	// signed tree head, tiles (numbers only), and lookups of one module
+	// version (checked against the mirror first).
+	sumTileRe   = regexp.MustCompile(`^/tile/[0-9]{1,2}/([0-9]{1,2}|data)(/x[0-9]{3})*/[0-9]{3}(\.p/[0-9]{1,3})?$`)
+	sumLookupRe = regexp.MustCompile(`^/lookup/([A-Za-z0-9!._~/+-]+)@([A-Za-z0-9!._~+-]+)$`)
 )
+
+// noFetch is the module mirror's request header for "serve only what you
+// already have; don't fetch from the origin".
+const noFetch = "Disable-Module-Fetch"
 
 // maxRewrite bounds a passed-through body that is rewritten in memory (a
 // PyPI project's index page; the largest are a few MiB).
@@ -90,6 +115,7 @@ const maxRewrite = 24 << 20
 type route struct {
 	kind      string
 	upstream  string
+	noFetch   bool // ask the mirror not to fetch from an origin
 	cacheable bool
 	accept    string              // forwarded Accept header (metadata formats)
 	redirects []string            // hosts a redirect may go to
@@ -160,18 +186,71 @@ func (p *proxy) route(r *http.Request) (route, string, bool) {
 	// The host must end the segment: "/sumdb/sum.golang.org.evil.example/…" or
 	// "…org@other.host/…" would otherwise name another upstream host.
 	if rest, ok := strings.CutPrefix(path, "/sumdb/sum.golang.org"); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
+		if p.strict {
+			if why, ok := p.sumAllowed(r, rest); !ok {
+				return route{kind: "sumdb"}, why, false
+			}
+		}
 		return route{kind: "sumdb", upstream: p.sumURL + rest}, "", true
 	}
 	if strings.HasPrefix(path, "/sumdb/") {
 		return route{kind: "sumdb"}, "only sum.golang.org", false
 	}
-	return route{kind: "module", upstream: p.modURL + path, redirects: p.redirectHosts,
+	return route{kind: "module", upstream: p.modURL + path, redirects: p.redirectHosts, noFetch: p.strict,
 		cacheable: immutableRe.MatchString(path) && r.URL.RawQuery == "", ctype: contentType(path)}, "", true
+}
+
+// sumAllowed: on a strict listener, a checksum-database request goes on only
+// if it can't make the database fetch a module from its origin: the tree
+// head, a tile, or a lookup of a version the mirror already has (the database
+// gets a module from the mirror, which then needs no origin either).
+func (p *proxy) sumAllowed(r *http.Request, rest string) (string, bool) {
+	if r.URL.RawQuery != "" {
+		return "no query on the checksum database", false
+	}
+	switch {
+	case rest == "/latest", sumTileRe.MatchString(rest):
+		return "", true
+	}
+	m := sumLookupRe.FindStringSubmatch(rest)
+	if m == nil || strings.Contains(m[1], "..") || strings.Contains(m[1], "//") || strings.HasPrefix(m[1], "/") {
+		return "not a checksum-database request this proxy passes on", false
+	}
+	if p.mirrorHas(r, "/"+m[1]+"/@v/"+m[2]) {
+		return "", true
+	}
+	return "the module mirror doesn't have " + m[1] + "@" + m[2] + "; a build on this listener can't make it fetch one", false
+}
+
+// mirrorHas: the cache or the mirror (without fetching) has this version.
+func (p *proxy) mirrorHas(r *http.Request, base string) bool {
+	for _, ext := range []string{".info", ".mod", ".zip"} {
+		if _, err := os.Stat(p.cachePath(base + ext)); err == nil {
+			return true
+		}
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.modURL+base+".info", nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "familiar-go-proxy/"+version)
+	req.Header.Set(noFetch, "true")
+	resp, err := p.client(nil).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	return resp.StatusCode == http.StatusOK
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	kind, outcome := "module", "error"
-	defer func() { p.metrics.Inc("go_proxy_requests_total", "kind", kind, "outcome", outcome) }()
+	mode := "open"
+	if p.strict {
+		mode = "strict"
+	}
+	defer func() { p.metrics.Inc("go_proxy_requests_total", "kind", kind, "outcome", outcome, "listener", mode) }()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		outcome = "refused"
@@ -209,6 +288,9 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("User-Agent", "familiar-go-proxy/"+version)
+	if rt.noFetch {
+		req.Header.Set(noFetch, "true")
+	}
 	if rt.accept != "" {
 		req.Header.Set("Accept", rt.accept)
 	}
@@ -273,10 +355,10 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	dst := p.cachePath(path)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err == nil {
-		p.mu.Lock()
+		cacheMu.Lock()
 		p.evict(n)
 		_ = os.Rename(tmp.Name(), dst)
-		p.mu.Unlock()
+		cacheMu.Unlock()
 	}
 	f, err := os.Open(dst)
 	if err != nil {
@@ -366,15 +448,21 @@ func main() {
 		log.Error("fatal", "err", err.Error())
 		os.Exit(1)
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", p.metrics.Handler())
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	mux.Handle("/", p)
-	addr := mcp.Env("LISTEN", ":8090")
-	log.Info("listening", "addr", addr, "version", version, "upstream", p.modURL)
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	if err := srv.ListenAndServe(); err != nil {
-		log.Error("fatal", "err", err.Error())
+	serve := func(addr string, h *proxy) {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", p.metrics.Handler())
+		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+		mux.Handle("/", h)
+		log.Info("listening", "addr", addr, "strict", h.strict, "version", version, "upstream", p.modURL)
+		srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		err := srv.ListenAndServe()
+		log.Error("fatal", "addr", addr, "err", err.Error())
 		os.Exit(1)
 	}
+	open := *p // the same cache, client and metrics; only strict differs
+	p.strict = true
+	if addr := mcp.Env("LISTEN_OPEN", ""); addr != "" {
+		go serve(addr, &open)
+	}
+	serve(mcp.Env("LISTEN", ":8090"), p)
 }

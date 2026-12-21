@@ -60,7 +60,22 @@ type Template struct {
 	// broker. Set only on the builder template.
 	ForgeURL      string // the forge broker's push role (git over /v3/git/)
 	WorkspaceSize string // the /work emptyDir's size limit, e.g. 4Gi
-	GoProxy       string // the in-cluster module proxy (GOPROXY)
+	GoProxy       string // the in-cluster module proxy (GOPROXY): its strict listener
+	// GoProxyOpen is the proxy's open listener, which lets the module mirror
+	// fetch a module from its origin: only a build of public data gets it
+	// (by URL here and LabelModuleFetch for the network policy). "": every
+	// build uses the strict one.
+	GoProxyOpen string
+}
+
+// moduleFetch: the module proxy URL for a build of this class, and whether it
+// is the open listener. Only exactly "public" opens it: a module path a build
+// chooses reaches the host it names when the mirror fetches it.
+func moduleFetch(strict, open, class string) (string, bool) {
+	if class == "public" && open != "" {
+		return open, true
+	}
+	return strict, false
 }
 
 // Builder reports whether this is the builder profile.
@@ -102,8 +117,11 @@ const (
 	LabelEpoch      = "familiar/epoch"
 	LabelAssignment = "familiar/assignment"
 	LabelProfile    = "familiar/profile"
-	Selector        = LabelRole + "=worker"
-	TokensDir       = "/run/familiar"
+	// LabelModuleFetch "open": a build of public data, which the network
+	// policy lets reach the module proxy's open listener.
+	LabelModuleFetch = "familiar/module-fetch"
+	Selector         = LabelRole + "=worker"
+	TokensDir        = "/run/familiar"
 )
 
 type Provisioner struct {
@@ -182,6 +200,14 @@ func (p *Provisioner) start(ctx context.Context, id string) error {
 	if t.Builder() {
 		// Network and admission policies tell builders apart by this label.
 		labels[LabelProfile] = "builder"
+		a, err := p.Ctl.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		var open bool
+		if t.GoProxy, open = moduleFetch(t.GoProxy, t.GoProxyOpen, a.ContextClass); open {
+			labels[LabelModuleFetch] = "open"
+		}
 	}
 	abort := func(reason string, cause error) error {
 		_ = p.Kube.Delete(ctx, "secrets", secretName(name))

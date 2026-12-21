@@ -108,7 +108,8 @@ func main() {
 	builderWorkspace := flag.String("builder-workspace", "4Gi", "builder and verifier workspace size limit")
 	builderPolicyTemplate := flag.String("builder-policy-template", "tmpl-builder", "the builder's execution template id in the owner's policy")
 	forgeURL := flag.String("forge-url", "", "the forge broker's push role as builders and verifiers reach it (fully qualified name)")
-	goProxy := flag.String("go-proxy-url", "", "the in-cluster Go module proxy builders and verifiers use (fully qualified name)")
+	goProxy := flag.String("go-proxy-url", "", "the in-cluster Go module proxy builders and verifiers use (fully qualified name): its strict listener, which never lets the module mirror fetch from an origin")
+	goProxyOpen := flag.String("go-proxy-open-url", "", "the module proxy's open listener, for builds of public data only (empty: every build uses -go-proxy-url)")
 	verifierDeadline := flag.Duration("verifier-deadline", 30*time.Minute, "a verifier pod's whole life")
 	buildRuntimes := flag.String("build-runtimes", "", "comparison runtimes builds may name besides the builder's own, comma-separated (ADR-0014 §3; e.g. goose)")
 	proposeURL := flag.String("propose-url", "", "the forge broker's propose role (…/v3/pull); empty: verified builds wait")
@@ -239,7 +240,7 @@ func main() {
 				req = *builderMemory
 			}
 			b.Image, b.MemoryRequest, b.MemoryLimit, b.CPURequest = *builderImage, req, *builderMemory, *builderCPU
-			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize, b.GoProxy = *builderPolicyTemplate, *forgeURL, *builderWorkspace, *goProxy
+			b.PolicyTemplate, b.ForgeURL, b.WorkspaceSize, b.GoProxy, b.GoProxyOpen = *builderPolicyTemplate, *forgeURL, *builderWorkspace, *goProxy, *goProxyOpen
 			b.SearchURL, b.FetchURL, b.OpsURLs = "", "", "" // a build reaches the model and the forge, nothing else
 			if err := b.Validate(); err != nil {
 				log.Error("builder template", "err", err)
@@ -247,7 +248,7 @@ func main() {
 			}
 			v := provisioner.VerifierTemplate{Image: *builderImage, RuntimeClass: *workerRuntime, ServiceAccount: *workerSA, PriorityClass: *workerPriority,
 				MemoryRequest: req, MemoryLimit: *builderMemory, CPURequest: *builderCPU, ForgeURL: *forgeURL,
-				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace, GoProxy: *goProxy}
+				Deadline: *verifierDeadline, WorkspaceSize: *builderWorkspace, GoProxy: *goProxy, GoProxyOpen: *goProxyOpen}
 			if err := v.Validate(); err != nil {
 				log.Error("verifier template", "err", err)
 				os.Exit(2)

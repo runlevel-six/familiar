@@ -52,7 +52,10 @@ release after it.
   severity or above is fixed. Acceptance cases: [record](docs/records/acceptance-2026-12-20.md).
 - CI scans the whole history for secrets (betterleaks, pinned) and for site-revealing wording on every push.
 - A security review of the whole codebase before release. Fixed: the forge broker decides every git fetch request,
-  not only the ref listing; the Go module proxy's checksum-database route can't name another host.
+  not only the ref listing; the Go module proxy's checksum-database route can't name another host; and a build
+  of non-public data can't make the public module mirror fetch a module path it chose (which would have sent that
+  path, and anything encoded in it, to the host it names). Such builds use modules the mirror already has; only
+  builds of public data may have it fetch new ones.
 - [SECURITY.md](SECURITY.md): report vulnerabilities privately through GitHub.
 
 ### Known limitations
