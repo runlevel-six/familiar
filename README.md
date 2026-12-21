@@ -251,7 +251,7 @@ database before upgrading. 1.0.0 is the first release, so there are no upgrade s
 
 The [documentation](docs/README.md) follows [Diátaxis](https://diataxis.fr/):
 - **[Tutorial](docs/tutorials/try-the-demo.md)**: try familiar on your laptop with made-up data.
-- **How-to guides**: [deploy familiar](docs/how-to/deploy-familiar.md), [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md),
+- **How-to guides**: [deploy familiar](docs/how-to/deploy-familiar.md), [write your first policy](docs/how-to/write-a-policy.md), [enable builds on a repository](docs/how-to/enable-builds-on-a-repository.md),
   [write an app's profile](docs/how-to/write-an-app-profile.md), and
   [make an app deployable](docs/how-to/make-an-app-deployable.md).
 - **Explanation**: the [architecture](docs/explanation/architecture.md), the [design](docs/design.md), the

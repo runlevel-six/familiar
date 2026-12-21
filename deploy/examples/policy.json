@@ -1,0 +1,64 @@
+{
+  "version": "starter-1",
+  "resource_attributes": {},
+  "grant_params": {},
+  "heavy_actions": ["sandbox.start", "build.*"],
+  "transfer_actions": ["model.invoke", "research.*", "forge.push"],
+  "data": {
+    "admission": {
+      "max_memory_requested_frac": 0.92,
+      "max_memory_used_frac": 0.85,
+      "max_metrics_age_seconds": 120
+    }
+  },
+  "templates": [
+    {"id": "tmpl-reasoning", "actions": ["model.invoke", "research.search", "research.fetch", "inventory.read", "history.read", "ops.read", "repo.read", "forge.ci.read"]},
+    {"id": "tmpl-builder", "actions": ["model.invoke", "forge.fetch", "forge.push"]}
+  ],
+  "destinations": [
+    {"id": "frontier-api", "kind": "model", "max_class": "internal-private", "enabled": true},
+    {"id": "public-search", "kind": "search", "max_class": "internal-shareable", "enabled": true},
+    {"id": "public-web", "kind": "web", "max_class": "internal-shareable", "enabled": true},
+    {"id": "forge:github", "kind": "forge", "max_class": "public", "enabled": true}
+  ],
+  "skills": [],
+  "grants": [
+    {"id": "g-home-conversations", "project": "home", "responsibility": "*", "authority": "A1",
+     "actions": ["model.invoke", "research.search", "research.fetch"],
+     "resources": ["model:claude-opus-5-5", "search:web", "web:*"]},
+    {"id": "g-home-site", "project": "home", "responsibility": "*", "authority": "A1",
+     "actions": ["inventory.read", "history.read", "ops.read"],
+     "resources": ["inventory:site", "history:site", "tool:cluster-read/*", "tool:metrics-query/*"]},
+    {"id": "g-example-app-builds", "project": "example-app", "responsibility": "*", "authority": "A1",
+     "actions": ["model.invoke", "forge.fetch", "forge.push", "repo.read", "forge.ci.read"],
+     "resources": ["model:claude-opus-5-5", "repo:example-app"]}
+  ],
+  "repos": [
+    {"id": "example-app", "project": "example-app", "upstream": "github:example-org/example-app", "default_branch": "main",
+     "context_class": "public", "toolchain": "go"}
+  ],
+  "responsibilities": [
+    {"id": "weekly-review", "project": "home", "suspended": true,
+     "objective": "Review the week's resource use across the site and report which workloads to right-size, with the evidence.",
+     "context_class": "internal-private", "every": "168h", "offset": "110h",
+     "actions": ["model.invoke", "inventory.read", "history.read", "ops.read"],
+     "resources": ["model:*", "inventory:*", "history:*", "tool:*"],
+     "budget_usd": 1.5, "deadline_hours": 2}
+  ],
+  "conditions": {},
+  "rules": [
+    {"id": "model-needs-model-destination", "actions": ["model.invoke"], "effect": "deny",
+     "when": {"not": {"all": [{"exists": "destination.id"}, {"eq": {"path": "destination.kind", "value": "model"}}]}}},
+    {"id": "search-needs-search-destination", "actions": ["research.search"], "effect": "deny",
+     "when": {"not": {"all": [{"exists": "destination.id"}, {"eq": {"path": "destination.kind", "value": "search"}}]}}},
+    {"id": "fetch-needs-web-destination", "actions": ["research.fetch"], "effect": "deny",
+     "when": {"not": {"all": [{"exists": "destination.id"}, {"eq": {"path": "destination.kind", "value": "web"}}]}}},
+    {"id": "push-needs-forge-destination", "actions": ["forge.push"], "effect": "deny",
+     "when": {"not": {"all": [{"exists": "destination.id"}, {"eq": {"path": "destination.kind", "value": "forge"}}]}}},
+
+    {"id": "conversations", "actions": ["model.invoke", "research.search", "research.fetch"], "effect": "allow"},
+    {"id": "site-reads", "actions": ["inventory.read", "history.read", "ops.read"], "effect": "allow"},
+    {"id": "repo-reads", "actions": ["repo.read", "forge.ci.read"], "effect": "allow"},
+    {"id": "builds", "actions": ["forge.fetch", "forge.push"], "effect": "allow"}
+  ]
+}

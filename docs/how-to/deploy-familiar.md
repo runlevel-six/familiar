@@ -76,15 +76,12 @@ Secrets, and [tools/README.md](../../tools/README.md) says what each broker does
 
 ## 4. Write a first policy
 
-`policy.json` is the owner's policy ([ADR-0002](../decisions/0002-application-policy-backend.md)): templates for
-each kind of execution, grants, rules, destinations and the admission thresholds under `data.admission`. Start from
-the shape of the test fixture [controlplane/internal/policy/testdata/policy.json](../../controlplane/internal/policy/testdata/policy.json)
-(synthetic; it defines `tmpl-reasoning`, `tmpl-builder` and `tmpl-investigation`). Grant only what you'll use
-first: one project with conversations is enough to start.
+Copy the starter policy, [deploy/examples/policy.json](../../deploy/examples/policy.json): conversations, reading the
+site and builds on one public repository, with a weekly review written but suspended. [Write your first
+policy](write-a-policy.md) explains each part, how to make it yours, and how to check it with `policy-check`
+before you apply it.
 
-The control plane checks the file every `-policy-reload` (10s by default) and validates it before activating it.
-An invalid, missing or unreadable policy leaves **no** policy active, so every decision is deny until a valid one
-loads. Check each edit before it reaches the cluster.
+A policy that doesn't validate leaves **no** policy active, so every decision is deny until a valid one loads.
 
 ## 5. Bring up the control plane
 

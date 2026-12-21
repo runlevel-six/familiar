@@ -8,6 +8,7 @@ sync is manual, so the owner starts every sync.
 |---|---|
 | [kata](kata/) | Helm values for kata-deploy: the `kata` RuntimeClass the workers run in, images pinned by digest |
 | [access](access/) | The read-only kubeconfig ServiceAccount |
+| [examples](examples/) | A starter policy for a new site ([how-to](../docs/how-to/write-a-policy.md)); a test keeps it valid |
 | [base](base/) | familiar's kustomize bases: control plane, workers, model gateway, forge, research and ops brokers, log-keeper |
 | [v2](v2/) | The earlier designs' manifests, overlay example and Phase 0 tests (decommissioned; history) |
 

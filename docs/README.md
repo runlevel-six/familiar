@@ -20,6 +20,7 @@ These docs follow [Diátaxis](https://diataxis.fr/): four kinds of page for four
 
 - [Deploy familiar on your cluster](how-to/deploy-familiar.md): the private overlay, Secrets, a first policy, then
   workers, brokers and features one at a time (draft)
+- [Write your first policy](how-to/write-a-policy.md): the starter policy, what each part does, checking it
 - [Enable builds on a repository](how-to/enable-builds-on-a-repository.md)
 - [Write an app's profile](how-to/write-an-app-profile.md): how an app releases, migrates and deploys, in its deploy
   repository
