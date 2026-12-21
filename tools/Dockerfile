@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# All six read-only MCP tool servers in one static, distroless, non-root
-# image (design §4.1, T8), propose-change (Phase 2's PR broker, §7), work-repo (the front door's work-repo broker, §9.6), web-search and web-read (its search and fetch brokers, M6 milestone 3,
-# §9.6), plus vuln-intel, the daily KEV/EPSS fetch that
-# runs as a CronJob outside familiar (design §6.1; not an MCP server). Base images pinned by multi-arch index digest
+# familiar's brokers (tools/README.md) in one static, distroless, non-root
+# image, plus the v2 binaries 1.0 doesn't deploy. Base images pinned by multi-arch index digest
 # (resolved 2026-11-22; golang bumped to 1.27.4 on 2026-12-03 for GO-2026-6859; see model-gate/Dockerfile for the tags).
 FROM --platform=$BUILDPLATFORM docker.io/library/golang@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 WORKDIR /src
@@ -20,6 +18,6 @@ COPY --from=build /out/ /
 ARG VERSION=dev
 LABEL org.opencontainers.image.source="https://github.com/runlevel-six/familiar" \
       org.opencontainers.image.title="familiar-tools" \
-      org.opencontainers.image.description="MCP tool servers for familiar: cluster-read, metrics-query, ceph-health, cert-probe, host-read, vuln-read (read-only); propose-change (PRs to the app repo); vuln-intel (KEV/EPSS fetch); forge-broker (git proxy for Phase 4 builds); dispatcher (runs Phase 4 builds); repo-read (the designer's read-only view of the owner's repositories); and drafts (design drafts the owner reviews and publishes)" \
+      org.opencontainers.image.description="familiar's brokers: each holds one credential and asks the control plane about every call (forge, repository reads, Go module proxy, web search and fetch, cluster, metrics, vulnerability and Ceph reads, inventory collection)" \
       org.opencontainers.image.version="${VERSION}"
 USER 65532:65532

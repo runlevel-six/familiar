@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# v3 read brokers (M2.2): cluster-read and metrics-query in V3_ONLY mode for
-# v3 workers. NOT APPLIED until the owner approves: cluster-read's identity is
-# a new credential scope (read-only, the same rules as v2's), and the site
-# policy must grant ops.read (tool:cluster-read/*, tool:metrics-query/*).
+# Read brokers for workers (V3_ONLY mode): cluster-read, metrics-query and the
+# others in this directory. cluster-read's identity is a read-only credential
+# scope, and the site policy must grant ops.read (tool:cluster-read/*,
+# tool:metrics-query/*) before workers can use them.
 # A site overlay adds the sealed broker keys and the image digest.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

@@ -181,21 +181,48 @@ classes, a build and a deployment, each with a diagram.
 | `e2e/` | End-to-end tests of the real binaries against fake clusters and models (and the screenshot demo) |
 | `docs/` | Design, decisions (ADRs), threat model, guides, reference, and records (ledger, verifications) |
 
-Older directories (`builder/`, `frontdoor/`, `deploy/v2/`, `spikes/`) are code from the first two designs, kept for reference.
+Older directories (`builder/`, `frontdoor/`, `deploy/v2/`, `spikes/`) are code from the first two designs, kept for
+reference. `tools/` also still carries v2 binaries that 1.0 doesn't deploy (see [tools/README.md](tools/README.md)),
+and `worker/Dockerfile.builder-go-goose` was only for the ADR-0014 engine comparison.
 
 ## Status
 
-| Milestone | State |
-|---|---|
-| M0 Baseline and decisions | done |
-| M1 Trusted foundation and engineering partner | done (M1.5 verification: [m1-verification.md](docs/records/m1-verification.md)) |
-| M2 Onboarding, assignments, capacity | done; M2.6's measurement runs in the first weekly review |
-| M3 Delegated software engineering | done: builds from scope or conversation, verified PRs on GitHub and Gitea |
-| M4 Proactive investigation and supervised maintenance | alerts, vulnerability and Ceph investigation, right-sizing reviews live; controlled deployments live on a canary app, with exact-effect approval and automatic rollback ([M4.5 verification](docs/records/m4.5-verification.md)) |
-| M5 Skills and earned autonomy | the skill registry and promotion evidence live ([ADR-0017](docs/decisions/0017-skills-and-earned-autonomy.md)); standing authority only by owner decision |
-| Since M5, from trying it on real work | live: conversation threads with proposed next steps and watched rollouts ([ADR-0021](docs/decisions/0021-change-threads.md)); work that waits instead of failing, with work time and approval lifetime as separate clocks ([ADR-0022](docs/decisions/0022-park-dont-fail.md)); a front door built around what needs you, with phone notifications ([ADR-0023](docs/decisions/0023-front-door-what-needs-you.md)); the site map from network policies ([ADR-0024](docs/decisions/0024-site-map.md)); asking to see another project ([ADR-0025](docs/decisions/0025-cross-project-access.md)) |
+1.0.0 is the first release; [CHANGELOG.md](CHANGELOG.md) says what it contains and its known limitations. It is the
+design's M5 exit. M5.2 (integrations Familiar proposes) is deferred to the first feature release after 1.0. The
+milestone-by-milestone history is in the ledger, [docs/records/progress.md](docs/records/progress.md).
 
-The day-by-day record is the ledger, [docs/records/progress.md](docs/records/progress.md).
+## Requirements and support
+
+familiar is built for one owner on a single-node Kubernetes cluster. The reference deployment is not a turnkey
+install: `deploy/base/` is generic, and a site writes its own overlay with its images, policy and secrets. What the
+bases expect:
+- **Kubernetes** with ValidatingAdmissionPolicy, and **Kata Containers** as a `kata` RuntimeClass for the workers.
+- **Cilium**: every namespace is default deny with CiliumNetworkPolicies, including FQDN egress rules.
+- **An SSO reverse proxy** in front of the owner's ingress that sets `Remote-User` for the owner alone. The base
+  uses a Traefik ingress with an Authelia middleware.
+- **Argo CD**: the deploy broker syncs through it, and the inventory reads its Applications. Any way to
+  apply a kustomize overlay works for familiar itself.
+- **Prometheus** (prometheus-operator CRDs: ServiceMonitor, PrometheusRule) with kube-state-metrics, node-exporter
+  and the kubelet's metrics; Ceph's metrics for the Ceph health broker.
+- **The Trivy Operator** for the vulnerability broker, and **SearXNG** for web search.
+- **Storage**: two `local-nvme` PersistentVolumes for the control plane (its database and its restore witness)
+  and `ceph-block` volumes for the model gateway and log-keeper.
+- **Secrets** supplied by the overlay (sealed-secrets or any other way): an Anthropic API key, GitHub Apps for
+  repository reads, pushes and pull requests, a Gitea token, an Argo CD token, and one key per broker.
+
+Support is best effort from one maintainer. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Versions and images
+
+familiar follows [semantic versioning](https://semver.org/) from 1.0.0. Its images are public on
+`ghcr.io/runlevel-six/*`, built for linux/amd64 and linux/arm64 and tagged `x-<commit>`; each release also tags its
+images `vX.Y.Z`. A site overlay pins images by digest.
+
+## Upgrading
+
+The control plane migrates its SQLite schema forward when it starts, each migration in one transaction, and refuses
+to start on a schema newer than its binary ([reference](docs/reference/control-plane.md#database)). Back up the
+database before upgrading. 1.0.0 is the first release, so there are no upgrade steps yet.
 
 ## Documentation
 

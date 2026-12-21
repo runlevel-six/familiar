@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# v3 worker namespace (M1.2-S1, DRAFT, not applied).
+# Worker namespace, its network and admission policies.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

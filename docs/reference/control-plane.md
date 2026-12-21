@@ -1,8 +1,7 @@
 # control plane reference
 
 `familiar-control`, the control plane ([design](../design.md) §7.1). Source:
-[`controlplane/`](../../controlplane). Built in slices (M1.1, [ledger](../records/progress.md)); this page
-describes what exists.
+[`controlplane/`](../../controlplane). This page describes it as of 1.0.0 ([ledger](../records/progress.md)).
 
 ## Flags
 
@@ -21,14 +20,16 @@ describes what exists.
 | `-brokers-file` | `/etc/familiar/brokers.json` | `{"brokers":[{name, token_sha256, actions}]}`: hashed keys only, each broker limited to a bounded action list |
 | `-node` | (empty) | Node whose capacity [admission](#resource-admission) checks. Empty: no facts, heavy work stays deferred |
 | `-kube-api`, `-kube-token-file`, `-kube-ca-file` | in-cluster defaults | Kubernetes API, read-only use (`get nodes`, `list pods`) |
-| `-prom-url`, `-prom-used-query`, `-prom-age-query` | | Prometheus and the instant queries for memory used fraction and sample age |
+| `-prom-url`, `-prom-used-query`, `-prom-age-query` | (empty), node-exporter queries | Prometheus and the instant queries for memory used fraction and sample age |
 | `-heavy-request-mib` | 2048 | Memory one heavy execution adds to node requests, incl. pod overhead |
 | `-admission-interval` | 30s | Resource facts refresh |
 | `-tick` | 5s | Scheduler pass interval |
+| `-history-every` | 1h | Resource history collection interval ([ADR-0008](../decisions/0008-resource-history.md)); 0, or no `-prom-url`: off |
+| `-history-source-retention` | 360h | How far back Prometheus keeps data: the history's backfill horizon |
 | `-worker-image` | (empty) | Worker image pinned by digest; empty: the provisioner is off and no worker pods start |
 | `-worker-namespace`, `-worker-runtime-class`, `-worker-service-account`, `-worker-priority-class` | `familiar-v3-workers`, `kata`, `familiar-worker`, `familiar-low` | Where and how workers run |
 | `-worker-memory`, `-worker-cpu` | `512Mi`, `100m` | Worker request (memory is also the limit; OD-10) |
-| `-worker-control-url`, `-model-gate-url` | | The worker API and the model gateway as workers reach them |
+| `-worker-control-url`, `-model-gate-url` | the control plane's worker Service, (empty) | The worker API and the model gateway as workers reach them (fully qualified names) |
 | `-worker-policy-template`, `-worker-token-ttl` | `tmpl-reasoning`, `2h` | Execution template in the owner's policy; token lifetime and pod deadline |
 | `-artifact-retention` | 720h | Artifacts of completed, failed or cancelled assignments are deleted this long after they finished (checked hourly, audited `artifact.expired`) |
 | `-csrf-key-file` | `/etc/familiar/keys/csrf` | CSRF key, ≥ 32 bytes |
@@ -38,10 +39,11 @@ describes what exists.
 | `-build-request-mib` | 1344 | What a starting build adds to node requests before metrics show it (admission) |
 | `-forge-url`, `-go-proxy-url` | | The forge broker's push role and the in-cluster Go module proxy, as builders and verifiers reach them |
 | `-verifier-deadline` | 30m | A verifier pod's whole life |
-| `-propose-url`, `-propose-key-file` | | The forge broker's propose role (pull requests, merges) and the control plane's key for it |
+| `-propose-url`, `-propose-key-file` | (empty), `/secrets/forge-propose/key` | The forge broker's propose role (pull requests, merges) and the control plane's key for it; no URL: verified builds wait |
 | `-deploy-url` | (empty) | The forge broker's deploy role (Argo CD); empty: no deployment runs (M4.3) |
 | `-build-runtimes` | (empty) | Comparison runtimes a build may name (ADR-0014 §3); empty in normal operation |
 | `-worker-search-url`, `-worker-fetch-url`, `-worker-ops-urls` | (empty) | web-search, web-read and the read brokers (comma-separated) as workers reach them; each call still needs policy |
+| `-models` | `claude-opus-5-5` | Models the owner may choose per conversation, comma-separated; the gateway role must offer them and policy decides each call |
 | `-worker-mode` | `normal` | `synthetic` or `synthetic-measure`: a stand-in model, for tests |
 | `-build-work-time` | 9h | A build's work time, counted only while it holds compute ([ADR-0022](../decisions/0022-park-dont-fail.md) §2); 0: no limit |
 | `-approval-lifetime` | 720h | How long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2); 0: off |
@@ -96,7 +98,7 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | Endpoint | |
 |---|---|
 | `GET /api/csrf` | The owner's CSRF token |
-| `GET /api/ui/` | **M1.2 test console**, still served (the front door is `GET /app/`): start conversations, chat, end them, release research, decide approvals. Static, same-origin script, CSP `default-src 'none'`, everything from models/tools/web rendered as text |
+| `GET /api/ui/` | A debug console from M1.2, still served behind the same sign-on (the front door is `GET /app/`): start conversations, chat, end them, release research, decide approvals. Static, same-origin script, CSP `default-src 'none'`, everything from models/tools/web rendered as text |
 | `GET /api/projects` | The projects the active policy grants anything to |
 | `POST /api/assignments` | `{id, project, responsibility?, objective, deadline_hours, budget_usd, max_attempts?, light?, scope: {actions, resources, namespaces}}`; the project must hold a grant in the active policy; the scope can only narrow what grants allow (empty scope: every action denied); a `conversation` (no build) gets its scope from its class instead (shareable or public: models, web research, `repo.read`; private: models, inventory, history, `ops.read`, `repo.read`), whatever was sent; 201, 409 if the id exists |
 | `GET /api/assignments[?state=]`, `GET /api/assignments/{id}` | Assignments; one with its state history |
@@ -300,9 +302,10 @@ by deterministic code (`internal/inventory`).
 - **Freshness:** collections only add and refresh. An entity is `stale` when a later collection read every
   list that produces it and didn't see it (an image: every workload list). A collection that didn't read a
   list claims nothing about what that list produces.
-- **Collection:** until an in-cluster collector's read identity is approved, the owner collects with their
-  own read-only credentials (`scripts/inventory-collect.py`). The script drops what is never stored
-  before sending; the control plane projects whatever arrives.
+- **Collection:** the in-cluster collector posts to `POST /b/inventory` every 6 hours (see the [broker decision API](#broker-decision-api--broker-listen)).
+  The owner can also collect with their own read-only credentials (`scripts/inventory-collect.py`, to
+  `POST /api/inventory/collections`). The script drops what is never stored before sending; the control
+  plane projects whatever arrives.
 - **Worker reads** (`GET /w/inventory`, `GET /w/inventory/relations?id=`; the worker tools `inventory` and
   `inventory_relations`):
   - only for private (or higher) assignments, since the inventory is internal-private;
@@ -347,8 +350,8 @@ its tests).
   - **Values:** the endorsed ones, each overridable in the policy document's `data.rightsizing`
     (`margin`, `peak_margin`, `floor_mib`, `max_step_down`, `min_change`, `min_days`, `min_coverage`,
     `cycle_days`, `short_history_margin`).
-  - **Criticality:** until M2.3's endorsement, every workload is "unendorsed" (proposal-only) and
-    familiar's own are excluded.
+  - **Criticality:** from the [endorsement](#inventory-endorsement-m23) facts; a workload without a
+    criticality is "unendorsed" (proposal-only), and familiar's own are excluded.
   - Proposals never apply themselves, and freed requests aren't Familiar's (T-23).
   - Static pods are excluded (kubelet-managed: never scheduled or evicted, so a request would only take
     schedulable room); their rows keep the measured use, and the history and usage reads are unchanged.

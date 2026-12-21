@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# v3 workers (M1.2): one Kata pod per execution, made only by the control
-# plane's provisioner. DRAFT for owner review: not applied.
+# Workers: one Kata pod per execution, made only by the control plane's
+# provisioner.
 apiVersion: v1
 kind: Namespace
 metadata:

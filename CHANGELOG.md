@@ -51,6 +51,9 @@ release after it.
   [2026-12-20](docs/records/redteam-2026-12-20.md)) with the model assumed hostile; every finding of medium
   severity or above is fixed. Acceptance cases: [record](docs/records/acceptance-2026-12-20.md).
 - CI scans the whole history for secrets (betterleaks, pinned) and for site-revealing wording on every push.
+- A security review of the whole codebase before release. Fixed: the forge broker decides every git fetch request,
+  not only the ref listing; the Go module proxy's checksum-database route can't name another host.
+- [SECURITY.md](SECURITY.md): report vulnerabilities privately through GitHub.
 
 ### Known limitations
 

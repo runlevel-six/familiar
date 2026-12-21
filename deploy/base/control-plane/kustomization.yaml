@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# v3 control plane base (DRAFT, not applied). A site overlay adds the PVs,
+# Control plane base. A site overlay adds the PVs,
 # the policy ConfigMap, owner/origin/host values and the image digest.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

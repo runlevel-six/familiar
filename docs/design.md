@@ -3,13 +3,13 @@
 *This design was called "v3" while it was built alongside the first two; the name was dropped on 2026-12-14
 (see [the rename record](records/rename.md)).*
 
-**Status:** Proposed implementation baseline; product and security direction agreed; technology choices subject to the evaluation gates below.  
+**Status:** Implemented as of 1.0.0, except M5.2 (integrations), deferred to the first release after 1.0. This design stays the reference for intent; where the code differs from it, [the threat model](threat-model.md) and the [ADRs](decisions/) record how.  
 **Revision:** 1.1 — 2026-12-12 (owner-approved amendments: see §17)  
 **Audience:** Owner, coding agents, maintainers, security reviewers.  
 **Companion input:** Owner-maintained private site profile (`site-profile.md`, maintained separately).  
-**Terminology:** Familiar is the platform; GIDEON is the persistent logical assistant (Generally Intelligent Daemon, Exceptionally Organized & Nosy); Sanctum is the user-facing interface.
+**Terminology:** Familiar is the platform; GIDEON is the persistent logical assistant (Generally Intelligent Daemon, Exceptionally Organized & Nosy); the front door, served by the control plane, is the user-facing interface (earlier revisions called it Sanctum, the v2 interface it replaced).
 
-> This is the handoff specification, not a claim that the implementation exists. The coding agent must inspect the current Familiar repository, manifests, tests, and design history before modifying them. Preserve existing working security boundaries unless a replacement has been demonstrated to meet or exceed the applicable invariants. Do not commit private site data into a public repository.
+> This began as the handoff specification, written before the implementation existed. The coding agent must inspect the current Familiar repository, manifests, tests, and design history before modifying them. Preserve existing working security boundaries unless a replacement has been demonstrated to meet or exceed the applicable invariants. Do not commit private site data into a public repository.
 
 ## 0. How to use this document across coding sessions
 
@@ -102,7 +102,7 @@ Non-goals for initial v3: general-purpose multi-agent marketplace, generalized w
 | D-07 | Resource optimization responsibility separate from admission; first operational assignment is inventory and evidence-based right-sizing. | Agreed |
 | D-08 | Learn facts autonomously; human approval before adopting persistent skills or installing persistent integrations; separate grants from approval. | Agreed |
 | D-09 | GitOps is the deployment path, preserving site conventions and protections; direct writes only through explicitly approved narrowly scoped remediation operations. | Leading design; owner review of concrete scopes |
-| D-10 | Modular Go control plane, existing brokers, Kata, Cilium, Sanctum and model-gate as reuse candidates. | Leading implementation |
+| D-10 | Modular Go control plane, existing brokers, Kata, Cilium, Sanctum (v2; replaced by the front door) and model-gate as reuse candidates. | Leading implementation |
 | D-11 | CEL as preferred common expression language; embedded `cel-go` leading application authorization candidate; native admission CEL plus Kyverno where justified; no default OPA + Kyverno duplication. | Resolved by ADR-0002 (owner, 2026-12-12): declarative policy document with generic Go predicates; CEL kept as a tested alternative; native admission CEL unchanged |
 | D-12 | Evaluate durable execution and sandbox management before choosing; preserve existing Jobs as baseline. | Durable execution resolved by ADR-0005 (narrow persisted controller); sandbox management still E-04 |
 | D-13 | Reuse agent runtimes; Pydantic AI reasoning candidate, Goose baseline, OpenHands challenger; ACP where useful, not internal authority. | Provisional, E-01 |
@@ -450,7 +450,7 @@ When capability missing, GIDEON identifies the blocker, researches supported int
 
 ## 11. User experience and operational reporting
 
-Sanctum is the leading UI candidate. Conversation is the main interaction; additional views show assignments, projects, duties, skills, approvals, inventory, audit and resource health. User can ask to design, delegate, pause/cancel, check progress, review evidence or request a change without choosing execution profiles. Conversation turns that imply consequential authorization still create explicit authenticated approval objects; no interpreting an ambiguous model-written statement as permission. Offer clear blocked/deferred reason and what owner input is actually needed. Show resource and model role selection when useful; not a required ritual. Model switching must preserve relevant history within destination policy.
+Sanctum was the leading UI candidate (v2; replaced by the front door). Conversation is the main interaction; additional views show assignments, projects, duties, skills, approvals, inventory, audit and resource health. User can ask to design, delegate, pause/cancel, check progress, review evidence or request a change without choosing execution profiles. Conversation turns that imply consequential authorization still create explicit authenticated approval objects; no interpreting an ambiguous model-written statement as permission. Offer clear blocked/deferred reason and what owner input is actually needed. Show resource and model role selection when useful; not a required ritual. Model switching must preserve relevant history within destination policy.
 
 Default notifications: routine successful checks silent or digest, actionable findings and approval requests promptly surfaced, genuine blockers reported, repeated alerts deduplicated, failed high-impact actions/rollback failures urgent. External notification channels are data destinations; send only approved summaries and authenticated links, never private raw logs by default. Show immutable diff, artifact digest, evidence, verification, expected effect, blast radius and rollback for approvals. UI should make exact approval distinct from general discussion. Record human interventions per assignment, successful completions, accepted PRs, rejected/changed approvals, resource consumption, cost, latency, denials and recovery. Security cases are hard gates, not weighted away by usability metrics.
 

@@ -30,7 +30,7 @@ A JSON file; unknown fields are errors. Example:
 | `max_response_bytes` | 64 MiB | Largest buffered non-streaming response |
 | `prices` | | Rates per model ID; see [Prices](#prices). Every model a role allows needs one |
 | `roles` | | One or more [roles](#roles) |
-| `control_plane` | | v3: `{decide_url, broker_key_file, destination, timeout_ms (3000)}`, required by roles with `execution_tokens`; see [Execution tokens](#execution-tokens-v3) |
+| `control_plane` | | v3: `{decide_url, broker_key_file, destination, timeout_ms (3000), live_check_seconds (15)}`, required by roles with `execution_tokens`; see [Execution tokens](#execution-tokens-v3) |
 | `cancel_output_slack_tokens` | | No longer used (cancelled streams keep their reservation); accepted so existing configs load |
 
 ### Roles
@@ -50,7 +50,7 @@ decides which pods can reach which port, so a caller can't claim another role.
 | `max_concurrent_requests` | 4 | In-flight `/v1/messages` requests allowed for the role; more get 429 `concurrency_limit` |
 | `allowed_betas` | yes | Exact `anthropic-beta` values passed through; anything else is rejected. `[]` allows none |
 | `allowed_tool_types` | | Tool `type` prefixes allowed besides custom tools, e.g. `"bash_"`. Empty means custom tools only |
-| `no_tools` | | Refuse any request that declares tools, custom or not: 403 `tools_not_allowed`. For roles that must only answer, like the Phase 3 `reader` |
+| `no_tools` | | Refuse any request that declares tools, custom or not: 403 `tools_not_allowed`. For roles that must only answer, such as a summarising step |
 | `allow_default_fallbacks` | | Allow `fallbacks: "default"`, where the API picks the fallback model, possibly outside `models` |
 | `debug_capture_dir` | | Write request and response bodies here. Off by default: bodies are prompts and may contain cluster data |
 | `execution_tokens` | | v3: callers authenticate each request with a worker execution token, checked by the control plane per model. Can't be combined with `allow_default_fallbacks` |
@@ -107,7 +107,7 @@ and carry an `X-Model-Gate: rejected` header.
 
 | Check | On failure |
 |---|---|
-| Endpoint is `POST /v1/messages` or `POST /v1/messages/count_tokens` | 403 `path_not_allowed`, or 405 for the wrong method. Hermes' model-discovery probes (`GET` of exactly `/v1/models`, `/v1/models/{id}`, `/models`, `/api/v1/models`, `/api/tags`, `/props`, `/v1/props` or `/version`) get 404 `discovery_probe` instead, answered locally, so they don't count as endpoint rejections |
+| Endpoint is `POST /v1/messages` or `POST /v1/messages/count_tokens` | 403 `path_not_allowed`, or 405 for the wrong method. Model-discovery probes some agent frameworks send to a custom provider (`GET` of exactly `/v1/models`, `/v1/models/{id}`, `/models`, `/api/v1/models`, `/api/tags`, `/props`, `/v1/props` or `/version`) get 404 `discovery_probe` instead, answered locally, so they don't count as endpoint rejections |
 | Hourly and daily budget not yet spent (`count_tokens` and `models` are free) | 429 `hourly_budget_exhausted` / `daily_budget_exhausted` |
 | Body within `max_request_bytes` | 413 `request_too_large` |
 | Body is JSON | 400 `invalid_json` |
@@ -167,8 +167,7 @@ without usage are charged nothing, and so is a request whose connection to the A
 was never made. When the provider's final usage doesn't arrive (a client cancel, a stream the gate cut because its execution ended,
 an upstream cut, a response without usage, a transport error after sending) the reservation is charged,
 or the priced usage if larger: what was relayed is not what the provider bills, so it is recorded
-(`estimated_output_tokens`) but never charged instead (owner, 2026-12-13);
-or the priced usage if larger; reservations still pending when model-gate stops are
+(`estimated_output_tokens`) but never charged instead. Reservations still pending when model-gate stops are
 persisted in `state_file` and charged at the next start (logged as
 `charged leftover reservations`).
 
@@ -185,7 +184,7 @@ status, rejection reason or error, the upstream request ID, token counts, the
 reservation (`reserved_usd`), cost (`charged_reservation` when the reservation was charged),
 and for an unreachable upstream the transport error (`detail`: URL and cause, never headers),
 the hour and day totals, latency. Never prompt or response bodies.
-[log-keeper](../v2/reference/log-keeper.md) keeps the lines after the pod is gone.
+[log-keeper](../../deploy/base/log-keeper/log-keeper.yaml) keeps the lines after the pod is gone.
 
 ## Metrics
 
@@ -202,98 +201,35 @@ On `metrics_listen`:
 | `model_gate_reservation_exceeded_total` | `role` |
 | `model_gate_budget_spent_usd` | `role`, `window` |
 | `model_gate_budget_limit_usd` | `role`, `window` |
+| `model_gate_control_plane_settle_failures_total` | (none) |
 
-The alert rules are listed in [Alerts](../v2/reference/alerts.md).
+The alert rules (`FamiliarModelGateDown`, `FamiliarModelGateUnpricedModel`,
+`FamiliarModelGateSettleFailures`) are in
+[`deploy/base/control-plane/40-monitoring.yaml`](../../deploy/base/control-plane/40-monitoring.yaml).
 
-## The watch-officer role
+## The v3-reasoning role
 
-As configured in [`deploy/v2/familiar/10-model-gate.yaml`](../../deploy/v2/familiar/10-model-gate.yaml):
-Sonnet 5.5 and Haiku 5.5 (no Opus), `max_tokens` 32,000 with clamping, $1 an hour
-and $3 a day, and the two betas Hermes v0.23.3 sends
-(`interleaved-thinking-2025-05-14`, `fine-grained-tool-streaming-2025-05-14`). A
-Hermes upgrade that sends a new beta shows up as `beta_not_allowed` rejections and
-the `ModelGatePolicyRejections` alert.
+The one role in the base manifest,
+[`deploy/base/model-gate/10-model-gate.yaml`](../../deploy/base/model-gate/10-model-gate.yaml),
+in the `familiar-v3-gate` namespace:
 
-## The reader role
+- **Port:** 8080. The network policy admits only pods labelled
+  `familiar/v3-role: worker` in `familiar-v3-workers`, plus Prometheus on the
+  metrics port 9090. The gate's egress is the provider's API and the control
+  plane's broker port.
+- **Callers:** [execution tokens](#execution-tokens-v3). The control plane decides
+  every model call for destination `frontier-api` and holds each request's
+  reservation against the assignment's budget.
+- **Models:** Opus 5.5 (`claude-opus-5-5`). The price list also carries Sonnet 5.5.
+- **`max_tokens`:** 16,000, without clamping.
+- **Betas:** none (`allowed_betas: []`).
+- **Tools:** custom only (no `allowed_tool_types`).
+- **Concurrency:** 4 requests at a time.
+- **Budget:** `hourly_usd` and `daily_usd` are a backstop behind the
+  assignment budgets; the provider workspace limit is the last one. The values
+  in the base file are examples: set your own in the site overlay.
+- **Secrets** (sealed, in the site overlay): `model-gate-v3-anthropic` (key
+  `api-key`, the API key) and `model-gate-v3-broker` (key `key`, the gate's
+  key to the control plane).
 
-Phase 3's [feed-reader](../v2/reference/feed-reader.md) on port 8082, which only its Job pods
-may reach: Haiku 5.5 only, `max_tokens` 4,000 without clamping, no betas,
-`no_tools`, $0.25 an hour and $1 a day, with its own API key (`reader` in
-`model-gate-keys`) so it can be capped and revoked apart from the watch
-officer.
-
-## The builder role
-
-Phase 4's build step (DESIGN §9.1a) on port 8083. Only pods labelled
-`familiar/role: builder` in `familiar-build` may reach it. It allows:
-
-- **Models:** Sonnet 5.5 and Haiku 5.5. Claude Code may use Haiku for small calls.
-- **`max_tokens`:** 64,000, with clamping. Claude Code asks for 128,000.
-- **Tools:** custom only. Claude Code's tools are all custom.
-- **Budget:** $5 an hour and $10 a day. One build at a time, with a 1-hour
-  deadline, so that's about $5 per build.
-- **Key:** its own API key, `builder` in `model-gate-keys`.
-
-The betas are the nine Claude Code 2.1.336 sends with the build Job's own flags
-(`claude -p … --output-format stream-json --verbose`), recorded on 2026-12-04
-against a fake upstream:
-
-- `claude-code-20250219`
-- `interleaved-thinking-2025-05-14`
-- `context-management-2025-06-27`
-- `per-turn-control-2026-07-01`
-- `mid-conversation-tool-changes-2026-07-01`
-- `thinking-token-count-2026-05-13`
-- `advanced-tool-use-2025-11-20`
-- `effort-2025-11-24`
-- `thinking-display-updates-2026-08-18`: sent only with `stream-json`. A capture
-  with `--output-format json` missed it, and the first in-cluster build was
-  refused for it.
-
-A Claude Code upgrade that adds a beta shows up as `beta_not_allowed`.
-Recheck the list whenever the builder image's Claude Code version or the build
-script's `claude` flags change, recording with exactly those flags.
-
-## The designer role (retired)
-
-JETHRO's role on port 8084 (D48), removed when JETHRO retired on 2026-12-10
-(D71). Its key lives on as the `design` role's.
-
-## The plan role
-
-Front-door plan sessions (DESIGN §9.6, D60: one role per profile, not per
-agent) on port 8086. Only pods labelled `familiar/profile: plan` in
-`familiar-agents` may reach it.
-
-- **Models:** Sonnet 5.5, and Haiku 5.5 for side tasks.
-- **`max_tokens`:** 32,000, with clamping: Goose asks for 128,000 (S4).
-- **Betas:** the watch officer's two, plus `thinking-binding-controls-2026-08-01`,
-  which Goose sends and which S4 saw refused (Goose reported it as
-  "Authentication required").
-- **Budget:** $2 an hour and $6 a day.
-- **Key:** `plan` in `model-gate-keys`. Add it before applying the role.
-
-## The design role
-
-Front-door design sessions (M6 milestone 2) on port 8087. Only pods labelled
-`familiar/profile: design` in `familiar-sessions` may reach it.
-
-- **Models:** Opus 5.5, and Haiku 5.5 for side tasks.
-- **`max_tokens`:** 64,000, with clamping, as the designer role (long design docs).
-- **Betas:** the watch officer's two, plus `thinking-binding-controls-2026-08-01` for Goose.
-- **Budget:** $5 an hour and $15 a day.
-- **Key:** the `designer` key in `model-gate-keys`, JETHRO's until it retired
-  (D71); the `designer` role went with it.
-
-## The research role
-
-Front-door research sessions (M6 milestone 3, D50) on port 8085. Only pods
-labelled `familiar/profile: research` in `familiar-sessions` may reach it.
-
-- **Models:** Sonnet 5.5, and Haiku 5.5 for side tasks.
-- **`max_tokens`:** 32,000, with clamping, as the plan role.
-- **Betas:** the plan role's three.
-- **Budget:** $2 an hour and $6 a day (D50).
-- **Key:** `research` in `model-gate-keys`, its own, so it can be capped and
-  revoked apart from the others. Add it before applying the role: a missing
-  key file stops model-gate for every role.
+The v1/v2 roles and their history are in [docs/v2](../v2/README.md).
