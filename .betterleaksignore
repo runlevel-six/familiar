@@ -1,5 +1,0 @@
-# Reviewed false positives (fingerprint = commit:file:rule:line).
-# A redaction test fixture: the URL's password is the test's input.
-eda1c3c5e8ec85f851af7004791d0d57e6cc63df:tools/internal/redact/redact_test.go:generic-credential-uri:16
-# A shell pipeline that reads a password from a pod into a Secret; no value in the file.
-bb285500942fcc30d70b6bdff1e7cbbd4afa596b:deploy/db-dumps/README.md:generic-password:39
