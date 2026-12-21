@@ -75,6 +75,11 @@ func TestProxy(t *testing.T) {
 	if c, _ := get("GET", "/sumdb/other.example/lookup/x"); c != 404 {
 		t.Fatal("other checksum database proxied")
 	}
+	for _, p := range []string{"/sumdb/sum.golang.org.evil.example/lookup/x", "/sumdb/sum.golang.org@evil.example/lookup/x"} {
+		if c, _ := get("GET", p); c != 404 {
+			t.Fatalf("%s: another host proxied (%d)", p, c)
+		}
+	}
 	if c, _ := get("POST", "/example.com/m/@v/list"); c != 405 {
 		t.Fatal("POST accepted")
 	}

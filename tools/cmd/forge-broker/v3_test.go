@@ -305,6 +305,24 @@ func TestV3EndToEnd(t *testing.T) {
 	}
 	authed := upstreamAuthed
 	mu.Unlock()
+	// An upload-pack POST without the ref listing (protocol v2, a known want)
+	// is decided too.
+	cp.mu.Lock()
+	before := len(cp.decided)
+	cp.mu.Unlock()
+	if req, err := http.NewRequest(http.MethodPost, remote("builder", "stormkeep", "upstream")+"/git-upload-pack", strings.NewReader("0000")); err != nil {
+		t.Fatal(err)
+	} else if resp, err := http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+	}
+	cp.mu.Lock()
+	if !strings.Contains(strings.Join(cp.decided[before:], "\n"), "forge.fetch repo:stormkeep ") {
+		t.Errorf("an upload-pack POST alone was not decided: %q", cp.decided[before:])
+	}
+	cp.mu.Unlock()
+
 	cp.mu.Lock()
 	decided := strings.Join(cp.decided, "\n")
 	cp.decided = nil

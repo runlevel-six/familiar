@@ -198,9 +198,11 @@ func (b *v3Push) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "only a builder may push, and only to its branch of the work copy")
 		return
 	}
-	// A builder's fetch is decided once per operation (its ref listing);
-	// a verifier has no execution, and its token is fetch-only already.
-	if bind.Execution != 0 && service == serviceUpload && r.Method == http.MethodGet {
+	// A builder's fetch is decided on every request of the operation: the
+	// ref listing and each upload-pack POST, since a client may skip the
+	// listing (protocol v2, a known want). A verifier has no execution, and
+	// its token is fetch-only already.
+	if bind.Execution != 0 && service == serviceUpload {
 		if !b.allowed(w, r, tok, "forge.fetch", repoID, "", "fetch:"+remote+":"+start.Format("20060102T150405.000000000"), refuse) {
 			return
 		}

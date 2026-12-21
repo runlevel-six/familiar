@@ -157,7 +157,9 @@ func (p *proxy) route(r *http.Request) (route, string, bool) {
 	if !pathRe.MatchString(path) || strings.Contains(path, "..") || strings.Contains(path, "//") {
 		return route{kind: "module"}, "not a module path", false
 	}
-	if rest, ok := strings.CutPrefix(path, "/sumdb/sum.golang.org"); ok {
+	// The host must end the segment: "/sumdb/sum.golang.org.evil.example/…" or
+	// "…org@other.host/…" would otherwise name another upstream host.
+	if rest, ok := strings.CutPrefix(path, "/sumdb/sum.golang.org"); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 		return route{kind: "sumdb", upstream: p.sumURL + rest}, "", true
 	}
 	if strings.HasPrefix(path, "/sumdb/") {
