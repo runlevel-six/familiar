@@ -146,13 +146,14 @@ spec:
           command: ["/go-proxy"]
           env:
             # Strict (every build): the module mirror never fetches from an
-            # origin for it. Open: builds of public data only (network policy).
+            # origin for it. LISTEN_OPEN, below: builds of public data only
+            # (network policy). Appended, so overlays' env indexes still hold.
             - {name: LISTEN, value: ":8090"}
-            - {name: LISTEN_OPEN, value: ":8091"}
             - {name: CACHE_DIR, value: /cache}
             - {name: CACHE_MAX_MIB, value: "1536"}
             # npm and PyPI (X-1, X-2): off until the site overlay lists them.
             - {name: ECOSYSTEMS, value: go}
+            - {name: LISTEN_OPEN, value: ":8091"}
           ports: [{name: http, containerPort: 8090}, {name: open, containerPort: 8091}]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
