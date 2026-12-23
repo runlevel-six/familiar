@@ -34,6 +34,15 @@ A grant for the project, covering the repository:
  "actions": ["model.invoke", "forge.fetch", "forge.push"], "resources": ["model:*", "repo:weather-station"]}
 ```
 
+For a new project, also let its shareable conversations search and read the public web. Without this, GIDEON can't
+research there whichever privacy you choose; with it, private conversations still can't search (they ask you to
+release a brief) and neither can builds:
+
+```json
+{"id": "g-weather-research", "project": "weather-station", "responsibility": "*", "authority": "A1",
+ "actions": ["research.search", "research.fetch"], "resources": ["search:web", "web:*"]}
+```
+
 ## 3. Check the policy before merging
 
 Add a scenario for the new repository to your scenarios file, then run:

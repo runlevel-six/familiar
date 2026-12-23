@@ -15,13 +15,15 @@ valid (`TestStarterPolicy`). Copy it into your overlay. It gives you:
 - **Conversations** in a project called `home`: the model, plus web search and page reads for shareable work.
 - **Reading the site** in `home`: the inventory, the resource history and two read brokers (`cluster-read`,
   `metrics-query`).
-- **Builds** on one public GitHub repository, `example-app`, in its own project.
+- **Builds** on one public GitHub repository, `example-app`, in its own project, with web research for that project's
+  shareable conversations.
 - **A weekly review** of resource use, written but **suspended** (`"suspended": true`) until you turn it on.
 
 ## 2. Make it yours
 
 1. **Rename the projects.** A project is a grouping of work, such as `home` or one per app. Grants belong to
-   projects, so a conversation or build in one project can't use another's grants.
+   projects, so a conversation or build in one project can't use another's grants. Web research is a grant too: a
+   project without `research.search` and `research.fetch` can't search, even in a shareable conversation.
 2. **Point `example-app` at your repository**, or delete the repository, its grant and its project if you don't
    want builds yet. `upstream` is `github:<owner>/<name>`. `context_class` is `public` for a public repository.
 3. **Check the model.** The grants name `model:claude-opus-5-5`. Use the models your gateway offers and the control

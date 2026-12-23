@@ -31,7 +31,9 @@
      "resources": ["inventory:site", "history:site", "tool:cluster-read/*", "tool:metrics-query/*"]},
     {"id": "g-example-app-builds", "project": "example-app", "responsibility": "*", "authority": "A1",
      "actions": ["model.invoke", "forge.fetch", "forge.push", "repo.read", "forge.ci.read"],
-     "resources": ["model:claude-opus-5-5", "repo:example-app"]}
+     "resources": ["model:claude-opus-5-5", "repo:example-app"]},
+    {"id": "g-example-app-research", "project": "example-app", "responsibility": "*", "authority": "A1",
+     "actions": ["research.search", "research.fetch"], "resources": ["search:web", "web:*"]}
   ],
   "repos": [
     {"id": "example-app", "project": "example-app", "upstream": "github:example-org/example-app", "default_branch": "main",
