@@ -31,7 +31,7 @@ data:
           "listen": ":8080",
           "key_file": "/etc/model-gate/keys/api-key",
           "models": ["claude-opus-5-5", "claude-opus-5-6"],
-          "max_tokens_per_request": 16000,
+          "max_tokens_per_request": 32000,
           "allowed_betas": [],
           "hourly_usd": 15,
           "daily_usd": 25,
@@ -68,7 +68,7 @@ spec:
   template:
     # The config is mounted by subPath, which never updates in a running pod:
     # change this with it, so the gateway restarts (an unlisted model is refused).
-    metadata: {labels: *mglabels, annotations: {familiar/config: "2026-12-23 opus 5.6"}}
+    metadata: {labels: *mglabels, annotations: {familiar/config: "2026-12-23 opus 5.6, 32000 out"}}
     spec:
       serviceAccountName: model-gate
       automountServiceAccountToken: false

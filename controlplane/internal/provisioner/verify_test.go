@@ -287,6 +287,9 @@ func TestVerifierEvictedRestarts(t *testing.T) {
 		if env["TMPDIR"] != "/work/tmp" || env["GOTMPDIR"] != "/work/tmp" {
 			t.Fatalf("temp dir not on the workspace: %v", env)
 		}
+		if got := tmpLimit(t, e.kube.pods[n]); got != "1Gi" {
+			t.Fatal("a verifier's /tmp:", got)
+		}
 		killed := 137
 		e.kube.phase[n] = "Failed"
 		e.kube.status[n] = PodStatus{Phase: "Failed", Reason: "Evicted", InitExit: map[string]int{"fetch": 0}, Exit: map[string]*int{"verify": &killed}}

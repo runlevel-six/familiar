@@ -384,6 +384,18 @@ class Tools(unittest.TestCase):
             self.assertEqual(new.profile.get(rule), old.profile.get(rule), rule)
         self.assertTrue(new.profile.get("anthropic_binds_thinking_blocks"))
 
+    def test_output_caps_fit_the_gateway(self):
+        """A cap over the gateway's would refuse every call."""
+        import pathlib
+        import re
+        from familiar_worker.builder import MAX_OUTPUT_TOKENS
+        from familiar_worker.main import real_model
+        talk = real_model("http://gate.invalid", "t")[1]["max_tokens"]
+        self.assertLess(talk, MAX_OUTPUT_TOKENS)
+        base = pathlib.Path(__file__).parents[2] / "deploy/base/model-gate/10-model-gate.yaml"
+        if base.exists():  # absent in the image build
+            self.assertLessEqual(MAX_OUTPUT_TOKENS, int(re.search(r'"max_tokens_per_request": (\d+)', base.read_text())[1]))
+
     def test_no_web_tools_without_a_grant(self):
         """The policy grants the project no web research: no tool whose every
         call would be refused, and GIDEON is told (2026-12-23)."""

@@ -238,6 +238,11 @@ func (p *Provisioner) start(ctx context.Context, id string) error {
 	return nil
 }
 
+// buildTmpSize bounds /tmp in builds and their verifiers. TMPDIR points at
+// the workspace, but a command can name /tmp itself: a build that compiled a
+// binary there passed 64Mi and its pod was evicted (2026-12-23). On disk.
+const buildTmpSize = "1Gi"
+
 // Pod is the approved worker pod: nothing in it comes from the assignment
 // except labels the control plane computed.
 func (t Template) Pod(name string, labels map[string]string) map[string]any {
@@ -254,9 +259,13 @@ func (t Template) Pod(name string, labels map[string]string) map[string]any {
 		{"name": "tokens", "mountPath": TokensDir, "readOnly": true},
 		{"name": "tmp", "mountPath": "/tmp"},
 	}
+	tmpSize := "64Mi"
+	if t.Builder() {
+		tmpSize = buildTmpSize
+	}
 	volumes := []map[string]any{
 		{"name": "tokens", "secret": map[string]any{"secretName": secretName(name), "defaultMode": 0o440}},
-		{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "64Mi"}},
+		{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": tmpSize}},
 	}
 	if t.Builder() {
 		// The repository workspace and the toolchain's caches: writable,

@@ -285,7 +285,9 @@ def real_model(gate_url, broker_token, name=""):
     name = name or os.environ.get("FAMILIAR_MODEL", "claude-opus-5-5")
     model = AnthropicModel(name, provider=provider, profile=known_profile(name))
     # P9: prompt caching, standard retention (OD-15).
-    settings = AnthropicModelSettings(anthropic_cache_instructions=True, anthropic_cache_messages=True, max_tokens=8000)
+    # 16000 of output, thinking included; the instructions ask for responses of
+    # about half that, so thinking has room (2026-12-23). Builds set their own.
+    settings = AnthropicModelSettings(anthropic_cache_instructions=True, anthropic_cache_messages=True, max_tokens=16000)
     return model, settings
 
 

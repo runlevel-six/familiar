@@ -203,7 +203,7 @@ func (v VerifierTemplate) pod(name string, b controller.Build, labels map[string
 			"volumes": []map[string]any{
 				{"name": "token", "secret": map[string]any{"secretName": secretName(name), "defaultMode": 0o440}},
 				{"name": "work", "emptyDir": map[string]any{"sizeLimit": v.WorkspaceSize}},
-				{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": "64Mi"}},
+				{"name": "tmp", "emptyDir": map[string]any{"sizeLimit": buildTmpSize}},
 			},
 		},
 	}, nil

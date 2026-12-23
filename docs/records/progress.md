@@ -1745,3 +1745,9 @@ Public Go repositories are configured in the site policy one project each.
     give it Opus 5.5's request rules until a release does.
   - All three "New conversation" buttons now open the form the same way (two skipped the web-research note).
   - Tests: `TestModelClasses`, `TestModelClassChoice`, `test_a_new_model_keeps_its_request_rules`, composer_test.mjs.
+- **2026-12-23: two limits a build on Opus 5.6 ran into (on a branch).**
+  - Output cap: thinking counts toward it, and 8000 tokens cut a response off twice in one build. Builds now get
+    32000 (the gateway's cap raised to match), conversations 16000. Each build call holds more of the spend limit.
+  - `/tmp`: 64Mi, though TMPDIR is on the workspace. A build that wrote there itself was evicted before its first
+    save and started over. Builds and verifiers get 1Gi, and the builder is told to use `$TMPDIR`.
+  - Tests: `TestBuildsHaveRoomInTmp`, `test_output_caps_fit_the_gateway`.
