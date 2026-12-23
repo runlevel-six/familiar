@@ -524,7 +524,7 @@ func (c *Controller) ListBuilds(ctx context.Context, limit int) ([]BuildSummary,
 // same thread. It starts from the base branch; a retried follow-up (asked-for
 // changes) works on the branch it followed again, so the change it adjusts is
 // kept. One live retry of a build at a time, and one live build per branch.
-func (c *Controller) RetryBuild(ctx context.Context, of string, s Spec) error {
+func (c *Controller) RetryBuild(ctx context.Context, of string, s Spec, resume bool) error {
 	if s.Build == nil {
 		return fmt.Errorf("%w: not a build", ErrPolicy)
 	}
@@ -551,7 +551,7 @@ func (c *Controller) RetryBuild(ctx context.Context, of string, s Spec) error {
 		}
 		b := *s.Build
 		b.retryOf = of
-		if follows != "" {
+		if follows != "" || resume {
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM builds b JOIN assignments a ON a.id=b.assignment_id
 				WHERE b.branch=? AND a.state NOT IN ('completed','failed','cancelled')`, branch).Scan(&live); err != nil {
 				return err
@@ -562,7 +562,15 @@ func (c *Controller) RetryBuild(ctx context.Context, of string, s Spec) error {
 			b.branch, b.follows = branch, follows
 		}
 		s.Build = &b
-		return c.submit(ctx, tx, s)
+		if err := c.submit(ctx, tx, s); err != nil || !resume {
+			return err
+		}
+		content, _ := json.Marshal(map[string]any{"resume": true, "text": "Where the last run stopped (Familiar's note, from its records):\n" +
+			"- This build continues " + of + ", which ended before it was finished. Its saved work, if any, is on this build's branch " + branch + ".\n" +
+			"- Next: read what is there (git log and git diff against the base) before you write anything, keep what is sound, finish the rest, " +
+			"and remove what doesn't belong in the change, such as stray files or links."})
+		_, err = c.appendTx(ctx, tx, s.ID, "control-plane", []HistoryEntry{{Kind: "evidence", Content: content}}, DefaultHistoryLimits)
+		return err
 	})
 }
 

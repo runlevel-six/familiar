@@ -232,6 +232,17 @@ func TestRetryBuildStaysInThread(t *testing.T) {
 	if r1.Branch != "familiar/r-1" || r1.Follows != "" {
 		t.Fatalf("plain retry %+v", r1)
 	}
+	// Continued instead: on the old build's branch, told what it continues.
+	e.do(e.owner, req{"POST", "/api/assignments/r-1/cancel", "{}", h})
+	if c, b := e.do(e.owner, req{"POST", "/api/assignments/r-1/retry", `{"id":"r-2","resume":true}`, h}); c != 201 {
+		t.Fatalf("continue: %d %v", c, b)
+	}
+	if r2, _ := e.svc.Ctl.GetBuild(ctx, "r-2"); r2.Branch != "familiar/r-1" || r2.Follows != "" {
+		t.Fatalf("continued build %+v", r2)
+	}
+	if es := entriesOf(t, e, "r-2"); len(es) != 1 || !strings.Contains(string(es[0].Content), "continues r-1") {
+		t.Fatalf("the continued build isn't told: %+v", es)
+	}
 	if th, err := e.svc.Ctl.ThreadOf(ctx, "r-1"); err != nil || th != "deps-1" {
 		t.Fatalf("thread of the plain retry: %q %v", th, err)
 	}
@@ -240,7 +251,7 @@ func TestRetryBuildStaysInThread(t *testing.T) {
 	for _, b := range th["builds"].([]any) {
 		ids = append(ids, b.(map[string]any)["assignment"].(string))
 	}
-	if got := strings.Join(ids, ","); got != build+",fu-1,fu-1r,r-1" {
+	if got := strings.Join(ids, ","); got != build+",fu-1,fu-1r,r-1,r-2" {
 		t.Fatalf("thread builds: %s", got)
 	}
 }

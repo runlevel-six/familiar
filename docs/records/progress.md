@@ -1761,3 +1761,11 @@ Public Go repositories are configured in the site policy one project each.
   - GIDEON is told the verifier has one commit, with no history, tags or database.
   - Tests: `TestWatchReportsIntoTheThread`, `test_a_spend_cap_stops_the_turn_at_once`, and one each for the provider's
     limit in builds and conversations.
+- **2026-12-23: a build that stops doesn't lose its work (owner: deploy now).**
+  - A build ended because one tool failed twice in a row, the library's default. Builds allow eight, conversations five.
+  - An unexpected error from the model or its provider makes a build wait for the owner with its work saved
+    (ADR-0022), instead of failing.
+  - A failed or cancelled build can be continued from the work it saved, on the same branch, or started over.
+  - Links out of the checkout aren't saved with the work; images to look at have an ignored folder in it.
+  - Tests: `test_a_tool_may_fail_a_few_times`, `test_links_out_of_the_checkout_and_looked_at_images_are_not_saved`,
+    `test_an_unexpected_stop_saves_its_work_and_waits`, `TestRetryBuildStaysInThread`.

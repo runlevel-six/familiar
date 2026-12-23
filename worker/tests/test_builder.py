@@ -224,8 +224,8 @@ class Builder(unittest.TestCase):
         self.assertIn("submit_candidate", calls)
         self.assertTrue(any(e["kind"] == "assistant" and "Cut off" in e["content"]["text"] for e in cp.appended))
 
-    def test_other_model_failures_are_not_retried(self):
-        """Not a cut-off: no retry; the run fails, with what it did recorded."""
+    def test_other_model_failures_wait_for_the_owner(self):
+        """Not a cut-off: no retry; the build waits, with what it did recorded."""
         from pydantic_ai.exceptions import UnexpectedModelBehavior
         n = {"calls": 0}
 
@@ -238,10 +238,37 @@ class Builder(unittest.TestCase):
         cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
         os.environ["FAMILIAR_FORGE_URL"] = self.forge
         self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
-        with self.assertRaises(UnexpectedModelBehavior):
-            b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        b.run_build(cp, FunctionModel(respond), None, "broker-token")
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertIn("odd response", cp.appended[-1]["content"]["text"])
         self.assertEqual(n["calls"], 2)
         self.assertEqual([e["content"]["tool"] for e in cp.appended if e["kind"] == "tool_call"], ["run_command"])
+
+    def test_a_tool_may_fail_a_few_times(self):
+        """Found 2026-12-23: read_file refused two paths outside the checkout in a row, and the run ended."""
+        steps = iter([ToolCallPart(tool_name="read_file", args={"path": p}) for p in ("../tmp/a.png", "../tmp/b.png", "../tmp/c.png")])
+
+        def respond(messages, info):
+            for part in steps:
+                return ModelResponse(parts=[part])
+            return ModelResponse(parts=[TextPart(content="Need a decision on the API.")])
+        cp = self.run_with(respond)
+        self.assertEqual(cp.appended[-1]["content"]["text"].split("\n")[0], "Need a decision on the API.")
+
+    def test_links_out_of_the_checkout_and_looked_at_images_are_not_saved(self):
+        """Found 2026-12-23: a link to $TMPDIR was committed with the work."""
+        steps = iter(["ln -s $TMPDIR .shots; ln -s /nowhere gone; ln -s y.go z.go; echo x > .familiar-look/a.png; echo 'package main' > y.go"])
+
+        def respond(messages, info):
+            for c in steps:
+                return ModelResponse(parts=[ToolCallPart(tool_name="run_command", args={"command": c})])
+            return ModelResponse(parts=[TextPart(content="A question.")])
+        self.run_with(respond)
+        work = os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git")
+        files = sh(work, "ls-tree", "-r", "--name-only", self.git().remote_head("familiar/b-1")).split()
+        self.assertIn("y.go", files)
+        self.assertIn("z.go", files)
+        self.assertFalse({".shots", "gone", ".familiar-look/a.png"} & set(files), files)
 
     def limited(self, n, respond):
         os.environ["FAMILIAR_BUILD_REQUESTS"] = str(n)
@@ -356,8 +383,9 @@ class Builder(unittest.TestCase):
             raise RuntimeError("killed")
         b.keep_unfinished = killed
         self.addCleanup(setattr, b, "keep_unfinished", real)
-        with self.assertRaises(UnexpectedModelBehavior):
-            self.run_with(respond)
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        self.assertIn("could not be saved", cp.appended[-1]["content"]["text"])
         head = self.git().remote_head("familiar/b-1")
         self.assertTrue(head, "nothing was pushed while the run went on")
         work = os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git")
@@ -367,7 +395,7 @@ class Builder(unittest.TestCase):
         self.assertEqual(sh(b.SRC, "rev-parse", "HEAD"), self.base)
         self.assertEqual(sh(b.SRC, "status", "--porcelain"), "?? y.go")
 
-    def test_a_failed_run_saves_its_work_before_it_fails(self):
+    def test_an_unexpected_stop_saves_its_work_and_waits(self):
         from pydantic_ai.exceptions import UnexpectedModelBehavior
         calls = iter([[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n"})]])
 
@@ -375,14 +403,11 @@ class Builder(unittest.TestCase):
             for parts in calls:
                 return ModelResponse(parts=parts)
             raise UnexpectedModelBehavior("broken")
-        with self.assertRaises(UnexpectedModelBehavior):
-            cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": []})
-            self.cp = cp
-            os.environ["FAMILIAR_FORGE_URL"] = self.forge
-            self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
-            b.run_build(cp, FunctionModel(respond), None, "broker-token")
-        text = self.cp.appended[-1]["content"]["text"]
-        self.assertIn("Failed: UnexpectedModelBehavior.", text)
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        text = cp.appended[-1]["content"]["text"]
+        self.assertIn("Stopped by an error, not by anything you did: UnexpectedModelBehavior (broken).", text)
+        self.assertIn("Reply here to continue", text)
         self.assertIn("saved on branch familiar/b-1", text)
         head = self.git().remote_head("familiar/b-1")
         self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only", head))

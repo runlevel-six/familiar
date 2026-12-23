@@ -1561,11 +1561,11 @@ const canResume = (a, isBuild) => !!a && (a.State === "failed" || (a.State === "
 // base branch. Revert builds belong to a deployment's rollback: not here.
 const canRetry = (a) => ["failed", "cancelled"].includes(a.State) && !a.ID.startsWith("revert-");
 
-async function retryBuild(a) {
+async function retryBuild(a, resume) {
   const id = "build-" + Date.now().toString(36);
   // The server copies the old build's objective, checks, limit and model,
   // and keeps the new one in the same conversation's thread.
-  await api("POST", "/api/assignments/" + encodeURIComponent(a.ID) + "/retry", { id });
+  await api("POST", "/api/assignments/" + encodeURIComponent(a.ID) + "/retry", resume ? { id, resume: true } : { id });
   say("retry started: " + id);
   await loadBuildIds();
   return id;
@@ -1573,16 +1573,21 @@ async function retryBuild(a) {
 
 function retryCard(b) {
   const c = wcard("x", current.State === "failed" ? "This build failed" : "This build was cancelled");
-  c.append(el("p", "", (b.follows ? "Retrying starts a new build on the same pull request's branch" : "Retrying starts a new build from " + b.base_branch) +
-    " with the same objective, success criteria, checks and spend limit. This build's own work doesn't carry over. If it came from a conversation, GIDEON hears how the new one goes there."));
+  c.append(el("p", "", "Either way it's a new build with the same objective, success criteria, checks and spend limit. If it came from a conversation, GIDEON hears how the new one goes there."));
   if (current.Reason) c.append(el("p", "muted small", "Reason recorded: " + current.Reason));
-  const go = el("button", "amber"); go.type = "button"; go.append(icon("play", "s"), "Retry build");
-  go.onclick = async () => {
-    go.disabled = true;
-    try { const id = await retryBuild(current); location.hash = "c=" + encodeURIComponent(id); }
-    catch (e) { say(e.message); go.disabled = false; }
+  const row = el("div", "ractions");
+  const go = (label, resume, cls) => {
+    const x = el("button", cls); x.type = "button"; x.append(icon("play", "s"), label);
+    x.onclick = async () => {
+      for (const y of row.children) y.disabled = true;
+      try { const id = await retryBuild(current, resume); location.hash = "c=" + encodeURIComponent(id); }
+      catch (e) { say(e.message); for (const y of row.children) y.disabled = false; }
+    };
+    row.append(x);
   };
-  c.append(go);
+  go("Continue from its saved work", true, "amber"); go("Start over", false, "");
+  c.append(row, el("p", "muted small", "Continuing uses what the build last saved on its branch (its last message says whether it saved any). Starting over begins from "
+    + (b.follows ? "the pull request's branch." : b.base_branch + " and leaves that work behind.")));
   return c;
 }
 

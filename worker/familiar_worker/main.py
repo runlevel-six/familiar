@@ -474,7 +474,7 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
         tools = [t for t in tools if getattr(t, "__name__", getattr(t, "name", "")) != "request_research"]
     note = "" if scheduled else web_note(a["class"], ctx.get("web"))
     agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else "") + (" " + note if note else ""),
-                  tools=tools)
+                  tools=tools, retries=5)  # one tool's failures in a row; the default, one, ended turns
     drafts = Drafts(cp)
     # Model calls per turn (owner, 2026-12-17: 12 ended the first turn of a feature request, which read a
     # repository first, and failed the conversation). Spend is still bounded by the assignment's limit and the

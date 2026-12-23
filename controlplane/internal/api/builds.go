@@ -178,6 +178,9 @@ func (s *Service) requestChanges(w http.ResponseWriter, r *http.Request, user st
 func (s *Service) retryBuild(w http.ResponseWriter, r *http.Request, user string) {
 	var in struct {
 		ID string `json:"id"`
+		// Resume: continue on the old build's branch, from the work it saved,
+		// instead of starting over from the base.
+		Resume bool `json:"resume"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -218,7 +221,7 @@ func (s *Service) retryBuild(w http.ResponseWriter, r *http.Request, user string
 	}
 	err = s.Ctl.RetryBuild(ctx, id, controller.Spec{ID: cr.ID, Origin: "owner:" + user, Objective: cr.Objective, Project: cr.Project,
 		ContextClass: cr.ContextClass, Scope: controller.Scope{Actions: cr.Scope.Actions, Resources: cr.Scope.Resources, Namespaces: cr.Scope.Namespaces},
-		MaxAttempts: cr.MaxAttempts, Deadline: time.Duration(cr.DeadlineHours * float64(time.Hour)), BudgetUSD: cr.BudgetUSD, Model: cr.Model, Build: spec})
+		MaxAttempts: cr.MaxAttempts, Deadline: time.Duration(cr.DeadlineHours * float64(time.Hour)), BudgetUSD: cr.BudgetUSD, Model: cr.Model, Build: spec}, in.Resume)
 	switch {
 	case errors.Is(err, controller.ErrNotFound):
 		fail(w, 404, "no such assignment")
