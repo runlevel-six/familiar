@@ -15,6 +15,11 @@ import (
 // deployment guide's step 4) loads, and decides as its how-to says: grants
 // scope each project, destinations cap each class, and the default is deny.
 func TestStarterPolicy(t *testing.T) {
+	// The control image's build runs the tests from controlplane/ alone, with
+	// no deploy/ beside it. In the repository a missing file still fails.
+	if _, err := os.Stat("../../../deploy"); os.IsNotExist(err) {
+		t.Skip("no deploy/ here (an image build)")
+	}
 	src, err := os.ReadFile("../../../deploy/examples/policy.json")
 	if err != nil {
 		t.Fatal(err)
