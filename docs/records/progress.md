@@ -1737,3 +1737,11 @@ Public Go repositories are configured in the site policy one project each.
     the owner; the new-conversation form says so. Which projects may search stays the policy's decision.
     **Owner: shareable means web research in every project**; the starter policy and the how-to guides now grant it.
   - Tests: `TestNoWebGrantIsSaidUpFront`, `test_no_web_tools_without_a_grant`, composer_test.mjs.
+- **2026-12-23: model classes (ADR-0026, owner: before 1.0).** The owner picks a class; the policy lists its exact
+  versions (`model-class:` in a grant is written out to them); Home offers a newer one once; work keeps the version
+  it started with, and a build uses its conversation's. Migration 31. The gateway's base config offers Opus 5.6
+  beside 5.5, and its pods restart when that config changes.
+  - The pinned Pydantic AI doesn't know Opus 5.6 and would treat it as a much older model; the worker and builder
+    give it Opus 5.5's request rules until a release does.
+  - All three "New conversation" buttons now open the form the same way (two skipped the web-research note).
+  - Tests: `TestModelClasses`, `TestModelClassChoice`, `test_a_new_model_keeps_its_request_rules`, composer_test.mjs.

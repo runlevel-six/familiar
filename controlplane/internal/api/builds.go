@@ -829,7 +829,12 @@ func (s *Service) buildOwnerRoutes(mux *http.ServeMux) {
 			fail(w, 400, "budget_usd in (0, 100], deadline_hours in (0, 720]")
 			return
 		}
-		err = s.Ctl.Submit(r.Context(), controller.Spec{ID: req.ID, Origin: "owner:" + user, Objective: req.Objective, Project: req.Project,
+		// The build runs on its conversation's model, so trying a version in
+		// one conversation tries it on the builds it proposes too (ADR-0026).
+		if conv, err := s.Ctl.Get(r.Context(), p.Conversation); err == nil && s.modelOK(conv.Model) {
+			req.Model = conv.Model
+		}
+		err = s.Ctl.Submit(r.Context(), controller.Spec{ID: req.ID, Origin: "owner:" + user, Model: req.Model, Objective: req.Objective, Project: req.Project,
 			ContextClass: req.ContextClass, Scope: controller.Scope{Actions: req.Scope.Actions, Resources: req.Scope.Resources},
 			MaxAttempts: 3, Deadline: time.Duration(req.DeadlineHours * float64(time.Hour)), BudgetUSD: req.BudgetUSD, Build: spec})
 		switch {

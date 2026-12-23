@@ -44,7 +44,7 @@
 | `-deploy-url` | (empty) | The forge broker's deploy role (Argo CD); empty: no deployment runs (M4.3) |
 | `-build-runtimes` | (empty) | Comparison runtimes a build may name (ADR-0014 §3); empty in normal operation |
 | `-worker-search-url`, `-worker-fetch-url`, `-worker-ops-urls` | (empty) | web-search, web-read and the read brokers (comma-separated) as workers reach them; each call still needs policy |
-| `-models` | `claude-opus-5-5` | Models the owner may choose per conversation, comma-separated; the gateway role must offer them and policy decides each call |
+| `-models` | `claude-opus-5-5` | Used only when the policy has no `models` (ADR-0026): the models the owner may choose per conversation, comma-separated; the gateway role must offer them and policy decides each call |
 | `-worker-mode` | `normal` | `synthetic` or `synthetic-measure`: a stand-in model, for tests |
 | `-build-work-time` | 9h | A build's work time, counted only while it holds compute ([ADR-0022](../decisions/0022-park-dont-fail.md) §2); 0: no limit |
 | `-approval-lifetime` | 720h | How long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2); 0: off |
@@ -503,6 +503,14 @@ selectors on namespace labels, `toServices`, `toGroups`, multi-spec policies) is
 `GET /api/inventory/graph`, `GET /api/inventory/entity` and `GET /api/inventory/impact` (Owner API above). GIDEON
 reads `GET /w/inventory/neighbors?id=[&depth=2]` (the worker tool `inventory_neighbors`): everything within one or
 two relations of an entity, at most 200 relations, with Familiar's own namespaces hidden as in every worker read.
+
+## Model classes (ADR-0026)
+
+- Policy: `"models": [{"class": "opus", "versions": [{"id": "...", "about": "..."}]}]`, oldest first; the first class
+  is the default. In a grant, the resource `model-class:opus` stands for exactly the listed versions.
+- `GET /api/models`: the versions offered, and per class the `active` one and any newer `offer` not yet decided.
+- `POST /api/models/{class}` with `{"version", "newest"}` (owner): what new work uses. `newest` is the newest version
+  the page showed; 409 if the policy lists a different one now. Audited as `model.chosen`.
 
 ## Another project's records (ADR-0025)
 

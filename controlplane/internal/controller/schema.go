@@ -197,6 +197,7 @@ var Migrations = []string{
 	DeployOutcomeSchema,      // 28: how a watched rollout ended, for the Deployments page
 	PushSchema,               // 29: phone notifications: subscriptions and what was sent (ADR-0023 §6)
 	AccessSchema,             // 30: a conversation asking to see another project (ADR-0025)
+	ModelChoiceSchema,        // 31: which version of each model class new work uses (ADR-0026)
 }
 
 // DeployOutcomeSchema: how each watched rollout (ADR-0021 §7) ended, so the

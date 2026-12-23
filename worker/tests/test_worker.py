@@ -374,6 +374,16 @@ class Tools(unittest.TestCase):
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
             self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_neighbors", "inventory_relations", "propose_build", "propose_changes", "propose_classification", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_project_access", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
+    def test_a_new_model_keeps_its_request_rules(self):
+        """Opus 5.6 is newer than the pinned Pydantic AI: without Opus 5.5's
+        rules its thinking blocks would be handled as a much older model's."""
+        from familiar_worker.main import real_model
+        new, old = (real_model("http://gate.invalid", "t", n)[0] for n in ("claude-opus-5-6", "claude-opus-5-5"))
+        self.assertEqual(new.model_name, "claude-opus-5-6")
+        for rule in ("anthropic_binds_thinking_blocks", "thinking_always_enabled", "supports_forced_tool_choice"):
+            self.assertEqual(new.profile.get(rule), old.profile.get(rule), rule)
+        self.assertTrue(new.profile.get("anthropic_binds_thinking_blocks"))
+
     def test_no_web_tools_without_a_grant(self):
         """The policy grants the project no web research: no tool whose every
         call would be refused, and GIDEON is told (2026-12-23)."""

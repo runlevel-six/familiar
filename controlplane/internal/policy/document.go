@@ -39,6 +39,8 @@ type Document struct {
 	// Repos are the source repositories build assignments may work on
 	// (M3, ADR-0014). A build names one; nothing else reaches a forge.
 	Repos []Repo `json:"repos,omitempty"`
+	// Models are the model classes and exact versions offered (ADR-0026).
+	Models []ModelClass `json:"models,omitempty"`
 }
 
 // Repo is an owner-approved source repository. Its forge location is what
@@ -381,6 +383,17 @@ func (e *Engine) compile(src []byte) (*compiled, error) {
 	}
 	if err := checkPatterns("heavy_actions", d.HeavyActions); err != nil {
 		return nil, err
+	}
+
+	classes, err := checkModels(d.Models)
+	if err != nil {
+		return nil, err
+	}
+	for i := range d.Grants { // c.doc shares this slice
+		g := &d.Grants[i]
+		if g.Resources, err = expandModelClasses(g.Resources, classes); err != nil {
+			return nil, fmt.Errorf("grant %s: %w", g.ID, err)
+		}
 	}
 
 	ids := map[string]bool{}

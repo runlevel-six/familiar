@@ -325,3 +325,16 @@ ok(src.includes('c.append(el("pre", "mono", reveal(p.body)))') && src.includes('
 }
 ok(src.includes('rank[p.conversation_class] > rank[repo.context_class]') && src.includes('": approving releases the text below into it"'),
   "a build proposed in a higher-class conversation says approving releases its text (red-team 2026-12-20)");
+
+// The model picker (ADR-0026): a class's current version, newer ones to try,
+// an older one only where the work already uses it.
+{
+  const m0 = src.indexOf("function modelOptions("), m1 = src.indexOf("function fillModels(");
+  const { modelOptions } = new Function(src.slice(m0, m1) + "\nreturn { modelOptions };")();
+  const c = (active) => [{ class: "opus", active, versions: [{ id: "o-1", label: "Opus 1" }, { id: "o-2", label: "Opus 2" }] }];
+  const t = (...a) => modelOptions(...a).map((o) => o.text).join("|");
+  ok(t(c("o-1"), [], "") === "Opus 1|Opus 2 (newer, to try)", "a newer version is offered to try, after the current one");
+  ok(t(c("o-2"), [], "") === "Opus 2", "an older one isn't offered to new work");
+  ok(t(c("o-2"), [], "o-1") === "Opus 2|Opus 1 (earlier)", "but work that uses it still shows it");
+  ok(t([], ["m-1"], "") === "m-1", "without classes, the plain list");
+}

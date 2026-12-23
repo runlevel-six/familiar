@@ -60,8 +60,8 @@ type Service struct {
 	// the fence.
 	Terminate func(holders []string)
 
-	// Models the owner may choose per assignment (M1.3); empty: only the
-	// worker's default. The gateway and policy still decide every call.
+	// Models the owner may choose per assignment (M1.3) when the policy lists
+	// no model classes (ADR-0026); empty: only the worker's default. The gateway and policy still decide every call.
 	Models []string
 
 	// Propose opens a verified build's pull request (the forge broker's
@@ -681,6 +681,9 @@ func (s *Service) StartExecution(ctx context.Context, assignmentID, holder, temp
 	var out ExecTokens
 	a, err := s.Ctl.Get(ctx, assignmentID)
 	if err != nil {
+		return out, 0, err
+	}
+	if err := s.pinModel(ctx, a); err != nil {
 		return out, 0, err
 	}
 	fence, _, err := s.Ctl.Start(ctx, assignmentID, holder)

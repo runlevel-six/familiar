@@ -38,6 +38,8 @@ release after it.
   time counts only while it runs; Familiar's own faults make work wait and resume, with a note where it stopped.
 - **Another project's records on request** ([ADR-0025](docs/decisions/0025-cross-project-access.md)): a
   conversation asks; the owner approves for that conversation only.
+- **Model classes** ([ADR-0026](docs/decisions/0026-model-classes.md)): choose a class of model; a newer version is
+  offered once and used only when you say so, and work keeps the version it started with. Opus 5.5 and 5.6.
 - **Decisions where the work is discussed**: a build, a change or a release tag GIDEON proposes is approved in its
   conversation as well as on Home. A project whose policy grants no web research says so before a conversation
   starts, and GIDEON isn't offered search there.

@@ -262,13 +262,28 @@ def stand_in_model(reply_chars=2000):
     return function_model(respond)
 
 
+# Models newer than the pinned Pydantic AI, and the one whose request rules
+# they share. Unknown to it, they'd be treated as a much older model: thinking
+# blocks not kept whole, settings the API refuses (found 2026-12-23). Remove
+# an entry when the pinned release knows the id.
+SAME_RULES_AS = {"claude-opus-5-6": "claude-opus-5-5"}
+
+
+def known_profile(name):
+    """The request rules for a model, or None for the library's own."""
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+    like = SAME_RULES_AS.get(name)
+    return AnthropicProvider.model_profile(like) if like else None
+
+
 def real_model(gate_url, broker_token, name=""):
     from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
     from pydantic_ai.providers.anthropic import AnthropicProvider
     provider = AnthropicProvider(api_key=broker_token, base_url=gate_url)  # model-gate reads the token as x-api-key
     # The owner's choice for this conversation, else the default; policy and
     # the gateway decide whether it may be used.
-    model = AnthropicModel(name or os.environ.get("FAMILIAR_MODEL", "claude-opus-5-5"), provider=provider)
+    name = name or os.environ.get("FAMILIAR_MODEL", "claude-opus-5-5")
+    model = AnthropicModel(name, provider=provider, profile=known_profile(name))
     # P9: prompt caching, standard retention (OD-15).
     settings = AnthropicModelSettings(anthropic_cache_instructions=True, anthropic_cache_messages=True, max_tokens=8000)
     return model, settings

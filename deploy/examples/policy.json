@@ -22,16 +22,21 @@
     {"id": "forge:github", "kind": "forge", "max_class": "public", "enabled": true}
   ],
   "skills": [],
+  "models": [
+    {"class": "opus", "versions": [
+      {"id": "claude-opus-5-5"},
+      {"id": "claude-opus-5-6", "about": "Same price as Opus 5.5. Anthropic keeps requests to this model for 30 days."}]}
+  ],
   "grants": [
     {"id": "g-home-conversations", "project": "home", "responsibility": "*", "authority": "A1",
      "actions": ["model.invoke", "research.search", "research.fetch"],
-     "resources": ["model:claude-opus-5-5", "search:web", "web:*"]},
+     "resources": ["model-class:opus", "search:web", "web:*"]},
     {"id": "g-home-site", "project": "home", "responsibility": "*", "authority": "A1",
      "actions": ["inventory.read", "history.read", "ops.read"],
      "resources": ["inventory:site", "history:site", "tool:cluster-read/*", "tool:metrics-query/*"]},
     {"id": "g-example-app-builds", "project": "example-app", "responsibility": "*", "authority": "A1",
      "actions": ["model.invoke", "forge.fetch", "forge.push", "repo.read", "forge.ci.read"],
-     "resources": ["model:claude-opus-5-5", "repo:example-app"]},
+     "resources": ["model-class:opus", "repo:example-app"]},
     {"id": "g-example-app-research", "project": "example-app", "responsibility": "*", "authority": "A1",
      "actions": ["research.search", "research.fetch"], "resources": ["search:web", "web:*"]}
   ],

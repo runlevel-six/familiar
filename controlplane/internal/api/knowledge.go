@@ -293,9 +293,7 @@ func (s *Service) ownerKnowledge(mux *http.ServeMux) {
 			Outcome: fmt.Sprintf("%d sections (%s)", n, in.Class)})
 		writeJSON(w, 200, map[string]any{"imported": n})
 	}))
-	mux.HandleFunc("GET /api/models", s.owner(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeJSON(w, 200, map[string]any{"models": s.models()})
-	}))
+	s.ownerModels(mux)
 	mux.HandleFunc("POST /api/assignments/{id}/model", s.owner(func(w http.ResponseWriter, r *http.Request, user string) {
 		var in struct {
 			Model string `json:"model"`
@@ -325,6 +323,15 @@ func (s *Service) ownerKnowledge(mux *http.ServeMux) {
 // models the owner may choose from (the gateway's role offers them; policy
 // still decides each call). The first is the default.
 func (s *Service) models() []string {
+	if cs := s.Policy.Models(); len(cs) > 0 {
+		var out []string
+		for _, c := range cs {
+			for _, v := range c.Versions {
+				out = append(out, v.ID)
+			}
+		}
+		return out
+	}
 	if len(s.Models) == 0 {
 		return []string{}
 	}
@@ -332,5 +339,5 @@ func (s *Service) models() []string {
 }
 
 func (s *Service) modelOK(m string) bool {
-	return m == "" || slices.Contains(s.Models, m)
+	return m == "" || slices.Contains(s.models(), m)
 }

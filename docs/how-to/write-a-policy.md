@@ -26,8 +26,9 @@ valid (`TestStarterPolicy`). Copy it into your overlay. It gives you:
    project without `research.search` and `research.fetch` can't search, even in a shareable conversation.
 2. **Point `example-app` at your repository**, or delete the repository, its grant and its project if you don't
    want builds yet. `upstream` is `github:<owner>/<name>`. `context_class` is `public` for a public repository.
-3. **Check the model.** The grants name `model:claude-opus-5-5`. Use the models your gateway offers and the control
-   plane's `-models` flag lists.
+3. **Check the models.** `models` lists each class (`opus`) and its exact versions, oldest first; a grant's
+   `model-class:opus` stands for exactly those. New work uses the first until you choose another in the front door.
+   Your gateway must offer and price every version listed ([ADR-0026](../decisions/0026-model-classes.md)).
 4. **Bump `version`** on every edit. The active version is shown with a digest of the content, so you can always
    tell which policy decided a call.
 
@@ -67,6 +68,9 @@ release a brief.
 
 Add one thing at a time, check it, then apply it.
 
+- **A newer model version:** add it to the gateway's price list and its role's `models` first, then to the end of
+  its class here, with an `about` line saying what you should know before switching. The front door then offers it;
+  nothing uses it until you say so. Restart the gateway after changing its configuration.
 - **More read brokers:** add `tool:vuln-read/*` or `tool:ceph-health/*` to the site grant, once those brokers run.
 - **Builds on a private GitHub repository:** list it with `"private": true` and `"context_class": "internal-private"`,
   and add the destination `{"id": "forge:github-private", "kind": "forge", "max_class": "internal-private",

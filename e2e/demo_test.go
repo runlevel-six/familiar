@@ -41,6 +41,7 @@ func TestDemo(t *testing.T) {
    {"id":"forge:github","kind":"forge","max_class":"public","enabled":true},
    {"id":"forge:gitea","kind":"forge","max_class":"internal-private","enabled":true}],
  "skills":[],
+ "models":[{"class":"opus","versions":[{"id":"claude-opus-5-5"},{"id":"claude-opus-5-6","about":"Same price as Opus 5.5. Anthropic keeps requests to this model for 30 days."}]}],
  "grants":[{"id":"g-home","project":"home-lab","responsibility":"*","authority":"A1","actions":["model.invoke","research.search"],"resources":["model:*","search:*"]},
    {"id":"g-weather","project":"weather-station","responsibility":"*","authority":"A1","actions":["model.invoke","forge.fetch","forge.push","repo.read"],"resources":["model:*","repo:weather-station","repo:station-deploy"]}],
  "repos":[{"id":"weather-station","project":"weather-station","upstream":"github:example/weather-station","default_branch":"main","context_class":"public","toolchain":"go","deploy_repo":"station-deploy"},

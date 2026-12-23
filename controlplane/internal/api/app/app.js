@@ -94,7 +94,7 @@ const pill = (text, tone) => el("span", "pill " + (tone || ""), text);
 // ---------- state ----------
 
 let proposedHere = 0;
-let csrf = "", models = [], projects = [], repos = [], current = null, buildInfo = null, depInfo = null, stream = null, state = {}, draftEl = null,
+let csrf = "", models = [], modelClasses = [], projects = [], repos = [], current = null, buildInfo = null, depInfo = null, stream = null, state = {}, draftEl = null,
   docs = [], atBottom = true, health = null, waiting = { count: 0, parts: [] }, buildIds = new Map(), workTab = "", composeMode = "discuss",
   project = localStorage.getItem("familiar.project") || "", stars = new Set(JSON.parse(localStorage.getItem("familiar.stars") || "[]"));
 
@@ -254,6 +254,8 @@ async function loadWaiting() {
     api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed"), api("GET", "/api/thread-proposals?status=pending")]);
   const parts = [];
   const add = (n, one, many, route) => { if (n) parts.push({ n, text: n + " " + (n > 1 ? many : one), route }); };
+  await loadModels().catch(() => {});
+  add(modelClasses.filter((c) => c.offer).length, "new model to decide on", "new models to decide on", "waiting");
   add(deployments.length, "deployment to approve", "deployments to approve", "waiting");
   add(proposals.length, "build to approve", "builds to approve", "waiting");
   add(steps.length, "next step to decide", "next steps to decide", "waiting");
@@ -571,7 +573,7 @@ function renderState(s) {
   $("fault").hidden = !fault;
   $("fault-reason").textContent = fault ? "Waiting because of a problem in Familiar, not in this work: " + s.reason.slice(FAULT.length) : "";
   ctxNeedsYou = parked || outOfTime || fault; applyCtx($("shell").classList.contains("noctx"));
-  $("model-pick").value = s.model || (models[0] || "");
+  fillModels($("model-pick"), s.model);
   if (changed && buildInfo) refreshWork().catch(() => {});
   renderHeader(); renderContext();
 }
@@ -1063,7 +1065,7 @@ function renderContext() {
 
   // environment
   const env = ccard("server", "Environment");
-  const rows = [["Project", pname(current.Project), "folder"], ["Privacy", CLASS_SHORT[current.ContextClass] || current.ContextClass, "shield"], ["Model", state.model || current.Model || "default", "cube"]];
+  const rows = [["Project", pname(current.Project), "folder"], ["Privacy", CLASS_SHORT[current.ContextClass] || current.ContextClass, "shield"], ["Model", modelName(state.model || current.Model) || "default", "cube"]];
   if (buildInfo) rows.push(["Repository", buildInfo.repo, "code"], ["Branch", buildInfo.branch, "branch"]);
   if (depInfo) rows.push(["App", depInfo.app, "layers"]);
   env.append(kvList(rows));
@@ -1279,7 +1281,7 @@ async function pageHome(page) {
   const hello = el("div", "hello"); const av = el("div", "avatar g"); av.append(logo());
   const ht = el("div"); ht.append(el("h1", "", (hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")) + "."),
     el("p", "lead", needs ? needs + " thing" + (needs > 1 ? "s need" : " needs") + " you. Nothing happens until you decide." : "Nothing needs you. Start a conversation, or pick up where you left off."));
-  const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = () => $("new-dialog").showModal();
+  const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = openNew;
   hello.append(av, ht, el("span", "grow"), nb); page.replaceChildren(hello);
   const section = (title, xs) => {
     if (!xs.length) return; // an empty group says nothing
@@ -1309,7 +1311,7 @@ async function pageConversations(page) {
   const { assignments } = await api("GET", "/api/assignments");
   const tb = el("div", "toolbar"); const h = el("h1", "", "Conversations");
   const lab = el("label", "muted small"); const cb = el("input"); cb.type = "checkbox"; cb.checked = localStorage.getItem("familiar.ended") === "1"; lab.append(cb, " show ended");
-  const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = () => $("new-dialog").showModal();
+  const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = openNew;
   tb.append(h, el("span", "grow"), lab, nb);
   const rows = el("div", "rows");
   const draw = () => {
@@ -2007,6 +2009,7 @@ async function pageSite(page) {
       el("p", "small mono", drift.unclassified_namespaces.join(", ")));
     page.append(u);
   }
+  if (modelClasses.length) page.append(el("h2", "", "Models"), el("p", "muted", "Which version of each model new work uses. Work already started keeps its own."), modelsBox());
   page.append(el("h2", "", "Right-sizing (" + rep.from + " to " + rep.to + ")"),
     el("p", "", Object.entries(rep.summary.actions || {}).map(([k, v]) => v + " " + k).join(", ") + " · requests freed " + mib(rep.summary.requests_freed_bytes) + ", added " + mib(rep.summary.requests_added_bytes) + " · " + rep.summary.note),
     el("p", "muted", "Physical: " + (rep.summary.physical_check || "no cluster aggregates yet")));
@@ -2222,10 +2225,16 @@ async function renderReview(body, only, quiet) {
     api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/deployments?status=proposed"), api("GET", "/api/skills?status=proposed"),
     api("GET", "/api/thread-proposals?status=pending")]);
   const { requests: access } = await api("GET", "/api/access-requests?status=pending").catch(() => ({ requests: [] }));
+  const offers = modelClasses.filter((c) => c.offer);
   body.replaceChildren();
-  const n = [want("access") && access.length, want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("steps") && steps.length, want("releases") && releases.length,
+  const n = [want("models") && offers.length, want("access") && access.length, want("skills") && skills.length, want("deployments") && deployments.length, want("proposals") && proposals.length, want("steps") && steps.length, want("releases") && releases.length,
     want("approvals") && (approvals || []).length, want("knowledge") && knowledge.length, want("endorsements") && endorsements.length].filter(Boolean).length;
   if (!n) { if (!quiet) body.append(el("p", "empty", "Nothing is waiting for you.")); return; }
+
+  if (want("models") && offers.length) {
+    body.append(el("h2", "", "New models"), explain("A newer version of a model GIDEON uses is ready here. Nothing changes until you choose."));
+    for (const c of offers) body.append(modelCard(c));
+  }
 
   if (want("deployments") && deployments.length) {
     body.append(el("h2", "", "Deployments to approve"), explain("A change GIDEON built has passed its independent check. Approving lets Familiar merge exactly this pull request and update the running app to it: nothing more, and only if nothing has changed since you looked.",
@@ -2452,6 +2461,65 @@ async function send(text) {
   } catch (e) { say(e.message); }
 }
 
+// ---------- models: classes and their versions (ADR-0026) ----------
+// The owner picks a class; each has a current version, which new work uses.
+// A newer one is there to try; an older one only where work already uses it.
+const modelVersions = () => modelClasses.flatMap((c) => c.versions);
+const modelName = (id) => (modelVersions().find((v) => v.id === id) || { label: id || "" }).label;
+function modelOptions(classes, ids, using) {
+  if (!classes.length) return ids.map((id) => ({ id, text: id }));
+  const out = [];
+  for (const c of classes) {
+    const at = c.versions.findIndex((v) => v.id === c.active);
+    out.push({ id: c.active, text: c.versions[at].label });
+    c.versions.forEach((v, i) => {
+      if (i > at) out.push({ id: v.id, text: v.label + " (newer, to try)" });
+      else if (i < at && v.id === using) out.push({ id: v.id, text: v.label + " (earlier)" });
+    });
+  }
+  if (using && !out.some((o) => o.id === using)) out.push({ id: using, text: using + " (no longer offered)" });
+  return out;
+}
+function fillModels(sel, using) {
+  const opts = modelOptions(modelClasses, models, using), key = JSON.stringify(opts);
+  if (sel.dataset.key !== key) { // not under an open list
+    sel.dataset.key = key;
+    sel.replaceChildren(...opts.map((o) => { const x = el("option", "", o.text); x.value = o.id; return x; }));
+  }
+  sel.value = using || (opts[0] ? opts[0].id : "");
+}
+async function chooseModel(c, version) {
+  await api("POST", "/api/models/" + encodeURIComponent(c.class), { version, newest: c.versions[c.versions.length - 1].id });
+  await loadModels();
+  say("new work uses " + modelName(version));
+}
+async function loadModels() { const m = await api("GET", "/api/models"); models = m.models; modelClasses = m.classes || []; }
+
+// modelCard offers a newer version once: use it, or keep the current one.
+function modelCard(c) {
+  const v = c.versions.find((x) => x.id === c.offer), now = modelName(c.active);
+  const card = reviewCard("Model", v.label + " is available", "you're using " + now);
+  if (v.about) card.append(el("p", "rwhy", v.about));
+  const ul = el("ul", "dfacts");
+  ul.append(el("li", "", "Switching applies to new conversations, builds and scheduled work. Anything already started stays on the version it has."),
+    el("li", "", "To try it first, start one conversation with " + v.label + ": the builds it proposes use it too."),
+    el("li", "", "You can switch either way at any time, on the Site page under Models."));
+  card.append(ul, actions(["Use " + v.label + " for new work", () => chooseModel(c, v.id), "amber"], ["Keep " + now, () => chooseModel(c, c.active)]));
+  return card;
+}
+// modelsBox: the Site page's section, where the choice can be changed.
+function modelsBox() {
+  const box = el("div", "rows");
+  for (const c of modelClasses) for (const v of [...c.versions].reverse()) {
+    const row = el("div", "rcard"); const on = v.id === c.active;
+    const h = el("div", "rhead"); h.append(el("strong", "", v.label), el("span", "muted small mono", v.id)); if (on) h.append(pill("new work uses this", "ok"));
+    row.append(h); if (v.about) row.append(el("p", "muted small", v.about));
+    if (!on) row.append(actions(["Use " + v.label + " for new work", () => chooseModel(c, v.id)]));
+    box.append(row);
+  }
+  return box;
+}
+
 // webNote says, before a conversation starts, when the policy gives its
 // project no web research: neither privacy choice can search there (owner,
 // 2026-12-23). webProjects null: an older control plane, which doesn't say.
@@ -2463,6 +2531,8 @@ function webNote() {
   n.textContent = "GIDEON can't search the web in " + pname(p) + ", whichever you choose: your policy doesn't allow it there."
     + (webProjects.length ? " For research, choose " + webProjects.map(pname).join(" or ") + ", or add web research to " + pname(p) + " in the policy." : " Add web research to " + pname(p) + " in the policy first.");
 }
+
+function openNew() { if (project) $("new-project").value = project; webNote(); fillModels($("new-model"), ""); $("new-dialog").showModal(); }
 
 async function startConversation() {
   const text = $("new-text").value.trim(); if (!text) return;
@@ -2486,14 +2556,14 @@ async function start() {
   hydrateIcons(document);
   csrf = (await api("GET", "/api/csrf")).token;
   const [{ projects: ps, web }, m, rp] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/models"), api("GET", "/api/repos").catch(() => ({ repos: [] }))]);
-  webProjects = web || null; projects = ps; models = m.models; repos = rp.repos || [];
+  webProjects = web || null; projects = ps; models = m.models; modelClasses = m.classes || []; repos = rp.repos || [];
   if (project && !projects.includes(project)) project = "";
   renderProjects();
   for (const p of projects) $("new-project").append(popt(p));
-  for (const x of models) { $("new-model").append(el("option", "", x)); $("model-pick").append(el("option", "", x)); }
+  fillModels($("new-model"), ""); fillModels($("model-pick"), "");
   $("project-btn").onclick = () => { const l = $("project-list"); l.hidden = !l.hidden; $("project-btn").setAttribute("aria-expanded", String(!l.hidden)); };
   $("log").addEventListener("scroll", () => { const l = $("log"); atBottom = l.scrollTop + l.clientHeight >= l.scrollHeight - 80; });
-  $("new-btn").onclick = () => { if (project) $("new-project").value = project; webNote(); $("new-dialog").showModal(); };
+  $("new-btn").onclick = openNew;
   $("new-project").onchange = webNote;
   $("new-cancel").onclick = () => $("new-dialog").close();
   $("new-form").onsubmit = (ev) => { if (ev.submitter && ev.submitter.value === "start") startConversation(); };
@@ -2608,7 +2678,7 @@ async function start() {
     } catch (e) { say(e.message); }
   };
   $("model-pick").onchange = async () => {
-    try { await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/model", { model: $("model-pick").value }); say("the next turn uses " + $("model-pick").value); }
+    try { await api("POST", "/api/assignments/" + encodeURIComponent(current.ID) + "/model", { model: $("model-pick").value }); say("the next turn uses " + modelName($("model-pick").value)); }
     catch (e) { say(e.message); }
   };
   $("doc-close").onclick = () => $("doc-dialog").close();

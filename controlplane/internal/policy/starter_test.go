@@ -46,6 +46,8 @@ func TestStarterPolicy(t *testing.T) {
 	}{
 		{"a private conversation uses the model", req("home", "tmpl-reasoning", "model.invoke", "model:claude-opus-5-5", "internal-private", "frontier-api"), policy.Allow, "allowed"},
 		{"confidential context never reaches the model", req("home", "tmpl-reasoning", "model.invoke", "model:claude-opus-5-5", "confidential", "frontier-api"), policy.Deny, "ceiling"},
+		{"the newer version of a class is granted too", req("home", "tmpl-reasoning", "model.invoke", "model:claude-opus-5-6", "internal-private", "frontier-api"), policy.Allow, "allowed"},
+		{"a version the class doesn't list isn't", req("home", "tmpl-reasoning", "model.invoke", "model:claude-opus-5-7", "internal-private", "frontier-api"), policy.Deny, "no grant"},
 		{"a model call names a model destination", req("home", "tmpl-reasoning", "model.invoke", "model:claude-opus-5-5", "public", "public-web"), policy.Deny, "denied by rule"},
 		{"a shareable conversation searches", req("home", "tmpl-reasoning", "research.search", "search:web", "internal-shareable", "public-search"), policy.Allow, "allowed"},
 		{"a private conversation can't search", req("home", "tmpl-reasoning", "research.search", "search:web", "internal-private", "public-search"), policy.Deny, "ceiling"},
