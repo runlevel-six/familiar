@@ -308,6 +308,23 @@ class Builder(unittest.TestCase):
         self.assertIn("y.go", sh(os.path.join(self.tmp, "forge", "v3", "git", "app-a", "work.git"), "ls-tree", "-r", "--name-only",
                                  self.git().remote_head("familiar/b-1")))
 
+    def test_the_providers_spending_limit_saves_the_work_and_waits(self):
+        """Found 2026-12-23: it failed the build, and the work was lost."""
+        from pydantic_ai.exceptions import ModelQuotaExceededError
+        n = {"calls": 0}
+
+        def respond(messages, info):
+            n["calls"] += 1
+            if n["calls"] == 1:
+                return ModelResponse(parts=[ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n"})])
+            raise ModelQuotaExceededError("claude-opus-5-6", "status_code: 400")
+
+        cp = self.run_with(respond)
+        self.assertEqual(cp.finished, "needs_owner")
+        report = cp.appended[-1]["content"]["text"]
+        self.assertIn("provider's own spending limit was reached", report)
+        self.assertIn("saved on branch familiar/b-1", report)
+
     def checkpointing(self, seconds="0.1"):
         os.environ["FAMILIAR_BUILD_CHECKPOINT_SECONDS"] = seconds
         self.addCleanup(os.environ.pop, "FAMILIAR_BUILD_CHECKPOINT_SECONDS")

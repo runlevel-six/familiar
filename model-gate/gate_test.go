@@ -403,6 +403,9 @@ func TestBudgetExhaustionReturns429(t *testing.T) {
 	if err != nil || ra < 1 || ra > 3600 || !strings.Contains(rr.Body.String(), "it resets at ") {
 		t.Fatalf("Retry-After %q, body %s", rr.Header().Get("Retry-After"), rr.Body.String())
 	}
+	if rr.Header().Get("X-Should-Retry") != "false" {
+		t.Fatal("a client library would sleep until the window opens")
+	}
 	// count_tokens is free and stays available
 	if rr := h.do(t, "POST", "/v1/messages/count_tokens", `{"model":"claude-opus-5-5"}`, nil); rr.Code != 200 {
 		t.Fatalf("count_tokens blocked by budget: %d", rr.Code)

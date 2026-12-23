@@ -173,9 +173,25 @@ func TestWatchReportsIntoTheThread(t *testing.T) {
 	if f := forge(); strings.Join(f, ",") != "checks_failed,checks_passed,merged" || state() != "blocked" {
 		t.Fatalf("after merge: %v, conversation %s", f, state())
 	}
+	// They fail first (a flaky test, 2026-12-23): reported, and no tag. The
+	// watch goes on, so a re-run that passes is seen.
+	look(PRWatch{State: "closed", Merged: true, Head: fix, MergeCommit: merge, BaseChecks: []CheckRun{{ID: 12, Name: "Lint", Status: "completed", Conclusion: "failure"}}})
+	if f := forge(); f[len(f)-1] != "base_checks_failed" {
+		t.Fatalf("failed base checks: %v", f)
+	}
+	n := len(forge())
+	look(fw.pr) // the same failure isn't news
+	look(PRWatch{State: "closed", Merged: true, Head: fix, MergeCommit: merge, BaseChecks: []CheckRun{{ID: 12, Name: "Lint", Status: "in_progress"}}})
+	if len(forge()) != n {
+		t.Fatalf("a re-run in progress was reported: %v", forge())
+	}
 	look(PRWatch{State: "closed", Merged: true, Head: fix, MergeCommit: merge, BaseChecks: []CheckRun{{ID: 12, Name: "Lint", Status: "completed", Conclusion: "success"}}})
 	if f := forge(); f[len(f)-1] != "base_checks_passed" || state() != "queued" {
 		t.Fatalf("base checks: %v, conversation %s", f, state())
+	}
+	var verdict string
+	if err := e.svc.Ctl.DB().QueryRowContext(ctx, `SELECT base_verdict FROM forge_watch WHERE assignment_id=?`, build).Scan(&verdict); err != nil || verdict != "passed" {
+		t.Fatalf("still recorded as %q (%v): the build couldn't be tagged", verdict, err)
 	}
 	calls = fw.asks
 	look(fw.pr)

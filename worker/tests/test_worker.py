@@ -185,6 +185,53 @@ class Turn(unittest.TestCase):
         self.assertIn("per-turn limit", f.appended[-1]["content"]["text"])
         self.assertIn("continue", f.appended[-1]["content"]["text"])
 
+    def test_the_providers_spending_limit_stops_the_turn_and_says_so(self):
+        from pydantic_ai.exceptions import ModelQuotaExceededError
+
+        def broke(messages, info):
+            raise ModelQuotaExceededError("claude-opus-5-6", "status_code: 400")
+        f = FakeCP([U("hello")])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(broke), None, "b", "", "")
+        self.assertEqual(f.finished, "needs_owner")
+        self.assertIn("provider's own spending limit was reached", f.appended[-1]["content"]["text"])
+
+    def test_a_spend_cap_stops_the_turn_at_once(self):
+        """The gate's refusal says when the cap resets (Retry-After, hours away) and not to retry. The client
+        library sleeps for Retry-After otherwise: a turn looked busy for hours (found 2026-12-23)."""
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        asked = []
+
+        class Gate(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                asked.append(1)
+                b = json.dumps({"type": "error", "error": {"type": "rate_limit_error",
+                                "message": "model-gate: daily budget exhausted for role r; it resets at 2026-12-24T00:00:00Z"}}).encode()
+                self.send_response(429)
+                for k, v in (("Retry-After", "20"), ("X-Should-Retry", "false"), ("Content-Type", "application/json"), ("Content-Length", str(len(b)))):
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(b)
+
+        srv = HTTPServer(("127.0.0.1", 0), Gate)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        model, settings = w.real_model(f"http://127.0.0.1:{srv.server_address[1]}", "t", "claude-opus-5-6")
+        f = FakeCP([U("hello")])
+        self.addCleanup(f.close)
+        t0 = time.monotonic()
+        w.run_turn(ControlPlane(f.url, "t"), model, settings, "b", "", "")
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(f.finished, "needs_owner")
+        self.assertIn("spending cap was reached", f.appended[-1]["content"]["text"])
+
     def test_an_unexpected_error_in_a_conversation_waits_for_the_owner(self):
         def broken(messages, info):
             raise RuntimeError("something in Familiar broke")

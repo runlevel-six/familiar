@@ -116,6 +116,10 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			// A spend window opens again on the clock: say when, so a caller
 			// can wait for it instead of failing (Retry-After, in seconds).
 			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(at.Sub(start).Seconds()))))
+			// But not inside its client library: Anthropic's sleep for as long
+			// as Retry-After says, so at the daily cap a run sat for hours
+			// looking busy (2026-12-23). This header tells them not to retry.
+			w.Header().Set("X-Should-Retry", "false")
 			rj.msg += "; it resets at " + at.Format(time.RFC3339)
 		}
 		g.metrics.Add("model_gate_rejections_total", 1, "role", role.Name, "reason", rj.reason)

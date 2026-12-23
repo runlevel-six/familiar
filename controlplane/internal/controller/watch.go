@@ -62,6 +62,11 @@ type WatchItem struct {
 // the watcher stops (a repository whose default branch runs no CI).
 const watchQuiet = 30 * time.Minute
 
+// watchRerun is how long after a merge whose checks failed the watcher keeps
+// looking, for a re-run that passes (2026-12-23: a flaky test failed a
+// release's merge, and the first verdict was final, so it couldn't be tagged).
+const watchRerun = 24 * time.Hour
+
 // WatchDue lists completed builds with an open pull request that haven't
 // been looked at for `every`. A build that a follow-up continues stops being
 // watched: the follow-up is the newest on the branch, and watching both
@@ -177,12 +182,19 @@ func (c *Controller) ObservePR(ctx context.Context, build string, o Observation,
 		switch {
 		case merged == 1 && o.BaseVerdict != "" && baseV == "":
 			baseV = o.BaseVerdict
-			done = 1
 			if baseV == "failed" {
 				failed = appendChecks(failed, o.BaseFailed)
 				ev("base_checks_failed", mergeCommit, o.BaseFailed, true)
 			} else {
+				done = 1
 				ev("base_checks_passed", mergeCommit, nil, true)
+			}
+		case merged == 1 && baseV == "failed":
+			if o.BaseVerdict == "passed" {
+				baseV, done = "passed", 1
+				ev("base_checks_passed", mergeCommit, nil, true)
+			} else if now.Sub(time.Unix(0, mergedNS)) > watchRerun {
+				done = 1
 			}
 		case merged == 1 && now.Sub(time.Unix(0, mergedNS)) > watchQuiet:
 			done = 1 // no CI on the default branch

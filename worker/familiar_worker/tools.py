@@ -259,6 +259,8 @@ def build_proposal_tools(cp, repos=()):
         self-contained objective with no private details. objective: what to change and why, starting with one
         sentence that could title a pull request. criteria: numbered, checkable success criteria. verify: shell
         commands an independent verifier runs on the result (leave empty for the repository's defaults).
+        The verifier has only the build's one commit: no git history, tags or earlier versions, no database and no
+        credentials, so verify commands can't compare with a past release.
         Never leave a placeholder for a value you don't have (a URL, a port, a name): ask the owner first and
         propose the build with the real value; a build with one is refused. For a deploy repository: move every
         container that runs the app's image to the new version together (a check enforces it), and if the release

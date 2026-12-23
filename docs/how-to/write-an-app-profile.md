@@ -5,8 +5,8 @@ to deploy a new version, and what to watch afterwards (ADR-0021 §6). It is a fi
 of the app's **deploy repository**, which is private: a profile names deployment details that don't belong in a
 public repository.
 
-GIDEON drafts an app's first profile, as a build on the deploy repository, when the app has none. You review and
-merge it like any other deploy-repository pull request. **Merging is the approval**: Familiar's builders read the
+When an app has none, the first deploy build writes it, in the same pull request as the version change. Read it as
+you would the change itself: you can also write one yourself first. **Merging is the approval**: Familiar's builders read the
 profile as it is on the deploy repository's default branch. GIDEON proposes changes the same way, for example
 after a release goes differently than the profile said.
 

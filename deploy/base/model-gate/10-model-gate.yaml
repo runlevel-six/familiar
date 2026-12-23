@@ -34,7 +34,7 @@ data:
           "max_tokens_per_request": 32000,
           "allowed_betas": [],
           "hourly_usd": 15,
-          "daily_usd": 25,
+          "daily_usd": 40,
           "max_concurrent_requests": 4,
           "execution_tokens": true
         }
@@ -68,7 +68,7 @@ spec:
   template:
     # The config is mounted by subPath, which never updates in a running pod:
     # change this with it, so the gateway restarts (an unlisted model is refused).
-    metadata: {labels: *mglabels, annotations: {familiar/config: "2026-12-23 opus 5.6, 32000 out"}}
+    metadata: {labels: *mglabels, annotations: {familiar/config: "2026-12-23 opus 5.6, 32000 out, 40 a day"}}
     spec:
       serviceAccountName: model-gate
       automountServiceAccountToken: false

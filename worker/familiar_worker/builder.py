@@ -46,6 +46,11 @@ BUILDER_INSTRUCTIONS = (
     "pass locally. If you cannot meet the criteria (missing information, a design decision for the owner, a broken "
     "base), don't submit: end with a short report of what you found and what you need. "
     "Never change CI workflows (.github/workflows): those pushes are refused. "
+    "If the objective says to follow the repository's PROFILE.md and there is none, don't stop for that: write it first, "
+    "from what the repository shows (how the app releases, how its database changes are applied, every place its "
+    "version is set, what healthy looks like, how to go back), then make the change it describes, in the same commit. "
+    "State only what you can see, mark what you can't as for the owner to fill in, and say in your report that the "
+    "profile is new and needs their review. "
     "One response holds about 32000 tokens, thinking included: write a file longer than about 800 lines in parts "
     "(create it with the first part, then add the rest with further edits), never in a single call. "
     "Put temporary files and binaries you build under $TMPDIR, not /tmp, which is small. "
@@ -275,7 +280,11 @@ def stopped(err, limit, now=None):
     anything else."""
     import datetime
 
-    from pydantic_ai.exceptions import ModelRateLimitError, UsageLimitExceeded
+    from pydantic_ai.exceptions import ModelQuotaExceededError, ModelRateLimitError, UsageLimitExceeded
+    if isinstance(err, ModelQuotaExceededError):
+        return ("Stopped: the model provider's own spending limit was reached (your account with it, not Familiar's cap).",
+                "Raise the limit or add credit there, then reply here to continue: the next run starts from the saved "
+                "branch. Or end the build.")
     if isinstance(err, UsageLimitExceeded):
         return (f"Stopped: this run reached its step limit ({limit} model calls) before it was ready to offer a "
                 "commit for checking.",
@@ -574,8 +583,8 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         DetectLoops(),
     ])
     from pydantic_ai import capture_run_messages
-    from pydantic_ai.exceptions import ModelRateLimitError, UnexpectedModelBehavior, UsageLimitExceeded
-    stops = (UsageLimitExceeded, ModelRateLimitError)  # not failures: see stopped()
+    from pydantic_ai.exceptions import ModelQuotaExceededError, ModelRateLimitError, UnexpectedModelBehavior, UsageLimitExceeded
+    stops = (UsageLimitExceeded, ModelRateLimitError, ModelQuotaExceededError)  # not failures: see stopped()
 
     start = git.run("rev-parse", "HEAD")
 

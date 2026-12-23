@@ -63,8 +63,8 @@ INSTRUCTIONS = (
     "with the version it should get. When that release build's pull request is merged and the checks after the merge "
     "pass, propose the tag with `propose_release_tag`. When Familiar reports the release published, propose a build on "
     "the app's deploy repository (see `repositories`) whose objective is to follow its PROFILE.md for that version; "
-    "if the deploy repository has no PROFILE.md yet, propose a build that writes one first, from the deploy "
-    "repository and the app's release documentation. Every step waits for the owner. After the owner merges a "
+    "if it has none, the builder writes one in the same pull request, so you needn't know whether it exists; put what "
+    "it should know from the app's release documentation in the objective. Every step waits for the owner. After the owner merges a "
     "deploy, Familiar watches the application and reports whether it runs the new version healthily; if not, say "
     "what Argo CD reported and propose the fix or a revert build on the deploy repository."
 )
@@ -481,7 +481,7 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
     # gate's caps. A conversation that reaches it stops and waits; scheduled work and research still fail.
     limit = int(os.environ.get("FAMILIAR_TURN_REQUESTS", "40"))
     from pydantic_ai import capture_run_messages
-    from pydantic_ai.exceptions import ModelRateLimitError, UsageLimitExceeded
+    from pydantic_ai.exceptions import ModelQuotaExceededError, ModelRateLimitError, UsageLimitExceeded
     conversation = not scheduled and not origin.startswith("release:")
     seen["conversation"] = conversation
 
@@ -490,7 +490,7 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
             try:
                 return agent.run_sync(p, message_history=msgs or None, model_settings=settings,
                                       usage_limits=UsageLimits(request_limit=limit), event_stream_handler=drafts.handler), None
-            except (UsageLimitExceeded, ModelRateLimitError) as e:
+            except (UsageLimitExceeded, ModelRateLimitError, ModelQuotaExceededError) as e:
                 if not conversation:
                     raise
                 return None, (e, list(seen))
@@ -527,12 +527,15 @@ def keep_stopped_turn(cp, err, seen, earlier, limit):
     """A conversation turn stopped before its answer: its step limit, or a refused model call (the gate's spend
     cap, the provider's rate limit). Record what it did (the tool calls and their results, so the next turn sees
     them), say why it stopped, and wait for the owner, instead of failing the conversation."""
-    from pydantic_ai.exceptions import UsageLimitExceeded
+    from pydantic_ai.exceptions import ModelQuotaExceededError, UsageLimitExceeded
     entries = tool_entries(seen[earlier + 1:] if len(seen) > earlier else seen)
     append_entries(cp, entries)
     calls = sum(1 for e in entries if e["kind"] == "tool_call")
     if isinstance(err, UsageLimitExceeded):
         why = f"I stopped after {limit} steps this turn, the per-turn limit, before I was ready to answer."
+    elif isinstance(err, ModelQuotaExceededError):
+        why = ("I stopped: the model provider's own spending limit was reached (your account with it, not Familiar's cap). "
+               "Raise the limit or add credit there first.")
     else:
         body = getattr(err, "body", None)
         msg = str(body.get("error", {}).get("message", "")) if isinstance(body, dict) and isinstance(body.get("error"), dict) else ""

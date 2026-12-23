@@ -1751,3 +1751,13 @@ Public Go repositories are configured in the site policy one project each.
   - `/tmp`: 64Mi, though TMPDIR is on the workspace. A build that wrote there itself was evicted before its first
     save and started over. Builds and verifiers get 1Gi, and the builder is told to use `$TMPDIR`.
   - Tests: `TestBuildsHaveRoomInTmp`, `test_output_caps_fit_the_gateway`.
+- **2026-12-23: four fixes from an app's first full run on Opus 5.6 (owner: deploy them now).**
+  - At Familiar's own spending cap, a run hung until the reset instead of stopping: the gateway's `Retry-After` made
+    the client library sleep that long. The refusal now says not to retry, so the worker stops and says when it resets.
+  - The provider's own spending limit made a build fail, its work lost. Builds and conversations now stop and wait.
+  - The first verdict of a merge's checks was final. A failed one is watched for a day, so a re-run that passes is
+    reported and the build can be tagged.
+  - A deploy build stopped when the repository had no PROFILE.md. The builder now writes it in the same pull request.
+  - GIDEON is told the verifier has one commit, with no history, tags or database.
+  - Tests: `TestWatchReportsIntoTheThread`, `test_a_spend_cap_stops_the_turn_at_once`, and one each for the provider's
+    limit in builds and conversations.
