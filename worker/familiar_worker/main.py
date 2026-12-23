@@ -442,8 +442,9 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
         model, settings = model_for(a.get("model", ""))
     msgs, prompt = to_messages(a["objective"], ctx["history"], knowledge=ctx.get("knowledge"), references=ctx.get("references"),
                                general=a.get("project") == SITE_PROJECT)
-    from .tools import ops_tools
-    own = build_tools(a["class"], broker_token, cp, search_url, fetch_url, ctx.get("skills") or (), ctx.get("repos") or ())
+    from .tools import ops_tools, web_note
+    own = build_tools(a["class"], broker_token, cp, search_url, fetch_url, ctx.get("skills") or (), ctx.get("repos") or (),
+                      web=ctx.get("web"))
     tools = own + ops_tools(os.environ.get("FAMILIAR_OPS_URLS", ""), broker_token,
                             taken=[getattr(t, "name", getattr(t, "__name__", "")) for t in own], actions=a.get("actions"))
     log("context", assignment=a["id"], cls=a["class"], entries=len(ctx["history"]), messages=len(msgs), prompt_chars=len(prompt),
@@ -454,7 +455,9 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
         # Research a scheduled run asked for could never come back: the run ends
         # with its report, and its pending requests are withdrawn.
         tools = [t for t in tools if getattr(t, "__name__", getattr(t, "name", "")) != "request_research"]
-    agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else ""), tools=tools)
+    note = "" if scheduled else web_note(a["class"], ctx.get("web"))
+    agent = Agent(model, instructions=INSTRUCTIONS + (" " + SCHEDULED_INSTRUCTIONS if scheduled else "") + (" " + note if note else ""),
+                  tools=tools)
     drafts = Drafts(cp)
     # Model calls per turn (owner, 2026-12-17: 12 ended the first turn of a feature request, which read a
     # repository first, and failed the conversation). Spend is still bounded by the assignment's limit and the

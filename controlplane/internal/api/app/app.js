@@ -299,17 +299,44 @@ function scrollDown() { if (atBottom) $("log").scrollTop = $("log").scrollHeight
 // counted row, opened on click (ADR-0023 §3).
 function addNode(n) {
   const log = $("log");
+  // What waits for the owner stays below everything that arrives.
+  const put = (x) => { if (asksEl && asksEl.parentNode === log) log.insertBefore(x, asksEl); else log.append(x); };
   if (n.classList && n.classList.contains("activity")) {
-    let g = log.lastElementChild;
+    let g = asksEl && asksEl.parentNode === log ? asksEl.previousElementSibling : log.lastElementChild;
     if (!g || !g.classList.contains("actgroup")) {
-      g = el("details", "actgroup"); g.append(el("summary", "", ""), el("div", "acts")); log.append(g);
+      g = el("details", "actgroup"); g.append(el("summary", "", ""), el("div", "acts")); put(g);
     }
     g.querySelector(".acts").append(n);
     const names = [...g.querySelectorAll(".acts > .activity summary")].map((s) => s.textContent.replace(/^result of /, "").split(/[ :(]/)[0]).filter(Boolean);
     g.firstChild.textContent = stepsWord(names);
-  } else log.append(n);
+  } else put(n);
   scrollDown();
 }
+
+// ---------- waiting for you, in the conversation (owner, 2026-12-23) ----------
+// The builds and next steps (a release tag, changes, an action of yours)
+// GIDEON proposed here, decided here: the same cards as Home's. Redrawn only
+// when what waits changes, so an edit in progress isn't lost.
+let asksEl = null, asksKey = "";
+function renderAsks(builds, steps) {
+  const key = JSON.stringify([builds.map((p) => p.id), steps.map((p) => p.id)]);
+  if (key === asksKey && asksEl && asksEl.parentNode) return;
+  asksKey = key;
+  if (asksEl) { asksEl.remove(); asksEl = null; }
+  if (!builds.length && !steps.length) return;
+  asksEl = el("section", "asks"); asksEl.id = "asks";
+  asksEl.append(el("strong", "", "Waiting for you"), ...builds.map(buildProposalCard), ...steps.map(stepCard));
+  $("log").append(asksEl);
+  scrollDown();
+}
+async function loadAsks() {
+  const id = current && current.ID; if (!id) return;
+  const [{ proposals: builds }, { proposals: steps }] = await Promise.all([api("GET", "/api/build-proposals?status=pending"), api("GET", "/api/thread-proposals?status=pending")]);
+  if (!current || current.ID !== id) return; // moved on meanwhile
+  renderAsks(builds.filter((p) => p.conversation === id), steps.filter((p) => p.conversation === id));
+}
+function showAsks() { $("shell").classList.remove("ctxsheet"); if (asksEl) asksEl.scrollIntoView({ block: "start", behavior: "smooth" }); else location.hash = "home"; }
+const asksLink = (text) => { const b = el("button", "quiet small", text); b.type = "button"; b.onclick = showAsks; return b; };
 
 // stepsWord: "3 steps: read_file, run_command" (calls and results counted once).
 function stepsWord(names) {
@@ -564,7 +591,7 @@ async function openConvo(id) {
   setNav(k.word.includes("Build") ? "builds" : (k.word === "Research" ? "research" : (k.word === "Conversation" ? "conversations" : "scheduled")));
   const short = firstLine(current.Objective) || id;
   crumbs("Workspace", k.word.includes("Build") ? "Builds" : (k.word === "Research" ? "Research" : "Conversations"), short.length > 64 ? short.slice(0, 62).replace(/\s+\S*$/, "") + "…" : short);
-  $("log").replaceChildren();
+  $("log").replaceChildren(); asksEl = null; asksKey = "";
   await refreshWork();
   renderHeader(); renderContext();
   connectStream(id, 0);
@@ -572,7 +599,8 @@ async function openConvo(id) {
   // A build's own page only discusses it: starting another build from there
   // read like a control for this one.
   document.querySelector("#composer .ctabs").hidden = buildIds.has(id);
-  $("text").focus();
+  // On a phone the keyboard would cover the conversation (owner, 2026-12-23).
+  if (!touch()) $("text").focus();
 }
 
 // The conversation's live events. A browser gives up on an EventSource for
@@ -968,6 +996,8 @@ function renderContext() {
   }
   out.push(sc);
 
+  loadAsks().catch(() => {});
+
   // work GIDEON proposed in this conversation (a build waiting for you)
   const pw = el("section", "ccard"); pw.hidden = true; out.push(pw);
   api("GET", "/api/build-proposals?status=pending").then(({ proposals }) => {
@@ -981,7 +1011,7 @@ function renderContext() {
     const ul = el("ul", "checks");
     for (const line of p.criteria.split("\n").map((x) => x.replace(/^\s*(\d+[.)]|[-*])\s*/, "").trim()).filter(Boolean)) { const li = el("li"); li.append(icon("ring", "s o"), line); ul.append(li); }
     pw.append(ul);
-    const go = el("a", "small", "Review and start it →"); go.href = "#home"; pw.append(el("p"), go);
+    pw.append(el("p"), asksLink("Review and start it →"));
     pw.hidden = false;
   }).catch(() => {});
 
@@ -1013,7 +1043,7 @@ function renderContext() {
         }
         tw.append(box);
       }
-      if (mine.length) { const go = el("a", "small", mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"); go.href = "#home"; tw.append(el("p"), go); }
+      if (mine.length) tw.append(el("p"), asksLink(mine.length + " next step" + (mine.length > 1 ? "s" : "") + " waiting for you →"));
       tw.hidden = false;
     }).catch(() => {});
   }
@@ -1378,6 +1408,8 @@ async function startBuild(repoID, objective, criteria, checks, budget) {
 // the service worker asks the front door what to show (counts only).
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+// touch: a finger is the main pointer (a phone or tablet).
+const touch = () => matchMedia("(pointer: coarse)").matches;
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 function deviceLabel() {
   const ua = navigator.userAgent;
@@ -2147,6 +2179,39 @@ function accessCard(r, side) {
 }
 function explain(...ps) { const ex = el("div", "rexplain"); for (const p of ps) ex.append(el("p", "", p)); return ex; }
 
+// A build GIDEON proposed, to edit and approve: on Home and in its conversation.
+function buildProposalCard(p) {
+  const repo = repos.find((r) => r.id === p.repo);
+  const pub = repo && repo.context_class === "public";
+  const c = reviewCard("Build", p.repo + (pub ? " (public)" : ""), "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
+  const obj = el("textarea"); obj.rows = 3; obj.value = p.objective;
+  const crit = el("textarea"); crit.rows = 4; crit.value = p.criteria;
+  const cmds = el("textarea", "mono"); cmds.rows = Math.max(2, p.verify.length); cmds.value = p.verify.join("\n");
+  const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
+  // Proposed in a higher class than the build's (red-team 2026-12-20, C2):
+  // approving releases the text, and the card says so before the text.
+  const rank = { public: 0, "internal-shareable": 1, "internal-private": 2 };
+  if (repo && rank[p.conversation_class] > rank[repo.context_class]) {
+    c.append(el("div", "cutnote", "Proposed in a " + CLASS_SHORT[p.conversation_class] + " conversation. This build is " + CLASS_SHORT[repo.context_class]
+      + ": approving releases the text below into it" + (pub ? " and its public pull request" : "") + ". Check it holds no site details."));
+  }
+  c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
+    el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
+  if (repo && repo.watch_app) {
+    c.append(touches("repo=" + encodeURIComponent(p.repo)));
+    // A deploy that runs a migration can't be undone without a backup (2026-12-20: none was raised).
+    c.append(el("p", "small muted", "If this release changes the database (a migration), take a backup before you merge the deploy: going back afterwards means restoring it."));
+  }
+  const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
+  const acts = actions(["Approve and build", async () => {
+    const out = await api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: true, objective: obj.value, criteria: crit.value,
+      verify: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean), budget_usd: parseFloat(budget.value) });
+    say("build started: " + out.build);
+  }, "amber"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
+  acts.prepend(lab); c.append(acts);
+  return c;
+}
+
 // renderReview draws the sections that wait for the owner (all, or those in
 // only); quiet: no "nothing waiting" line when a section is empty.
 async function renderReview(body, only, quiet) {
@@ -2190,36 +2255,7 @@ async function renderReview(body, only, quiet) {
   if (want("proposals") && proposals.length) {
     body.append(el("h2", "", "Builds to approve"), explain("GIDEON suggests a code change it could make for you. If you approve, a builder works on it alone in a sandbox, an independent check runs the commands below on its result, and if they pass you get a pull request to review. Nothing is merged without you.",
       "Edit anything before approving. For a public repository the objective and success criteria appear in the public pull request, so check they hold nothing private. Rejecting is safe: nothing runs."));
-    for (const p of proposals) {
-      const repo = repos.find((r) => r.id === p.repo);
-      const pub = repo && repo.context_class === "public";
-      const c = reviewCard("Build", p.repo + (pub ? " (public)" : ""), "suggested " + when(nsDate(p.created_ns)) + " in " + p.conversation);
-      const obj = el("textarea"); obj.rows = 3; obj.value = p.objective;
-      const crit = el("textarea"); crit.rows = 4; crit.value = p.criteria;
-      const cmds = el("textarea", "mono"); cmds.rows = Math.max(2, p.verify.length); cmds.value = p.verify.join("\n");
-      const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
-      // Proposed in a higher class than the build's (red-team 2026-12-20, C2):
-      // approving releases the text, and the card says so before the text.
-      const rank = { public: 0, "internal-shareable": 1, "internal-private": 2 };
-      if (repo && rank[p.conversation_class] > rank[repo.context_class]) {
-        c.append(el("div", "cutnote", "Proposed in a " + CLASS_SHORT[p.conversation_class] + " conversation. This build is " + CLASS_SHORT[repo.context_class]
-          + ": approving releases the text below into it" + (pub ? " and its public pull request" : "") + ". Check it holds no site details."));
-      }
-      c.append(el("label", "", "What to change (the first sentence titles the pull request)"), obj, el("label", "", "Success criteria"), crit,
-        el("label", "", "Checks the independent verifier runs, one per line, in order"), cmds);
-      if (repo && repo.watch_app) {
-        c.append(touches("repo=" + encodeURIComponent(p.repo)));
-        // A deploy that runs a migration can't be undone without a backup (2026-12-20: none was raised).
-        c.append(el("p", "small muted", "If this release changes the database (a migration), take a backup before you merge the deploy: going back afterwards means restoring it."));
-      }
-      const lab = el("label", "rbudget", "Spend limit (USD) "); lab.append(budget);
-      const acts = actions(["Approve and build", async () => {
-        const out = await api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: true, objective: obj.value, criteria: crit.value,
-          verify: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean), budget_usd: parseFloat(budget.value) });
-        say("build started: " + out.build);
-      }, "amber"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
-      acts.prepend(lab); c.append(acts); body.append(c);
-    }
+    for (const p of proposals) body.append(buildProposalCard(p));
   }
 
   if (want("access") && access.length) {
@@ -2391,7 +2427,7 @@ function setMode(m) {
   $("build-fields").hidden = m !== "build";
   $("send-btn").hidden = m === "build";
   $("text").placeholder = m === "build" ? "What should change, and why. Start with one sentence that could title the pull request."
-    : "Message GIDEON… (Enter to send, Shift+Enter for a new line)";
+    : (touch() ? "Message GIDEON…" : "Message GIDEON… (Enter to send, Shift+Enter for a new line)");
   $("composer-hint").textContent = m === "build" ? "Starts a separate build; this conversation carries on." : "";
   updateStartButton();
   if (m === "build") {
@@ -2416,6 +2452,18 @@ async function send(text) {
   } catch (e) { say(e.message); }
 }
 
+// webNote says, before a conversation starts, when the policy gives its
+// project no web research: neither privacy choice can search there (owner,
+// 2026-12-23). webProjects null: an older control plane, which doesn't say.
+let webProjects = null;
+function webNote() {
+  const p = $("new-project").value, n = $("new-web-note"), none = !!webProjects && !webProjects.includes(p);
+  n.hidden = !none;
+  if (!none) return;
+  n.textContent = "GIDEON can't search the web in " + pname(p) + ", whichever you choose: your policy doesn't allow it there."
+    + (webProjects.length ? " For research, choose " + webProjects.map(pname).join(" or ") + ", or add web research to " + pname(p) + " in the policy." : " Add web research to " + pname(p) + " in the policy first.");
+}
+
 async function startConversation() {
   const text = $("new-text").value.trim(); if (!text) return;
   const cls = $("new-class").value;
@@ -2437,15 +2485,16 @@ async function startConversation() {
 async function start() {
   hydrateIcons(document);
   csrf = (await api("GET", "/api/csrf")).token;
-  const [{ projects: ps }, m, rp] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/models"), api("GET", "/api/repos").catch(() => ({ repos: [] }))]);
-  projects = ps; models = m.models; repos = rp.repos || [];
+  const [{ projects: ps, web }, m, rp] = await Promise.all([api("GET", "/api/projects"), api("GET", "/api/models"), api("GET", "/api/repos").catch(() => ({ repos: [] }))]);
+  webProjects = web || null; projects = ps; models = m.models; repos = rp.repos || [];
   if (project && !projects.includes(project)) project = "";
   renderProjects();
   for (const p of projects) $("new-project").append(popt(p));
   for (const x of models) { $("new-model").append(el("option", "", x)); $("model-pick").append(el("option", "", x)); }
   $("project-btn").onclick = () => { const l = $("project-list"); l.hidden = !l.hidden; $("project-btn").setAttribute("aria-expanded", String(!l.hidden)); };
   $("log").addEventListener("scroll", () => { const l = $("log"); atBottom = l.scrollTop + l.clientHeight >= l.scrollHeight - 80; });
-  $("new-btn").onclick = () => { if (project) $("new-project").value = project; $("new-dialog").showModal(); };
+  $("new-btn").onclick = () => { if (project) $("new-project").value = project; webNote(); $("new-dialog").showModal(); };
+  $("new-project").onchange = webNote;
   $("new-cancel").onclick = () => $("new-dialog").close();
   $("new-form").onsubmit = (ev) => { if (ev.submitter && ev.submitter.value === "start") startConversation(); };
   $("composer").onsubmit = (ev) => { ev.preventDefault(); if (composeMode === "discuss") send($("text").value); };
@@ -2453,7 +2502,7 @@ async function start() {
   for (const b of document.querySelectorAll(".ctabs [data-mode]")) b.onclick = () => setMode(b.dataset.mode);
   $("b-repo").onchange = fillBuildDefaults;
   $("start-build-btn").onclick = async () => {
-    if (composeMode !== "build" && proposedHere) { location.hash = "waiting"; return; }
+    if (composeMode !== "build" && proposedHere) { showAsks(); return; }
     if (composeMode !== "build") { setMode("build"); $("text").focus(); return; }
     const b = $("start-build-btn"); b.disabled = true;
     try {

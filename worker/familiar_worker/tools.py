@@ -324,8 +324,26 @@ def skill_tools(cp, skills=()):
     return [propose_skill, use_skill]
 
 
-def build(cls, broker_token, cp, search_url="", fetch_url="", skills=(), repos=()):
-    """Return the tool functions for a conversation of class cls."""
+def web_note(cls, web):
+    """What to tell GIDEON when the policy grants this project no web research
+    (2026-12-23: it was offered the tools, and every call was refused)."""
+    if web is None or web.get("search"):
+        return ""
+    how = ("search the web" if cls in SHAREABLE else "request public research")
+    return (f"The owner's policy doesn't grant this project web research, so you can't {how} here"
+            + (", though you can read pages you have the address of. " if cls in SHAREABLE and web.get("fetch") else ". ")
+            + "The conversation's privacy choice doesn't change that. If the owner asks for research, say this first, in "
+            "plain words, and that they can add web research to this project's grant in the policy, or ask in a project "
+            "that has it. Anything you then answer from memory, mark as from memory and possibly out of date.")
+
+
+def build(cls, broker_token, cp, search_url="", fetch_url="", skills=(), repos=(), web=None):
+    """Return the tool functions for a conversation of class cls. web: which
+    web research the policy grants the project ({"search", "fetch"}); None (an
+    older control plane) offers both, and the brokers decide."""
+    if web is not None:
+        search_url = search_url if web.get("search") else ""
+        fetch_url = fetch_url if web.get("fetch") else ""
     if cls in SHAREABLE:
         tools = []
         if search_url:
@@ -348,4 +366,5 @@ def build(cls, broker_token, cp, search_url="", fetch_url="", skills=(), repos=(
         list item on its own line, then what sources to cite."""
         dests = ["public-search"] + (["public-web"] if web_pages else [])
         return _cap(cp.request_release(brief, dests))
-    return [request_research] + knowledge_tools(cp) + inventory_tools(cp) + build_proposal_tools(cp, repos) + skill_tools(cp, skills)
+    ask = [request_research] if web is None or web.get("search") else []
+    return ask + knowledge_tools(cp) + inventory_tools(cp) + build_proposal_tools(cp, repos) + skill_tools(cp, skills)

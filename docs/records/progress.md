@@ -1726,3 +1726,13 @@ Public Go repositories are configured in the site policy one project each.
   copied private text in its objective only, though its pull request also shows the criteria and check commands.
   Fixed in 8be7717 with `TestNoReleaseBypassThroughABuild`; verified on a live deployment;
   the evidence is in the private ledger.
+- **2026-12-23: three owner notes from using it (on a branch, not deployed: the window rule).**
+  - A release tag GIDEON proposed could only be approved on Home. Pending builds and next steps (a tag, changes, an
+    owner action) are now cards at the end of their conversation, the same cards as Home's.
+  - On a phone, opening a conversation focused the message box: the keyboard covered the conversation, and iOS zooms
+    in on a field with text under 16 px and stays there. No focus on touch devices, 16 px fields, a shorter composer.
+  - A shareable conversation was offered web search in a project whose policy grants none, so every call was refused;
+    a brief released from a private one would have been too. The worker now gets what the policy grants
+    (`web` in its context) and drops those tools with a plain explanation; such a brief is refused before it reaches
+    the owner; the new-conversation form says so. Which projects may search stays the policy's decision.
+  - Tests: `TestNoWebGrantIsSaidUpFront`, `test_no_web_tools_without_a_grant`, composer_test.mjs.

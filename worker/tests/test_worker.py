@@ -374,6 +374,22 @@ class Tools(unittest.TestCase):
         for private in ("internal-private", "confidential", "restricted", "unknown-class"):
             self.assertEqual(names(build(private, "b", None, "http://s", "http://f")), ["inventory", "inventory_drift", "inventory_neighbors", "inventory_relations", "propose_build", "propose_changes", "propose_classification", "propose_owner_action", "propose_release_tag", "propose_skill", "read_ci_log", "recall", "remember", "repositories", "request_project_access", "request_research", "resource_usage", "rightsizing_patches", "rightsizing_report", "save_document", "use_skill"], private)
 
+    def test_no_web_tools_without_a_grant(self):
+        """The policy grants the project no web research: no tool whose every
+        call would be refused, and GIDEON is told (2026-12-23)."""
+        from familiar_worker.tools import build, web_note
+        names = lambda ts: {t.__name__ for t in ts}
+        none, both = {"search": False, "fetch": False}, {"search": True, "fetch": True}
+        got = names(build("internal-shareable", "b", None, "http://s", "http://f", web=none))
+        self.assertFalse(got & {"search", "fetch"}, got)
+        self.assertIn("propose_build", got)
+        self.assertNotIn("request_research", names(build("internal-private", "b", None, "http://s", "http://f", web=none)))
+        self.assertLessEqual({"search", "fetch"}, names(build("internal-shareable", "b", None, "http://s", "http://f", web=both)))
+        self.assertIn("request_research", names(build("internal-private", "b", None, "http://s", "http://f", web=both)))
+        self.assertIn("doesn't grant this project web research", web_note("internal-shareable", none))
+        for quiet in (both, None):
+            self.assertEqual(web_note("internal-shareable", quiet), "")
+
     def test_search_uses_the_broker_token_and_reports_refusals(self):
         from familiar_worker.tools import build
         ok, no = Broker(), Broker(refuse=True)

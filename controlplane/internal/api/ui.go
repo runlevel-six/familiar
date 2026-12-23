@@ -67,6 +67,14 @@ func (s *Service) ownerUI(mux *http.ServeMux) {
 		if p == nil {
 			p = []string{}
 		}
-		writeJSON(w, 200, map[string]any{"projects": p})
+		// web: the projects whose conversations may search the web, so the
+		// new-conversation form doesn't promise it where the policy refuses.
+		web := []string{}
+		for _, x := range p {
+			if s.webGrant(x, ConversationResponsibility).Search {
+				web = append(web, x)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"projects": p, "web": web})
 	}))
 }

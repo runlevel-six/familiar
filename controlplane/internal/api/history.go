@@ -49,6 +49,9 @@ type contextResp struct {
 		// read broker the scope rules out (a hint: each call is decided).
 		Actions []string `json:"actions"`
 	} `json:"assignment"`
+	// Web: whether the policy grants this project web research, so the
+	// worker doesn't offer tools whose every call would be refused.
+	Web webGrant `json:"web"`
 	// Build: a build assignment's repository, branch, owner-set criteria
 	// and verification commands, and its candidate's verdict (M3.1).
 	Build *buildView `json:"build,omitempty"`
@@ -89,6 +92,10 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	out.Assignment.Actions = a.Scope.Actions
 	if out.Assignment.Actions == nil {
 		out.Assignment.Actions = []string{}
+	}
+	out.Web = s.webGrant(a.Project, a.Responsibility)
+	if policy.ClassRank(a.ContextClass) < 0 || policy.ClassRank(a.ContextClass) > policy.ClassRank("internal-shareable") {
+		out.Web = s.webGrant(a.Project, researchResponsibility) // through a released brief
 	}
 	if cur, err := s.Ctl.CurrentSkills(r.Context(), a.Project); err == nil {
 		out.Skills = []skillSummary{}

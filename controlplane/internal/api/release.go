@@ -21,6 +21,15 @@ func (s *Service) workerRelease(w http.ResponseWriter, r *http.Request, wc worke
 	if !decodeLimit(w, r, &in, 16<<10) {
 		return
 	}
+	if a, err := s.Ctl.Get(r.Context(), wc.claims.Assignment); err != nil {
+		fail(w, 500, "internal error")
+		return
+	} else if !s.webGrant(a.Project, researchResponsibility).Search {
+		// The research would run under this project and be refused at every
+		// search: say so before the owner is asked to release anything.
+		fail(w, 400, "the owner's policy doesn't grant this project web research, so a released brief couldn't search")
+		return
+	}
 	rel, err := s.Ctl.RequestRelease(r.Context(), wc.claims.Fence, in.Brief, in.Destinations, s.Policy.Version())
 	switch {
 	case errors.Is(err, controller.ErrPolicy), errors.Is(err, controller.ErrQuota):
@@ -37,6 +46,21 @@ func (s *Service) workerRelease(w http.ResponseWriter, r *http.Request, wc worke
 	}
 }
 
+// researchResponsibility is what a released brief's research runs as.
+const researchResponsibility = "research"
+
+// webGrant says which web research a project's policy grants (a hint for
+// what to offer; each call is still decided).
+type webGrant struct {
+	Search bool `json:"search"`
+	Fetch  bool `json:"fetch"`
+}
+
+func (s *Service) webGrant(project, responsibility string) webGrant {
+	return webGrant{Search: s.Policy.Grants(project, responsibility, "research.search", "search"),
+		Fetch: s.Policy.Grants(project, responsibility, "research.fetch", "web")}
+}
+
 // researchSpec is what an approved release starts: research only, from the
 // brief, under the conversation's project.
 func researchSpec(child string, rel controller.Release, project string) controller.Spec {
@@ -50,7 +74,7 @@ func researchSpec(child string, rel controller.Release, project string) controll
 				resources = append(resources, "web:*")
 			}
 		}
-		return controller.Spec{Project: project, Responsibility: "research", MaxAttempts: 3,
+		return controller.Spec{Project: project, Responsibility: researchResponsibility, MaxAttempts: 3,
 			Scope: controller.Scope{Actions: []string{"research.search", "research.fetch", "model.invoke"},
 				Resources: append(resources, "model:*")}}
 	}

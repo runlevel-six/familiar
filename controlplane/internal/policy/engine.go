@@ -389,6 +389,33 @@ func (e *Engine) Projects() []string {
 	return out
 }
 
+// Grants reports whether the active document has a live grant that lets a
+// project's responsibility take an action on any resource of a kind ("web"
+// for web:<host>). A hint for what to offer, never a decision: Evaluate
+// still decides each call.
+func (e *Engine) Grants(project, responsibility, action, kind string) bool {
+	e.mu.RLock()
+	c := e.active
+	e.mu.RUnlock()
+	if c == nil {
+		return false
+	}
+	now := e.now()
+	for i := range c.doc.Grants {
+		g := &c.doc.Grants[i]
+		if g.Project != project || g.Responsibility != "*" && g.Responsibility != responsibility ||
+			g.Suspended || g.ExpiresAt != nil && !now.Before(*g.ExpiresAt) || !matchAny(g.Actions, action) {
+			continue
+		}
+		for _, p := range g.Resources {
+			if strings.HasPrefix(p, kind+":") || matchAny([]string{p}, kind+":") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Responsibilities lists the active document's responsibilities (nil with
 // no active policy: nothing is scheduled while every decision is deny).
 func (e *Engine) Responsibilities() []Responsibility {

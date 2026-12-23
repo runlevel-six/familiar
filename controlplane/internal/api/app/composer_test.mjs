@@ -12,7 +12,8 @@ const end = src.indexOf("// The conversation's live events.");
 if (start < 0 || end < start) { console.log("FAIL openConvo not found"); process.exit(1); }
 const fn = src.slice(start, end);
 
-const node = () => ({ hidden: false, classList: { toggle() {} }, replaceChildren() {}, focus() {} });
+const node = () => ({ hidden: false, classList: { toggle() {} }, replaceChildren() {}, focus() { focused++; } });
+let focused = 0, phone = false;
 const els = {}; const $ = (id) => (els[id] ||= node());
 const tabs = node();
 const server = { builds: ["b1"], loads: 0 };
@@ -21,10 +22,10 @@ const ctx = {
   location: { hash: "" }, history: { replaceState() {} }, localStorage: { getItem: () => null },
   api: async (m, path) => ({ assignment: { ID: decodeURIComponent(path.split("/").pop()), Objective: "x" }, events: [] }),
   kindOf: () => ({ word: "Conversation" }), setNav() {}, crumbs() {}, firstLine: (s) => s, refreshWork: async () => {},
-  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {}, applyCtx() {}, markSeen() {},
+  renderHeader() {}, renderContext() {}, connectStream() {}, setMode() {}, applyCtx() {}, markSeen() {}, touch: () => phone,
 };
 const run = new Function(...Object.keys(ctx),
-  "let stream = null, streamRetry = 0, current = null, state = {}, proposedHere = 0, workKey = '', docs = [], draftEl = null, buildInfo = null, depInfo = null, workTab = '', recapSince = 0, recapEl = null, recapReplies = 0, forgeSeen = null;\n" +
+  "let stream = null, streamRetry = 0, current = null, state = {}, proposedHere = 0, workKey = '', docs = [], draftEl = null, buildInfo = null, depInfo = null, workTab = '', recapSince = 0, recapEl = null, recapReplies = 0, forgeSeen = null, asksEl = null, asksKey = '';\n" +
   "let buildIds = new Map();\n" +
   "const loadBuildIds = async () => { server.loads++; buildIds = new Map(server.builds.map((b) => [b, {}])); };\n" + fn +
   "\nreturn { openConvo };");
@@ -40,6 +41,27 @@ await openConvo("b2");
 ok(server.loads === before + 1 && tabs.hidden === true, "a build started since the page loaded is recognised");
 await openConvo("b1");
 ok(server.loads === before + 1, "a known build needs no reload of the list");
+let f0 = focused; await openConvo("c1");
+ok(focused === f0 + 1, "on a computer the message box is ready to type in");
+phone = true; f0 = focused; await openConvo("c1");
+ok(focused === f0, "on a phone it isn't: the keyboard would cover the conversation");
+
+// What waits for the owner is decided in the conversation, below what
+// arrives after it, and isn't redrawn under an edit.
+{
+  const a0 = src.indexOf("function addNode(n)"), a1 = src.indexOf("async function loadAsks()");
+  const mk = (cls) => ({ cls, kids: [], parentNode: null, append(...x) { for (const k of x) { k.parentNode = this; this.kids.push(k); } },
+    insertBefore(x, b) { x.parentNode = this; this.kids.splice(this.kids.indexOf(b), 0, x); },
+    remove() { this.parentNode.kids.splice(this.parentNode.kids.indexOf(this), 1); this.parentNode = null; } });
+  const log = mk("log");
+  const m = new Function("$", "el", "buildProposalCard", "stepCard", "scrollDown", src.slice(a0, a1) + "\nreturn { addNode, renderAsks };")(
+    () => log, (t, c) => mk(c), (p) => mk("build " + p.id), (p) => mk("step " + p.id), () => {});
+  m.addNode(mk("m1")); m.renderAsks([], [{ id: "t1", kind: "tag" }]); m.addNode(mk("m2"));
+  ok(log.kids.map((k) => k.cls).join() === "m1,m2,asks" && log.kids[2].kids.some((k) => k.cls === "step t1"), "a proposed release tag is decided in the conversation, under the newest message");
+  const same = log.kids[2]; m.renderAsks([], [{ id: "t1", kind: "tag" }]);
+  ok(log.kids[2] === same, "the same proposals aren't redrawn");
+  m.renderAsks([], []); ok(log.kids.length === 2, "decided: the card goes");
+}
 
 // Retrying a build: offered for failed and cancelled builds (not revert
 // builds); the server copies the old build's spec (and keeps its thread).

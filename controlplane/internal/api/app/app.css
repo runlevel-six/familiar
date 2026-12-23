@@ -424,5 +424,17 @@ dialog .drow { display: flex; gap: 8px; margin-top: 14px; }
 .cutnote > div { flex: 1; min-width: 20ch; }
 ul.files li.unshown .fname { color: var(--amber); font-style: italic; }
 
+/* what waits for the owner, at the end of the conversation (2026-12-23) */
+.asks { border-top: 1px solid var(--line2); padding-top: 12px; } .asks > strong { color: var(--amber); }
+.asks .rcard { border-color: rgba(245, 184, 65, .5); }
+
+/* iPhones zoom the page in on a field with text under 16px, and stay zoomed
+   (owner, 2026-12-23). dialog and .rcard fields inherit smaller label text. */
+@media (pointer: coarse) { select, input, textarea, .cfoot select { font-size: 16px; } }
+@media (max-width: 960px) {
+  #shell { height: 100dvh; }
+  #text { min-height: 44px; height: 44px; } #text:focus, #text:not(:placeholder-shown) { height: 88px; }
+}
+
 /* an access request's list of what it would read (ADR-0025) */
 p.pre { white-space: pre-line; }
