@@ -268,6 +268,19 @@ class Builder(unittest.TestCase):
         commit("app.yaml", "image: x:v1.4.0@sha256:" + "b" * 64 + "\nenv: off\n")
         self.assertEqual(review.skip_reason(g, at), "")
 
+    def test_the_effort_setting_reaches_the_model(self):
+        for effort, want in (("low", "low"), ("", None)):
+            seen = {}
+
+            def respond(messages, info):
+                seen["effort"] = (info.model_settings or {}).get("anthropic_effort")
+                return ModelResponse(parts=[TextPart(content="I need a decision.")])
+            cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": [], "effort": effort})
+            os.environ["FAMILIAR_FORGE_URL"] = self.forge
+            self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL", None)
+            b.run_build(cp, FunctionModel(respond), {"max_tokens": 100}, "broker-token")
+            self.assertEqual(seen["effort"], want)
+
     def test_cut_off_is_retried_once_from_the_workspace(self):
         """A response cut off at the output limit mid-tool-call: the run is
         retried once, told why, and the first attempt's files are kept."""

@@ -199,6 +199,7 @@ var Migrations = []string{
 	AccessSchema,             // 30: a conversation asking to see another project (ADR-0025)
 	ModelChoiceSchema,        // 31: which version of each model class new work uses (ADR-0026)
 	ReviewSchema,             // 32: the review of each candidate a build offered (ADR-0027)
+	BuildEffortSchema,        // 33: how hard a build's model works at first (ADR-0028)
 }
 
 // DeployOutcomeSchema: how each watched rollout (ADR-0021 §7) ended, so the

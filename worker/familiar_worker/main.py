@@ -550,6 +550,21 @@ class Drafts:
                 await asyncio.to_thread(self._post)
 
 
+def summarize(cp, model, settings, ctx, reply, model_for):
+    """summarize_if_long with the model the owner set for summaries, and with
+    the conversation's own if that one can't be used: a conversation that is
+    never compacted costs more with every turn."""
+    name = ctx.get("summary_model", "")
+    if name and model_for is not None and name != ctx["assignment"].get("model", ""):
+        try:
+            return summarize_if_long(cp, *model_for(name), ctx["history"], reply)
+        except Fenced:
+            raise
+        except Exception as e:
+            log("summary_model_failed", model=name, error=type(e).__name__, detail=str(e)[:200])
+    return summarize_if_long(cp, model, settings, ctx["history"], reply)
+
+
 def summarize_if_long(cp, model, settings, history, reply):
     """Compact a long conversation: one extra model call summarizes all but
     the newest entries into a `summary` entry the next turn starts from."""
@@ -669,7 +684,7 @@ def _run_turn(cp, model, settings, broker_token, search_url, fetch_url, model_fo
     recorder.flush()
     cp.append([{"kind": "assistant", "content": {"text": text}}])
     try:
-        summarize_if_long(cp, model, settings, ctx["history"], text)
+        summarize(cp, model, settings, ctx, text, model_for)
     except Fenced:
         raise
     except Exception as e:  # a failed summary must not lose the reply: the next turn tries again

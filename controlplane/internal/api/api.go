@@ -47,8 +47,12 @@ type Service struct {
 	// Home (0: only what was spent); it starts on day MonthDay (ADR-0003).
 	MonthlyUSD float64
 	MonthDay   int
-	Now        func() time.Time
-	Brokers    *BrokerSet
+	// BuildEffort and RetryEffort: how hard a build's model works at first,
+	// and after a failed verification ("": the model's default). SummaryModel
+	// compacts long conversations ("": the conversation's own).
+	BuildEffort, RetryEffort, SummaryModel string
+	Now                                    func() time.Time
+	Brokers                                *BrokerSet
 	// Environment reports admission state for decisions (S5); nil means
 	// unknown, under which heavy actions are deferred.
 	Environment func() policy.Environment

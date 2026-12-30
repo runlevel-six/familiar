@@ -26,6 +26,7 @@ A JSON file; unknown fields are errors. Example:
 | `metrics_listen` | | Address for `/metrics` and `/healthz`. Keep agents away from it with network policy |
 | `state_file` | | Where spend is persisted, so a restart doesn't reset the budget windows. Optional, recommended |
 | `max_request_bytes` | 32 MiB | Largest accepted request body |
+| `us_inference_multiplier` | 1.1 | What a call the provider reports as US-only costs over `prices`. 1–3 |
 | `bytes_per_token_estimate` | 2.5 | Request bytes per estimated input token, for [spend reservations](#spend-reservations). 1–8; lower is more conservative |
 | `max_response_bytes` | 64 MiB | Largest buffered non-streaming response |
 | `prices` | | Rates per model ID; see [Prices](#prices). Every model a role allows needs one |
@@ -85,6 +86,10 @@ if it can't, the reservation stays charged there. The gate's own role budgets st
 last one (compared by hash, message by message) is reserved at the cache-read price. The one-hour cache-write price
 counts only if the request asks for that cache. `"max_tokens": 0`, not streamed, is allowed: the provider answers
 nothing and keeps its prompt cache warm.
+
+**Where a request runs (ADR-0028).** With `"inference_geo": "by_class"` on the role, the gate sets the request's
+`inference_geo`, over anything the client sent: `global` if every decision said `"public": true`, else `us`. The audit
+line records where the provider says it ran. Allow both in the provider's workspace, with `us` as its default.
 
 **Revocation.** While a request runs, the gate asks the control plane every `live_check_seconds` (default 15)
 whether the execution is still live (`/b/live`); when it isn't (cancel, park, lease loss), **or when the answer

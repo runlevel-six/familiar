@@ -197,6 +197,9 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 				warmKey, prompt = tokenKey(execToken), fingerprint(body, g.cfg.BytesPerToken)
 				reserved = min(reserved, g.cfg.warmReservationUSD(&info, body, g.warm.cached(warmKey, prompt, start)))
 			}
+			if role.InferenceGeo == "by_class" {
+				reserved *= g.cfg.USMultiplier // where it runs is known only once it is authorized
+			}
 			// The same reservation is held against the assignment's budget
 			// in the control plane (OD-15) and settled there below.
 			if rj := g.authorize(req.Context(), execToken, rec.ID, requestModels(&info), reserved, &rec); rj != nil {
@@ -204,6 +207,17 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			cpReserved = reserved > 0
+			if isMessages && role.InferenceGeo == "by_class" {
+				rec.InferenceGeo = "us"
+				if rec.public {
+					rec.InferenceGeo = "global"
+				}
+				if body, err = setField(body, "inference_geo", strconv.Quote(rec.InferenceGeo)); err != nil {
+					g.settleControlPlane(rec.ID+":"+rec.Model, 0, "")
+					reject(rejection{http.StatusBadRequest, "invalid_json", "model-gate: request body is not a JSON object"})
+					return
+				}
+			}
 		}
 		if isMessages {
 			if reason := g.budgets.Reserve(role, rec.ID, reserved, start); reason != "" {
@@ -401,6 +415,9 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	if model == "" {
 		model = rec.Model
 	}
+	if usage.InferenceGeo == "" {
+		usage.InferenceGeo = rec.InferenceGeo // a cut stream may not have said: what was asked for
+	}
 	cost, unpriced := g.cfg.totalCost(model, usage)
 	switch {
 	case rec.Error == "":
@@ -416,7 +433,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			rec.EstimatedOutputTokens = max(usage.OutputTokens, int64(math.Ceil(float64(deltaBytes)/g.cfg.BytesPerToken)))
 		}
 	}
-	rec.ResponseModel = model
+	rec.ResponseModel, rec.InferenceGeo = model, usage.InferenceGeo
 	rec.InputTokens, rec.OutputTokens = usage.InputTokens, usage.OutputTokens
 	rec.CacheReadTokens, rec.CacheWriteTokens = usage.CacheReadInputTokens, usage.CacheCreationInputTokens
 	rec.Iterations = len(usage.Iterations)
@@ -436,11 +453,16 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 // top-level fields. checkUnambiguous has already ruled out duplicate and
 // case-variant keys, so nothing else in the body changes meaning.
 func setMaxTokens(body []byte, n int64) ([]byte, error) {
+	return setField(body, "max_tokens", strconv.FormatInt(n, 10))
+}
+
+// setField returns body with one top-level field replaced by a JSON value.
+func setField(body []byte, name, value string) ([]byte, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(body, &m); err != nil || m == nil {
 		return nil, errors.New("not a JSON object")
 	}
-	m["max_tokens"] = json.RawMessage(strconv.FormatInt(n, 10))
+	m[name] = json.RawMessage(value)
 	return json.Marshal(m)
 }
 
@@ -541,6 +563,8 @@ func filterBetas(role *Role, values []string) ([]string, *rejection) {
 }
 
 type auditRecord struct {
+	public             bool    // the control plane says the work holds only public data
+	InferenceGeo       string  `json:"inference_geo,omitempty"`
 	ID                 string  `json:"id"`
 	Role               string  `json:"role"`
 	Method             string  `json:"method"`

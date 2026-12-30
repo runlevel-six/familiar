@@ -28,6 +28,9 @@ release after it.
   the builder once, and the rest are on the build's page, apart from the checks. It advises: read the diff.
 - **What work costs**: what is left of the month's model budget on Home, and an estimate from finished builds before
   you approve one.
+- **Where and how hard models run** ([ADR-0028](docs/decisions/0028-where-and-how-hard-models-run.md)), all optional:
+  public work processed anywhere and everything else only in the US, decided by the control plane and set by the
+  gateway; a first effort for builds, raised after a failed verification; and another model for summaries.
 - **Controlled deployments** ([ADR-0016](docs/decisions/0016-deployment-effects.md)): a verified change is
   approved by its exact effect, merged and synced, watched for health, and rolled back on its own when the app
   doesn't stay healthy, with the repository's deployments suspended until the owner resumes them.

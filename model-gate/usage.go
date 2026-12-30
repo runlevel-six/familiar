@@ -19,6 +19,9 @@ type Usage struct {
 	// attempt, and the per-attempt billing source of truth (top-level usage
 	// covers only the attempt that produced the returned message).
 	Iterations []Iteration `json:"iterations,omitempty"`
+	// InferenceGeo is where the provider says the call ran ("us": only there,
+	// at a higher price).
+	InferenceGeo string `json:"inference_geo,omitempty"`
 }
 
 type CacheCreation struct {
@@ -56,6 +59,9 @@ func (u *Usage) merge(o Usage) {
 		u.CacheCreation.Ephemeral5m = max(u.CacheCreation.Ephemeral5m, o.CacheCreation.Ephemeral5m)
 		u.CacheCreation.Ephemeral1h = max(u.CacheCreation.Ephemeral1h, o.CacheCreation.Ephemeral1h)
 	}
+	if o.InferenceGeo != "" {
+		u.InferenceGeo = o.InferenceGeo
+	}
 	if len(o.Iterations) > 0 {
 		u.Iterations = o.Iterations
 	}
@@ -80,6 +86,9 @@ func costUSD(p Price, u Usage) float64 {
 // totalCost prices a response, summing iterations when present.
 // unknownModel reports whether a model without a configured price was seen.
 func (c *Config) totalCost(model string, u Usage) (usd float64, unknownModel bool) {
+	if u.InferenceGeo == "us" {
+		defer func() { usd *= max(c.USMultiplier, 1) }()
+	}
 	if len(u.Iterations) == 0 {
 		p, ok := c.priceFor(model)
 		return costUSD(p, u), !ok

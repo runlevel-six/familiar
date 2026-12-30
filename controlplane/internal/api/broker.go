@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -164,6 +165,9 @@ type decideResp struct {
 	Assignment    string         `json:"assignment"`
 	Project       string         `json:"project"`
 	Execution     int64          `json:"execution"`
+	// Public: everything in this work's context is public, so a broker may
+	// send it anywhere the policy allows. Only ever set when that is certain.
+	Public bool `json:"public,omitempty"`
 }
 
 var (
@@ -307,7 +311,7 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := s.Policy.Evaluate(req)
-	resp := decideResp{Assignment: a.ID, Project: a.Project, Execution: c.Fence}
+	resp := decideResp{Assignment: a.ID, Project: a.Project, Execution: c.Fence, Public: s.publicWork(r.Context(), a, req.ContextClass)}
 	if d.Outcome == policy.RequireApproval {
 		d, resp.Approval = s.resolveApproval(r, req, d, a.ID, c.Fence, in.OperationID)
 	}
@@ -347,6 +351,24 @@ func (s *Service) decide(w http.ResponseWriter, r *http.Request) {
 		Reason: d.Reason, Correlation: in.OperationID})
 	writeJSON(w, 200, resp)
 }
+
+// publicWork: the work's context is public (the class it runs under now, which
+// only rises), and a build's repository isn't a private one whatever its class.
+func (s *Service) publicWork(ctx context.Context, a controller.Assignment, class string) bool {
+	if class != "public" || a.ContextClass != "public" {
+		return false
+	}
+	b, err := s.Ctl.GetBuild(ctx, a.ID)
+	if errors.Is(err, controller.ErrNotBuild) {
+		return true
+	} else if err != nil {
+		return false
+	}
+	repo, ok := s.Policy.Repo(b.Repo)
+	return ok && publicRepo(repo)
+}
+
+func publicRepo(r policy.Repo) bool { return !r.Private && r.ContextClass == "public" }
 
 // resolveApproval handles require_approval: an approved (or, for the same
 // operation, already consumed) approval of this exact effect under this

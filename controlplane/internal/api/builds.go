@@ -37,6 +37,31 @@ type buildReq struct {
 	Verify     []string `json:"verify"`
 	Runtime    string   `json:"runtime"` // '' or one of Service.BuildRuntimes (ADR-0014 §3)
 	NoPR       bool     `json:"no_pr"`
+	Effort     string   `json:"effort"` // '' (Service.BuildEffort) or one of Efforts, for this build's first try
+}
+
+// Efforts are the levels a model accepts, least first.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// ValidEffort: a level, or "" for the model's own default.
+func ValidEffort(e string) bool { return e == "" || slices.Contains(Efforts, e) }
+
+// buildEffort is how hard a build's next run works: its own level or the
+// site's, and RetryEffort once the verifier has failed it (a cheap first try,
+// and more thought only where that wasn't enough). "" is the model's default,
+// for both.
+func (s *Service) buildEffort(ctx context.Context, a controller.Assignment) (string, error) {
+	e, err := s.Ctl.EffortOf(ctx, a.ID)
+	if err != nil {
+		return "", err
+	}
+	if e == "" {
+		e = s.BuildEffort
+	}
+	if e != "" && a.Corrections > 0 && slices.Index(Efforts, s.RetryEffort) > slices.Index(Efforts, e) {
+		e = s.RetryEffort
+	}
+	return e, nil
 }
 
 // BuilderActions are what a build needs by default: the model, and fetch
@@ -64,6 +89,9 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	if b.Runtime != "" && !slices.Contains(s.BuildRuntimes, b.Runtime) {
 		return nil, "build: runtime not enabled (only the builder's own, unless the control plane enables a comparison runtime)"
 	}
+	if !ValidEffort(b.Effort) {
+		return nil, "build: effort is one of " + strings.Join(Efforts, ", ")
+	}
 	if b.BaseBranch == "" {
 		b.BaseBranch = repo.DefaultBranch
 	}
@@ -76,7 +104,7 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	if len(in.Scope.Resources) == 0 {
 		in.Scope.Resources = []string{"model:*", "repo:" + repo.ID}
 	}
-	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR}, ""
+	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR, Effort: b.Effort}, ""
 }
 
 // buildView is what the owner and the worker see of a build.

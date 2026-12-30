@@ -119,7 +119,14 @@ func main() {
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
 	monthlyUSD := flag.Float64("monthly-usd", 0, "the owner's budget for a month of model calls, shown on Home (0: show only what was spent); it stops nothing")
 	monthDay := flag.Int("month-start-day", 1, "the day of the month (1-28, UTC) that budget starts over, to match the provider's billing cycle")
+	buildEffort := flag.String("build-effort", "", "how hard a build's model works at first: low, medium, high, xhigh, max (empty: the model's default)")
+	retryEffort := flag.String("build-retry-effort", "high", "with an effort set, the level for a build the verifier failed, if higher")
+	summaryModel := flag.String("summary-model", "", "the model that compacts long conversations; the policy and the gateway must allow it (empty: the conversation's own)")
 	flag.Parse()
+	if !api.ValidEffort(*buildEffort) || !api.ValidEffort(*retryEffort) {
+		fmt.Fprintln(os.Stderr, "-build-effort and -build-retry-effort: one of", strings.Join(api.Efforts, ", "))
+		os.Exit(2)
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	au := audit.New(os.Stdout)
 
@@ -218,6 +225,7 @@ func main() {
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
 	svc.MonthlyUSD, svc.MonthDay = *monthlyUSD, *monthDay
+	svc.BuildEffort, svc.RetryEffort, svc.SummaryModel = *buildEffort, *retryEffort, *summaryModel
 	parkTime = svc.ParkTime
 	for _, m := range strings.Split(*models, ",") {
 		if m = strings.TrimSpace(m); m != "" {

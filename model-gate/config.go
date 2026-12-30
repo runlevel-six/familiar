@@ -30,6 +30,9 @@ type Config struct {
 	// Prices in USD per million tokens, by model ID.
 	Prices map[string]Price `json:"prices"`
 	Roles  []Role           `json:"roles"`
+	// USMultiplier is what US-only inference costs over the listed prices
+	// (default 1.1), applied when the provider says a call ran that way.
+	USMultiplier float64 `json:"us_inference_multiplier"`
 	// ControlPlane authorizes requests of roles with execution_tokens (v3).
 	ControlPlane *ControlPlane `json:"control_plane,omitempty"`
 	// CancelOutputSlackTokens is no longer used (2026-12-13: a cancelled
@@ -115,6 +118,11 @@ type Role struct {
 	// execution token, and the control plane decides per model (see
 	// ControlPlane). Without it the listener itself is the role's identity.
 	ExecutionTokens bool `json:"execution_tokens"`
+	// InferenceGeo "by_class" (with execution_tokens) sets where the provider
+	// may process each request: anywhere for work the control plane says is
+	// public, the US only for everything else. The gate writes the field over
+	// whatever the client sent. "": the request and the workspace decide.
+	InferenceGeo string `json:"inference_geo"`
 
 	key string // loaded from KeyFile
 }
@@ -144,6 +152,12 @@ func (c *Config) validate() error {
 		return errors.New("upstream must be https")
 	}
 	c.Upstream = strings.TrimRight(c.Upstream, "/")
+	if c.USMultiplier == 0 {
+		c.USMultiplier = 1.1
+	}
+	if c.USMultiplier < 1 || c.USMultiplier > 3 {
+		return errors.New("us_inference_multiplier must be 1..3")
+	}
 	if c.BytesPerToken == 0 {
 		c.BytesPerToken = defaultBytesPerToken
 	}
@@ -191,6 +205,8 @@ func (c *Config) validate() error {
 			return fmt.Errorf("role %q: max_tokens_per_request required", r.Name)
 		case r.AllowedBetas == nil:
 			return fmt.Errorf("role %q: allowed_betas required ([] for none)", r.Name)
+		case r.InferenceGeo != "" && (r.InferenceGeo != "by_class" || !r.ExecutionTokens):
+			return fmt.Errorf("role %q: inference_geo is \"\" or, with execution_tokens, \"by_class\"", r.Name)
 		case r.MaxConcurrent < 0:
 			return fmt.Errorf("role %q: max_concurrent_requests must not be negative", r.Name)
 		}

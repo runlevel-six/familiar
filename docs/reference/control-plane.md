@@ -48,6 +48,9 @@
 | `-worker-mode` | `normal` | `synthetic` or `synthetic-measure`: a stand-in model, for tests |
 | `-build-work-time` | 9h | A build's work time, counted only while it holds compute ([ADR-0022](../decisions/0022-park-dont-fail.md) §2); 0: no limit |
 | `-approval-lifetime` | 720h | How long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2); 0: off |
+| `-build-effort` | (empty) | How hard a build's model works at first: `low`, `medium`, `high`, `xhigh`, `max` ([ADR-0028](../decisions/0028-where-and-how-hard-models-run.md)). Empty: the model's default, also after a failure |
+| `-build-retry-effort` | `high` | With an effort set, the level once the verifier has failed the build, if higher |
+| `-summary-model` | (empty) | The model that compacts long conversations; the policy and the gateway must allow it. Empty: the conversation's own |
 | `-monthly-usd` | 0 | The owner's budget for a month of model calls, shown on Home ([ADR-0027](../decisions/0027-review-before-merge.md)). It stops nothing. 0: Home shows only what was spent |
 | `-month-start-day` | 1 | The day of the month (1-28, UTC) that budget starts over |
 | `-reply-pause` | 3s | How long after the owner's message a conversation's turn starts, so quick messages are read together |

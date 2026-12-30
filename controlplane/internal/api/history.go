@@ -52,6 +52,11 @@ type contextResp struct {
 	// Web: whether the policy grants this project web research, so the
 	// worker doesn't offer tools whose every call would be refused.
 	Web webGrant `json:"web"`
+	// SummaryModel: the model that compacts a long conversation (empty: the
+	// conversation's own). Effort: how hard a build's model works (empty: the
+	// model's default).
+	SummaryModel string `json:"summary_model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	// Build: a build assignment's repository, branch, owner-set criteria
 	// and verification commands, and its candidate's verdict (M3.1).
 	Build *buildView `json:"build,omitempty"`
@@ -106,6 +111,13 @@ func (s *Service) workerContext(w http.ResponseWriter, r *http.Request, wc worke
 	if out.Build, err = s.buildView(r, a.ID); err != nil {
 		fail(w, 500, "internal error")
 		return
+	}
+	out.SummaryModel = s.SummaryModel
+	if out.Build != nil {
+		if out.Effort, err = s.buildEffort(r.Context(), a); err != nil {
+			fail(w, 500, "internal error")
+			return
+		}
 	}
 	out.Repos = s.projectRepos(a.Project)
 	// Other projects the owner let this conversation see (ADR-0025).

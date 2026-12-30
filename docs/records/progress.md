@@ -1778,3 +1778,7 @@ Public Go repositories are configured in the site policy one project each.
   - Each change gets a code and security review before it is offered. Home shows the month's budget; a proposed
     build shows what builds like it have cost.
   - Not yet seen live: the review and the cache keep-alive against the real provider.
+- **2026-12-30: where models run, build effort and a summary model (ADR-0028).** Three optional settings, off by
+  default. The owner's rule for the first: public conversations and public repositories may be processed anywhere;
+  private conversations and private repositories stay in the US. Tests: `TestInferenceGeoFollowsTheControlPlane`,
+  `TestPublicWork`, `TestBuildEffort`, `test_summaries_use_their_own_model_and_fall_back`.

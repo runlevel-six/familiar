@@ -537,6 +537,8 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         # Builds think (owner, 2026-12-13): adaptive extended thinking, as
         # Goose uses it. (The library streams a response this long.)
         settings = dict(settings, max_tokens=MAX_OUTPUT_TOKENS, anthropic_thinking={"type": "adaptive"}, anthropic_thinking_display="summarized")
+        if ctx.get("effort"):
+            settings["anthropic_effort"] = ctx["effort"]  # the owner's setting; higher after a failed verification
     if not build:
         log("error", error="not a build assignment")
         cp.finish("cannot_complete", "NotABuild")

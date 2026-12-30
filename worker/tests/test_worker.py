@@ -820,6 +820,25 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(s["through_seq"], 21 - w.KEEP_RECENT)  # all but the newest entries
         self.assertEqual(f.finished, "needs_owner")
 
+    def test_summaries_use_their_own_model_and_fall_back(self):
+        long = [U("x" * 9000) for _ in range(30)]
+        for broken in (False, True):
+            used = []
+
+            def model(name):
+                def respond(messages, info):
+                    used.append(name)
+                    if broken and name == "small":
+                        raise RuntimeError("not offered")
+                    return ModelResponse(parts=[w.TextPart(content="short")])
+                return w.function_model(respond), None
+            f = FakeCP([], model="big")
+            self.addCleanup(f.close)
+            ctx = {"assignment": {"model": "big"}, "history": [dict(e, seq=i + 1) for i, e in enumerate(long)], "summary_model": "small"}
+            w.summarize(ControlPlane(f.url, "t"), *model("big"), ctx, "reply", model)
+            self.assertEqual(used, ["small", "big"] if broken else ["small"])
+            self.assertEqual([e["kind"] for e in f.appended], ["summary"])
+
     def test_short_conversation_is_not_compacted(self):
         f = FakeCP([U("hi")])
         self.addCleanup(f.close)
