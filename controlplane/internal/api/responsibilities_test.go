@@ -253,3 +253,30 @@ func TestResponsibilityTransientFailureRetries(t *testing.T) {
 		t.Fatalf("the period was lost after a passing failure: %d runs", n)
 	}
 }
+
+// A scheduled run waits for the owner up to three days, never past half its
+// period; an alert check doesn't hold back the next alert.
+func TestParkTime(t *testing.T) {
+	e := newEnv(t)
+	withResponsibilities(t, e, resp("weekly", "168h", "0h"), resp("daily", "24h", "3h"))
+	for origin, want := range map[string]time.Duration{"responsibility:weekly": 72 * time.Hour, "responsibility:daily": 12 * time.Hour,
+		"responsibility:gone": 0, "owner:jase": 0} {
+		if got := e.svc.ParkTime(origin); got != want {
+			t.Errorf("%s: %v, want %v", origin, got, want)
+		}
+	}
+}
+
+// A restart past the catch-up window doesn't call a period missed that ran.
+func TestARunThatHappenedIsNotMissed(t *testing.T) {
+	e := newEnv(t)
+	withResponsibilities(t, e, resp("deps-report", "24h", "3h"))
+	e.clk = time.Date(2026, 12, 14, 3, 1, 0, 0, time.UTC)
+	e.svc.RunResponsibilities(context.Background())
+	e.svc.sched.forget("deps-report") // a restart
+	e.clk = e.clk.Add(20 * time.Hour)
+	e.svc.RunResponsibilities(context.Background())
+	if strings.Contains(e.auditW.String(), "responsibility.missed") {
+		t.Fatal("a period that ran was reported missed")
+	}
+}

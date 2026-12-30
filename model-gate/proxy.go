@@ -72,12 +72,18 @@ type Gate struct {
 	cpClient *http.Client
 	log      *slog.Logger
 	now      func() time.Time
+	// warm: what each execution's last call left in the provider's cache
+	// (warm.go), so the next call's hold prices a re-read as one.
+	warm warmth
 }
 
 // requestInfo is what the gate reads from a request body.
 type requestInfo struct {
-	Model      string          `json:"model"`
-	MaxTokens  int64           `json:"max_tokens"`
+	Model     string `json:"model"`
+	MaxTokens int64  `json:"max_tokens"`
+	// KeepAlive: max_tokens is present and 0, not streamed. The provider then
+	// writes nothing and only refreshes its prompt cache.
+	KeepAlive  bool            `json:"-"`
 	Stream     bool            `json:"stream"`
 	Tools      []toolDef       `json:"tools"`
 	MCPServers json.RawMessage `json:"mcp_servers"`
@@ -144,6 +150,8 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 	var execToken string         // token-mode roles: the worker's execution token
 	var cpReserved bool          // the control plane holds a reservation to settle
 	var settledFromUsage bool
+	var warmKey string
+	var prompt promptPrint
 	if req.Method == http.MethodPost {
 		var err error
 		body, err = io.ReadAll(http.MaxBytesReader(w, req.Body, g.cfg.MaxRequestBytes))
@@ -164,6 +172,7 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 			reject(rejection{http.StatusForbidden, "source_not_allowed", "model-gate: " + err.Error()})
 			return
 		}
+		info.KeepAlive = info.MaxTokens == 0 && !info.Stream && explicitZeroMaxTokens(body)
 		rec.Model, rec.Stream, rec.MaxTokens = info.Model, info.Stream, info.MaxTokens
 		if isMessages && role.ClampMaxTokens && info.MaxTokens > role.MaxTokensPerRequest {
 			clamped, err := setMaxTokens(body, role.MaxTokensPerRequest)
@@ -184,6 +193,10 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 		}
 		if role.ExecutionTokens {
 			execToken = executionToken(req)
+			if isMessages && execToken != "" && !nonEmptyJSON(info.Fallbacks) {
+				warmKey, prompt = tokenKey(execToken), fingerprint(body, g.cfg.BytesPerToken)
+				reserved = min(reserved, g.cfg.warmReservationUSD(&info, body, g.warm.cached(warmKey, prompt, start)))
+			}
 			// The same reservation is held against the assignment's budget
 			// in the control plane (OD-15) and settled there below.
 			if rj := g.authorize(req.Context(), execToken, rec.ID, requestModels(&info), reserved, &rec); rj != nil {
@@ -213,6 +226,9 @@ func (g *Gate) serve(role *Role, w http.ResponseWriter, req *http.Request) {
 				if charge == reserved && !settledFromUsage && reserved > 0 {
 					rec.ChargedReservation = true
 					g.metrics.Add("model_gate_reservation_charged_total", 1, "role", role.Name)
+				}
+				if settledFromUsage && warmKey != "" && rec.Error == "" && rec.CacheReadTokens+rec.CacheWriteTokens > 0 {
+					g.warm.keep(warmKey, prompt, start)
 				}
 				if settledFromUsage && charge > reserved {
 					g.metrics.Add("model_gate_reservation_exceeded_total", 1, "role", role.Name)
@@ -461,7 +477,7 @@ func checkBody(role *Role, info *requestInfo, isMessages bool) *rejection {
 	if !contains(role.Models, info.Model) {
 		return &rejection{http.StatusForbidden, "model_not_allowed", fmt.Sprintf("model-gate: model %q not allowed for role %s", info.Model, role.Name)}
 	}
-	if isMessages && (info.MaxTokens <= 0 || info.MaxTokens > role.MaxTokensPerRequest) {
+	if isMessages && !info.KeepAlive && (info.MaxTokens <= 0 || info.MaxTokens > role.MaxTokensPerRequest) {
 		return &rejection{http.StatusBadRequest, "max_tokens_over_cap", fmt.Sprintf("model-gate: max_tokens must be 1..%d for role %s", role.MaxTokensPerRequest, role.Name)}
 	}
 	if role.NoTools && len(info.Tools) > 0 {

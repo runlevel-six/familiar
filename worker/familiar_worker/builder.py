@@ -231,28 +231,6 @@ def snapshot(git, branch, last_tree):
     return tree
 
 
-class Recorder:
-    """A run's record (tool calls and bounded results) sent to the control
-    plane as the run goes, each entry once."""
-
-    def __init__(self, cp):
-        self.cp, self.messages, self.done, self.lock = cp, [], 0, threading.Lock()
-
-    def flush(self):
-        from .main import tool_entries
-        with self.lock:
-            entries = tool_entries(list(self.messages))
-            for e in entries[self.done:]:
-                if e["kind"] == "tool_result":
-                    t = e["content"]["text"]
-                    if len(t) > MAX_TOOL_RESULT_CHARS:
-                        e["content"]["text"] = t[:MAX_TOOL_RESULT_CHARS // 2] + "\n[...]\n" + t[-MAX_TOOL_RESULT_CHARS // 2:]
-            while self.done < len(entries):
-                chunk = entries[self.done:self.done + 60]
-                self.cp.append(chunk)
-                self.done += len(chunk)
-
-
 class Checkpoint(threading.Thread):
     """While a run goes on, every `every` seconds: the record so far goes to
     the control plane, and the workspace goes to the build's branch
@@ -529,8 +507,26 @@ def run_goose(cp, ctx, git, build, where, broker_token, model_name, turns):
     cp.finish("done" if commit else "needs_owner")
 
 
+def keep_warm(model):
+    """A KeepWarm for a real Anthropic model (none for a stand-in, or if the
+    client library changes shape: a build runs without it, at a higher cost)."""
+    from .main import KeepWarm
+    provider = getattr(model, "provider", None)
+    if getattr(provider, "name", "") != "anthropic":
+        return None
+    try:
+        warm = KeepWarm(provider)
+    except (AttributeError, KeyError, TypeError) as e:
+        log("keep_warm_off", error=type(e).__name__)
+        return None
+    warm.start()
+    return warm
+
+
 def run_build(cp, model, settings, broker_token, model_for=None):
     from pydantic_ai_harness import DetectLoops, FileSystem, Shell
+
+    from .main import Recorder
 
     ctx = cp.context()
     a, build = ctx["assignment"], ctx.get("build")
@@ -604,12 +600,13 @@ def run_build(cp, model, settings, broker_token, model_for=None):
     stops = (UsageLimitExceeded, ModelRateLimitError, ModelQuotaExceededError)  # not failures: see stopped()
 
     start = git.run("rev-parse", "HEAD")
+    warm = keep_warm(model)
 
     def attempt(prompt):
         # The record of what it did (the owner reviews it; the next round's
         # context is the brief, not this) goes as the run goes, and once more
         # at its end, failed or not.
-        recorder = Recorder(cp)
+        recorder = Recorder(cp, clip=MAX_TOOL_RESULT_CHARS)
         with capture_run_messages() as messages:
             recorder.messages = messages
             cpt = Checkpoint(git, build["branch"], start, recorder, guard, submitted, every) if every > 0 else None
@@ -620,6 +617,8 @@ def run_build(cp, model, settings, broker_token, model_for=None):
             except (UnexpectedModelBehavior, ModelAPIError, *stops) as e:
                 return None, (e, list(messages))
             finally:
+                if warm:
+                    warm.pause()
                 if cpt:
                     cpt.close()
                 try:

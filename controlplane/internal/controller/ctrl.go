@@ -45,6 +45,12 @@ type Config struct {
 	// ReplyPause: how long after the owner's message a conversation's turn
 	// starts, so several quick messages are read together (2026-12-20).
 	ReplyPause time.Duration
+	// ParkTime: how long a run of scheduled work that stopped for the owner
+	// (its spend limit, the provider's limit) waits for them, by its origin.
+	// Its deadline moves out to at least that when it stops, so a review
+	// paused after a minute isn't failed two hours later. nil or
+	// 0: the run's own deadline stands.
+	ParkTime func(origin string) time.Duration
 	// Effects is the trusted per-kind effect policy; unknown kinds are refused.
 	Effects map[string]EffectPolicy
 }
@@ -179,6 +185,16 @@ func (c *Controller) move(ctx context.Context, tx *sql.Tx, id string, to State, 
 	case !working(from) && working(to):
 		q += `, active_since_ns=?`
 		a = append(a, now)
+	}
+	if (to == Suspended || to == Blocked) && c.cfg.ParkTime != nil {
+		var origin string
+		if err := tx.QueryRowContext(ctx, `SELECT origin FROM assignments WHERE id=?`, id).Scan(&origin); err != nil {
+			return err
+		}
+		if d := c.cfg.ParkTime(origin); d > 0 {
+			q += `, deadline_ns=max(deadline_ns, ?)`
+			a = append(a, c.Now().Add(d).UnixNano())
+		}
 	}
 	if set != "" {
 		q += ", " + set
@@ -585,13 +601,16 @@ func (c *Controller) Tick(ctx context.Context, admit AdmitFunc) (TickReport, err
 			}
 			// ADR-0022 §2: the owner's builds and conversations expire when
 			// the approval's lifetime lapses; that isn't a failure.
-			var origin, resp string
+			var origin, resp, state, reason string
 			var build bool
-			if err := tx.QueryRowContext(ctx, `SELECT origin, responsibility, EXISTS(SELECT 1 FROM builds WHERE assignment_id=?) FROM assignments WHERE id=?`, id, id).
-				Scan(&origin, &resp, &build); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT origin, responsibility, state, reason, EXISTS(SELECT 1 FROM builds WHERE assignment_id=?) FROM assignments WHERE id=?`, id, id).
+				Scan(&origin, &resp, &state, &reason, &build); err != nil {
 				return err
 			}
 			to, why := Failed, "deadline passed"
+			if st := State(state); (st == Suspended || st == Blocked) && reason != "" {
+				why += " while it waited for you: " + reason // why it stopped, not only that time ran out
+			}
 			if c.lifetimeWork(origin, resp, build) {
 				to, why = Cancelled, fmt.Sprintf("%sno owner action for %s", ExpiredReason, hours(c.cfg.ApprovalLifetime))
 			}

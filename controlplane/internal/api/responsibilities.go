@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,26 @@ func period(now time.Time, every, offset time.Duration) time.Time {
 		k--
 	}
 	return time.Unix(0, k*every.Nanoseconds()+offset.Nanoseconds()).UTC()
+}
+
+// maxPark: how long scheduled work that stopped for the owner waits for them.
+const maxPark = 72 * time.Hour
+
+// ParkTime (controller.Config.ParkTime): a scheduled run waits for the owner
+// at most three days or half its period, so it is out of the way before the
+// next one is due. An alert check doesn't wait past its own deadline: it would
+// hold back checks of new alerts.
+func (s *Service) ParkTime(origin string) time.Duration {
+	id, ok := strings.CutPrefix(origin, "responsibility:")
+	if !ok || s.Policy == nil {
+		return 0
+	}
+	r, ok := s.responsibility(id)
+	if !ok || r.OnAlert != nil {
+		return 0
+	}
+	every, _ := r.Period()
+	return min(every/2, maxPark)
 }
 
 func respOrigin(r policy.Responsibility) string { return "responsibility:" + r.ID }
@@ -78,13 +99,16 @@ func (s *Service) RunResponsibilities(ctx context.Context) {
 		if !s.sched.first(r.ID, start) {
 			continue
 		}
+		id := r.ID + "-" + start.Format("20060102-1504")
 		if now.Sub(start) > catchUp(every) {
+			if _, err := s.Ctl.Get(ctx, id); err == nil {
+				continue // it ran; the control plane only restarted since
+			}
 			// Usually the control plane was down when the period began.
 			s.Audit.Emit(audit.Event{Kind: "responsibility.missed", Actor: "control-plane", Resource: respOrigin(r),
 				PolicyVersion: s.Policy.Version(), Reason: "period began " + start.Format(time.RFC3339) + ", past its catch-up window; next period runs"})
 			continue
 		}
-		id := r.ID + "-" + start.Format("20060102-1504")
 		_, _, err := s.triggerResponsibility(ctx, r, id, "resp:"+r.ID+":"+start.Format(time.RFC3339), every, "control-plane")
 		// A passing failure (the database, a cancelled context) mustn't
 		// lose the period: try again on the next pass. Refusals that would

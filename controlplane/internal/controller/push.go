@@ -63,25 +63,33 @@ func (c *Controller) PushOK(ctx context.Context, endpoint string) error {
 type PushItem struct {
 	Key   string // stable: one notice per key
 	Needs bool   // needs the owner (else: finished or stopped)
+	// Failed: scheduled work that ended without its report. Nobody was
+	// watching it, so a notice is the only way the owner hears.
+	Failed bool
 }
 
 // PushItems lists what the owner should hear about now (ADR-0023 §6): GIDEON's
 // pending requests and proposals, the owner's work stopped for them (a limit,
-// a fault, a stopped build), and the owner's builds that ended in the last day.
+// a fault, a stopped build), the owner's builds that ended in the last day,
+// and scheduled work that stopped for them or failed.
 func (c *Controller) PushItems(ctx context.Context) ([]PushItem, error) {
 	since := c.Now().Add(-24 * time.Hour).UnixNano()
-	q := `SELECT 'step:'||id, 1 FROM thread_proposals WHERE status='pending'
-	UNION ALL SELECT 'build-proposal:'||id, 1 FROM build_proposals WHERE status='pending'
-	UNION ALL SELECT 'approval:'||id, 1 FROM approvals WHERE status='pending'
-	UNION ALL SELECT 'deployment:'||id, 1 FROM deployments WHERE status='proposed'
-	UNION ALL SELECT 'release:'||id, 1 FROM releases WHERE status='pending'
-	UNION ALL SELECT 'access:'||id, 1 FROM access_requests WHERE status='pending'
-	UNION ALL SELECT 'stopped:'||id||':'||state||':'||updated_ns, 1 FROM assignments
+	q := `SELECT 'step:'||id, 1, 0 FROM thread_proposals WHERE status='pending'
+	UNION ALL SELECT 'build-proposal:'||id, 1, 0 FROM build_proposals WHERE status='pending'
+	UNION ALL SELECT 'approval:'||id, 1, 0 FROM approvals WHERE status='pending'
+	UNION ALL SELECT 'deployment:'||id, 1, 0 FROM deployments WHERE status='proposed'
+	UNION ALL SELECT 'release:'||id, 1, 0 FROM releases WHERE status='pending'
+	UNION ALL SELECT 'access:'||id, 1, 0 FROM access_requests WHERE status='pending'
+	UNION ALL SELECT 'stopped:'||id||':'||state||':'||updated_ns, 1, 0 FROM assignments
 		WHERE origin LIKE 'owner:%' AND (state IN ('suspended','awaiting_approval')
 		OR (state='blocked' AND (reason LIKE 'familiar: %' OR EXISTS(SELECT 1 FROM builds WHERE builds.assignment_id=assignments.id))))
-	UNION ALL SELECT 'ended:'||a.id, 0 FROM assignments a JOIN builds b ON b.assignment_id=a.id
-		WHERE a.origin LIKE 'owner:%' AND a.state IN ('completed','failed') AND a.updated_ns>=?`
-	rows, err := c.db.QueryContext(ctx, q, since)
+	UNION ALL SELECT 'stopped:'||id||':'||state||':'||updated_ns, 1, 0 FROM assignments
+		WHERE origin LIKE 'responsibility:%' AND state IN ('suspended','blocked')
+	UNION ALL SELECT 'ended:'||a.id, 0, 0 FROM assignments a JOIN builds b ON b.assignment_id=a.id
+		WHERE a.origin LIKE 'owner:%' AND a.state IN ('completed','failed') AND a.updated_ns>=?
+	UNION ALL SELECT 'failed:'||id, 0, 1 FROM assignments
+		WHERE origin LIKE 'responsibility:%' AND state='failed' AND updated_ns>=?`
+	rows, err := c.db.QueryContext(ctx, q, since, since)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +97,7 @@ func (c *Controller) PushItems(ctx context.Context) ([]PushItem, error) {
 	var out []PushItem
 	for rows.Next() {
 		var it PushItem
-		if err := rows.Scan(&it.Key, &it.Needs); err != nil {
+		if err := rows.Scan(&it.Key, &it.Needs, &it.Failed); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

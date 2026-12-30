@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,4 +106,50 @@ func TestReplyPause(t *testing.T) {
 	clk.add(3 * time.Second)
 	_, _ = c.Tick(bg, admitAll)
 	want(t, c, "talk", Admitted)
+}
+
+// Scheduled work that stops for the owner waits for them past its own short
+// deadline, says why when that lapses, and is announced when it stops and
+// when it fails.
+func TestScheduledWorkParksAndIsAnnounced(t *testing.T) {
+	c, clk, _ := newCtrl(t, Config{ParkTime: func(origin string) time.Duration {
+		if origin == "responsibility:review" {
+			return 72 * time.Hour
+		}
+		return 0
+	}})
+	_, _ = c.TakeNewPushItems(bg, nil) // notices are on
+	run := func(id, origin string) {
+		t.Helper()
+		if err := c.Submit(bg, Spec{ID: id, Origin: origin, Objective: "o", Project: "p", Responsibility: "review", ContextClass: "internal-private",
+			MaxAttempts: 2, Deadline: 2 * time.Hour, BudgetUSD: 1.5}); err != nil {
+			t.Fatal(err)
+		}
+		startOne(t, c, id, "h-"+id)
+		if _, err := c.Suspend(bg, id, BudgetSuspension+"the next call needs up to $1.20; $0.90 of $1.50 left"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("weekly", "responsibility:review")
+	items, _ := c.PushItems(bg)
+	if fresh, _ := c.TakeNewPushItems(bg, items); len(fresh) != 1 || !fresh[0].Needs {
+		t.Fatalf("a parked run wasn't announced: %+v", fresh)
+	}
+	clk.add(3 * time.Hour)
+	_, _ = c.Tick(bg, admitAll)
+	want(t, c, "weekly", Suspended) // past its own two hours
+	clk.add(70 * time.Hour)
+	_, _ = c.Tick(bg, admitAll)
+	if a := get(t, c, "weekly"); a.State != "failed" || !strings.Contains(a.Reason, "budget: the next call needs up to $1.20") {
+		t.Fatalf("%s %q", a.State, a.Reason)
+	}
+	items, _ = c.PushItems(bg)
+	if fresh, _ := c.TakeNewPushItems(bg, items); len(fresh) != 1 || !fresh[0].Failed || fresh[0].Needs {
+		t.Fatalf("a failed run wasn't announced: %+v", fresh)
+	}
+	// Without a park time the run's own deadline stands.
+	run("alert", "responsibility:alert-check")
+	clk.add(3 * time.Hour)
+	_, _ = c.Tick(bg, admitAll)
+	want(t, c, "alert", Failed)
 }

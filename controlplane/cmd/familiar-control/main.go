@@ -128,7 +128,15 @@ func main() {
 	}
 	defer d.Close()
 
-	ctl := controller.New(d, controller.Config{ApprovalLifetime: *approvalLife, BuildWorkTime: *buildWork, ReplyPause: *replyPause})
+	// Set once the policy is loaded, before anything is scheduled.
+	var parkTime func(origin string) time.Duration
+	ctl := controller.New(d, controller.Config{ApprovalLifetime: *approvalLife, BuildWorkTime: *buildWork, ReplyPause: *replyPause,
+		ParkTime: func(origin string) time.Duration {
+			if parkTime == nil {
+				return 0
+			}
+			return parkTime(origin)
+		}})
 	if rel, err := filepath.Rel(filepath.Dir(*dbPath), *witnessFile); err == nil && !strings.HasPrefix(rel, "..") {
 		log.Error("the witness must not be in the database's directory (a restore would bring it back too)")
 		os.Exit(2)
@@ -207,6 +215,7 @@ func main() {
 	}
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
+	parkTime = svc.ParkTime
 	for _, m := range strings.Split(*models, ",") {
 		if m = strings.TrimSpace(m); m != "" {
 			svc.Models = append(svc.Models, m)

@@ -1226,6 +1226,7 @@ function whyLine(a) {
   if (a.Wait === "familiar") return { why: "Problem in Familiar: " + r.slice("familiar: ".length).split(". ")[0], act: "reply to try again" };
   if (r.startsWith("work time: ")) return { why: "Out of work time", act: "give it more time" };
   if (r.startsWith("budget: ")) return { why: "Spend limit reached", act: "raise the limit" };
+  if (a.Wait === "needs_you" && r.startsWith("worker: needs_owner")) return { why: "Stopped with a message for you", act: "read it and reply" };
   if (a.State === "awaiting_approval") return { why: "Waiting for your approval", act: "approve or reject" };
   if (a.Wait === "needs_you") return { why: firstSentence(r) || "Stopped for you", act: "open" };
   if (a.Wait === "your_turn") return { why: "Your turn", act: "" };
@@ -1702,7 +1703,8 @@ async function pageScheduled(page) {
     if (r.runs.length) {
       const rows = el("div", "rows");
       for (const run of r.runs) {
-        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + settled(run.spent_usd, run.held_usd).toFixed(2)));
+        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + settled(run.spent_usd, run.held_usd).toFixed(2)
+          + (["failed", "suspended", "blocked"].includes(run.state) && run.reason ? " · " + clip(firstSentence(run.reason), 140) : "")));
         rc.append(rt, pill(STATE_WORDS[run.state] || run.state, run.state === "completed" ? "ok" : (run.state === "failed" ? "bad" : "info"))); rc.onclick = () => { location.hash = "c=" + encodeURIComponent(run.id); }; rows.append(rc);
       }
       c.append(rows);
