@@ -50,7 +50,7 @@ func TestWaitingDoesNotSpendWorkTime(t *testing.T) {
 	if a := get(t, c, "b1"); a.WorkUsedNS != int64(time.Hour) {
 		t.Fatalf("work used while running: %s", time.Duration(a.WorkUsedNS))
 	}
-	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_, _ = c.SubmitCandidate(bg, f, commitA, nil)
 	if err := c.Finish(bg, f, Verifying, "worker: done"); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestRunningBeforeTheMigrationIsNotCharged(t *testing.T) {
 		t.Fatal(err)
 	}
 	clk.add(time.Minute)
-	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_, _ = c.SubmitCandidate(bg, f, commitA, nil)
 	if err := c.Finish(bg, f, Verifying, "worker: done"); err != nil {
 		t.Fatal(err)
 	}

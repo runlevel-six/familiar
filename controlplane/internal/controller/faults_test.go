@@ -142,7 +142,7 @@ func TestVerifyWatchdog(t *testing.T) {
 	for _, id := range []string{"b1", "b2"} {
 		_ = c.Submit(bg, ownerBuild(id))
 		f := startOne(t, c, id, "sandbox-"+id)
-		_, _ = c.SubmitCandidate(bg, f, commitA)
+		_, _ = c.SubmitCandidate(bg, f, commitA, nil)
 		if err := c.Finish(bg, f, Verifying, "worker: done"); err != nil {
 			t.Fatal(err)
 		}

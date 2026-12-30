@@ -438,3 +438,10 @@ ul.files li.unshown .fname { color: var(--amber); font-style: italic; }
 
 /* an access request's list of what it would read (ADR-0025) */
 p.pre { white-space: pre-line; }
+
+/* Home: this month's model spending; a review's findings */
+.month { max-width: 32rem; margin: .25rem 0 1rem; }
+.month p { margin: .35rem 0 0; }
+.finding { margin: .5rem 0; }
+.finding summary { cursor: pointer; overflow-wrap: anywhere; }
+.finding p { margin: .35rem 0; overflow-wrap: anywhere; }

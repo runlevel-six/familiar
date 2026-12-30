@@ -117,6 +117,8 @@ func main() {
 	proposeKey := flag.String("propose-key-file", "/secrets/forge-propose/key", "the control plane's key for the propose role")
 	witnessFile := flag.String("witness-file", "/var/lib/familiar-witness/witness", "restore witness, outside the database's directory and backup set")
 	retention := flag.Duration("artifact-retention", 30*24*time.Hour, "keep artifacts of finished assignments this long")
+	monthlyUSD := flag.Float64("monthly-usd", 0, "the owner's budget for a month of model calls, shown on Home (0: show only what was spent); it stops nothing")
+	monthDay := flag.Int("month-start-day", 1, "the day of the month (1-28, UTC) that budget starts over, to match the provider's billing cycle")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	au := audit.New(os.Stdout)
@@ -215,6 +217,7 @@ func main() {
 	}
 	svc := &api.Service{Environment: adm.Environment, Brokers: brokers, Ctl: ctl, Policy: engine, Tokens: signer, Audit: au,
 		Owner: *owner, Origin: *origin, CSRFKey: readKey(*csrfKey)}
+	svc.MonthlyUSD, svc.MonthDay = *monthlyUSD, *monthDay
 	parkTime = svc.ParkTime
 	for _, m := range strings.Split(*models, ",") {
 		if m = strings.TrimSpace(m); m != "" {

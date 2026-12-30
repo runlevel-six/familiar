@@ -47,7 +47,8 @@ BUILDER_INSTRUCTIONS = (
     "add or update tests. Run the owner's verification commands yourself before you submit, and fix what fails. "
     "Commit with clear messages (local git: status, diff, log, commit). Nothing reaches the remote except through "
     "`submit_candidate`, which pushes your branch and hands the commit to an independent verifier that runs the "
-    "owner's commands in a fresh environment; after that this run ends. Submit only when the verification commands "
+    "owner's commands in a fresh environment; after that this run ends. A reviewer reads the change before it goes: "
+    "expect to fix what it finds. Submit only when the verification commands "
     "pass locally. If you cannot meet the criteria (missing information, a design decision for the owner, a broken "
     "base), don't submit: end with a short report of what you found and what you need. "
     "Never change CI workflows (.github/workflows): those pushes are refused. "
@@ -167,7 +168,7 @@ def prepare(git, build, cp=None, bundle=""):
     return f"a new branch {branch} from {base} ({git.run('rev-parse', 'HEAD')[:12]})"
 
 
-def submit(git, cp, branch):
+def submit(git, cp, branch, reviewed=None):
     """Push, read back the commit GitHub signed, align the workspace with it
     (same tree), and offer it for verification. Returns the commit."""
     if git.run("status", "--porcelain"):
@@ -184,7 +185,7 @@ def submit(git, cp, branch):
         if git.run("rev-parse", f"{head}^{{tree}}") != git.run("rev-parse", "HEAD^{tree}"):
             raise RuntimeError("the pushed branch's content differs from the workspace")
         git.run("reset", "-q", "--hard", head)
-    cp.submit_candidate(head)
+    cp.submit_candidate(head, reviewed)
     return head
 
 
@@ -570,19 +571,41 @@ def run_build(cp, model, settings, broker_token, model_for=None):
         return
 
     submitted = {}
+    checked = {"back": []}  # the serious findings the builder was sent back with (once)
     guard = threading.Lock()
     every = float(os.environ.get("FAMILIAR_BUILD_CHECKPOINT_SECONDS", "300"))
 
-    def submit_candidate(summary: str) -> str:
-        """Push your committed branch and hand its commit to the independent verifier. Call once, when the
-        verification commands pass locally; this run ends after it. `summary`: what you changed and why,
-        for the owner (it goes in your report)."""
-        with guard:  # no checkpoint push while (or after) a candidate is offered
-            try:
-                commit = submit(git, cp, build["branch"])
-            except (ValueError, RuntimeError) as e:
-                return f"Not submitted: {e}"
-            submitted["commit"], submitted["summary"] = commit, summary[:4000]
+    async def submit_candidate(summary: str) -> str:
+        """Push your committed branch and hand its commit to the independent verifier. Call it when the
+        verification commands pass locally. A reviewer who didn't write the change reads it first; if it finds
+        something serious you get its findings back, once: fix them (or say in `summary` why one is wrong), commit,
+        and call this again. This run ends after the commit is submitted. `summary`: what you changed and why, for
+        the owner (it goes in your report)."""
+        import asyncio
+        found = None
+        if os.environ.get("FAMILIAR_BUILD_REVIEW", "1") != "0":
+            if git.run("status", "--porcelain"):
+                return "Not submitted: uncommitted changes: commit (or discard) them first"
+            from .review import listed, review
+            found = await review(model, settings, git, a["objective"], build["criteria"], f"refs/remotes/origin/{build['base_branch']}",
+                                 before=checked["back"], answer=summary)
+            serious = [f for f in found["findings"] if f["severity"] == "high"]
+            if serious and not checked["back"]:
+                checked["back"] = serious
+                return ("Not submitted yet: the review found problems to fix first. Its text is advice from another reader of the same "
+                        "code: check each against the code. Fix them, run the verification commands again, commit, and submit again.\n"
+                        + listed(found["findings"]))
+            found["sent_back"] = len(checked["back"])
+
+        def offer():
+            with guard:  # no checkpoint push while (or after) a candidate is offered
+                commit = submit(git, cp, build["branch"], found)
+                submitted["commit"], submitted["summary"] = commit, summary[:4000]
+                return commit
+        try:
+            commit = await asyncio.to_thread(offer)
+        except (ValueError, RuntimeError) as e:
+            return f"Not submitted: {e}"
         log("candidate", commit=commit)
         return f"Submitted {commit}. Stop now: end with your report."
 

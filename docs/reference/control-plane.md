@@ -48,6 +48,8 @@
 | `-worker-mode` | `normal` | `synthetic` or `synthetic-measure`: a stand-in model, for tests |
 | `-build-work-time` | 9h | A build's work time, counted only while it holds compute ([ADR-0022](../decisions/0022-park-dont-fail.md) §2); 0: no limit |
 | `-approval-lifetime` | 720h | How long the owner's last approval or message keeps their builds and conversations alive (ADR-0022 §2); 0: off |
+| `-monthly-usd` | 0 | The owner's budget for a month of model calls, shown on Home ([ADR-0027](../decisions/0027-review-before-merge.md)). It stops nothing. 0: Home shows only what was spent |
+| `-month-start-day` | 1 | The day of the month (1-28, UTC) that budget starts over |
 | `-reply-pause` | 3s | How long after the owner's message a conversation's turn starts, so quick messages are read together |
 | `-push-key-file`, `-push-subject` | `/etc/familiar/keys/push-vapid`, (`-origin`) | Phone notifications' signing key (P-256 PEM; missing: notifications off) and how a push service reaches the sender ([ADR-0023](../decisions/0023-front-door-what-needs-you.md) §6) |
 | `-witness-file` | `/var/lib/familiar-witness/witness` | Restore witness, outside the database's directory and backup set |

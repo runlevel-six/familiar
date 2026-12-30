@@ -145,7 +145,7 @@ func (c *Controller) GetBuild(ctx context.Context, id string) (Build, error) {
 // SubmitCandidate records the commit a live builder execution offers for
 // verification. A new candidate replaces the last; its verifier starts once
 // the execution finishes (the assignment is then verifying).
-func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit string) (string, error) {
+func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit string, review *Review) (string, error) {
 	if !commitRe.MatchString(commit) {
 		return "", fmt.Errorf("%w: candidate must be a full commit id (40 hex)", ErrPolicy)
 	}
@@ -162,7 +162,7 @@ func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit st
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotBuild
 		}
-		return nil
+		return c.saveReview(ctx, tx, id, commit, review)
 	})
 	return id, err
 }

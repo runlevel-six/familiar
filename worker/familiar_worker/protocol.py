@@ -212,9 +212,13 @@ class ControlPlane:
         except ProtocolError as e:
             return {"error": str(e)}
 
-    def submit_candidate(self, commit):
-        """A build's candidate commit (M3): a fresh verifier checks it after this execution finishes."""
-        return self._call("POST", "/w/candidate", {"commit": commit})
+    def submit_candidate(self, commit, review=None):
+        """A build's candidate commit (M3): a fresh verifier checks it after this execution finishes. `review`: what
+        the review of the change found (review.py), for the owner."""
+        body = {"commit": commit}
+        if review is not None:
+            body["review"] = review
+        return self._call("POST", "/w/candidate", body)
 
     def finish(self, code, error=""):
         body = {"code": code}

@@ -59,17 +59,17 @@ func TestBuildVerifyLoop(t *testing.T) {
 	c, _, _ := newCtrl(t, Config{})
 	_ = c.Submit(bg, buildSpec("b1"))
 	f := startOne(t, c, "b1", "sandbox-1")
-	if _, err := c.SubmitCandidate(bg, f, "abc"); !errors.Is(err, ErrPolicy) {
+	if _, err := c.SubmitCandidate(bg, f, "abc", nil); !errors.Is(err, ErrPolicy) {
 		t.Fatalf("short commit id: %v", err)
 	}
-	if _, err := c.SubmitCandidate(bg, f, commitA); err != nil {
+	if _, err := c.SubmitCandidate(bg, f, commitA, nil); err != nil {
 		t.Fatal(err)
 	}
 	if bs, _ := c.BuildsToVerify(bg); len(bs) != 0 {
 		t.Fatal("verifier listed while the builder still runs")
 	}
 	_ = c.Finish(bg, f, Verifying, "worker: done")
-	if _, err := c.SubmitCandidate(bg, f, commitB); err == nil {
+	if _, err := c.SubmitCandidate(bg, f, commitB, nil); err == nil {
 		t.Fatal("candidate from an ended execution")
 	}
 	bs, _ := c.BuildsToVerify(bg)
@@ -90,7 +90,7 @@ func TestBuildVerifyLoop(t *testing.T) {
 	}
 
 	f2 := startOne(t, c, "b1", "sandbox-2")
-	_, _ = c.SubmitCandidate(bg, f2, commitB)
+	_, _ = c.SubmitCandidate(bg, f2, commitB, nil)
 	_ = c.Finish(bg, f2, Verifying, "worker: done")
 	if bs, _ := c.BuildsToPropose(bg); len(bs) != 0 {
 		t.Fatal("proposed before verification")
@@ -123,7 +123,7 @@ func TestResubmittedCandidateIsVerifiedAgain(t *testing.T) {
 	c, clk, _ := newCtrl(t, Config{})
 	_ = c.Submit(bg, buildSpec("b1"))
 	f := startOne(t, c, "b1", "sandbox-1")
-	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_, _ = c.SubmitCandidate(bg, f, commitA, nil)
 	_ = c.Finish(bg, f, Verifying, "worker: done")
 	_ = c.SetVerifyPod(bg, "b1", commitA, "v-1")
 	if err := c.VerifyDone(bg, "b1", commitA, false, "sh: make: not found", "verifier:v-1"); err != nil {
@@ -132,7 +132,7 @@ func TestResubmittedCandidateIsVerifiedAgain(t *testing.T) {
 	want(t, c, "b1", Queued)
 	clk.add(time.Second)
 	f2 := startOne(t, c, "b1", "sandbox-2")
-	_, _ = c.SubmitCandidate(bg, f2, commitA) // the same commit
+	_, _ = c.SubmitCandidate(bg, f2, commitA, nil) // the same commit
 	_ = c.Finish(bg, f2, Verifying, "worker: done")
 	bs, _ := c.BuildsToVerify(bg)
 	if len(bs) != 1 || bs[0].Candidate != commitA {
@@ -151,7 +151,7 @@ func TestAnOldPassDoesNotStandForANewRound(t *testing.T) {
 	c, clk, _ := newCtrl(t, Config{})
 	_ = c.Submit(bg, buildSpec("b1"))
 	f := startOne(t, c, "b1", "sandbox-1")
-	_, _ = c.SubmitCandidate(bg, f, commitA)
+	_, _ = c.SubmitCandidate(bg, f, commitA, nil)
 	_ = c.Finish(bg, f, Verifying, "worker: done")
 	_ = c.RecordVerification(bg, "b1", CandidateDigest(commitA), "passed", "verifier:old")
 	clk.add(time.Second)
@@ -173,7 +173,7 @@ func TestBuildCorrectionsExhausted(t *testing.T) {
 	_ = c.Submit(bg, buildSpec("b1"))
 	for i, commit := range []string{commitA, commitB, "3333333333333333333333333333333333333333"} {
 		f := startOne(t, c, "b1", "s")
-		_, _ = c.SubmitCandidate(bg, f, commit)
+		_, _ = c.SubmitCandidate(bg, f, commit, nil)
 		_ = c.Finish(bg, f, Verifying, "worker: done")
 		_ = c.VerifyDone(bg, "b1", commit, false, "fail", "v")
 		if i < 2 {

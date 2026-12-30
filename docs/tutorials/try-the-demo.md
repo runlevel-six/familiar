@@ -98,7 +98,8 @@ Try **Confirm** on the note, then look at it under **Knowledge**.
 ## 6. Review a build
 
 Open **Builds**, then **"Move the unit conversions into one internal/units package"**. Its panel has four tabs:
-- **Overview:** what changed, the checks that ran, and the independent verdict.
+- **Overview:** what the code and security review found, what changed, the checks that ran, and the independent
+  verdict.
 - **Changes:** each file's diff, with line numbers.
 - **Checks:** your commands, and the verifier's output.
 - **Pull request:** where to review and merge it, and its status as Familiar last saw it.

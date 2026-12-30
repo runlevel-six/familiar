@@ -81,6 +81,11 @@ The token is never forwarded upstream. The audit line adds `assignment`, `execut
 if it doesn't fit. Afterwards the gate settles what it charged (`/b/settle`, operation `<request id>:<model>`);
 if it can't, the reservation stays charged there. The gate's own role budgets still apply.
 
+**Warm prompts (ADR-0027).** For 4.5 minutes after an execution's call, the part of its next prompt that repeats the
+last one (compared by hash, message by message) is reserved at the cache-read price. The one-hour cache-write price
+counts only if the request asks for that cache. `"max_tokens": 0`, not streamed, is allowed: the provider answers
+nothing and keeps its prompt cache warm.
+
 **Revocation.** While a request runs, the gate asks the control plane every `live_check_seconds` (default 15)
 whether the execution is still live (`/b/live`); when it isn't (cancel, park, lease loss), **or when the answer
 can't be had** (unreachable, error, timeout: fail closed), the gate cuts the upstream (`error: execution_revoked`,

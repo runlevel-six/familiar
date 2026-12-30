@@ -478,14 +478,14 @@ func TestPrivateRepoBindingAndProposal(t *testing.T) {
 	a, _ := e.svc.Ctl.Get(context.Background(), "b-1")
 	bl, _ := e.svc.Ctl.GetBuild(context.Background(), "b-1")
 	repo, _ := e.svc.Policy.Repo("app-a")
-	if p := e.svc.proposal(a, bl, repo); !p.Private {
+	if p := e.svc.proposal(a, bl, repo, nil); !p.Private {
 		t.Fatalf("private proposal %+v", p)
 	}
 	repo.Private = false
-	if p := e.svc.proposal(a, bl, repo); p.Private {
+	if p := e.svc.proposal(a, bl, repo, nil); p.Private {
 		t.Fatal("public proposal marked private")
 	}
-	j, _ := json.Marshal(e.svc.proposal(a, bl, repo))
+	j, _ := json.Marshal(e.svc.proposal(a, bl, repo, nil))
 	if strings.Contains(string(j), "private") {
 		t.Fatalf("public proposal carries the field (an older broker refuses unknown fields): %s", j)
 	}
@@ -599,12 +599,12 @@ func TestProposalSignOff(t *testing.T) {
 	e := newEnv(t)
 	a := controller.Assignment{ID: "b-1", Objective: "Add X."}
 	b := controller.Build{BuildSpec: controller.BuildSpec{Criteria: "x", Verify: []string{"go test ./..."}}, Candidate: strings.Repeat("a", 40)}
-	p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a", SignOff: "Pat Maintainer <pat@example.com>"})
+	p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a", SignOff: "Pat Maintainer <pat@example.com>"}, nil)
 	paras := strings.Split(strings.TrimSpace(p.Body), "\n\n")
 	if last := paras[len(paras)-1]; last != "Signed-off-by: Pat Maintainer <pat@example.com>" {
 		t.Fatalf("last paragraph %q", last)
 	}
-	if p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a"}); strings.Contains(p.Body, "Signed-off-by") {
+	if p := e.svc.proposal(a, b, policy.Repo{Upstream: "github:example/app-a"}, nil); strings.Contains(p.Body, "Signed-off-by") {
 		t.Fatal("a sign-off nobody configured")
 	}
 }
