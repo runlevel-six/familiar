@@ -23,6 +23,14 @@ release after it.
 - **Delegated software engineering** ([ADR-0014](docs/decisions/0014-delegated-engineering.md)): builds in a
   Kata sandbox on Go, Node.js and Python repositories, verified by a separate pod with no credential on exactly
   the offered commit, proposed as pull requests; private GitHub repositories; repository reads in conversations.
+- **A code and security review of each change** ([ADR-0027](docs/decisions/0027-review-before-merge.md)): a second
+  reader checks a build's change for bugs and security problems before it is offered; serious findings go back to
+  the builder once, and the rest are on the build's page, apart from the checks. It advises: read the diff.
+- **What work costs**: what is left of the month's model budget on Home, and an estimate from finished builds before
+  you approve one.
+- **Where and how hard models run** ([ADR-0028](docs/decisions/0028-where-and-how-hard-models-run.md)), all optional:
+  public work processed anywhere and everything else only in the US, decided by the control plane and set by the
+  gateway; a first effort for builds, raised after a failed verification; and another model for summaries.
 - **Controlled deployments** ([ADR-0016](docs/decisions/0016-deployment-effects.md)): a verified change is
   approved by its exact effect, merged and synced, watched for health, and rolled back on its own when the app
   doesn't stay healthy, with the repository's deployments suspended until the owner resumes them.
@@ -36,6 +44,7 @@ release after it.
   only the owner grants.
 - **Work that waits instead of failing** ([ADR-0022](docs/decisions/0022-park-dont-fail.md)): a build's work
   time counts only while it runs; Familiar's own faults make work wait and resume, with a note where it stopped.
+  Scheduled work that reaches a spending limit waits too, and a phone notice says so.
 - **Another project's records on request** ([ADR-0025](docs/decisions/0025-cross-project-access.md)): a
   conversation asks; the owner approves for that conversation only.
 - **Model classes** ([ADR-0026](docs/decisions/0026-model-classes.md)): choose a class of model; a newer version is
@@ -67,7 +76,8 @@ release after it.
 
 - No ResourceQuota backs Familiar's own admission in its namespaces (accepted for 1.0).
 - Degraded storage isn't an admission input, and running work isn't suspended under pressure.
-- Verification runs the candidate's own checks; the owner's review of the diff is the control.
+- Verification runs the candidate's own checks, and the automatic review reads untrusted code in the builder's
+  sandbox; the owner's review of the diff is the control.
 - "What deploying touches" is the site as it is, not as the change would leave it.
 - Low-severity findings still open are listed in the [2026-12-20 red-team record](docs/records/redteam-2026-12-20.md).
 

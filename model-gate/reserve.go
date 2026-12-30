@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"time"
@@ -66,10 +67,21 @@ func estimateInputTokens(body []byte, bytesPerToken float64) int64 {
 
 // worstRates returns the highest input-side rate (input or cache write) and
 // the output rate that can apply to a prompt of inTokens at model's prices.
-func worstRates(p Price, inTokens int64) (in, out float64) {
+// The one-hour cache's higher write price counts only if the request asks
+// for that cache: holding at it for every call paused work that had room
+// left.
+func worstRates(p Price, inTokens int64, hourCache bool) (in, out float64) {
 	tier := p.forPrompt(inTokens)
-	return max(tier.Input, tier.CacheWrite5m, tier.CacheWrite1h), tier.Output
+	in = max(tier.Input, tier.CacheWrite5m)
+	if hourCache {
+		in = max(in, tier.CacheWrite1h)
+	}
+	return in, tier.Output
 }
+
+// asksHourCache: the body has the string "1h" somewhere (a cache_control ttl
+// is that exact value). Too broad is only cautious.
+func asksHourCache(body []byte) bool { return bytes.Contains(body, []byte(`"1h"`)) }
 
 // reservationUSD estimates a request's cost: each attempt (the model plus
 // each listed fallback, or every role model for "default") is priced at its
@@ -78,7 +90,7 @@ func (c *Config) reservationUSD(role *Role, info *requestInfo, body []byte) floa
 	inTokens := estimateInputTokens(body, c.BytesPerToken)
 	attempt := func(model string) float64 {
 		p, _ := c.priceFor(model) // unknown models get the highest configured rates
-		in, out := worstRates(p, inTokens)
+		in, out := worstRates(p, inTokens, asksHourCache(body))
 		return (float64(inTokens)*in + float64(info.MaxTokens)*out) / 1e6
 	}
 	usd := attempt(info.Model)

@@ -20,7 +20,8 @@ try:
 except ImportError:
     HAS_HARNESS = False
 ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@invalid",
-       "GIT_CONFIG_NOSYSTEM": "1"}
+       "GIT_CONFIG_NOSYSTEM": "1",
+       "FAMILIAR_BUILD_REVIEW": "0"}  # the review has its own tests (Review)
 
 
 def sh(cwd, *args):
@@ -39,8 +40,9 @@ class FakeCP:
         self.appended += entries
         return list(range(len(entries)))
 
-    def submit_candidate(self, commit):
+    def submit_candidate(self, commit, review=None):
         self.candidates.append(commit)
+        self.review = review
         return {"candidate": commit}
 
     def finish(self, code, error=""):
@@ -188,6 +190,96 @@ class Builder(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL")
         b.run_build(cp, FunctionModel(respond), None, "broker-token")
         return cp
+
+    def reviewed(self, reports, steps):
+        """A build whose reviewer reports `reports` in turn; `steps` are the builder's calls. Returns (cp, what each
+        reviewer was asked, what the builder's submits returned)."""
+        os.environ["FAMILIAR_BUILD_REVIEW"] = "1"
+        self.addCleanup(os.environ.__setitem__, "FAMILIAR_BUILD_REVIEW", "0")
+        steps, reports, asked, results = iter(steps), iter(reports), [], []
+
+        def respond(messages, info):
+            if "report" in [t.name for t in info.function_tools]:
+                last = messages[-1].parts[-1]
+                if getattr(last, "tool_name", "") == "report":
+                    return ModelResponse(parts=[TextPart(content="ok")])
+                asked.append(str(messages[0].parts[-1].content))
+                r = next(reports)
+                if isinstance(r, Exception):
+                    raise r
+                return ModelResponse(parts=[ToolCallPart(tool_name="report", args={"findings": r})])
+            last = messages[-1].parts[-1]
+            if getattr(last, "tool_name", "") == "submit_candidate":
+                results.append(str(last.content))
+            return ModelResponse(parts=next(steps))
+        return self.run_with(respond), asked, results
+
+    WRITE = [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar Y = 2\n"})] if HAS_HARNESS else []
+    COMMIT = [ToolCallPart(tool_name="run_command", args={"command": "git add -A && git commit -q -m 'change'"})] if HAS_HARNESS else []
+    SUBMIT = [ToolCallPart(tool_name="submit_candidate", args={"summary": "Added Y."})] if HAS_HARNESS else []
+    HIGH = {"severity": "high", "kind": "security", "file": "y.go", "line": 3, "title": "Y is open", "detail": "Anyone can read it."}
+
+    def test_a_reviewed_change_goes_with_its_findings(self):
+        low = {"severity": "low", "kind": "bug", "file": "y.go", "line": "3", "title": "t", "detail": "d"}
+        cp, asked, _ = self.reviewed([[low, {"severity": "odd", "title": "x"}]], [self.WRITE, self.COMMIT, self.SUBMIT, [TextPart(content="Done.")]])
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual((cp.review["status"], cp.review["sent_back"]), ("done", 0))
+        self.assertEqual([(f["severity"], f["line"]) for f in cp.review["findings"]], [("medium", 0), ("low", 3)])
+        self.assertIn("+var Y = 2", asked[0])
+        self.assertIn("it works", asked[0])
+
+    def test_serious_findings_go_back_once(self):
+        fix = [ToolCallPart(tool_name="write_file", args={"path": "y.go", "content": "package main\n\nvar y = 2\n"})]
+        cp, asked, results = self.reviewed([[self.HIGH], [self.HIGH]], [self.WRITE, self.COMMIT, self.SUBMIT, fix, self.COMMIT, self.SUBMIT, [TextPart(content="Done.")]])
+        self.assertIn("Not submitted yet", results[0])
+        self.assertIn("Y is open", results[0])
+        self.assertIn("Submitted ", results[1])  # still reported serious: the owner decides, the builder isn't sent round again
+        self.assertEqual(len(cp.candidates), 1)
+        self.assertEqual(cp.review["sent_back"], 1)
+        self.assertEqual(cp.review["findings"][0]["severity"], "high")
+        self.assertIn("An earlier review of this change found", asked[1])
+
+    def test_a_review_that_breaks_doesnt_stop_the_build_and_is_said(self):
+        cp, _, _ = self.reviewed([RuntimeError("boom")], [self.WRITE, self.COMMIT, self.SUBMIT, [TextPart(content="Done.")]])
+        self.assertEqual(cp.finished, "done")
+        self.assertEqual((cp.review["status"], cp.review["reason"]), ("failed", "RuntimeError"))
+
+    def test_docs_and_version_bumps_need_no_review(self):
+        from familiar_worker import review
+        g = self.git()
+        b.prepare(g, self.build)
+        base = "refs/remotes/origin/main"
+
+        def commit(path, text):
+            with open(os.path.join(b.SRC, path), "w") as f:
+                f.write(text)
+            g.run("add", "-A")
+            g.run("commit", "-q", "-m", "c")
+        commit("README.md", "hello\n")
+        self.assertEqual(review.skip_reason(g, base), "only documentation changed")
+        commit("app.yaml", "image: x:v1.2.0\nenv: on\n")
+        self.assertEqual(review.skip_reason(g, base), "")  # a new file
+        at = g.run("rev-parse", "HEAD")
+        commit("app.yaml", "image: x:v1.3.0@sha256:" + "a" * 64 + "\nenv: on\n")
+        self.assertEqual(review.skip_reason(g, at), "")  # a digest where there was none
+        at = g.run("rev-parse", "HEAD")
+        commit("app.yaml", "image: x:v1.4.0@sha256:" + "b" * 64 + "\nenv: on\n")
+        self.assertEqual(review.skip_reason(g, at), "only version numbers changed")
+        commit("app.yaml", "image: x:v1.4.0@sha256:" + "b" * 64 + "\nenv: off\n")
+        self.assertEqual(review.skip_reason(g, at), "")
+
+    def test_the_effort_setting_reaches_the_model(self):
+        for effort, want in (("low", "low"), ("", None)):
+            seen = {}
+
+            def respond(messages, info):
+                seen["effort"] = (info.model_settings or {}).get("anthropic_effort")
+                return ModelResponse(parts=[TextPart(content="I need a decision.")])
+            cp = FakeCP({"assignment": {"id": "b-1", "objective": "add Y"}, "build": self.build, "history": [], "effort": effort})
+            os.environ["FAMILIAR_FORGE_URL"] = self.forge
+            self.addCleanup(os.environ.pop, "FAMILIAR_FORGE_URL", None)
+            b.run_build(cp, FunctionModel(respond), {"max_tokens": 100}, "broker-token")
+            self.assertEqual(seen["effort"], want)
 
     def test_cut_off_is_retried_once_from_the_workspace(self):
         """A response cut off at the output limit mid-tool-call: the run is

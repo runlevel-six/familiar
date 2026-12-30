@@ -223,8 +223,8 @@ func TestFallbacksMultiplyTheReservation(t *testing.T) {
 
 func TestLongContextReservationUsesHigherTier(t *testing.T) {
 	p := testPrices["claude-haiku-5-5"]
-	in, out := worstRates(p, 50_000)
-	inLC, outLC := worstRates(p, 200_000)
+	in, out := worstRates(p, 50_000, true)
+	inLC, outLC := worstRates(p, 200_000, true)
 	if !(inLC > in && outLC > out) || in != 0.2 || inLC != 1 {
 		t.Fatalf("rates %v %v / %v %v", in, out, inLC, outLC)
 	}

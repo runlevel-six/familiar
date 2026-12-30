@@ -61,6 +61,9 @@ type decision struct {
 	Assignment string `json:"assignment"`
 	Execution  int64  `json:"execution"`
 	Policy     string `json:"policy_version"`
+	// Public: the work holds only public data (absent from an older control
+	// plane, which reads as not public).
+	Public bool `json:"public"`
 }
 
 // executionToken reads the worker's token from x-api-key (what Anthropic
@@ -97,6 +100,7 @@ func (g *Gate) authorize(ctx context.Context, token, opID string, models []strin
 	if token == "" {
 		return &rejection{http.StatusUnauthorized, "execution_token_required", "model-gate: execution token required"}
 	}
+	rec.public = len(models) > 0
 	for i, m := range models {
 		ask := map[string]any{
 			"execution_token": token, "operation_id": opID + ":" + m, "action": "model.invoke",
@@ -129,6 +133,7 @@ func (g *Gate) authorize(ctx context.Context, token, opID string, models []strin
 			return &rejection{http.StatusServiceUnavailable, "control_plane_unavailable", "model-gate: authorization unavailable"}
 		}
 		rec.Assignment, rec.Execution, rec.PolicyVersion = d.Assignment, d.Execution, d.Policy
+		rec.public = rec.public && d.Public
 		switch d.Outcome {
 		case "allow":
 			continue

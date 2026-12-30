@@ -57,6 +57,7 @@ type BuildSpec struct {
 	Verify     []string `json:"verify"`
 	Runtime    string   `json:"runtime,omitempty"` // '' (the builder) or a comparison runtime
 	NoPR       bool     `json:"no_pr,omitempty"`   // verified candidates complete without a pull request
+	Effort     string   `json:"-"`                 // how hard its model works at first ('': the site's setting); see EffortOf
 	// Set only by RequestChanges, never from the owner's JSON: a follow-up
 	// works on the branch of the build it follows.
 	branch, follows string
@@ -117,9 +118,22 @@ func (c *Controller) insertBuild(ctx context.Context, tx *sql.Tx, id string, b B
 	if b.branch != "" {
 		branch = b.branch
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,follows,retry_of,created_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		id, b.Repo, b.BaseBranch, branch, b.Criteria, string(v), b.Runtime, b.NoPR, b.follows, b.retryOf, now)
+	_, err := tx.ExecContext(ctx, `INSERT INTO builds(assignment_id,repo,base_branch,branch,criteria,verify,runtime,no_pr,follows,retry_of,effort,created_ns) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		id, b.Repo, b.BaseBranch, branch, b.Criteria, string(v), b.Runtime, b.NoPR, b.follows, b.retryOf, b.Effort, now)
 	return err
+}
+
+// BuildEffortSchema is migration 33: how hard a build's model works at first
+// (”: the site's setting).
+const BuildEffortSchema = `ALTER TABLE builds ADD COLUMN effort TEXT NOT NULL DEFAULT '';`
+
+func (c *Controller) EffortOf(ctx context.Context, id string) (string, error) {
+	var e string
+	err := c.db.QueryRowContext(ctx, `SELECT effort FROM builds WHERE assignment_id=?`, id).Scan(&e)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotBuild
+	}
+	return e, err
 }
 
 func scanBuild(row interface{ Scan(...any) error }) (Build, error) {
@@ -145,7 +159,7 @@ func (c *Controller) GetBuild(ctx context.Context, id string) (Build, error) {
 // SubmitCandidate records the commit a live builder execution offers for
 // verification. A new candidate replaces the last; its verifier starts once
 // the execution finishes (the assignment is then verifying).
-func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit string) (string, error) {
+func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit string, review *Review) (string, error) {
 	if !commitRe.MatchString(commit) {
 		return "", fmt.Errorf("%w: candidate must be a full commit id (40 hex)", ErrPolicy)
 	}
@@ -162,7 +176,7 @@ func (c *Controller) SubmitCandidate(ctx context.Context, fence int64, commit st
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotBuild
 		}
-		return nil
+		return c.saveReview(ctx, tx, id, commit, review)
 	})
 	return id, err
 }

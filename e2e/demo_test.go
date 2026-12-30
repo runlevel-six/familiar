@@ -170,7 +170,11 @@ func TestDemo(t *testing.T) {
 			es = append(es, text("assistant", x))
 		}
 		worker(tok, "/w/history", map[string]any{"entries": es})
-		worker(tok, "/w/candidate", map[string]string{"commit": commit})
+		worker(tok, "/w/candidate", map[string]any{"commit": commit, "review": map[string]any{"status": "done", "sent_back": 1, "findings": []map[string]any{
+			{"severity": "medium", "kind": "bug", "file": "internal/units/units.go", "line": 41, "title": "Kilometres per hour are rounded before they are converted",
+				"detail": "Speed() rounds its input first, so 12.5 km/h becomes 13 and the result is 0.3 mph too high. Convert first, then round for display."},
+			{"severity": "low", "kind": "security", "file": "internal/web/units.go", "line": 18, "title": "The unit name from the query is written to the log as it came",
+				"detail": "A line break in ?unit= starts a new log line. Log it quoted (%q)."}}}})
 		worker(tok, "/w/finish", map[string]string{"code": "done"})
 		deadline := time.Now().Add(60 * time.Second)
 		for time.Now().Before(deadline) {

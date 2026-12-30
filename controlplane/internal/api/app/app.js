@@ -756,6 +756,31 @@ function verdictOf(b) {
   return { word: current && current.State === "verifying" ? "Checking" : "Waiting", tone: "wait", icon: "half", cls: "w" };
 }
 
+// reviewWords: how the review of the change went (ADR-0027), apart from the
+// checks: tests passing doesn't mean anyone read the code.
+function reviewWords(r) {
+  if (!r) return { word: "Not reviewed", tone: "wait", text: "No automatic review ran on this change. Only your checks did." };
+  if (r.status === "skipped") return { word: "Not needed", tone: "", text: "Not reviewed: " + (r.reason || "nothing to review") + "." };
+  if (r.status !== "done") return { word: "Didn't finish", tone: "wait", text: "The automatic review didn't finish" + (r.reason ? " (" + r.reason + ")" : "") + ". Only your checks ran on this change." };
+  const n = r.findings.length, high = r.findings.filter((f) => f.severity === "high").length;
+  const back = r.sent_back ? " It first found " + r.sent_back + " serious problem" + (r.sent_back > 1 ? "s" : "") + " and sent the builder back to fix " + (r.sent_back > 1 ? "them." : "it.") : "";
+  if (!n) return { word: "Nothing found", tone: "ok", text: "A second reader looked for bugs and security problems and found nothing to report." + back + " That isn't proof there are none." };
+  return { word: n + " finding" + (n > 1 ? "s" : ""), tone: high ? "bad" : "wait", text: "A second reader looked for bugs and security problems. Decide on these before you merge." + back };
+}
+
+function reviewedCard(b) {
+  const w = reviewWords(b.review);
+  const c = wcard("search", "Code and security review", pill(w.word, w.tone));
+  c.append(el("p", "", w.text));
+  const fs = (b.review && b.review.findings) || [];
+  for (const f of fs) {
+    const d = el("details", "finding"); const s = el("summary");
+    s.append(pill(f.severity, f.severity === "high" ? "bad" : (f.severity === "medium" ? "wait" : "")), " ", f.kind === "security" ? "Security: " : "", f.title);
+    d.append(s, el("p", "small mono", reveal(f.file) + (f.line ? ":" + f.line : "")), el("p", "", f.detail)); c.append(d);
+  }
+  return c;
+}
+
 function checkList(b) {
   const v = verdictOf(b); const ul = el("ul", "checks");
   for (const c of b.verify || []) {
@@ -814,6 +839,7 @@ function workOverview(body, b, files) {
     : (b.verification === "failed" ? "The independent verifier's check failed on commit " + b.candidate.slice(0, 7) + ". GIDEON gets the output as untrusted evidence and corrects it."
       : "A separate verifier pod runs your checks on exactly the commit the builder offers. The builder never judges its own work.")));
   g.append(changed, checks, out);
+  if (b.candidate) { body.append(reviewedCard(b), el("div", "spacer")); }
   const crit = wcard("target", "Success criteria"); crit.append(mdRender(b.criteria || ""));
   const obj = wcard("file", "Objective"); obj.append(mdRender(current.Objective || ""));
   const g2 = el("div", "grid2"); g2.append(obj, crit); g2.classList.add("gap-top");
@@ -1078,9 +1104,10 @@ function renderContext() {
     const ve = ccard("shieldc", "Verification evidence", pill(v.word, v.tone));
     const ul = el("ul", "checks");
     for (const [ok, t] of [[!!b.candidate, "Builder offered commit " + b.candidate.slice(0, 7)], [b.verification === "passed", b.verify.length + " owner check" + (b.verify.length === 1 ? "" : "s") + (b.verification === "failed" ? " failed" : " passed")],
-      [true, "Verified by a separate pod with no credentials"]]) {
+      [true, "Checked by a separate pod with no credentials"]]) {
       const li = el("li"); li.append(icon(ok ? "checkc" : (b.verification === "failed" ? "xc" : "ring"), "s " + (ok ? "y" : (b.verification === "failed" ? "n" : "o"))), t); ul.append(li);
     }
+    const rw = reviewWords(b.review); const rl = el("li"); rl.append(icon(rw.tone === "ok" ? "checkc" : "ring", "s " + (rw.tone === "ok" ? "y" : (rw.tone === "bad" ? "n" : "o"))), "Code and security review: " + rw.word.toLowerCase()); ul.append(rl);
     ve.append(ul);
     const more = el("a", "", "View checks →"); more.href = "#"; more.onclick = (ev) => { ev.preventDefault(); workTab = "checks"; renderWork(); };
     ve.append(el("p", "small"), more);
@@ -1226,6 +1253,7 @@ function whyLine(a) {
   if (a.Wait === "familiar") return { why: "Problem in Familiar: " + r.slice("familiar: ".length).split(". ")[0], act: "reply to try again" };
   if (r.startsWith("work time: ")) return { why: "Out of work time", act: "give it more time" };
   if (r.startsWith("budget: ")) return { why: "Spend limit reached", act: "raise the limit" };
+  if (a.Wait === "needs_you" && r.startsWith("worker: needs_owner")) return { why: "Stopped with a message for you", act: "read it and reply" };
   if (a.State === "awaiting_approval") return { why: "Waiting for your approval", act: "approve or reject" };
   if (a.Wait === "needs_you") return { why: firstSentence(r) || "Stopped for you", act: "open" };
   if (a.Wait === "your_turn") return { why: "Your turn", act: "" };
@@ -1283,6 +1311,12 @@ async function pageHome(page) {
     el("p", "lead", needs ? needs + " thing" + (needs > 1 ? "s need" : " needs") + " you. Nothing happens until you decide." : "Nothing needs you. Start a conversation, or pick up where you left off."));
   const nb = el("button", "primary"); nb.type = "button"; nb.append(icon("plus", "s"), "New conversation"); nb.onclick = openNew;
   hello.append(av, ht, el("span", "grow"), nb); page.replaceChildren(hello);
+  const month = el("div", "month"); month.hidden = true; page.append(month);
+  api("GET", "/api/spend").then((s) => {
+    const m = monthLine(s); if (!m) return;
+    if (s.budget_usd > 0) { const bar = el("div", "bar" + (m.frac > .9 ? " bad" : (m.frac > .7 ? " warn" : ""))); const fill = el("i"); fill.style.width = Math.round(m.frac * 100) + "%"; bar.append(fill); month.append(bar); }
+    month.append(el("p", "small muted", m.text)); month.hidden = false;
+  }).catch(() => {});
   const section = (title, xs) => {
     if (!xs.length) return; // an empty group says nothing
     page.append(el("h2", "", title + " (" + xs.length + ")"));
@@ -1702,7 +1736,8 @@ async function pageScheduled(page) {
     if (r.runs.length) {
       const rows = el("div", "rows");
       for (const run of r.runs) {
-        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + settled(run.spent_usd, run.held_usd).toFixed(2)));
+        const rc = el("div", "rowcard"); const rt = el("div", "rt"); rt.append(el("strong", "", when(run.created)), el("span", "", (STATE_WORDS[run.state] || run.state) + " · $" + settled(run.spent_usd, run.held_usd).toFixed(2)
+          + (["failed", "suspended", "blocked"].includes(run.state) && run.reason ? " · " + clip(firstSentence(run.reason), 140) : "")));
         rc.append(rt, pill(STATE_WORDS[run.state] || run.state, run.state === "completed" ? "ok" : (run.state === "failed" ? "bad" : "info"))); rc.onclick = () => { location.hash = "c=" + encodeURIComponent(run.id); }; rows.append(rc);
       }
       c.append(rows);
@@ -2196,6 +2231,12 @@ function buildProposalCard(p) {
   const crit = el("textarea"); crit.rows = 4; crit.value = p.criteria;
   const cmds = el("textarea", "mono"); cmds.rows = Math.max(2, p.verify.length); cmds.value = p.verify.join("\n");
   const budget = el("input"); budget.type = "number"; budget.step = "0.5"; budget.min = "0.5"; budget.value = "3"; budget.className = "narrow";
+  const cost = el("p", "small muted"); cost.hidden = true;
+  api("GET", "/api/spend").then((s) => {
+    const e = estimateOf(s, p.repo, p.objective); if (!e.text) return;
+    if (budget.value === "3") budget.value = String(e.limit); // not if the owner already typed one
+    cost.textContent = e.text; cost.hidden = false;
+  }).catch(() => {});
   // Proposed in a higher class than the build's (red-team 2026-12-20, C2):
   // approving releases the text, and the card says so before the text.
   const rank = { public: 0, "internal-shareable": 1, "internal-private": 2 };
@@ -2216,8 +2257,33 @@ function buildProposalCard(p) {
       verify: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean), budget_usd: parseFloat(budget.value) });
     say("build started: " + out.build);
   }, "amber"], ["Reject", () => api("POST", "/api/build-proposals/" + p.id + "/decide", { approve: false })]);
-  acts.prepend(lab); c.append(acts);
+  acts.prepend(lab); c.append(cost, acts);
   return c;
+}
+
+// estimateOf: what builds like this one have cost, the limit that leaves room
+// for the dearest of them, and whether the month's budget has room.
+const RELEASE_RE = /^\s*(prepare (the )?)?(release|deploy)\b/i; // as the control plane's IsRelease
+function estimateOf(s, repo, objective) {
+  const release = RELEASE_RE.test(objective || "");
+  const c = (s.builds || []).find((b) => b.repo === repo && b.release === release);
+  const left = s.budget_usd > 0 ? Math.max(0, s.budget_usd - s.spent_usd) : null;
+  const month = left === null ? "" : " " + money(left) + " of this month's " + money(s.budget_usd) + " is left.";
+  if (!c) return { text: month ? "No finished build like this to estimate from yet." + month : "", limit: 3 };
+  const what = release ? "release and deploy builds" : "changes";
+  const seen = c.builds === 1 ? "The last build like this here cost " + money(c.typical_usd) + "."
+    : "The last " + c.builds + " " + what + " here cost " + money(c.low_usd) + " to " + money(c.high_usd) + ", usually about " + money(c.typical_usd) + ".";
+  const over = left !== null && c.typical_usd > left ? " This one would probably go over." : "";
+  return { text: seen + month + over, limit: Math.min(100, Math.max(3, Math.ceil(c.high_usd * 1.25))) };
+}
+
+// monthLine: this month's spending for Home.
+function monthLine(s) {
+  if (!(s.budget_usd > 0)) return s.spent_usd > 0 ? { text: money(s.spent_usd) + " spent on models this month", frac: 0 } : null;
+  const left = s.budget_usd - s.spent_usd, frac = Math.min(1, s.spent_usd / s.budget_usd);
+  const day = new Date(s.resets).toLocaleDateString(undefined, { month: "long", day: "numeric", timeZone: "UTC" });
+  return { frac, text: left > 0 ? money(left) + " of " + money(s.budget_usd) + " left for models until " + day
+    : "This month's " + money(s.budget_usd) + " for models is used up (" + money(s.spent_usd) + " spent). It starts over on " + day };
 }
 
 // renderReview draws the sections that wait for the owner (all, or those in

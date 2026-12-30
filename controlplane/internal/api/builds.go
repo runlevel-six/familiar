@@ -37,6 +37,31 @@ type buildReq struct {
 	Verify     []string `json:"verify"`
 	Runtime    string   `json:"runtime"` // '' or one of Service.BuildRuntimes (ADR-0014 §3)
 	NoPR       bool     `json:"no_pr"`
+	Effort     string   `json:"effort"` // '' (Service.BuildEffort) or one of Efforts, for this build's first try
+}
+
+// Efforts are the levels a model accepts, least first.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// ValidEffort: a level, or "" for the model's own default.
+func ValidEffort(e string) bool { return e == "" || slices.Contains(Efforts, e) }
+
+// buildEffort is how hard a build's next run works: its own level or the
+// site's, and RetryEffort once the verifier has failed it (a cheap first try,
+// and more thought only where that wasn't enough). "" is the model's default,
+// for both.
+func (s *Service) buildEffort(ctx context.Context, a controller.Assignment) (string, error) {
+	e, err := s.Ctl.EffortOf(ctx, a.ID)
+	if err != nil {
+		return "", err
+	}
+	if e == "" {
+		e = s.BuildEffort
+	}
+	if e != "" && a.Corrections > 0 && slices.Index(Efforts, s.RetryEffort) > slices.Index(Efforts, e) {
+		e = s.RetryEffort
+	}
+	return e, nil
 }
 
 // BuilderActions are what a build needs by default: the model, and fetch
@@ -64,6 +89,9 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	if b.Runtime != "" && !slices.Contains(s.BuildRuntimes, b.Runtime) {
 		return nil, "build: runtime not enabled (only the builder's own, unless the control plane enables a comparison runtime)"
 	}
+	if !ValidEffort(b.Effort) {
+		return nil, "build: effort is one of " + strings.Join(Efforts, ", ")
+	}
 	if b.BaseBranch == "" {
 		b.BaseBranch = repo.DefaultBranch
 	}
@@ -76,7 +104,7 @@ func (s *Service) buildSpec(in *createReq) (*controller.BuildSpec, string) {
 	if len(in.Scope.Resources) == 0 {
 		in.Scope.Resources = []string{"model:*", "repo:" + repo.ID}
 	}
-	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR}, ""
+	return &controller.BuildSpec{Repo: repo.ID, BaseBranch: b.BaseBranch, Criteria: b.Criteria, Verify: b.Verify, Runtime: b.Runtime, NoPR: b.NoPR, Effort: b.Effort}, ""
 }
 
 // buildView is what the owner and the worker see of a build.
@@ -91,6 +119,8 @@ type buildView struct {
 	PRDiffInfo *controller.DiffInfo `json:"pr_diff_info,omitempty"`
 	// The pull request as the watcher last saw it: checks, merged.
 	controller.PRStatus
+	// Review of the candidate (ADR-0027); nil: none ran.
+	Review *controller.Review `json:"review,omitempty"`
 }
 
 func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
@@ -107,6 +137,9 @@ func (s *Service) buildView(r *http.Request, id string) (*buildView, error) {
 	}
 	if b.Candidate != "" {
 		if v.Verification, err = s.Ctl.VerificationOf(r.Context(), id, controller.CandidateDigest(b.Candidate)); err != nil {
+			return nil, err
+		}
+		if v.Review, err = s.Ctl.ReviewOf(r.Context(), id, b.Candidate); err != nil {
 			return nil, err
 		}
 	}
@@ -319,15 +352,16 @@ func (s *Service) workerBuildRoutes(mux *http.ServeMux) {
 	// fetches exactly that commit; if the builder lied, verification fails.
 	mux.HandleFunc("POST /w/candidate", s.worker(func(w http.ResponseWriter, r *http.Request, wc workerCtx) {
 		var in struct {
-			Commit string `json:"commit"`
+			Commit string             `json:"commit"`
+			Review *controller.Review `json:"review"`
 		}
-		if !decode(w, r, &in) {
+		if !decodeLimit(w, r, &in, 256<<10) {
 			return
 		}
-		id, err := s.Ctl.SubmitCandidate(r.Context(), wc.claims.Fence, strings.ToLower(in.Commit))
+		id, err := s.Ctl.SubmitCandidate(r.Context(), wc.claims.Fence, strings.ToLower(in.Commit), in.Review)
 		switch {
 		case errors.Is(err, controller.ErrPolicy):
-			fail(w, 400, "commit: a full commit id (40 hex)")
+			fail(w, 400, err.Error())
 			return
 		case errors.Is(err, controller.ErrNotBuild):
 			fail(w, 409, "not a build assignment")
@@ -532,7 +566,7 @@ func (f *ForgeProposer) call(ctx context.Context, url string, in, out any) (int,
 // proposal is what the pull request says: the owner's objective and
 // criteria, and what verified it. Everything in it is the owner's text or
 // the control plane's, and the build's class is its repository's.
-func (s *Service) proposal(a controller.Assignment, b controller.Build, repo policy.Repo) Proposal {
+func (s *Service) proposal(a controller.Assignment, b controller.Build, repo policy.Repo, review *controller.Review) Proposal {
 	upstream := repo.Upstream
 	title := prTitle(a.Objective)
 	if title == "" {
@@ -544,6 +578,9 @@ func (s *Service) proposal(a controller.Assignment, b controller.Build, repo pol
 	for _, v := range b.Verify {
 		fmt.Fprintf(&sb, "- `%s`\n", strings.ReplaceAll(v, "`", "'"))
 	}
+	// Counts only: a finding's text was written in the sandbox, and a hole it
+	// describes isn't for a public page before it is fixed.
+	fmt.Fprintf(&sb, "\n### Reviewed\n\n%s\n", reviewLine(review))
 	fmt.Fprintf(&sb, "\n---\nWritten by Familiar (build assignment `%s`). Review before merging: Familiar never merges.\n", a.ID)
 	if repo.SignOff != "" {
 		// The DCO (ADR-0014 amendment, 2026-12-17): Familiar's commits carry
@@ -554,6 +591,23 @@ func (s *Service) proposal(a controller.Assignment, b controller.Build, repo pol
 	}
 	return Proposal{Assignment: a.ID, Upstream: upstream, Branch: b.Branch, BaseBranch: b.BaseBranch, Commit: b.Candidate, Title: title, Body: sb.String(),
 		Private: repo.Private}
+}
+
+// reviewLine says in one line how the review of a candidate went.
+func reviewLine(r *controller.Review) string {
+	switch {
+	case r == nil:
+		return "No automatic review ran on this change."
+	case r.Status == "skipped" && (r.Reason == "only documentation changed" || r.Reason == "only version numbers changed"):
+		return "No automatic review: " + r.Reason + "."
+	case r.Status == "skipped":
+		return "No automatic review was needed."
+	case r.Status != "done":
+		return "The automatic review of this change didn't finish."
+	case len(r.Findings) == 0:
+		return "An automatic review for bugs and security problems found nothing to report."
+	}
+	return "An automatic review for bugs and security problems reported " + plural(len(r.Findings), "finding", "findings") + ", shown to the maintainer in Familiar."
 }
 
 // ProposeBuilds opens pull requests for verified candidates (the scheduler
@@ -582,7 +636,11 @@ func (s *Service) ProposeBuilds(ctx context.Context) {
 		if !s.proposeBackoff.ready(a.ID, s.now()) {
 			continue
 		}
-		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo))
+		review, err := s.Ctl.ReviewOf(ctx, a.ID, b.Candidate)
+		if err != nil {
+			continue
+		}
+		opened, err := s.Propose.Propose(ctx, s.proposal(a, b, repo, review))
 		url := opened.URL
 		switch {
 		case errors.Is(err, ErrHeadMoved):

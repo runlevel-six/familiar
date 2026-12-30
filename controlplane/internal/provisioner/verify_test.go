@@ -148,7 +148,7 @@ func TestVerifierLifecycle(t *testing.T) {
 	pods, _ := e.kube.ListPods(ctx, Selector)
 	_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
 	const commit = "0123456789abcdef0123456789abcdef01234567"
-	if _, err := e.ctl.SubmitCandidate(ctx, fence, commit); err != nil {
+	if _, err := e.ctl.SubmitCandidate(ctx, fence, commit, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.p.VerifyPass(ctx); err != nil || len(e.kube.pods) != 1 {
@@ -242,7 +242,7 @@ func TestVerifierFetchFails(t *testing.T) {
 	pods, _ := e.kube.ListPods(ctx, Selector)
 	var fence int64
 	_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
-	_, _ = e.ctl.SubmitCandidate(ctx, fence, strings.Repeat("c", 40))
+	_, _ = e.ctl.SubmitCandidate(ctx, fence, strings.Repeat("c", 40), nil)
 	_ = e.ctl.Finish(ctx, fence, controller.Verifying, "worker: done")
 	_ = e.p.Pass(ctx)
 	_ = e.p.VerifyPass(ctx)
@@ -276,7 +276,7 @@ func TestVerifierEvictedRestarts(t *testing.T) {
 	pods, _ := e.kube.ListPods(ctx, Selector)
 	var fence int64
 	_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
-	_, _ = e.ctl.SubmitCandidate(ctx, fence, strings.Repeat("c", 40))
+	_, _ = e.ctl.SubmitCandidate(ctx, fence, strings.Repeat("c", 40), nil)
 	_ = e.ctl.Finish(ctx, fence, controller.Verifying, "worker: done")
 	_ = e.p.Pass(ctx)
 	_ = e.p.VerifyPass(ctx)
@@ -347,7 +347,7 @@ func TestModuleFetchFollowsTheClass(t *testing.T) {
 			pods, _ := e.kube.ListPods(ctx, Selector)
 			var fence int64
 			_, _ = fmtSscan(pods[0].Labels[LabelFence], &fence)
-			if _, err := e.ctl.SubmitCandidate(ctx, fence, "0123456789abcdef0123456789abcdef01234567"); err != nil {
+			if _, err := e.ctl.SubmitCandidate(ctx, fence, "0123456789abcdef0123456789abcdef01234567", nil); err != nil {
 				t.Fatal(err)
 			}
 			_ = e.ctl.Finish(ctx, fence, controller.Verifying, "worker: done")

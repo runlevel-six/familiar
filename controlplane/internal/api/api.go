@@ -43,8 +43,16 @@ type Service struct {
 	Owner   string // the one owner identity Authelia asserts
 	Origin  string // e.g. https://familiar.example.org
 	CSRFKey []byte
-	Now     func() time.Time
-	Brokers *BrokerSet
+	// MonthlyUSD is the owner's budget for a month of model calls, shown on
+	// Home (0: only what was spent); it starts on day MonthDay (ADR-0003).
+	MonthlyUSD float64
+	MonthDay   int
+	// BuildEffort and RetryEffort: how hard a build's model works at first,
+	// and after a failed verification ("": the model's default). SummaryModel
+	// compacts long conversations ("": the conversation's own).
+	BuildEffort, RetryEffort, SummaryModel string
+	Now                                    func() time.Time
+	Brokers                                *BrokerSet
 	// Environment reports admission state for decisions (S5); nil means
 	// unknown, under which heavy actions are deferred.
 	Environment func() policy.Environment
@@ -194,6 +202,7 @@ func (s *Service) OwnerHandler() http.Handler {
 	s.buildRoutes(mux)
 	s.threadRoutes(mux)
 	s.pushRoutes(mux)
+	s.spendRoutes(mux)
 	s.accessOwnerRoutes(mux)
 	s.siteMapRoutes(mux)
 	s.impactRoutes(mux)

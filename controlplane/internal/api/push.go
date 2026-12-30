@@ -78,17 +78,22 @@ func (s *Service) pushRoutes(mux *http.ServeMux) {
 
 // noticeText: the words of a notice, from what is current. Counts only.
 func noticeText(items []controller.PushItem) map[string]string {
-	needs, ended := 0, 0
+	needs, ended, failed := 0, 0, 0
 	for _, it := range items {
-		if it.Needs {
+		switch {
+		case it.Needs:
 			needs++
-		} else {
+		case it.Failed:
+			failed++
+		default:
 			ended++
 		}
 	}
 	switch {
 	case needs > 0:
 		return map[string]string{"title": "GIDEON needs you", "body": plural(needs, "thing waits", "things wait") + " for you.", "url": "/app/#home"}
+	case failed > 0:
+		return map[string]string{"title": "Scheduled work failed", "body": plural(failed, "scheduled run", "scheduled runs") + " failed today and left no report.", "url": "/app/#scheduled"}
 	case ended > 0:
 		return map[string]string{"title": "Work finished", "body": plural(ended, "build", "builds") + " ended today. Nothing needs you.", "url": "/app/#home"}
 	}

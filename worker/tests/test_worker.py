@@ -20,6 +20,10 @@ def A(t):
     return {"kind": "assistant", "content": {"text": t}}
 
 
+def E(kind, text):
+    return {"kind": kind, "content": {"text": text}}
+
+
 class ToMessages(unittest.TestCase):
     def test_resume_note_is_labelled_as_familiars(self):
         """ADR-0022 §4: a resume note is Familiar's facts, not research."""
@@ -251,15 +255,74 @@ class Turn(unittest.TestCase):
             w.run_turn(ControlPlane(f.url, "t"), w.function_model(broken), None, "b", "", "")
         self.assertIsNone(f.finished)
 
-    def test_scheduled_work_at_its_step_limit_still_fails(self):
-        from pydantic_ai.exceptions import UsageLimitExceeded
+    def test_scheduled_work_that_is_refused_waits_and_keeps_what_it_read(self):
+        """Its step limit, a spend cap and the provider's limit park a scheduled run; what it read is kept."""
         os.environ["FAMILIAR_TURN_REQUESTS"] = "3"
         self.addCleanup(os.environ.pop, "FAMILIAR_TURN_REQUESTS")
         f = FakeCP([U("check")], origin="responsibility:r1")
         self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(self._always_a_tool()), None, "b", "", "")
+        self.assertEqual(f.finished, "needs_owner")
+        self.assertIn("tool_result", [e["kind"] for e in f.appended])
+        self.assertIn("I stopped after 3 steps", f.appended[-1]["content"]["text"])
+
+    def test_released_research_at_its_limit_still_fails(self):
+        from pydantic_ai.exceptions import UsageLimitExceeded
+        os.environ["FAMILIAR_TURN_REQUESTS"] = "3"
+        self.addCleanup(os.environ.pop, "FAMILIAR_TURN_REQUESTS")
+        f = FakeCP([U("check")], origin="release:r1")
+        self.addCleanup(f.close)
         with self.assertRaises(UsageLimitExceeded):
             w.run_turn(ControlPlane(f.url, "t"), w.function_model(self._always_a_tool()), None, "b", "", "")
-        self.assertIsNone(f.finished)
+
+    def test_a_resumed_scheduled_run_still_knows_its_work(self):
+        f = FakeCP([E("assistant", "I stopped"), U("continue")], origin="responsibility:r1")
+        self.addCleanup(f.close)
+        seen = {}
+
+        def respond(messages, info):
+            seen["all"] = str(messages)
+            return ModelResponse(parts=[w.TextPart(content="Report.")])
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "", "")
+        self.assertIn("Your assignment: obj", seen["all"])
+
+    def test_text_before_a_last_tool_call_is_kept(self):
+        """The answer, with its questions, came before a last tool call; only the line after it was kept."""
+        def respond(messages, info):
+            if any(isinstance(p, w.ToolReturnPart) for m in messages for p in m.parts):
+                return ModelResponse(parts=[w.TextPart(content="Answer the three questions above.")])
+            return ModelResponse(parts=[w.TextPart(content="1. Which tags?\n2. Which filters?\n3. Separate build?"),
+                                        w.ToolCallPart(tool_name="recall", args={"query": "x"})])
+        f = FakeCP([U("tests passed")])
+        self.addCleanup(f.close)
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "", "")
+        said = f.appended[-1]["content"]["text"]
+        self.assertIn("2. Which filters?", said)
+        self.assertTrue(said.endswith("Answer the three questions above."))
+
+    def test_what_was_read_is_recorded_before_the_next_call(self):
+        """A refused call fences the execution at once: nothing can be recorded after it."""
+        f = FakeCP([U("check")])
+        self.addCleanup(f.close)
+        seen = []
+
+        def respond(messages, info):
+            seen.append([e["kind"] for e in f.appended])
+            if len(seen) == 1:
+                return ModelResponse(parts=[w.ToolCallPart(tool_name="recall", args={"query": "x"})])
+            return ModelResponse(parts=[w.TextPart(content="done")])
+        w.run_turn(ControlPlane(f.url, "t"), w.function_model(respond), None, "b", "", "")
+        self.assertEqual(seen, [[], ["tool_call", "tool_result"]])
+        self.assertEqual([e["kind"] for e in f.appended], ["tool_call", "tool_result", "assistant"])
+
+    def test_old_tool_results_are_shortened_and_the_last_turns_are_whole(self):
+        big = "x" * 20000
+        msgs, prompt = w.to_messages("obj", [U("a"), E("tool_result", big), E("assistant", "one"), U("b"), E("tool_result", big),
+                                             E("assistant", "two"), U("c")])
+        text = [str(p.content) for m in msgs for p in m.parts]
+        self.assertEqual(sorted(len(t) > 19000 for t in text if "xxx" in t), [False, True])
+        self.assertTrue(any("shortened: an older result" in t for t in text))
+        self.assertEqual(prompt, "c")
 
     def test_inventory_lookup(self):
         from pydantic_ai.messages import ToolCallPart
@@ -375,6 +438,45 @@ class Turn(unittest.TestCase):
         self.addCleanup(f.close)
         with self.assertRaises(ProtocolError):
             ControlPlane(f.url, "t")._call("POST", "/w/unknown", {})
+
+
+class KeepWarm(unittest.TestCase):
+    def test_the_last_request_is_repeated_without_output(self):
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        got = []
+
+        class Gate(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                got.append((json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers.get("x-api-key") or self.headers.get("Authorization")))
+                b = json.dumps({"id": "m", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "stop_reason": "end_turn",
+                                "content": [{"type": "text", "text": "ok"}],
+                                "usage": {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 900}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        srv = HTTPServer(("127.0.0.1", 0), Gate)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        model, settings = w.real_model(f"http://127.0.0.1:{srv.server_address[1]}", "tok", "claude-opus-5-6")
+        warm = w.KeepWarm(model.provider, after=0.2, most=2, min_bytes=10)
+        warm.start()
+        self.addCleanup(warm.close)
+        w.Agent(model, instructions="i").run_sync("hello", model_settings=settings)
+        time.sleep(1.2)
+        self.assertEqual(len(got), 3)  # the call, and at most two repeats
+        self.assertEqual({(k or "").removeprefix("Bearer ") for _, k in got}, {"tok"})  # the same credential
+        self.assertEqual(got[1][0]["max_tokens"], 0)
+        self.assertNotIn("stream", got[1][0])
+        self.assertEqual(got[1][0]["messages"], got[0][0]["messages"])
+        self.assertEqual(got[1][0]["system"], got[0][0]["system"])
 
 
 class NoPhoneHome(unittest.TestCase):
@@ -718,6 +820,25 @@ class Knowledge(unittest.TestCase):
         self.assertEqual(s["through_seq"], 21 - w.KEEP_RECENT)  # all but the newest entries
         self.assertEqual(f.finished, "needs_owner")
 
+    def test_summaries_use_their_own_model_and_fall_back(self):
+        long = [U("x" * 9000) for _ in range(30)]
+        for broken in (False, True):
+            used = []
+
+            def model(name):
+                def respond(messages, info):
+                    used.append(name)
+                    if broken and name == "small":
+                        raise RuntimeError("not offered")
+                    return ModelResponse(parts=[w.TextPart(content="short")])
+                return w.function_model(respond), None
+            f = FakeCP([], model="big")
+            self.addCleanup(f.close)
+            ctx = {"assignment": {"model": "big"}, "history": [dict(e, seq=i + 1) for i, e in enumerate(long)], "summary_model": "small"}
+            w.summarize(ControlPlane(f.url, "t"), *model("big"), ctx, "reply", model)
+            self.assertEqual(used, ["small", "big"] if broken else ["small"])
+            self.assertEqual([e["kind"] for e in f.appended], ["summary"])
+
     def test_short_conversation_is_not_compacted(self):
         f = FakeCP([U("hi")])
         self.addCleanup(f.close)
@@ -765,7 +886,9 @@ class Drafts(unittest.TestCase):
         self.assertTrue(f.drafts, "no drafts posted")
         self.assertIn("search", [d["tool"] for d in f.drafts])
         self.assertTrue(f.drafts[0]["text"].startswith("Let me look."))
-        self.assertEqual(f.appended[-1]["content"]["text"][:9], "LFU wins ")  # the record is the final entry
+        # The record is everything the draft showed, not only the last response.
+        self.assertTrue(f.appended[-1]["content"]["text"].startswith("Let me lo"))
+        self.assertIn("LFU wins ", f.appended[-1]["content"]["text"])
 
 
 class Documents(unittest.TestCase):

@@ -347,6 +347,7 @@ func newStack(t *testing.T) *stack {
 		"-node", "n1", "-prom-url", s.cluster.srv.URL + "/prom", "-kube-api", s.cluster.srv.URL, "-kube-token-file", "",
 		"-worker-image", "ghcr.io/runlevel-six/familiar-worker@sha256:" + strings.Repeat("ab", 32), "-tick", "200ms", "-admission-interval", "500ms"}
 	s.owner, s.cpHealth, s.workerURL = "http://"+ownerAddr, "http://"+health, "http://"+workerAddr
+	s.cpArgs = append(s.cpArgs, "-monthly-usd=40") // last: tests read the first arguments by position
 	s.cp = start(t, "familiar-control", s.cpArgs...)
 	waitHTTP(t, s.cpHealth+"/livez")
 

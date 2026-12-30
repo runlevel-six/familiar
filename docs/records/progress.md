@@ -1769,3 +1769,16 @@ Public Go repositories are configured in the site policy one project each.
   - Links out of the checkout aren't saved with the work; images to look at have an ignored folder in it.
   - Tests: `test_a_tool_may_fail_a_few_times`, `test_links_out_of_the_checkout_and_looked_at_images_are_not_saved`,
     `test_an_unexpected_stop_saves_its_work_and_waits`, `TestRetryBuildStaysInThread`.
+- **2026-12-30: fixes from the first evaluation, a review of each change, and what work costs (ADR-0027).**
+  - A reply is everything written in the turn; text before a last tool call was lost. What tools return is recorded
+    as the run goes, so work stopped by its limit keeps it.
+  - Scheduled work waits for the owner at a spending limit instead of failing, and phone notices cover it.
+  - Holds price a repeated prompt at the cache-read price; long commands keep the cache warm; older tool results are
+    shortened.
+  - Each change gets a code and security review before it is offered. Home shows the month's budget; a proposed
+    build shows what builds like it have cost.
+  - Not yet seen live: the review and the cache keep-alive against the real provider.
+- **2026-12-30: where models run, build effort and a summary model (ADR-0028).** Three optional settings, off by
+  default. The owner's rule for the first: public conversations and public repositories may be processed anywhere;
+  private conversations and private repositories stay in the US. Tests: `TestInferenceGeoFollowsTheControlPlane`,
+  `TestPublicWork`, `TestBuildEffort`, `test_summaries_use_their_own_model_and_fall_back`.
