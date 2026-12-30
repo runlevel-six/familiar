@@ -339,7 +339,7 @@ func newStack(t *testing.T) *stack {
  "skills":[],"grants":[{"id":"g1","project":"e2e","responsibility":"*","authority":"A1","actions":["model.invoke","research.search"],"resources":["model:*","search:*"]}],
  "conditions":{},"rules":[{"id":"models","actions":["model.invoke","research.search"],"effect":"allow"}]}`
 	ownerAddr, workerAddr, brokerAddr, health := freePort(t), freePort(t), freePort(t), freePort(t)
-	s.cpArgs = []string{"-monthly-usd=40", "-db", filepath.Join(s.dir, "state", "c.db"), "-witness-file", filepath.Join(s.dir, "wit", "w"),
+	s.cpArgs = []string{"-db", filepath.Join(s.dir, "state", "c.db"), "-witness-file", filepath.Join(s.dir, "wit", "w"),
 		"-policy", w("policy.json", policy), "-health", health, "-owner-listen", ownerAddr, "-worker-listen", workerAddr,
 		"-broker-listen", brokerAddr, "-brokers-file", w("brokers.json", `{"brokers":[{"name":"model-gate","token_sha256":"`+hex.EncodeToString(sum[:])+`","actions":["model.invoke"]},`+
 			`{"name":"web-search","token_sha256":"`+hex.EncodeToString(ssum[:])+`","actions":["research.search"]}]}`),
@@ -347,6 +347,7 @@ func newStack(t *testing.T) *stack {
 		"-node", "n1", "-prom-url", s.cluster.srv.URL + "/prom", "-kube-api", s.cluster.srv.URL, "-kube-token-file", "",
 		"-worker-image", "ghcr.io/runlevel-six/familiar-worker@sha256:" + strings.Repeat("ab", 32), "-tick", "200ms", "-admission-interval", "500ms"}
 	s.owner, s.cpHealth, s.workerURL = "http://"+ownerAddr, "http://"+health, "http://"+workerAddr
+	s.cpArgs = append(s.cpArgs, "-monthly-usd=40") // last: tests read the first arguments by position
 	s.cp = start(t, "familiar-control", s.cpArgs...)
 	waitHTTP(t, s.cpHealth+"/livez")
 
