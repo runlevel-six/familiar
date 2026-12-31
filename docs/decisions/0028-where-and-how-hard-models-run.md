@@ -1,6 +1,6 @@
 # ADR-0028: Where models run, how hard they work, and which one summarizes
 
-- Status: proposed (owner's direction, 2026-12-30; accepted when merged)
+- Status: accepted (owner, 2026-12-30)
 - Settles / affects: ADR-0003 (the model gateway), ADR-0010 (information flow), ADR-0026 (model classes), ADR-0027
 
 ## Context

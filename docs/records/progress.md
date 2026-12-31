@@ -1782,3 +1782,8 @@ Public Go repositories are configured in the site policy one project each.
   default. The owner's rule for the first: public conversations and public repositories may be processed anywhere;
   private conversations and private repositories stay in the US. Tests: `TestInferenceGeoFollowsTheControlPlane`,
   `TestPublicWork`, `TestBuildEffort`, `test_summaries_use_their_own_model_and_fall_back`.
+- **2026-12-30: the documentation checked against the code, for 1.0.** Flags, routes, audit kinds, gateway settings and
+  links were compared mechanically; the guides, the architecture and the threat model were read. Corrected: an invalid
+  policy leaves none active (one guide said the last one stays), what a cut stream is charged, the gateway role's
+  models and output cap, and the restore drill, which the threat model still listed as open. Five screenshots retaken.
+  Verified on a live deployment: both scheduled reviews ran under the new limits and only in the US.

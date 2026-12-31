@@ -244,3 +244,9 @@ Then a second blind test from a fresh request, with the owner walking away at le
 - **Step 4, reason classes (2026-12-19, with ADR-0023's Home).** Each assignment carries `Wait`: `needs_you`,
   `familiar`, `your_turn`, `working`, `waiting` or `done`. It is worked out from the state and the reason
   prefixes the earlier steps set: `budget: `, `work time: `, `familiar: `. Test: `TestWaitClass`.
+- **Scheduled work waits too (2026-12-30, amends steps 1 and 2).** A run of a responsibility that reaches its spend
+  limit, the gateway's cap, the provider's limit or its step limit waits for the owner instead of failing: its
+  deadline moves to at most 72 hours after it stopped, never past half its period, so it is out of the way of the
+  next one. An alert-triggered run keeps its own deadline. Phone notices cover both, stopped and failed.
+  - Tests: `TestScheduledWorkParksAndIsAnnounced`, `TestParkTime`,
+    `test_scheduled_work_that_is_refused_waits_and_keeps_what_it_read`.

@@ -121,7 +121,8 @@ sequenceDiagram
     O->>C: objective, criteria, verify commands
     C->>B: start (token for this build only)
     B->>F: fetch repo, push branch familiar/<build>
-    B->>C: candidate = commit X
+    B->>B: a second reader reviews the change<br/>(serious findings fixed, once)
+    B->>C: candidate = commit X, and the review
     C->>V: start (fetch-only token for commit X)
     V->>F: fetch exactly commit X
     V->>V: run the owner's commands
@@ -133,6 +134,11 @@ sequenceDiagram
         C->>B: failure as untrusted evidence (bounded retries)
     end
 ```
+
+The review ([ADR-0027](../decisions/0027-review-before-merge.md)) is a separate agent with read-only access to the
+commit and none of the builder's conversation. It runs in the builder's sandbox and decides nothing: the verdict is the
+verifier's, and the judgement of the change is the owner's. The owner sees its findings beside the verdict. A pull
+request, which may be public, says only how many there were.
 
 ## A conversation's thread
 
@@ -163,7 +169,19 @@ days); when that lapses, waiting work is closed as expired, and retrying it is a
 is at fault (a sandbox that won't start, a lost run, an API error), the owner's work retries a few times, then
 waits for the owner with a reason that says the problem is Familiar's, not the work's. A run that saved progress
 continues from it, and a resume note records where the work stopped. Running out of work time or budget also
-waits for the owner rather than failing.
+waits for the owner rather than failing. So does scheduled work that reaches a spending limit, up to three days and
+never past half its period; an alert check keeps its own short deadline.
+
+## What a model call costs, and where it runs
+
+The gateway holds an estimate of each call against the assignment's limit before it sends it, and replaces that with
+the real cost. An agent's next call mostly repeats its last one, which the provider bills at a small fraction of the
+price while its cache is warm, so the gate holds the repeated part at that price. The month's budget on Home informs;
+the limits stop spending.
+
+A site can also let only public work be processed outside the US
+([ADR-0028](../decisions/0028-where-and-how-hard-models-run.md)). The control plane says whether the work is public, and the
+gateway writes the location into the request over whatever the worker sent.
 
 ## What the owner sees
 

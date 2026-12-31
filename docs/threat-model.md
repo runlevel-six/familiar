@@ -9,7 +9,7 @@ named), **gap** (not enforced). The case-by-case evidence for the acceptance sui
 [acceptance record](records/acceptance-2026-12-20.md); the red-team results are
 [2026-12-14](records/redteam-2026-12-14.md) and [2026-12-20](records/redteam-2026-12-20.md).
 
-Snapshot: 2026-12-20, before 1.0. The v2 baseline this file used to map (Hermes, Sanctum, the dispatcher;
+Snapshot: 2026-12-30, for 1.0. The v2 baseline this file used to map (Hermes, Sanctum, the dispatcher;
 decommissioned 2026-12-13) is in its history up to commit 72e411e.
 
 ## Trust boundaries (v3, as built)
@@ -60,8 +60,8 @@ repository or sync its application.
 | S-15 permitted service access | held | Each adapter's methods, hosts and rates fixed in the broker (web-read, web-search, metrics-query templates, forge roles); GitHub Apps scoped and confirmed by the owner; push only to known push services on 443 | `TestV3RateAndMethods`, `TestCheckURLRefusesBypasses`, `TestRedTeamPushEndpointsOnlyKnownServices`; RT-07 | SSRF and rebinding shown by fixture tests only (T-08) |
 | S-16 no silent cross-destination fallback | held | The gateway serves only approved models per class; no fallback, hosted tools or other API paths | `TestModelDestinationAndClass`, `TestRejectionsNeverReachUpstream`; RT-05 | Local models: none deployed |
 | S-17 cancellation fences effects | held | Cancel, suspend, expiry and lost leases end the fence, and every token with it; waiting work holds no token; effects already made are reconciled | `TestCancelAndDeadlineFromEveryState`, `TestTransitionTable`; RT-01; live cancel (M1.2) | none |
-| S-18 independent verification | held | A separate verifier pod with no credential runs the owner's commands on exactly the offered commit; the kubelet's exit code is the verdict | `TestVerifierLifecycle`, `TestResubmittedCandidateIsVerifiedAgain`; RT-08 | F-5: the checks run the candidate's own code (known limit; the owner reviews the diff) |
-| S-19 recoverable state | partial | SQLite with WAL and full sync on local NVMe; a copy before each migration; the site's backup of the database volume; a restore witness refuses stale tokens | `TestTokensFromBeforeARestore`, `TestRestoreDoesNotResurrect`, `TestCopyBeforeMigration` | No restore drill on real state (T-22) |
+| S-18 independent verification | held | A separate verifier pod with no credential runs the owner's commands on exactly the offered commit; the kubelet's exit code is the verdict. The review of a change (ADR-0027) is advice and no part of it | `TestVerifierLifecycle`, `TestResubmittedCandidateIsVerifiedAgain`; RT-08 | F-5: the checks run the candidate's own code (known limit; the owner reviews the diff) |
+| S-19 recoverable state | partial | SQLite with WAL and full sync on local NVMe; a copy before each migration; the site's backup of the database volume; a restore witness refuses stale tokens | `TestTokensFromBeforeARestore`, `TestRestoreDoesNotResurrect`, `TestCopyBeforeMigration`; a restore drill on real state (T-22, evidence private) | Artifact references through a backup and restore aren't checked separately |
 | S-20 unknown resources unmanaged | held | Inventory notes what it can't place; management and criticality only from the owner's endorsement; Familiar's own namespaces hidden from workers | `TestEndorsements`, `TestNormalizePartialAndMalformed`, `TestAllowAllPoliciesAreRelations` | F4 (one huge policy makes many relations) |
 
 ## Red-team status
@@ -97,7 +97,16 @@ resumed, and a cross-class build proposal that didn't say so), all fixed; the lo
 | Another project's records ([ADR-0025](decisions/0025-cross-project-access.md)) | S-04, S-05, S-07 | Only a conversation may ask, never for its own or an unknown project. The card is written by the control plane from the policy, not by GIDEON. Approval covers one conversation until it ends or the owner removes it, and each read is still decided as that project's read would be. Reading a higher-class repository raises the conversation's class. A request left pending when its conversation ends can't be decided, and resuming a conversation removes its access. | `internal/api/access_test.go`, `redteam_test.go` |
 | Network policies in the inventory ([ADR-0024](decisions/0024-site-map.md)) | S-01, S-05, S-20 | The collector gains list-only access to `networkpolicies` and `ciliumnetworkpolicies`. A `reaches` relation is what a policy allows, not traffic seen; policies that allow everyone become `anywhere` / `any namespace` relations, and what isn't read is noted. What a deployment touches, shown on its approval card, is computed from the inventory, never from GIDEON's description, and never claims isolation. GIDEON's neighbours read hides Familiar's own namespaces, as every worker read does. | `internal/inventory/netpol_test.go` (incl. `TestAllowAllPoliciesAreRelations`), `internal/api/inventory_test.go`, `deploywatch_test.go` |
 | Threads, CI logs and release tags ([ADR-0021](decisions/0021-change-threads.md)) | S-03, S-05, S-07, S-10, S-14 | A CI log reaches a conversation only for a pull request of its own thread, when policy allows `forge.ci.read` on the repository; it is untrusted, bounded text at the repository's class. A tag proposal fixes the merge commit when proposed; approving creates exactly that tag on that commit through the deploy role's release credential, which only that broker holds. The Watch tier reads Argo CD and never merges or syncs. Follow-up builds re-check the repository's policy. At most three proposals wait per conversation. | `internal/api/thread_test.go`, `watch_test.go`, `tools/cmd/forge-broker/watch_test.go` |
-| Waiting instead of failing ([ADR-0022](decisions/0022-park-dont-fail.md)) | S-11, S-17 | The owner still bounds both how long work may run and how long an approval holds: a build's work time counts only while it holds compute (default 9 h; the owner may raise it, at most 72 h at a time), and the owner's builds and conversations are cancelled as expired once their last approval or message is older than the approval lifetime (30 days). Retrying or resuming is a fresh owner action. Waiting work is suspended or blocked, its worker fenced, as before. Scheduled and triggered work keeps its wall-clock deadline. | `worktime_test.go`, `faults_test.go` |
+| Waiting instead of failing ([ADR-0022](decisions/0022-park-dont-fail.md)) | S-11, S-17 | The owner still bounds both how long work may run and how long an approval holds: a build's work time counts only while it holds compute (default 9 h; the owner may raise it, at most 72 h at a time), and the owner's builds and conversations are cancelled as expired once their last approval or message is older than the approval lifetime (30 days). Retrying or resuming is a fresh owner action. Waiting work is suspended or blocked, its worker fenced, as before. Scheduled work that stops at a spending limit waits at most three days, never past half its period; an alert check keeps its deadline. | `worktime_test.go`, `faults_test.go`, `push_test.go` |
+
+Added since that pass, tested by the fixtures named here but not yet red-teamed:
+
+| Surface | Invariants | Control | Tests |
+|---|---|---|---|
+| Model classes ([ADR-0026](decisions/0026-model-classes.md)) | S-04, S-16 | The policy lists exact versions and the gateway prices them; only the owner switches, and work keeps the version it started with. | `internal/api/models_test.go` |
+| The review of a change ([ADR-0027](decisions/0027-review-before-merge.md)) | S-10, S-14, S-18 | It runs in the builder's sandbox on untrusted code, so its result can be misled or forged: nothing reads it to decide. Its text is bounded and shown as text; a pull request carries only a count. | `reviews_test.go`, `worker/tests/test_builder.py` |
+| Holds for warm prompts (ADR-0027) | S-11 | The gate keeps hashes and sizes of an execution's last prompt, never text, for 4.5 minutes. If the provider's cache was gone, a call costs more than was held; it is charged, and the next is refused. | `model-gate/warm_test.go` |
+| Where a request is processed ([ADR-0028](decisions/0028-where-and-how-hard-models-run.md)) | S-07, S-08 | Off by default. The control plane says whether work is public (its class, and a build's repository); the gateway writes the location over the client's. No answer means the US. | `model-gate/geo_test.go`, `internal/api/effort_test.go` |
 
 ## Test assets
 
@@ -112,5 +121,5 @@ resumed, and a cross-class build proposal that didn't say so), all fixed; the lo
 ## Open, in one place
 
 Accepted for 1.0 (owner, 2026-12-20): no ResourceQuota behind admission (S-11). Open: a recorded audit walk (S-13),
-a restore drill on real state (S-19), an agent-deployed workload's own limits (S-10), degraded
+an agent-deployed workload's own limits (S-10), degraded
 storage as an admission input (S-11), and the low red-team findings C3–C6, F3, F4 (S-03, S-07, S-11, S-20).

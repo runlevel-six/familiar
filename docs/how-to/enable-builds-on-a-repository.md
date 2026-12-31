@@ -23,7 +23,7 @@ In the policy's `repos` list:
 | `default_branch` | The base when a build names none |
 | `context_class` | What the source is. `public` means the objective and criteria appear in a public PR, so a build on it carries no private context |
 | `toolchain` | `go`, `kustomize`, `node` or `python`: the default checks (one builder image has them all) |
-| `verify` | Optional: this repository's own default checks, replacing the toolchain's (up to 8 one-line commands) |
+| `verify` | Optional: this repository's own default checks, replacing the toolchain's (up to 8 one-line commands). They decide whether a build passes, so cover what matters: the default Go checks don't build an image or test a second language in the same repository |
 
 ## 2. Grant the project the build actions
 
@@ -51,8 +51,8 @@ Add a scenario for the new repository to your scenarios file, then run:
 (cd controlplane && go run ./cmd/policy-check -policy <your>/policy.json -scenarios <your>/policy-scenarios.json)
 ```
 
-It uses the control plane's own engine, so a policy that passes here loads there. An invalid policy is refused at
-load, and the control plane keeps the previous one.
+It uses the control plane's own engine, so a policy that passes here loads there. An invalid policy leaves **none**
+active: every call is denied until a valid one loads. So check first.
 
 ## Node.js and Python repositories
 
@@ -109,6 +109,10 @@ If you make the repository public later, its builds stop within a minute. Mark i
 
 Once your overlay is applied, the control plane activates the policy without a restart. In the front door, open
 **Builds: code changes** → **Start a build**: the repository is listed, with its default checks.
+
+Each code change is also reviewed for bugs and security problems before it is offered
+([ADR-0027](../decisions/0027-review-before-merge.md)); documentation and version bumps aren't. The build's page shows
+the findings, and the pull request only how many there were.
 
 See also: [ADR-0014](../decisions/0014-delegated-engineering.md), and the
 [control-plane reference](../reference/control-plane.md#builds-m3-adr-0014).

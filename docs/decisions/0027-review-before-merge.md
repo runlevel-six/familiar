@@ -1,6 +1,6 @@
 # ADR-0027: A review of each change, and what work costs
 
-- Status: proposed (direction from the owner, 2026-12-30; accepted when merged)
+- Status: accepted (owner, 2026-12-30)
 - Settles / affects: ADR-0014 (builds), ADR-0003 (the model gateway), ADR-0022 (park, don't fail), ADR-0023 (Home)
 
 ## Context

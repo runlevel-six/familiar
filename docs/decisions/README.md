@@ -43,6 +43,9 @@ in the design; an ADR that settles or changes one names it.
 | [0023](0023-front-door-what-needs-you.md) | A front door built around what needs you | accepted (owner) | ADR-0007, 0021, 0022 |
 | [0024](0024-site-map.md) | The site map: what depends on what | accepted (owner) | ADR-0012, 0016, 0021, 0023 |
 | [0025](0025-cross-project-access.md) | Asking to see another project | accepted (owner) | ADR-0011, 0020, 0021; §4.1 |
+| [0026](0026-model-classes.md) | Model classes, with versions the owner switches | accepted (owner) | which model does the work |
+| [0027](0027-review-before-merge.md) | A review of each change, and what work costs | accepted (owner) | who reads a change before the owner; the month's budget; closer holds |
+| [0028](0028-where-and-how-hard-models-run.md) | Where models run, how hard they work, and which one summarizes | accepted (owner) | US-only except public work; build effort; summary model |
 | [0006](0006-rightsizing-method.md) | Right-sizing method, initial policy and history | accepted (owner, OD-9, Q1–Q11) | E-07 |
 | [0005](0005-durable-execution.md) | Durable execution with a narrow persisted controller | accepted (implementer; amendments by owner, OD-8, L1–L14) | D-12, E-03 |
 
