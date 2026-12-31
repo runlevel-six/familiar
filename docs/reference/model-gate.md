@@ -124,7 +124,7 @@ and carry an `X-Model-Gate: rejected` header.
 | Body is unambiguous: valid UTF-8, no duplicate keys at any depth, no key that differs only in case from a field the gate checks (top level, tools, fallbacks, and each message's `role` and `content`) | 400 `ambiguous_json` |
 | Every image and document block in `system` and `messages` (including inside `tool_result` content and content documents) has an inline source: `base64`, `text` or `content`. A `url` source makes the API fetch the URL from Anthropic's network; `file` reads the Files API. Other types are refused until allowed. `tool_use` input isn't inspected | 403 `source_not_allowed` |
 | `model` is in `models` (also for `count_tokens`) | 403 `model_not_allowed` |
-| `max_tokens` between 1 and the cap (after clamping, if on) | 400 `max_tokens_over_cap` |
+| `max_tokens` between 1 and the cap (after clamping, if on), or written out as 0 and not streamed (a cache keep-alive) | 400 `max_tokens_over_cap` |
 | (`/v1/messages`, after the other body checks) Under `max_concurrent_requests`, and the request's [reservation](#spend-reservations) fits in both windows beside spend and other reservations | 429 `concurrency_limit`, `request_exceeds_budget` (the reservation alone is over a window), `hourly_budget_exhausted` / `daily_budget_exhausted` |
 | Tools are custom, or their `type` matches `allowed_tool_types` | 403 `server_tool_not_allowed` for tools that reach the network from Anthropic's side (`web_search*`, `web_fetch*`, `code_execution*`, `mcp_toolset`), otherwise `tool_type_not_allowed` |
 | No tools at all, for a role with `no_tools` | 403 `tools_not_allowed` |
@@ -150,9 +150,10 @@ The gate ignores `HTTP(S)_PROXY` and doesn't follow redirects.
 - **Streaming responses:** parsed as the bytes pass through, unbuffered. Usage
   comes from `message_start` and `message_delta`, taking the largest value of each
   counter. A stream that ends without `message_stop` is logged as
-  `stream_incomplete` and charged for what it reported.
+  `stream_incomplete` and charged its [reservation](#spend-reservations), or the priced usage if larger.
 - **Cost:** uncached input, output, cache reads and cache writes (split by
   lifetime when the response says), each at its rate.
+- **US-only inference:** a call the provider reports as run only in the US costs `us_inference_multiplier` times that.
 - **Long-context tier:** the prompt length is input plus cache reads plus cache
   writes. Each request picks its tier on its own.
 - **Server-side fallbacks:** when `usage.iterations` is present, each attempt is
@@ -167,9 +168,10 @@ Before forwarding a `/v1/messages` request, model-gate reserves an estimate of i
 cost and admits the request only if the hour and day windows can hold it on top of
 what is spent and every reservation still in flight. The estimate, per attempt (the
 model, each listed fallback, or every role model for `fallbacks: "default"`):
-estimated prompt tokens × the model's highest input-side rate (input or cache write,
-long-context tier when the estimate is over its threshold) + `max_tokens` × the output
-rate. Prompt tokens are the body's bytes (without base64 image data) divided by
+estimated prompt tokens × the model's highest input-side rate (input or 5-minute cache write; the 1-hour cache's only
+if the request asks for it; long-context tier when the estimate is over its threshold) + `max_tokens` × the output
+rate. With execution tokens, the part of a prompt that repeats the execution's last one is reserved at the cache-read
+rate ([below](#execution-tokens-v3)), and with `inference_geo` set the whole is reserved at the US-only price. Prompt tokens are the body's bytes (without base64 image data) divided by
 `bytes_per_token_estimate`, plus 5,000 per image.
 
 On completion the reservation is replaced by the priced usage. Error responses
@@ -192,6 +194,7 @@ One JSON line per request on stdout: request ID, role, method, path, model,
 response model, stream, `max_tokens` (and `max_tokens_requested` if clamped),
 status, rejection reason or error, the upstream request ID, token counts, the
 reservation (`reserved_usd`), cost (`charged_reservation` when the reservation was charged),
+where the provider says it ran (`inference_geo`),
 and for an unreachable upstream the transport error (`detail`: URL and cause, never headers),
 the hour and day totals, latency. Never prompt or response bodies.
 [log-keeper](../../deploy/base/log-keeper/log-keeper.yaml) keeps the lines after the pod is gone.
@@ -230,9 +233,10 @@ in the `familiar-v3-gate` namespace:
 - **Callers:** [execution tokens](#execution-tokens-v3). The control plane decides
   every model call for destination `frontier-api` and holds each request's
   reservation against the assignment's budget.
-- **Models:** Opus 5.5 (`claude-opus-5-5`). The price list also carries Sonnet 5.5.
-- **`max_tokens`:** 16,000, without clamping.
+- **Models:** Opus 5.5 and 5.6 (`claude-opus-5-5`, `claude-opus-5-6`). The price list also carries Sonnet 5.5.
+- **`max_tokens`:** 32,000, without clamping.
 - **Betas:** none (`allowed_betas: []`).
+- **Where requests run:** `inference_geo` isn't set, so the provider's workspace decides.
 - **Tools:** custom only (no `allowed_tool_types`).
 - **Concurrency:** 4 requests at a time.
 - **Budget:** `hourly_usd` and `daily_usd` are a backstop behind the

@@ -40,7 +40,7 @@ brokers' metrics; a local node-exporter often holds it) or 8899 (the front door;
 Open the address it printed. You land on **Home**, which starts with what **Needs you**: one card for each decision
 GIDEON is waiting on. Below them come conversations where it's **Your turn**. On a real site, Home also lists the
 work that's running (**Working**), work held up on something outside your control (**Waiting**), and a folded
-**Completed** list.
+**Completed** list. The line at the top is what's left of the month's budget for models (made up, here $40).
 - **Left:** navigation, and the project picker. The picker narrows every list to one project; try
   **weather-station**, then switch back to **All projects**. The button at the top of the column folds it away
   (or press `[`).
@@ -81,9 +81,11 @@ proposal to the release, so you can come back to it later and see what's done.
 
 Go back to **Home**. Everything under **Needs you** is a card you decide on, and the explanation above each kind
 says what approving does:
+- **New models**: a newer version of a model is ready. Nothing uses it until you choose.
 - **Deployments to approve**: the exact change, what deploying it touches on the site, and what happens if the app
   doesn't stay healthy.
-- **Builds to approve**: you can edit the objective, criteria and checks first.
+- **Builds to approve**: you can edit the objective, criteria and checks first. On a real site the card also says what
+  finished builds like it have cost.
 - **Requests to see another project**: the card lists exactly what approving would let that one conversation read,
   and what it still couldn't.
 - **Next steps GIDEON proposes**: here, the follow-up change to the chart's pull request. **Start the changes** runs a

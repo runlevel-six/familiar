@@ -78,6 +78,9 @@ release after it.
 - Degraded storage isn't an admission input, and running work isn't suspended under pressure.
 - Verification runs the candidate's own checks, and the automatic review reads untrusted code in the builder's
   sandbox; the owner's review of the diff is the control.
+- What was added after the second red-team pass (model classes, the review of a change, holds for warm prompts, where
+  requests run) has fixture tests but no red-team pass of its own.
+- One site has run it so far; the deployment guide hasn't been followed on another.
 - "What deploying touches" is the site as it is, not as the change would leave it.
 - Low-severity findings still open are listed in the [2026-12-20 red-team record](docs/records/redteam-2026-12-20.md).
 

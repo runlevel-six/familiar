@@ -1,8 +1,9 @@
 # Deploy familiar on your cluster
 
-*How-to (draft for 1.0): from the public bases to a running control plane, then the workers, brokers and features
+*How-to: from the public bases to a running control plane, then the workers, brokers and features
 one at a time. Assumes you have checked the [requirements](../../README.md#deploying-it-yourself) and know
-kustomize. Every value below is an example; yours stay in a private repository.*
+kustomize. Every value below is an example; yours stay in a private repository. Familiar runs on one site so far:
+if a step here doesn't match yours, please open an issue.*
 
 familiar is deployed as a **private overlay** over the public bases in [deploy/base](../../deploy/base/). The overlay
 pins images by digest and supplies everything specific to your site: hosts, storage, policy and Secrets. Keep it in
@@ -121,9 +122,16 @@ one, check it, then the next.
 ## 8. Keep it running
 
 - **Upgrades:** pin the new release's digests and base refs. The control plane migrates its schema forward when it
-  starts, so back up the database first.
+  starts. It copies the database beside it before a migration (`control.db.pre-migration-v<n>`), and going back to an
+  older version means restoring that copy; back it up yourself as well.
 - **Sync windows:** if your backups run at a fixed time, keep syncs out of that window (Argo CD sync windows do
   this).
+- **What it costs:** set `-monthly-usd` (and `-month-start-day`, your provider's billing day) to see what is left of
+  the month on Home. It stops nothing: the gateway's `hourly_usd` and `daily_usd`, each assignment's limit and the
+  provider workspace's own limit do.
+- **Where models run:** to let only public work be processed outside the US, allow both locations in the provider's
+  workspace, keep US as its default, then set `"inference_geo": "by_class"` on the gateway's role
+  ([ADR-0028](../decisions/0028-where-and-how-hard-models-run.md)).
 - **Watch it:** the bases ship ServiceMonitors and alert rules, among them alerts for a model gateway that is down
   or can't settle spend with the control plane, and for a stale audit trail.
 

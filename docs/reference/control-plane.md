@@ -117,6 +117,7 @@ Every request needs `Remote-User` equal to `-owner` (else 401/403). `POST` also 
 | `POST /api/assignments/{id}/budget` | `{budget_usd}`: raises the budget (never lowers it; at most $100). A model call whose reservation doesn't fit the remaining budget is refused and **suspends** the assignment (reason `budget: the next call needs up to $X; $Y of $Z left`, its worker fenced) instead of failing it; raising the budget so the call fits queues it again, and a new execution answers the waiting message. Other suspensions stay. Audited `assignment.budget_raised` |
 | `GET /api/assignments/{id}/history[?after=seq]` | The assignment's history (500 per call) |
 | `POST /api/assignments/{id}/messages` | `{text}`: the owner's message, stored as a `user` entry at the assignment's class; an assignment waiting for the owner (`blocked`, e.g. a worker finished with `needs_owner`) is queued again so a new execution takes the turn; 409 once finished |
+| `GET /api/spend` | This budget month (`from`, `resets`, `-month-start-day`): `spent_usd` from the control plane's own ledger (settled calls at their cost, calls in progress at their hold), `budget_usd` (`-monthly-usd`), and per repository what its last 10 finished builds cost (`low_usd`, `typical_usd`, `high_usd`), releases and deploys apart from changes |
 | `GET /api/releases[?status=]` | Research releases (ADR-0010): the brief verbatim, its SHA-256, destinations, origin conversation, who asked, status, the research assignment it created |
 | `POST /api/releases/{id}/decide` | `{approve, brief_sha256, budget_usd?, deadline_hours?}`: bound to the exact brief; approving (budget ≤ 20, deadline ≤ 24 h, taken from the conversation's budget) creates one research assignment (`research-…`, internal-shareable, child of the conversation, scope research + models, objective = the brief, no access to the conversation's history); single use; 409 if used, rejected, revoked, expired (7 days) or the digest differs. When the conversation that asked ends, its pending requests are withdrawn (`expired`, reason "withdrawn: the run that asked ended"; ADR-0010 amendment); scheduled runs have no research tool |
 | `POST /api/releases/{id}/revoke` | Withdraws a pending release, or a used one (its research is cancelled and its worker stopped) |
@@ -159,11 +160,12 @@ assignment comes from the token; request bodies can't name one.
 | Endpoint | |
 |---|---|
 | `POST /w/heartbeat` | `{}`; renews the lease |
-| `GET /w/context[?after=seq]` | The assignment's objective, class, template, checkpoint and attempt; its history after `seq` (200 per page, `more`, `next_after`), each entry with kind, content, class and source; its artifacts' metadata. Only the token's assignment, ever |
+| `GET /w/context[?after=seq]` | The assignment's objective, class, template, checkpoint and attempt; its history after `seq` (200 per page, `more`, `next_after`), each entry with kind, content, class and source; its artifacts' metadata; for a build, its `effort` if one is set; `summary_model` if one is set. Only the token's assignment, ever |
 | `POST /w/history` | `{entries: [{kind, content, op_id?, class?}]}` (≤ 64 entries, ≤ 64 KiB JSON content each, ≤ 8 MiB per assignment, else 400/507). Kinds a worker may write: `assistant`, `tool_call`, `tool_result`, `summary` (never `user`: the owner's words come only from the owner API). Each entry is labelled the higher of the assignment's class and the declared one; a higher one raises the assignment |
 | `POST /w/releases` | `{brief, destinations: ["public-search"|"public-web"]}` from a private conversation: proposes research for the owner to release (≤ 8000 bytes; ≤ 10 pending; refused in a shareable conversation, which researches directly). Nothing leaves until the owner releases it |
 | `POST /w/artifacts` | Raw body (≤ 8 MiB; ≤ 64 MiB and 1000 artifacts per assignment, else 413/507), `Content-Type` = media type, optional `X-Artifact-Class`. Returns `{digest, class, size}`. The class is the higher of the assignment's and the requested one; a higher one raises the assignment's class too. Labels never go down |
 | `GET /w/artifacts/{digest}` | Only the worker's own assignment's artifacts (another assignment's is a 404, like a missing one) |
+| `POST /w/candidate` | `{commit, review?}` (a build): the commit to verify, and what the review of the change found: `{status (done, skipped, failed), reason?, summary?, sent_back?, findings: [{severity, kind, file, line?, title, detail}]}`, at most 20 findings |
 | `POST /w/checkpoint` | `{artifact}`: the digest of a stored artifact of this assignment |
 | `POST /w/finish` | `{code, error?}`: `done` (→ verifying; → completed when the scope names only read actions, since there is nothing to verify), `needs_owner` (→ blocked) or `cannot_complete` (→ failed). `error` is an exception's type name (an identifier); no free text |
 
@@ -183,7 +185,8 @@ assignment comes from the token; request bodies can't name one.
   execution token and the control plane's records; a body naming a principal, approval or verification is
   refused. Verification facts come only from the trusted verifier's records.
 - 200 with `{outcome, reason, rule, grant, policy_version, fingerprint, approval, assignment, project, execution}`;
-  `outcome` is `allow`, `require_approval`, `deny` or `defer`. A dead or invalid token is `deny`.
+  `outcome` is `allow`, `require_approval`, `deny` or `defer`. A dead or invalid token is `deny`. `public: true` is added when the
+  work's class is public now and, for a build, its repository is too ([ADR-0028](../decisions/0028-where-and-how-hard-models-run.md)).
 - `require_approval`: if the owner approved this exact effect (fingerprint over action, resource, artifact,
   destination, project, the context's data class, template, skill and policy version) the approval is consumed
   by `operation_id` in this execution and the outcome is `allow`; the same operation retried by the same
@@ -232,7 +235,7 @@ version.
 One JSON line per event on stdout (`"audit": true`, `seq`, `time`, `kind`, typed fields). log-keeper
 (`deploy/base/log-keeper/`) keeps them, with the gateway's and the brokers', for 400 days.
 Values from outside trusted code are reduced to printable text without control or bidi characters and
-bounded in length, so they cannot forge lines. Kinds (2026-12-20): `access.approved`, `access.rejected`, `access.removed`, `access.requested`, `access.used`, `admission.state`, `alert.received`, `alert.refused`, `alert.skipped`, `alert.triggered`, `approval.consumed`, `approval.decided`, `approval.invalidated`, `approval.requested`, `artifact.expired`, `artifact.read`, `artifact.stored`, `assignment.budget_raised`, `assignment.cancelled`, `assignment.class_raised`, `assignment.completed`, `assignment.created`, `assignment.model_set`, `assignment.resumed`, `assignment.suspended`, `assignment.work_time_raised`, `broker.refused`, `brokers.reloaded`, `build.binding_refused`, `build.candidate`, `build.changes_requested`, `build.proposal_approved`, `build.proposal_rejected`, `build.propose_failed`, `build.propose_refused`, `build.proposed`, `build.proposed_by_worker`, `build.retried`, `build.verified`, `build.verified_no_pr`, `deploy.propose_failed`, `deploy.proposed`, `deploy.resumed`, `deploy.revert_failed`, `effect.attempt`, `effect.owner_resolved`, `execution.started`, `forge.observed`, `forge.watch_failed`, `gitops.sync`, `history.collected`, `history.pruned`, `inventory.collected`, `inventory.endorsed`, `inventory.endorsement_decided`, `inventory.endorsement_proposed`, `inventory.refused`, `knowledge.decided`, `knowledge.imported`, `knowledge.proposed`, `knowledge.recorded`, `owner.message`, `policy.activated`, `policy.decision`, `policy.rejected`, `push.gone`, `push.sent`, `push.subscribed`, `push.unsubscribed`, `release.bypass_refused`, `release.decided`, `release.delivered`, `release.requested`, `release.revoked`, `responsibility.missed`, `responsibility.refused`, `responsibility.skipped`, `scheduler.pass`, `skill.pinned`, `skill.proposed`, `skill.revoked`, `spend.settled`, `store.restore_recovered`, `thread.decided`, `thread.proposed`, `verifier.evicted`, `verifier.lost`, `verifier.start_failed`, `verifier.started`, `worker.delete_failed`, `worker.finished`, `worker.reaped`, `worker.refused`, `worker.start_failed`, `worker.started`.
+bounded in length, so they cannot forge lines. Kinds (2026-12-30): `access.approved`, `access.rejected`, `access.removed`, `access.requested`, `access.used`, `admission.state`, `alert.received`, `alert.refused`, `alert.skipped`, `alert.triggered`, `approval.consumed`, `approval.decided`, `approval.invalidated`, `approval.requested`, `artifact.expired`, `artifact.read`, `artifact.stored`, `assignment.budget_raised`, `assignment.cancelled`, `assignment.class_raised`, `assignment.completed`, `assignment.created`, `assignment.model_set`, `assignment.resumed`, `assignment.suspended`, `assignment.work_time_raised`, `broker.refused`, `brokers.reloaded`, `build.binding_refused`, `build.candidate`, `build.changes_requested`, `build.proposal_approved`, `build.proposal_rejected`, `build.propose_failed`, `build.propose_refused`, `build.proposed`, `build.proposed_by_worker`, `build.retried`, `build.verified`, `build.verified_no_pr`, `deploy.propose_failed`, `deploy.proposed`, `deploy.resumed`, `deploy.revert_failed`, `effect.attempt`, `effect.owner_resolved`, `execution.started`, `forge.observed`, `forge.watch_failed`, `gitops.sync`, `history.collected`, `history.pruned`, `inventory.collected`, `inventory.endorsed`, `inventory.endorsement_decided`, `inventory.endorsement_proposed`, `inventory.refused`, `knowledge.decided`, `knowledge.imported`, `knowledge.proposed`, `knowledge.recorded`, `model.chosen`, `owner.message`, `policy.activated`, `policy.decision`, `policy.rejected`, `push.gone`, `push.sent`, `push.subscribed`, `push.unsubscribed`, `release.bypass_refused`, `release.decided`, `release.delivered`, `release.requested`, `release.revoked`, `responsibility.missed`, `responsibility.refused`, `responsibility.skipped`, `scheduler.pass`, `skill.pinned`, `skill.proposed`, `skill.revoked`, `spend.settled`, `store.restore_recovered`, `thread.decided`, `thread.proposed`, `verifier.evicted`, `verifier.lost`, `verifier.start_failed`, `verifier.started`, `worker.delete_failed`, `worker.finished`, `worker.reaped`, `worker.refused`, `worker.start_failed`, `worker.started`.
 
 ## Database
 
@@ -283,9 +286,10 @@ Recurring work the owner defines in the policy document (`responsibilities`), re
   - Its trigger fingerprint names the period, so restarts and repeated passes can't double it.
   - No run starts while the previous one is live; the skip is audited (`responsibility.skipped`).
   - A period missed by more than min(every/2, 6 h), usually downtime, is skipped and audited (`responsibility.missed`), not replayed.
+  - A run that stops at its budget, the gateway's cap, the provider's limit or its step limit waits for the owner, who raises the limit or replies: until min(every/2, 72 h) from when it stopped. An alert-triggered run keeps its own deadline. When the wait lapses the run fails, and its reason says why it had stopped.
   - The per-origin rate limit still applies.
 - **Authority:** a responsibility grants nothing. Its actions and resources only narrow the run's scope; every action is decided by grants and rules as for any assignment. Grants may name the responsibility's id.
-- **Worker:** a scheduled run gets instructions for unattended work (no questions; end with a report, longer ones as a `report` document) and ends `done` instead of waiting for the owner.
+- **Worker:** a scheduled run gets instructions for unattended work (no questions; end with a report, longer ones as a `report` document) and ends `done` instead of waiting for the owner. What its tools return is recorded before each model call, so a stopped run keeps what it read.
 - **Front door:** "Scheduled work" in the side panel lists responsibilities, their next and recent runs, and "Run now". Runs appear in the conversation list marked ⏱.
 
 ## Inventory (M2.2)
@@ -420,10 +424,16 @@ kubelet's exit code is the verdict. A failure returns to the builder as untruste
 pass becomes a pull request through the forge broker's propose role (or completes, for `no_pr` builds). Evicted
 verifiers restart without a verdict.
 
+Before the commit is offered, a separate agent in the builder's sandbox reviews the change for bugs and security
+problems ([ADR-0027](../decisions/0027-review-before-merge.md)). Findings of high severity go back to the builder once. A
+change to documentation only, or to version numbers only, isn't reviewed. The review is stored with the candidate and
+decides nothing; the pull request says how many findings there were, never what they are.
+`FAMILIAR_BUILD_REVIEW=0` in the builder image's environment turns reviews off.
+
 | Endpoint | |
 |---|---|
-| `POST /api/assignments` with `build: {repo, base_branch, criteria, verify[]}` | Start a build (class must be the repo's) |
-| `GET /api/builds`, `GET /api/assignments/{id}/build`, `GET /api/repos` | Builds, one build (with `verification`, the verifier's output tail and, once the pull request opened, its diff `pr_diff`: untrusted text, capped at 256 KiB; migration 19), buildable repositories (with default checks per toolchain) |
+| `POST /api/assignments` with `build: {repo, base_branch, criteria, verify[], effort?, no_pr?}` | Start a build (class must be the repo's). `effort` overrides `-build-effort` for its first try |
+| `GET /api/builds`, `GET /api/assignments/{id}/build`, `GET /api/repos` | Builds, one build (with `verification`, the verifier's output tail, the candidate's `review` and, once the pull request opened, its diff `pr_diff`: untrusted text, capped at 256 KiB; migration 19), buildable repositories (with default checks per toolchain) |
 | `GET /api/build-proposals`, `POST /api/build-proposals/{id}/decide` | Builds GIDEON proposed (`POST /w/build-proposals`), each with `conversation_class`, the proposing conversation's class; `{approve, objective?, criteria?, verify?, budget_usd?, deadline_hours?}`: approving creates the build (`build-<proposal>`), in the proposing conversation's thread. Above the repository's class, the approval releases the text and is audited `release.decided` |
 | `POST /api/assignments/{id}/changes` | `{id, changes, budget_usd}`: a follow-up build making the owner's changes on a completed build's pull request: the same repository, criteria, checks and model, on the same branch, with the policy checked again. 201 `{id, state, branch}`. Audited `build.changes_requested` |
 | `POST /api/assignments/{id}/retry` | `{id, resume?}`: a new build for a failed or cancelled one, with everything read from the old build, in its thread. It starts from the base branch, or, with `resume`, continues on the old build's branch from the work it saved. Audited `build.retried` |
@@ -493,9 +503,10 @@ Home is built in the front door from the lists above. Phone notifications use We
 | `GET /api/push/key` | The push key's public half; 501 when notifications aren't set up (no `-push-key-file`) |
 | `POST /api/push/subscribe` | `{endpoint, label}`: a device's subscription; the endpoint must be an https URL on a known push service. Audited `push.subscribed` |
 | `POST /api/push/unsubscribe` | `{endpoint}`. Audited `push.unsubscribed` |
-| `GET /api/push/latest` | What a notice shows. A notice carries no content: the device asks this, after sign-in, and the answer holds counts only ("GIDEON needs you: 3 things wait for you", or builds that ended) |
+| `GET /api/push/latest` | What a notice shows. A notice carries no content: the device asks this, after sign-in, and the answer holds counts only ("GIDEON needs you: 3 things wait for you", scheduled runs that failed, or builds that ended) |
 
-A device gets a notice when something new needs the owner, or the owner's work finished or stopped (audited
+A device gets a notice when something new needs the owner, the owner's work finished or stopped, or scheduled work
+stopped or failed (not when it completes) (audited
 `push.sent`; a subscription the push service reports gone is removed, `push.gone`).
 
 ## Site map (ADR-0024)

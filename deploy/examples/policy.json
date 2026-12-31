@@ -50,7 +50,7 @@
      "context_class": "internal-private", "every": "168h", "offset": "110h",
      "actions": ["model.invoke", "inventory.read", "history.read", "ops.read"],
      "resources": ["model:*", "inventory:*", "history:*", "tool:*"],
-     "budget_usd": 1.5, "deadline_hours": 2}
+     "budget_usd": 3, "deadline_hours": 2}
   ],
   "conditions": {},
   "rules": [

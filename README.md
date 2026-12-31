@@ -14,8 +14,9 @@ familiar runs **GIDEON** (*Generally Intelligent Daemon, Exceptionally Organized
 - it researches without leaking private details;
 - it learns the site and watches it;
 - it investigates alerts and vulnerabilities;
-- it writes code changes in a sandbox, with an independent check before anything becomes a pull request;
-- on a test app, it deploys approved changes, rolling them back if they fail.
+- it writes code changes in a sandbox, with a review and an independent check before anything becomes a pull request;
+- it carries a change from idea to release, one approved step at a time, and watches the rollout;
+- for an app you make deployable, it deploys approved changes itself, rolling them back if they fail.
 
 It does all of this with **no standing credentials**. Every action it takes is decided, one call at a time, by
 a control plane that holds the owner's policy. Anything consequential needs the owner's approval of the exact
@@ -57,8 +58,8 @@ any page.
 
 **Home: what needs you, then what's working, what's waiting and whose turn it is.** Everything waiting for a decision is under
 **Needs you**, one card each, written for someone who didn't build the system. Nothing waits silently, and nothing
-happens until you decide. Turn on notifications and your phone tells you when something needs you or your work
-finishes.
+happens until you decide. Turn on notifications and your phone tells you when something needs you, your work
+finishes, or scheduled work stops or fails. Set a monthly budget and Home shows what is left of it.
 
 ![Home](docs/screenshots/home.png)
 
@@ -70,8 +71,11 @@ release tag. You approve each one.
 
 ![A conversation with its build and a proposed next step](docs/screenshots/conversation.png)
 
-**Review a build.** A builder works alone in a sandbox, and a separate verifier with no credentials runs your checks
-on exactly the commit it offers. Only a passing commit becomes a pull request. The build panel shows:
+**Review a build.** Before you approve one, its card shows what finished builds like it have cost. A builder works
+alone in a sandbox. A second reader, who hasn't seen the builder's conversation, looks for bugs and security
+problems in the change, and serious ones go back to the builder once. Then a separate verifier with no credentials
+runs your checks on exactly the commit offered. Only a passing commit becomes a pull request. The build panel shows:
+- what the review found (it advises: a clean review isn't proof, so read the change);
 - what changed;
 - which checks ran;
 - the verifier's verdict and its output;
@@ -141,7 +145,8 @@ The controls are structural. None of them is an instruction the model is asked t
   deployment broker. Each holds one credential and enforces its own narrow rules: a push may only update the
   build's own branch; a merge happens only at the exact approved commit; a sync never prunes.
 - **Information classes.** Each conversation has a data class that only ever rises. Private context can't reach a
-  public destination. Public research from private work goes through a brief the owner reads and releases.
+  public destination. Public research from private work goes through a brief the owner reads and releases. If you
+  choose, only public work may be processed outside the US by the model provider.
 - **Exact effects.**
   - Consequential actions are approved by their fingerprint: the PR, base and head commits, the rendered diff,
     the target and the health plan.
@@ -190,7 +195,7 @@ classes, a build and a deployment, each with a diagram.
 | Directory | What |
 |---|---|
 | `controlplane/` | The control plane (Go, SQLite): owner and worker APIs, policy engine, assignments, admission, builds, deployments, skills, the front door |
-| `worker/` | The worker (Python, Pydantic AI): reasoning conversations, and the builder profile with Pydantic AI Harness's file and shell tools |
+| `worker/` | The worker (Python, Pydantic AI): reasoning conversations, and the builder profile with Pydantic AI Harness's file and shell tools and the review of each change |
 | `model-gate/` | The model gateway: provider key, per-call decisions, spend reservation |
 | `tools/` | The brokers (forge, deploy, research, cluster/metrics/vulnerability/Ceph reads, Go module proxy, inventory collector) and the canary app |
 | `deploy/base/` | Generic Kubernetes bases; each site's overlay pins images and holds its secrets |
