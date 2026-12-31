@@ -4,7 +4,7 @@ All notable changes to familiar. The format follows [Keep a Changelog](https://k
 versions follow [Semantic Versioning](https://semver.org/) from 1.0.0. Before 1.0.0 the project was built in
 milestones (M0–M5, [design §13](docs/design.md)); its day-by-day record is the [ledger](docs/records/progress.md).
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-30
 
 The first release of familiar v3: GIDEON, an AI engineering colleague for a self-hosted Kubernetes site, behind
 controls the model can't change. 1.0.0 is the design's M5 exit, with M5.2 (integrations) deferred to the first
@@ -80,6 +80,8 @@ release after it.
   sandbox; the owner's review of the diff is the control.
 - What was added after the second red-team pass (model classes, the review of a change, holds for warm prompts, where
   requests run) has fixture tests but no red-team pass of its own.
+- A check that fails on the pull request of a build proposed outside a conversation (by a scheduled review, say) shows
+  on the build's page, but no conversation is woken and no notice is sent.
 - One site has run it so far; the deployment guide hasn't been followed on another.
 - "What deploying touches" is the site as it is, not as the change would leave it.
 - Low-severity findings still open are listed in the [2026-12-20 red-team record](docs/records/redteam-2026-12-20.md).

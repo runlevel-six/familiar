@@ -1787,3 +1787,6 @@ Public Go repositories are configured in the site policy one project each.
   policy leaves none active (one guide said the last one stays), what a cut stream is charged, the gateway role's
   models and output cap, and the restore drill, which the threat model still listed as open. Five screenshots retaken.
   Verified on a live deployment: both scheduled reviews ran under the new limits and only in the US.
+- **2026-12-30: 1.0.0 (owner's decision).** Verified on a live deployment before the tag: a build with its review,
+  public work processed anywhere, private work only in the US, and the cache keep-alive. The images tagged `v1.0.0` are
+  the ones that ran. January 2027 is its evaluation.
